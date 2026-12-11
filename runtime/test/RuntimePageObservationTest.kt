@@ -713,6 +713,77 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun admittedLocalStepRunsWhileScheduledObservationIsBlocked() {
+        val source = Source()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val readEntered = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val localStep = CountDownLatch(1)
+        val invocations = AtomicInteger()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (armed.compareAndSet(true, false)) {
+                    readEntered.countDown()
+                    check(releaseRead.await(5, TimeUnit.SECONDS))
+                    return AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW)
+                }
+                return source.activeWindow()
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            runtime.register(object : RuntimeBusiness {
+                override val id = "local-step"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    if (invocations.incrementAndGet() == 1) return 30_000L
+                    check(readEntered.await(3, TimeUnit.SECONDS))
+                    check(runtime.isCurrent(lease))
+                    check(runtime.currentPage(lease) == null)
+                    localStep.countDown()
+                    return 30_000L
+                }
+            })
+            // The scheduler continues observing alternative main pages during an admitted step.
+            runtime.register(Consumer("other", eligible = false))
+            runtime.start()
+            try {
+                await { facts.any { it.kind == RuntimeFactKind.EXECUTION_ENDED } }
+                armed.set(true)
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                source.event(revision = source.state.windowRevision)
+                assertTrue(readEntered.await(3, TimeUnit.SECONDS))
+                assertTrue("A local driver step must not wait for the scheduled read", localStep.await(3, TimeUnit.SECONDS))
+                assertEquals(1L, releaseRead.count)
+            } finally {
+                releaseRead.countDown()
+            }
+        }
+    }
+
+    @Test fun authorityHandoffReusesCurrentObservationWithoutNewReadOrOldOwnerPermission() {
+        val source = Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            val reads = source.reads.get()
+            val child = runtime.authorizeChild(root, original.version, object : RuntimeTransaction {
+                override val id = "child-reuse"
+            }) { _, _ -> }!!
+            assertNull(runtime.currentPage(root))
+            assertSame(original, runtime.currentPage(child))
+            assertTrue(runtime.completeChild(child, original.version, ChildResult(ChildResult.Status.COMPLETED, true)))
+            assertNull(runtime.currentPage(child))
+            assertSame(original, runtime.currentPage(root))
+            assertEquals(reads, source.reads.get())
+        }
+    }
+
     @Test fun localRefreshBudgetDoesNotWithdrawCurrentEvidence() {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->

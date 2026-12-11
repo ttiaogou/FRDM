@@ -3,6 +3,7 @@ package com.freedom.accessibility.query
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.QueryStage
+import com.freedom.accessibility.api.QueryOperation
 import com.freedom.accessibility.api.CapturePurpose
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutionException
@@ -12,20 +13,25 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Process-wide bounded admission, including reconnects. Business reads/editor queries,
- * business screenshots, fault screenshots and fault trees have independent single-in-flight slots.
+/** Process-wide bounded admission, including reconnects. Observation queries and
+ * action/editor queries have independent single-in-flight physical lifetimes.
+ * Business screenshots, fault screenshots and fault trees retain their own slots.
  * A caller deadline never releases an unfinished physical query or permits a retry queue. */
 internal class QueryAdmission(private val waitMillis: Long = 1500L) {
-    private val business = AtomicBoolean(false)
+    private class QueryLane(name: String) {
+        val occupied = AtomicBoolean(false)
+        // One queue cell only permits handoff after the previous physical call completed.
+        val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue<Runnable>(1)) { task ->
+            Thread(task, name).apply { isDaemon = true }
+        }
+    }
+
+    private val observation = QueryLane("accessibility-query")
+    private val action = QueryLane("accessibility-action-query")
     private val screenshot = AtomicBoolean(false)
     private val faultScreenshot = AtomicBoolean(false)
     private val faultNodes = AtomicBoolean(false)
-    // Process lifetime, at most one admitted invocation. One queue cell only permits
-    // handoff after the previous physical call has already completed.
-    private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue<Runnable>(1)) { task ->
-        Thread(task, "accessibility-query").apply { isDaemon = true }
-    }
 
     init {
         require(waitMillis > 0)
@@ -34,18 +40,25 @@ internal class QueryAdmission(private val waitMillis: Long = 1500L) {
     fun <T> run(
         screenshotRequest: Boolean = false,
         purpose: CapturePurpose = CapturePurpose.BUSINESS,
+        operation: QueryOperation? = null,
         block: (() -> Boolean) -> AccessibilityReadResult<T>
     ): AccessibilityReadResult<T> {
         // Fault reads already run on the independent bounded evidence workers.
         // Never send them through the business deadline worker.
+        val lane = if (!screenshotRequest && purpose == CapturePurpose.BUSINESS) {
+            when (operation) {
+                QueryOperation.ACTION_WINDOW, QueryOperation.EDITOR -> action
+                else -> observation
+            }
+        } else null
         val slot = when {
             !screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes
-            !screenshotRequest -> business
+            lane != null -> lane.occupied
             purpose == CapturePurpose.FAULT_EVIDENCE -> faultScreenshot
             else -> screenshot
         }
         if (!slot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
-        if (slot !== business) {
+        if (lane == null) {
             return try {
                 block { true }
             } finally {
@@ -64,13 +77,13 @@ internal class QueryAdmission(private val waitMillis: Long = 1500L) {
                 if (current()) block(::current) else expired()
             } finally {
                 // Only this physical invocation can release the process-wide slot.
-                business.set(false)
+                slot.set(false)
             }
         }
         try {
-            worker.execute(task)
+            lane.worker.execute(task)
         } catch (failure: RuntimeException) {
-            business.set(false)
+            slot.set(false)
             throw failure
         }
         return try {

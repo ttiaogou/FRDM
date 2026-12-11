@@ -332,7 +332,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 return reject(ReadRejection.CALLER_THREAD, QueryStage.ADMISSION)
             val service = scope.owner ?: return reject(ReadRejection.DISCONNECTED, QueryStage.ADMISSION)
             val target = scope.target ?: return reject(ReadRejection.NOT_CONFIGURED, QueryStage.ADMISSION)
-            return queryAdmission.run(screenshotRequest, purpose) { withinDeadline ->
+            return queryAdmission.run(screenshotRequest, purpose, queryOperation) { withinDeadline ->
                 scope.rejection(authorization(context))?.let { return@run reject(it, QueryStage.ADMISSION) }
                 // The actual WindowQuery still checks topology, package and obstruction.
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision

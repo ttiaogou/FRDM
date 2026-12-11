@@ -41,6 +41,7 @@ class PublicRuntimeImpl(
     private var generation = 0L
     private var running = false
     private var closed = false
+    // Last accepted immutable observation. Current-use proof is evaluated separately.
     private var page: PageSnapshot? = null
     private var version = 0L
     private var evidenceEpoch = 0L
@@ -151,7 +152,7 @@ class PublicRuntimeImpl(
         kind: RuntimeFactKind,
         outcome: RuntimeFactOutcome = RuntimeFactOutcome.SUCCESS,
         reason: String? = null,
-        evidence: PageSnapshot? = page,
+        evidence: PageSnapshot? = currentEvidenceLocked(),
         owner: OperationAuthorization? = currentAuthorizationLocked(),
         taskId: String? = owner?.rootTaskId ?: lease?.rootTaskId,
         actionId: String? = null,
@@ -288,7 +289,7 @@ class PublicRuntimeImpl(
             if (issuer !== factIssuer) return
             // Source provenance is not write permission. A late report cannot claim
             // another transaction's current page.
-            val evidence = page?.takeIf { currentAuthorizationLocked() === authorization }
+            val evidence = currentEvidenceLocked()?.takeIf { currentAuthorizationLocked() === authorization }
             factLocked(
                 if (faultConfirmed) RuntimeFactKind.PAGE_FAULT else RuntimeFactKind.PAGE_ISSUE,
                 if (faultConfirmed) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
@@ -318,7 +319,7 @@ class PublicRuntimeImpl(
             if (issuer !== factIssuer) return
             // A historical end retains its original identity, not a new leaf's page.
             factLocked(kind, outcome, reason,
-                evidence = page?.takeIf { currentAuthorizationLocked() === authorization },
+                evidence = currentEvidenceLocked()?.takeIf { currentAuthorizationLocked() === authorization },
                 owner = authorization, actionId = actionId,
                 waitRequestId = diagnosticId(waitId), waitObject = waitObject, waitLimitMs = waitLimitMs)
         }
@@ -349,7 +350,7 @@ class PublicRuntimeImpl(
             // Refusal is a normal admission outcome, not a failed business operation.
             factLocked(
                 RuntimeFactKind.ADMISSION, RuntimeFactOutcome.UNKNOWN, reason.name,
-                evidence = attemptedPage ?: page, owner = null, taskId = null
+                evidence = attemptedPage ?: currentEvidenceLocked(), owner = null, taskId = null
             )
             Admission.Rejected(reason)
         }
@@ -363,7 +364,7 @@ class PublicRuntimeImpl(
         synchronized(lock) {
             factLocked(
                 RuntimeFactKind.ACTION_SUBMISSION, RuntimeFactOutcome.FAILURE, reason.name,
-                evidence = page?.takeIf { it.generation == authorization.generation && it.version == pageVersion },
+                evidence = currentEvidenceLocked()?.takeIf { it.generation == authorization.generation && it.version == pageVersion },
                 owner = authorization,
                 taskId = diagnosticId(
                     lease
@@ -482,6 +483,12 @@ class PublicRuntimeImpl(
             now.windowRevision == evidence.windowRevision &&
             now.target?.packageName == evidence.window.packageName
 
+    private fun currentEvidenceLocked(): PageSnapshot? =
+        platform?.let { now -> page?.takeIf { freshEvidenceLocked(it, now) } }
+
+    private fun needsPageTextLocked(): Boolean =
+        businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }
+
     private fun invalidateLocked() {
         evidenceEpoch++
         page = null
@@ -519,11 +526,9 @@ class PublicRuntimeImpl(
             }
         } else if (previous.windowTopologyRevision != now.windowTopologyRevision) {
             invalidateLocked()
-        } else if (previous.windowRevision != now.windowRevision) {
-            // Content notification withdraws current write evidence, not the in-flight
-            // read's scope. Its actual result may still be returned as read-only evidence.
-            page = null
         }
+        // Ordinary content revisions request a new observation. They do not erase
+        // the already acquired fact; current-use proof still requires a fresh sample.
         platform = now
         if (closingNavigation?.expired() == true) {
             clearOwnershipLocked("CLOSING_NAVIGATION_EXPIRED", RuntimeRoundOutcome.DEFERRED)
@@ -555,6 +560,7 @@ class PublicRuntimeImpl(
     }
 
     private fun tick(expected: RuntimeGeneration) {
+        var droveAdmitted = false
         val reason = try {
             val now = synchronized(lock) {
                 if (!currentRun(expected)) return
@@ -564,15 +570,19 @@ class PublicRuntimeImpl(
             if (unavailable != null) {
                 reportUnavailable(expected, unavailable)
                 unavailable
-            } else if (synchronized(lock) {
-                needsScheduledCaptureLocked(expected)
-            }) {
-                when (val result = refreshPage(expected, scheduled = true)) {
-                    is AccessibilityReadResult.Success -> null
-                    is AccessibilityReadResult.Partial -> result.reason
-                    is AccessibilityReadResult.Rejected -> result.reason
-                }
-            } else null // healthy passive runtime: inspect status only
+            } else {
+                // The authorized driver and the observer already have separate workers.
+                // Do not make an admitted step wait for a scheduled observation.
+                if (synchronized(lock) { currentRun(expected) && lease != null })
+                    droveAdmitted = driveAutomatic(expected, null) == true
+                if (synchronized(lock) { needsScheduledCaptureLocked(expected) }) {
+                    when (val result = refreshPage(expected, scheduled = true)) {
+                        is AccessibilityReadResult.Success -> null
+                        is AccessibilityReadResult.Partial -> result.reason
+                        is AccessibilityReadResult.Rejected -> result.reason
+                    }
+                } else null // healthy passive runtime: inspect status only
+            }
         } catch (_: RuntimeException) {
             synchronized(lock) {
                 if (!currentRun(expected)) return
@@ -584,7 +594,7 @@ class PublicRuntimeImpl(
             reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
             ReadRejection.PLATFORM_ERROR
         }
-        val automatic = driveAutomatic(expected, reason)
+        val automatic = if (droveAdmitted) true else driveAutomatic(expected, reason)
         synchronized(lock) {
             if (!currentRun(expected) || automatic == true) return
             if (automatic == null) {
@@ -599,7 +609,7 @@ class PublicRuntimeImpl(
     private fun scheduleRetryLocked() {
         val delay = retryDelays[retry]
         if (retry < retryDelays.lastIndex) retry++
-        val remaining = page?.takeIf { lease == null && businesses.values.any { it.automatic } }
+        val remaining = currentEvidenceLocked()?.takeIf { lease == null && businesses.values.any { it.automatic } }
             ?.let { (retryDelays.last() - (System.nanoTime() / 1_000_000L - it.capturedAtMillis)).coerceAtLeast(0L) }
         scheduleLocked(if (remaining == null) delay else minOf(delay, remaining))
     }
@@ -608,14 +618,9 @@ class PublicRuntimeImpl(
     private fun driveAutomatic(expected: RuntimeGeneration, readFailure: ReadRejection?): Boolean? {
         val root = synchronized(lock) {
             if (!currentRun(expected)) return null
-            if (readFailure != null) {
-                // Local observation uncertainty is not a new root admission or lease revocation.
-                // The admitted owner decides whether it needs another page for its own next step.
-                if (lease == null || !(readFailure.isReadBudgetLimit() || readFailure in setOf(
-                        ReadRejection.BUSY, ReadRejection.STALE, ReadRejection.NODE_UNAVAILABLE))) return false
-                reconcileLocked(accessibility.status())
-                if (lease == null || subscription == null) return false
-            }
+            // The tick reconciles platform lifecycle before reaching this decision.
+            // A local read result is not a second admission for an existing owner.
+            if (subscription == null) return false
             if (executing != null) {
                 scheduleLocked(1000)
                 return true
@@ -623,7 +628,7 @@ class PublicRuntimeImpl(
             if (businesses.values.none { it.automatic } || editorInFlight || pendingAction?.reported == false) return null
             // Only admission requires a positive current page here. Every actual UI write
             // still requires current leaf authority, fresh target evidence and the physical guard.
-            if (lease == null && (page == null || readFailure != null)) return false
+            if (lease == null && (currentEvidenceLocked() == null || readFailure != null)) return false
             lease
         }
         val issued = root ?: (admit(null) as? Admission.Granted)?.lease ?: return false
@@ -695,20 +700,20 @@ class PublicRuntimeImpl(
                                     RuntimeFactOutcome.FAILURE -> "DRIVER_INVOCATION_INTERRUPTED"
                                     else -> if (invocationReturned) "DRIVER_INVOCATION_RETURNED" else "DRIVER_INVOCATION_ABORTED"
                                 },
-                                owner = owner, evidence = page?.takeIf { currentAuthorizationLocked() === owner },
+                                owner = owner, evidence = currentEvidenceLocked()?.takeIf { currentAuthorizationLocked() === owner },
                                 waitRequestId = invocationId)
                         }
                         executionThread = null
                         executing = null
                         val remaining = deferredRetry?.takeIf {
                             it === undispatchedRetry && ownsLocked(it.owner) &&
-                                (page == null || it.window == page?.window)
+                                (currentEvidenceLocked() == null || it.window == currentEvidenceLocked()?.window)
                         }?.let(::remainingRetryMillis) ?: 0L
                         deferredRetry = null
                         if (currentRun(expected)) {
                             // A fresh page means no outstanding page-change wakeup is needed.
                             // Replace the in-flight heartbeat with the normal step cadence.
-                            if (page != null) {
+                            if (currentEvidenceLocked() != null) {
                                 pending?.cancel(false)
                                 pending = null
                                 scheduleEpoch++
@@ -823,11 +828,13 @@ class PublicRuntimeImpl(
         }
     }
 
-    private fun needsScheduledCaptureLocked(expected: RuntimeGeneration): Boolean =
-        currentRun(expected) && !editorInFlight && pendingAction?.reported != false &&
-            ((page == null && (executing == null || businesses.size > 1)) ||
-                (executing == null && lease == null && businesses.values.any { it.automatic } &&
-                    page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
+    private fun needsScheduledCaptureLocked(expected: RuntimeGeneration): Boolean {
+        if (!currentRun(expected) || editorInFlight || pendingAction?.reported == false) return false
+        val current = currentEvidenceLocked()
+        return if (current == null) executing == null || businesses.size > 1
+        else executing == null && lease == null && businesses.values.any { it.automatic } &&
+            System.nanoTime() / 1_000_000L - current.capturedAtMillis >= retryDelays.last()
+    }
 
     override fun currentPage(authorization: OperationAuthorization): PageSnapshot? = synchronized(lock) {
         page?.takeIf { currentPageStatus(authorization, it) != null }
@@ -859,7 +866,7 @@ class PublicRuntimeImpl(
             } else {
                 // A tick can have become redundant since it first checked the page.
                 if (scheduled && !needsScheduledCaptureLocked(expected))
-                    return page?.let { AccessibilityReadResult.Success(it) }
+                    return currentEvidenceLocked()?.let { AccessibilityReadResult.Success(it) }
                         ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 PageCapture(expected, Thread.currentThread()).also { capturing = it } to true
             }
@@ -914,7 +921,7 @@ class PublicRuntimeImpl(
                 // Starting an observation does not withdraw still-current evidence.
                 // Actual scope changes and failed observations retain their existing invalidation paths.
                 captureEpoch = evidenceEpoch
-                status to Triple(evidenceEpoch, businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }, subscription != null)
+                status to Triple(evidenceEpoch, needsPageTextLocked(), subscription != null)
             }
 
             fun reject(failure: AccessibilityReadResult.Rejected): AccessibilityReadResult.Rejected {
@@ -1026,7 +1033,7 @@ class PublicRuntimeImpl(
     private fun handoffOnPage(evidence: PageSnapshot) {
         val (owner, alternatives, reporter) = synchronized(lock) {
             val current = lease ?: return
-            if (page !== evidence || businesses.size < 2) return
+            if (currentEvidenceLocked() !== evidence || businesses.size < 2) return
             Triple(current, businesses.values.filter { it.id != current.businessId },
                 businesses[current.businessId]?.takeIf { children.isEmpty() && (pendingAction == null && !editorInFlight) && returning == null && closingNavigation == null })
         }
@@ -1041,7 +1048,7 @@ class PublicRuntimeImpl(
             if (!currentRun(evidence.generation)) return
             val status = accessibility.status()
             reconcileLocked(status)
-            if (page !== evidence || lease !== owner) return
+            if (!freshEvidenceLocked(evidence, status) || lease !== owner) return
             if (alternatives.any { businesses[it.id] !== it }) return
             val closing = closingNavigation
             if (closing != null && closing.owner === owner && !closing.expired() &&
@@ -1081,16 +1088,18 @@ class PublicRuntimeImpl(
 
     private fun isRecipientLocked(transaction: RuntimeTransaction): Boolean = recipientsLocked().any { it === transaction }
 
+    private fun deliverPage(transaction: RuntimeTransaction, next: PageSnapshot) {
+        if (synchronized(lock) { currentEvidenceLocked() === next && isRecipientLocked(transaction) })
+            runCatching { transaction.onPage(next) }
+    }
+
     private fun publish(next: PageSnapshot) {
         val recipients = synchronized(lock) { observers.toList() to recipientsLocked() }
         recipients.first.forEach { observer ->
-            if (synchronized(lock) { page === next && observer in observers })
+            if (synchronized(lock) { currentEvidenceLocked() === next && observer in observers })
                 runCatching { observer.onPage(next) }
         }
-        recipients.second.forEach { business ->
-            if (synchronized(lock) { page === next && isRecipientLocked(business) })
-                runCatching { business.onPage(next) }
-        }
+        recipients.second.forEach { deliverPage(it, next) }
     }
 
     private fun ReadRejection.isReadBudgetLimit() = this in setOf(
@@ -1110,12 +1119,13 @@ class PublicRuntimeImpl(
             // A local read limit is not evidence that an existing current page changed.
             // Return the failed/partial fresh read to its caller, never substitute old data.
             if (page != null) {
-                if (budgetFault || reason == ReadRejection.BUSY) {
-                    val now = accessibility.status()
-                    reconcileLocked(now)
-                    if (page?.let { freshEvidenceLocked(it, now) } == true) return
-                    if (page != null) invalidateLocked()
-                } else invalidateLocked()
+                if (budgetFault || reason == ReadRejection.BUSY || reason == ReadRejection.NODE_UNAVAILABLE) {
+                    reconcileLocked(accessibility.status())
+                    if (currentEvidenceLocked() != null) return
+                } else if (reason != ReadRejection.STALE || currentEvidenceLocked() != null) {
+                    // Positive window loss or a contradiction of still-current evidence.
+                    invalidateLocked()
+                }
             }
             // Budget exhaustion and unavailable nodes are bounded query results, not
             // proof of a failed runtime capability, even with a valid lease.
@@ -1132,11 +1142,11 @@ class PublicRuntimeImpl(
             observers.toList() to recipientsLocked()
         }
         recipients.first.forEach { observer ->
-            if (synchronized(lock) { currentRun(expected) && page == null && observer in observers })
+            if (synchronized(lock) { currentRun(expected) && currentEvidenceLocked() == null && observer in observers })
                 runCatching { observer.onUnavailable(reason) }
         }
         recipients.second.forEach { business ->
-            if (synchronized(lock) { currentRun(expected) && page == null && isRecipientLocked(business) })
+            if (synchronized(lock) { currentRun(expected) && currentEvidenceLocked() == null && isRecipientLocked(business) })
                 runCatching { business.onPageUnavailable(reason) }
         }
     }
@@ -1151,7 +1161,7 @@ class PublicRuntimeImpl(
             val (currentPage, candidates) = synchronized(lock) {
                 if (!running) return rejectAdmission(Admission.Reason.NOT_RUNNING)
                 reconcileLocked(accessibility.status())
-                val currentPage = page ?: run {
+                val currentPage = currentEvidenceLocked() ?: run {
                     scheduleLocked(0);
                     return rejectAdmission(Admission.Reason.NO_PAGE)
                 }
@@ -1175,7 +1185,7 @@ class PublicRuntimeImpl(
             return synchronized(lock) {
                 if (!currentRun(currentPage.generation)) return rejectAdmission(Admission.Reason.STALE, currentPage)
                 reconcileLocked(accessibility.status())
-                if (page !== currentPage ||
+                if (currentEvidenceLocked() !== currentPage ||
                     candidates.size != businesses.size ||
                     candidates.any { businesses[it.id] !== it }
                 ) {
@@ -1224,14 +1234,14 @@ class PublicRuntimeImpl(
         child: RuntimeTransaction,
         onResult: (ChildAuthorization, ChildResult) -> Unit
     ): ChildAuthorization? {
-        return synchronized(lock) {
+        val (authorization, existing) = synchronized(lock) {
             val now = accessibility.status()
             if (!running) return null
             reconcileLocked(now)
             if (!ownsLocked(parent) ||
                 closingNavigation != null ||
                 (pendingAction != null || editorInFlight) ||
-                page?.version != pageVersion ||
+                currentEvidenceLocked()?.version != pageVersion ||
                 child is RuntimeBusiness ||
                 child.id.isBlank() ||
                 child.id == parent.businessId ||
@@ -1243,13 +1253,16 @@ class PublicRuntimeImpl(
                 parent.businessId, UUID.randomUUID().toString(), parent.rootTaskId
             )
             authorization.factIssuer = factIssuer
+            val textBefore = needsPageTextLocked()
             children.add(ChildFrame(authorization, child, onResult))
             factLocked(RuntimeFactKind.CHILD_AUTHORIZED, owner = authorization)
-            invalidateLocked()
+            if (needsPageTextLocked() != textBefore) invalidateLocked()
             lastUnavailable = null
             scheduleLocked(0)
-            authorization
+            authorization to currentEvidenceLocked()
         }
+        existing?.let { deliverPage(child, it) }
+        return authorization
     }
 
     override fun completeChild(
@@ -1263,14 +1276,14 @@ class PublicRuntimeImpl(
             reconcileLocked(now)
             if (!ownsLocked(child) ||
                 (pendingAction != null || editorInFlight) ||
-                (result.returnedToParent && page?.version != pageVersion)
+                (result.returnedToParent && currentEvidenceLocked()?.version != pageVersion)
             ) return false
             children.last().also { returning = it }
         }
         // No execution is allowed during result consumption. Callback failure is explicit:
         // the child remains the owner, and the parent is not prematurely resumed.
         val consumed = runCatching { frame.onResult(child, result) }.isSuccess
-        return synchronized(lock) {
+        val delivery = synchronized(lock) {
             if (!running || generation != child.generation.value) return false
             reconcileLocked(accessibility.status())
             if (returning !== frame || children.lastOrNull() !== frame) return false
@@ -1287,12 +1300,17 @@ class PublicRuntimeImpl(
                 owner = child, missing = !consumed || !result.returnedToParent, childResultStatus = result.status,
                 faultConfirmed = !consumed
             )
+            val textBefore = needsPageTextLocked()
             if (consumed) children.removeAt(children.lastIndex)
-            invalidateLocked()
+            if (needsPageTextLocked() != textBefore) invalidateLocked()
             lastUnavailable = null
             scheduleLocked(0)
-            consumed
+            if (consumed) currentEvidenceLocked()?.let { next ->
+                recipientsLocked().singleOrNull()?.let { it to next }
+            } else null
         }
+        delivery?.let { (transaction, next) -> deliverPage(transaction, next) }
+        return consumed
     }
 
     override fun release(lease: OperationLease, roundOutcome: RuntimeRoundOutcome?): Boolean {
@@ -1302,7 +1320,6 @@ class PublicRuntimeImpl(
             reconcileLocked(now)
             if (!ownsLocked(lease) || (pendingAction != null || editorInFlight)) return false
             clearOwnershipLocked("BUSINESS_RELEASED", roundOutcome)
-            invalidateLocked()
             lastUnavailable = null
             scheduleLocked(0)
             true
@@ -1520,7 +1537,7 @@ class PublicRuntimeImpl(
                 } finally {
                     synchronized(lock) {
                         editorInFlight = false
-                        if (running && page == null) scheduleLocked(0)
+                        if (running && currentEvidenceLocked() == null) scheduleLocked(0)
                     }
                 }
             }
@@ -1812,7 +1829,10 @@ class PublicRuntimeImpl(
                 ) undispatchedRetry = null
                 // Observe immediately, including real page handoff. Only an attempt to
                 // repeat the same failed intent consumes its existing bounded cadence.
-                invalidateLocked()
+                // A confirmed non-dispatch cannot change the UI. A real dispatch
+                // or an unknown physical outcome still requires fresh observation.
+                if (result.status != GestureStatus.NOT_DISPATCHED || action.dispatchTopologyRevision != null)
+                    invalidateLocked()
                 scheduleLocked(0)
             }
             current

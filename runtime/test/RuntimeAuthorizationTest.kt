@@ -659,19 +659,20 @@ class RuntimeAuthorizationTest {
             await { nested.pages.isNotEmpty() }
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
             assertFalse(runtime.completeChild(first, nested.version(), success))
-            val previousChild = child.version()
+            val returnedPage = nested.pages.last()
             assertTrue(runtime.completeChild(second, nested.version(), success))
             assertEquals(listOf(second), childResults)
             assertTrue(rootResults.isEmpty())
             assertTrue(runtime.isCurrent(first))
             assertFalse(runtime.isCurrent(second))
-            await { child.version() > previousChild }
-            val rootVersion = rootBusiness.version()
+            await { child.pages.lastOrNull() === returnedPage }
+            assertSame(returnedPage, runtime.currentPage(first))
             assertTrue(runtime.completeChild(first, child.version(), success))
             assertEquals(listOf(first), rootResults)
             assertTrue(runtime.isCurrent(root))
             assertFalse(runtime.isCurrent(first))
-            await { rootBusiness.version() > rootVersion }
+            await { rootBusiness.pages.lastOrNull() === returnedPage }
+            assertSame(returnedPage, runtime.currentPage(root))
             assertTrue(runtime.release(root))
         }
     }
@@ -726,10 +727,10 @@ class RuntimeAuthorizationTest {
             assertEquals(GestureStatus.COMPLETED, child.receipts.single().result.status)
             assertSame(authorization, child.receipts.single().authorization)
             assertTrue(business.receipts.isEmpty())
-            val rootVersion = business.version()
+            val returnedPage = child.pages.last()
             assertTrue(runtime.completeChild(authorization, child.version(), success))
             assertTrue(runtime.isCurrent(root))
-            await { business.version() > rootVersion }
+            await { business.pages.lastOrNull() === returnedPage }
             val nextChild = Transaction("next")
             val next = runtime.authorizeChild(root, business.version(), nextChild) { _, _ -> }!!
             await { nextChild.pages.isNotEmpty() }
