@@ -200,6 +200,23 @@ class NodeSnapshot(
         else -> true
     }
 
+    /** Existence of an exact resource ID in this raw sampled subtree.
+     * A proven match survives unrelated omissions; absence needs every relevant
+     * child slot and ID field. No text or class completeness is required. */
+    fun viewIdPresence(id: String): Boolean? {
+        if (viewIdRead == FieldRead.COMPLETE && viewId == id) return true
+        var unknown = viewIdRead != FieldRead.COMPLETE ||
+            directChildrenComplete != true || childGaps.isNotEmpty()
+        for (child in children) {
+            when (child.viewIdPresence(id)) {
+                true -> return true
+                null -> unknown = true
+                false -> Unit
+            }
+        }
+        return if (unknown) null else false
+    }
+
     /** Structural coverage of this node and its descendants. Compute bottom-up
      * from the same immutable child evidence, without another platform traversal.
      * A known missing slot takes precedence over an unrecorded child count/index. */

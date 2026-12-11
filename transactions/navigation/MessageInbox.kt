@@ -40,15 +40,15 @@ fun messageInboxWorkspace(
     }
     val w = page.window
     if (w.packageName != MOMO || !w.isActive || !w.bounds.valid()) return reject("INBOX_WINDOW_MISMATCH")
-    // A partial sample may prove this workspace only if the missing evidence is
-    // confined to a branch already excluded by this parser. Arbitrary off-screen
-    // or other-layout gaps cannot establish uniqueness or exclude greetings.
+    // A partial sample may prove this workspace only when the missing evidence
+    // is outside the actual structural and text consumers below. Arbitrary
+    // off-screen or other-layout gaps cannot establish uniqueness or exclude greetings.
     val partial = page.partialReason != null
     if (partial && (page.sampledRevisionsUnchanged != true ||
             page.partialReason?.isLocalTreeLimitation() != true)
     ) return reject("INBOX_PARTIAL_TREE")
     val entries = ArrayList<Pair<NodeSnapshot, List<NodeSnapshot>>>()
-    var excludedOmission = false
+    var localOmission = false
 
     fun walk(n: NodeSnapshot, parents: List<NodeSnapshot>): Boolean {
         if (!partial && n.truncated) return false
@@ -59,18 +59,28 @@ fun messageInboxWorkspace(
                 if (parents.any { it.id("recyclerview") && it.kind("RecyclerView") }) return false
                 if (n.subtreeStructureComplete == false ||
                     n.classNameRead == FieldRead.TRUNCATED || n.viewIdRead == FieldRead.TRUNCATED
-                ) excludedOmission = true
+                ) localOmission = true
             }
             return true
         }
         if (partial && (n.directChildrenComplete != true || n.childGaps.isNotEmpty() ||
-                n.classNameRead != FieldRead.COMPLETE || n.viewIdRead != FieldRead.COMPLETE ||
-                n.textRead != FieldRead.COMPLETE || n.contentDescriptionRead != FieldRead.COMPLETE)
+                n.classNameRead != FieldRead.COMPLETE || n.viewIdRead != FieldRead.COMPLETE)
         ) return false
+        if (partial && (n.textRead != FieldRead.COMPLETE || n.contentDescriptionRead != FieldRead.COMPLETE)) {
+            // The raw list supplies all row text; only selected tab titles use
+            // text outside it. Other workspace anchors consume structure/geometry.
+            if (n.id("recyclerview") || parents.any { it.id("recyclerview") } ||
+                n.id("tab_title") && n.selected
+            ) return false
+            if (n.textRead !in setOf(FieldRead.COMPLETE, FieldRead.TRUNCATED) ||
+                n.contentDescriptionRead !in setOf(FieldRead.COMPLETE, FieldRead.TRUNCATED)
+            ) return false
+            localOmission = true
+        }
         entries += n to parents
         return n.children.all { walk(it, parents + n) }
     }
-    if (!walk(page.nodes, emptyList()) || partial && !excludedOmission)
+    if (!walk(page.nodes, emptyList()) || partial && !localOmission)
         return reject(if (partial) "INBOX_PARTIAL_TREE" else "INBOX_TRUNCATED_TREE")
 
     val visible = entries.filter { it.first.visibleIn(w.bounds) }

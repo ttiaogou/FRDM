@@ -305,8 +305,13 @@ internal class PrivateMessagesBusiness(
     override fun admissionRejection(page: PageSnapshot): String? {
         var reason = "INBOX_ANCHOR_STRUCTURE"
         val previous = completed
-        if (previous == null) return if (Inbox.matches(page) { reason = it }) null else reason
-        val inbox = Inbox.read(page) { reason = it } ?: return reason
+        fun unmatched(): String =
+            if (page.partialReason != null &&
+                (page.sampledRevisionsUnchanged != true ||
+                page.nodes.viewIdPresence("com.immomo.momo:id/recyclerview") != false)
+            ) RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN else reason
+        if (previous == null) return if (Inbox.matches(page) { reason = it }) null else unmatched()
+        val inbox = Inbox.read(page) { reason = it } ?: return unmatched()
         return if (previous.shouldRescan(inbox)) null else "ADMISSION_IDLE"
     }
 
@@ -329,7 +334,11 @@ internal class PrivateMessagesBusiness(
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
-    private fun fresh() = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+    private fun fresh() = when (val result = runtime.refreshPage()) {
+        is AccessibilityReadResult.Success -> result.value
+        is AccessibilityReadResult.Partial -> result.value
+        is AccessibilityReadResult.Rejected -> null
+    }
 
     /** Existing scroll checkpoint: physical receipt and fresh viewport evidence are separate. */
     internal class Pending(

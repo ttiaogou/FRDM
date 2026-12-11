@@ -191,8 +191,14 @@ internal class ReceivedGreetingsBusiness(
     private data class Bottom(val signature: List<Any?>, val version: Long, val at: Long, val window: Int)
     private var bottom: Bottom? = null
 
-    override fun admissionRejection(page: PageSnapshot): String? =
-        if (GreetingList.read(page) != null) null else "GREETINGS_LIST_UNCONFIRMED"
+    override fun admissionRejection(page: PageSnapshot): String? = when {
+        GreetingList.read(page) != null -> null
+        page.partialReason != null &&
+            (page.sampledRevisionsUnchanged != true ||
+                page.nodes.viewIdPresence("com.immomo.momo:id/listview") != false) ->
+            RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+        else -> "GREETINGS_LIST_UNCONFIRMED"
+    }
 
     override fun roundOutcomeOnHandoff(
         lease: OperationLease,

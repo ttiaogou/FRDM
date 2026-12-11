@@ -54,8 +54,14 @@ internal class NearbyBrowseBusiness(
     private var preferProfile = false
     private var visit: Visit? = null
 
-    override fun admissionRejection(page: PageSnapshot): String? =
-        if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
+    override fun admissionRejection(page: PageSnapshot): String? = when {
+        NearbyPage.matches(page) -> null
+        page.partialReason != null &&
+            (page.sampledRevisionsUnchanged != true ||
+                page.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout") != false) ->
+            RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+        else -> "NEARBY_HOME_UNCONFIRMED"
+    }
 
     override fun onActionResult(receipt: RuntimeActionReceipt) {
         val action = endingAction ?: closing ?: swipe ?: return

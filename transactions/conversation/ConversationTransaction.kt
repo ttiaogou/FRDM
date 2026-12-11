@@ -40,7 +40,7 @@ class ConversationEntry(
         require(matchedContactId == null || locateSelectedAvatar != null && !browsePersonalDynamics)
     }
     internal fun avatarBounds(page: PageSnapshot): ScreenBounds? {
-        val tree = PageTree.read(page) ?: return null
+        val tree = PageTree.read(page, requireText = false) ?: return null
         val row = locateSelectedRow(page) ?: return null
         val avatar = locateSelectedAvatar?.invoke(page) ?: return null
         return tree.entries.singleOrNull {
@@ -229,7 +229,7 @@ internal class ConversationTransactionImpl(
             if (final == null && chatWindow == null) {
                 if (!entry.submitted) {
                     val page = nav.readExistingOrFresh(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
-                    val tree = PageTree.read(page) ?: return retry("SOURCE_INCOMPLETE")
+                    val tree = PageTree.read(page, requireText = false) ?: return retry("SOURCE_INCOMPLETE")
                     val target = selected.locateSelectedRow(page)
                     val exact = tree.entries.singleOrNull {
                         it.node === target && tree.usable(it) && it.node.clickable

@@ -76,8 +76,14 @@ internal class DynamicBrowsingBusiness(
     }
     private var pending: Pending? = null
 
-    override fun admissionRejection(page: PageSnapshot): String? =
-        if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
+    override fun admissionRejection(page: PageSnapshot): String? = when {
+        DynamicFeed.matches(page) -> null
+        page.partialReason != null &&
+            (page.sampledRevisionsUnchanged != true ||
+                page.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout") != false) ->
+            RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+        else -> "DYNAMIC_HOME_UNCONFIRMED"
+    }
 
     override fun roundOutcomeOnHandoff(
         lease: OperationLease,

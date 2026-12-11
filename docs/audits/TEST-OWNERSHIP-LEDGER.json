@@ -280,7 +280,8 @@
         "capturePreservesRejectedQueryDetailsAtEveryReadBoundary",
         "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges",
         "timedOutSlotFaultRequiresMatchingExistingPageAuthority",
-        "stableLocalTargetOmissionDoesNotWithdrawAcceptedPageOrGrantPartialAuthority"
+        "stableLocalTargetOmissionDoesNotWithdrawAcceptedPageOrGrantPartialAuthority",
+        "partialEntranceUsesActualRequiredIdCoverageWithoutPromotingUnknown"
       ]
     },
     {
@@ -632,7 +633,8 @@
         "inboxWorkspaceIgnoresOnlyProvenExcludedBranchOmissions",
         "navigationReadPreservesLastActualFailureWithoutPromotingPartial",
         "pageTreePreservesOnlyProvenExcludedDescendantOmissions",
-        "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority"
+        "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority",
+        "selectedRowGeometryDoesNotRequireUnrelatedText"
       ]
     },
     {
@@ -642,6 +644,7 @@
       "suite": "com.freedom.business.privatemessages.PrivateMessagesBusinessTest",
       "cases": [
         "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
+        "partialInboxAdmissionConsumesOnlyProvenRelevantFields",
         "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
         "unknownResourceNamesNeitherCreateNorVetoOwnedUnreadEvidence",
         "readBoundaryImmediatelyReversesEvenAtStartup",

@@ -95,6 +95,53 @@ class PrivateMessagesBusinessTest {
         assertNull(Inbox.read(page(real, search = false)))
         assertNull(Inbox.read(page(real, partial = true)))
     }
+    @Test fun partialInboxAdmissionConsumesOnlyProvenRelevantFields() {
+        val complete = NodeSnapshot.FieldRead.COMPLETE
+        fun sampled(snapshot: PageSnapshot, truncateId: String): PageSnapshot {
+            fun sample(n: NodeSnapshot, index: Int): NodeSnapshot {
+                val children = n.children.mapIndexed { i, child -> sample(child, i) }
+                val truncated = n.viewId == "com.immomo.momo:id/$truncateId"
+                return NodeSnapshot(n.className, n.viewId, n.text, n.contentDescription, n.bounds,
+                    n.visibleToUser, n.clickable, children, truncated || children.any { it.truncated },
+                    enabled = n.enabled, editable = n.editable, password = n.password,
+                    scrollable = n.scrollable, selected = n.selected,
+                    canScrollForward = n.canScrollForward, canScrollBackward = n.canScrollBackward,
+                    focusable = n.focusable, hasClickAction = n.hasClickAction,
+                    originalChildCount = children.size, indexInParent = index,
+                    classNameRead = complete, viewIdRead = complete,
+                    textRead = if (truncated) NodeSnapshot.FieldRead.TRUNCATED else complete,
+                    contentDescriptionRead = complete)
+            }
+            return snapshot.copy(nodes = sample(snapshot.nodes, -1),
+                partialReason = ReadRejection.BUDGET_FIELD,
+                windowRevisionAfterCapture = snapshot.windowRevision,
+                windowRevisionAtDeliveryCheck = snapshot.windowRevision)
+        }
+        val full = page(row(200), top = "消息", overlay = node("unrelated_text", "TextView", text = "长文字"))
+        val local = sampled(full, "unrelated_text")
+        val inbox = checkNotNull(Inbox.read(local))
+        assertTrue(inbox.hasFullRow)
+        assertEquals(Badge(Unread.UNREAD, 1), inbox.rows.single().badge)
+        assertEquals(false, local.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout"))
+        assertEquals(false, local.nodes.viewIdPresence("com.immomo.momo:id/listview"))
+        assertNull(Inbox.read(sampled(full, "chatlist_item_tv_content")))
+        assertNull(Inbox.read(sampled(full, "tab_title")))
+        assertNull(Inbox.read(local.copy(windowRevisionAtDeliveryCheck = local.windowRevision + 1)))
+        val runtime = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, _, _ -> error("Admission must not call runtime") } as PublicRuntime
+        val visits = java.lang.reflect.Proxy.newProxyInstance(
+            com.freedom.conversation.api.ConversationVisits::class.java.classLoader,
+            arrayOf(com.freedom.conversation.api.ConversationVisits::class.java)) { _, _, _ ->
+            error("Admission must not read storage")
+        } as com.freedom.conversation.api.ConversationVisits
+        val business = createPrivateMessagesBusiness(runtime, visits) { _, _ -> error("Not admitted yet") }
+        assertNull(business.admissionRejection(local))
+        assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+            business.admissionRejection(sampled(full, "tab_title")))
+        assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+            business.admissionRejection(local.copy(windowRevisionAtDeliveryCheck = local.windowRevision + 1)))
+    }
+
     @Test fun admissionRejectionExplainsActualStructureWithoutRelaxingRules() {
         fun rejection(snapshot: PageSnapshot): String? {
             var code: String? = null

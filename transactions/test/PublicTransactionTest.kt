@@ -381,7 +381,8 @@ class PublicTransactionTest {
             val lease = AtomicReference<OperationLease?>()
             val business = object : RuntimeBusiness {
                 override val id = "reader"
-                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.partialReason == null) null else RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
                 override fun execute(authorization: OperationLease): Long? {
                     lease.compareAndSet(null, authorization)
                     return 60_000L
@@ -412,6 +413,28 @@ class PublicTransactionTest {
             }) { _, _ -> })
             assertTrue(runtime.isCurrent(auth))
         }
+    }
+
+    @Test fun selectedRowGeometryDoesNotRequireUnrelatedText() {
+        val complete = NodeSnapshot.FieldRead.COMPLETE
+        fun sampled(id: String, kind: String, index: Int, b: ScreenBounds = screen,
+                    children: List<NodeSnapshot> = emptyList(), truncated: Boolean = false,
+                    click: Boolean = false, textRead: NodeSnapshot.FieldRead = complete): NodeSnapshot =
+            NodeSnapshot("android.widget.$kind", "$MOMO:id/$id", null, null, b, true,
+                click, children, truncated, enabled = true, originalChildCount = children.size,
+                indexInParent = index, classNameRead = complete, viewIdRead = complete,
+                textRead = textRead, contentDescriptionRead = complete)
+        val avatar = sampled("chatlist_item_iv_face", "FrameLayout", 0, ScreenBounds(10, 210, 60, 260), click = true)
+        val row = sampled("item_layout", "FrameLayout", 0, ScreenBounds(0, 200, 400, 280), listOf(avatar), click = true)
+        val other = sampled("other", "TextView", 1, truncated = true, textRead = NodeSnapshot.FieldRead.TRUNCATED)
+        val snapshot = page(sampled("root", "FrameLayout", -1, children = listOf(row, other), truncated = true))
+            .copy(partialReason = ReadRejection.BUDGET_FIELD, windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
+        val selected = ConversationEntry("目标", null, { true }, { row }, { avatar }, {})
+        assertEquals(avatar.bounds, selected.avatarBounds(snapshot))
+        assertNull(PageTree.read(snapshot))
+        assertNull(selected.avatarBounds(snapshot.copy(windowRevisionAtDeliveryCheck = 2L)))
+        val foreign = ConversationEntry("目标", null, { true }, { row }, { other }, {})
+        assertNull(foreign.avatarBounds(snapshot))
     }
 
     @Test fun unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl() {

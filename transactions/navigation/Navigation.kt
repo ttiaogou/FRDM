@@ -69,7 +69,9 @@ internal class PageTree private constructor(
             !e.node.editable
 
     companion object {
-        fun read(page: PageSnapshot): PageTree? {
+        // Geometry-only callers already confirm their source/identity separately.
+        // Other consumers retain the full text evidence used by their parsers.
+        fun read(page: PageSnapshot, requireText: Boolean = true): PageTree? {
             if (page.window.packageName != MOMO ||
                 !page.window.isActive ||
                 !page.window.bounds.valid()
@@ -79,7 +81,7 @@ internal class PageTree private constructor(
                     page.partialReason?.isLocalTreeLimitation() != true)
             ) return null
             val entries = ArrayList<Entry>()
-            var excludedOmission = false
+            var localOmission = false
 
             fun visit(n: NodeSnapshot, parents: List<NodeSnapshot>): Boolean {
                 if (!partial && n.truncated) return false
@@ -100,21 +102,26 @@ internal class PageTree private constructor(
                             if (n.directChildrenComplete != false || n.childGaps.isEmpty() ||
                                 n.childGaps.any { !it.reason.isLocalTreeLimitation() }
                             ) return false
-                            excludedOmission = true
+                            localOmission = true
                         } else if (n.directChildrenComplete != true || n.childGaps.isNotEmpty()) return false
                         if (!n.password) entries += Entry(n, parents)
                         return true
                     }
-                    if (n.directChildrenComplete != true || n.childGaps.isNotEmpty() ||
-                        n.textRead != NodeSnapshot.FieldRead.COMPLETE ||
+                    if (n.directChildrenComplete != true || n.childGaps.isNotEmpty()) return false
+                    if (n.textRead != NodeSnapshot.FieldRead.COMPLETE ||
                         n.contentDescriptionRead != NodeSnapshot.FieldRead.COMPLETE
-                    ) return false
+                    ) {
+                        if (requireText || n.textRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.TRUNCATED) ||
+                            n.contentDescriptionRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.TRUNCATED)
+                        ) return false
+                        localOmission = true
+                    }
                 }
                 if (n.password || parents.any { it.password || it.editable }) return true
                 entries += Entry(n, parents)
                 return n.children.all { visit(it, parents + n) }
             }
-            if (!visit(page.nodes, emptyList()) || partial && !excludedOmission) return null
+            if (!visit(page.nodes, emptyList()) || partial && !localOmission) return null
             // A detached structural proof is not a current page or write grant.
             return PageTree(page, entries)
         }
@@ -258,7 +265,10 @@ internal class Navigation(
                     else return fact
                 }
                 is AccessibilityReadResult.Partial -> {
-                    if (allowDetachedFact &&
+                    if (runtime.isPageCurrent(auth, result.value)) {
+                        val fact = consume(result.value)
+                        if (fact != null && runtime.isPageCurrent(auth, result.value)) return fact
+                    } else if (allowDetachedFact &&
                         result.value.partialReason == result.reason &&
                         result.reason.isLocalTreeLimitation() &&
                         result.value.sampledRevisionsUnchanged == true &&

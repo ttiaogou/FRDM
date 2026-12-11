@@ -99,7 +99,8 @@ class RuntimePageObservationTest {
         override val automatic = false
         override fun execute(lease: OperationLease): Long? = null
         override fun admissionRejection(page: PageSnapshot): String? =
-            if (eligible && page.nodes.viewId == "root-id") null else "BUSINESS_REJECTED"
+            if (page.partialReason != null) RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+            else if (eligible && page.nodes.viewId == "root-id") null else "BUSINESS_REJECTED"
         override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
         override fun onPageUnavailable(reason: ReadRejection) = unavailable(reason)
     }
@@ -1015,6 +1016,70 @@ class RuntimePageObservationTest {
             assertNull(runtime.currentPage(lease))
             assertFalse(runtime.isPageCurrent(lease, original))
             assertTrue(runtime.isCurrent(lease))
+        }
+    }
+
+    @Test fun partialEntranceUsesActualRequiredIdCoverageWithoutPromotingUnknown() {
+        val source = Source()
+        val field = NodeSnapshot.FieldRead.COMPLETE
+        fun tree(rootId: String, unknown: Boolean = false): NodeSnapshot {
+            val child = NodeSnapshot("TextView", "irrelevant", "prefix", null, source.window.bounds,
+                true, false, emptyList(), true, originalChildCount = 0, indexInParent = 0,
+                classNameRead = field, viewIdRead = if (unknown) NodeSnapshot.FieldRead.UNKNOWN else field,
+                textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
+            return NodeSnapshot("root", rootId, null, null, source.window.bounds, true, false,
+                listOf(child), true, originalChildCount = 1, classNameRead = field, viewIdRead = field,
+                textRead = field, contentDescriptionRead = field)
+        }
+        var sampled = tree("first-anchor")
+        val gateway = object : AccessibilityClient by source {
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                AccessibilityReadResult.Partial(sampled, ReadRejection.BUDGET_FIELD, queryStage = "TREE_TRAVERSAL")
+        }
+        fun business(id: String, anchor: String) = object : RuntimeBusiness {
+            override val id = id
+            override val automatic = false
+            override fun execute(lease: OperationLease): Long? = null
+            override fun admissionRejection(page: PageSnapshot): String? = when (page.nodes.viewIdPresence(anchor)) {
+                true -> null
+                false -> "BUSINESS_REJECTED"
+                null -> RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            runtime.register(business("first", "first-anchor"))
+            runtime.register(business("second", "second-anchor"))
+            runtime.start()
+            await { facts.any { it.kind == RuntimeFactKind.PAGE_AVAILABLE } }
+            val lease = (runtime.requestAdmission("first") as Admission.Granted).lease
+            val first = checkNotNull(runtime.currentPage(lease))
+            assertEquals(ReadRejection.BUDGET_FIELD, first.partialReason)
+            assertTrue(runtime.isPageCurrent(lease, first))
+            val next = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertSame(next.value, runtime.currentPage(lease))
+            assertTrue(runtime.isPageCurrent(lease, next.value))
+            assertFalse(runtime.isPageCurrent(lease, next.value.copy()))
+            assertEquals(true, sampled.viewIdPresence("first-anchor"))
+            assertEquals(false, sampled.viewIdPresence("second-anchor"))
+
+            sampled = tree("first-anchor", unknown = true)
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            assertNull(sampled.viewIdPresence("second-anchor"))
+            val unresolved = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertFalse(runtime.isPageCurrent(lease, unresolved.value))
+            assertNull(runtime.currentPage(lease))
+            assertTrue(runtime.isCurrent(lease))
+
+            sampled = tree("second-anchor")
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            val destination = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertFalse(runtime.isCurrent(lease))
+            val second = (runtime.requestAdmission("second") as Admission.Granted).lease
+            assertSame(destination.value, runtime.currentPage(second))
+            assertTrue(runtime.isPageCurrent(second, destination.value))
         }
     }
 

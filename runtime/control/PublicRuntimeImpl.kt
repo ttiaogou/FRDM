@@ -504,8 +504,7 @@ class PublicRuntimeImpl(
             currentAuthorizationLocked() === authorization
 
     // Currentness checks the exact accepted observation and its live scope.
-    // Installation is the separate ownership/eligibility boundary; only the
-    // existing complete-page acceptance path installs evidence at present.
+    // Installation is the separate ownership/eligibility boundary.
     private fun freshEvidenceLocked(evidence: PageSnapshot, now: AccessibilityStatus): Boolean =
         page === evidence && now.rejection() == null &&
             now.connectionGeneration == evidence.connectionGeneration &&
@@ -626,7 +625,9 @@ class PublicRuntimeImpl(
                 if (synchronized(lock) { needsScheduledCaptureLocked(expected) }) {
                     when (val result = refreshPage(expected, scheduled = true)) {
                         is AccessibilityReadResult.Success -> null
-                        is AccessibilityReadResult.Partial -> result.reason
+                        is AccessibilityReadResult.Partial -> synchronized(lock) {
+                            result.reason.takeUnless { currentEvidenceLocked() === result.value }
+                        }
                         is AccessibilityReadResult.Rejected -> result.reason
                     }
                 } else null // healthy passive runtime: inspect status only
@@ -919,8 +920,10 @@ class PublicRuntimeImpl(
             } else {
                 // A tick can have become redundant since it first checked the page.
                 if (scheduled && !needsScheduledCaptureLocked(expected))
-                    return currentEvidenceLocked()?.let { AccessibilityReadResult.Success(it) }
-                        ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                    return currentEvidenceLocked()?.let { evidence ->
+                        evidence.partialReason?.let { AccessibilityReadResult.Partial(evidence, it) }
+                            ?: AccessibilityReadResult.Success(evidence)
+                    } ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 PageCapture(expected, Thread.currentThread()).also { capturing = it } to true
             }
         }
@@ -1137,6 +1140,17 @@ class PublicRuntimeImpl(
             return when (result) {
                 is AccessibilityReadResult.Rejected -> reject(result, "FINAL_PAGE_CHECK")
                 is AccessibilityReadResult.Partial -> {
+                    if (result.value.sampledRevisionsUnchanged == true &&
+                        (result.reason.isReadBudgetLimit() || result.reason == ReadRejection.NODE_UNAVAILABLE ||
+                            result.reason == ReadRejection.NOT_TARGET)
+                    ) {
+                        val decision = acceptPage(result.value, nodeScope, capture.first, result)
+                        if (decision == null) {
+                            publish(result.value)
+                            return synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
+                        }
+                        if (decision is AccessibilityReadResult.Rejected) return decision
+                    }
                     reportUnavailable(expected, result.reason, capture.first,
                         queryStage = result.queryStage,
                         pageReadBoundary = if (nodePartial != null) "NODE_SNAPSHOT" else "FINAL_PAGE_CHECK",
@@ -1144,7 +1158,7 @@ class PublicRuntimeImpl(
                     synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
                 }
                 is AccessibilityReadResult.Success -> {
-                    acceptCompletePage(result.value, nodeScope, capture.first)?.let { return it }
+                    acceptPage(result.value, nodeScope, capture.first)?.let { return it }
                     publish(result.value)
                     // A synchronous handoff or notification may outlive the
                     // sampled page. The owner and joiners have the same contract.
@@ -1158,7 +1172,7 @@ class PublicRuntimeImpl(
         }
     }
 
-    private fun installCompletePageLocked(evidence: PageSnapshot) {
+    private fun installPageLocked(evidence: PageSnapshot) {
         page = evidence
         val recovered = lastUnavailable != null
         lastUnavailable = null
@@ -1169,10 +1183,11 @@ class PublicRuntimeImpl(
     /** Keep the newly sampled evidence local until its ownership is resolved.
      * Unknown/transition pages alone never revoke an authorized parent-child chain.
      * A confirmed different main page is not usable by the old owner during round closure. */
-    private fun acceptCompletePage(
+    private fun acceptPage(
         evidence: PageSnapshot,
         sampled: AccessibilityStatus,
-        epoch: Long
+        epoch: Long,
+        partial: AccessibilityReadResult.Partial<PageSnapshot>? = null
     ): AccessibilityReadResult<PageSnapshot>? {
         fun candidateFailureLocked(preserveContent: Boolean = false): AccessibilityReadResult<PageSnapshot>? {
             if (!currentRun(evidence.generation)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
@@ -1187,6 +1202,9 @@ class PublicRuntimeImpl(
             if (preserveContent && now.windowRevision > sampled.windowRevision &&
                 now.copy(windowRevision = sampled.windowRevision) == sampled
             ) {
+                if (partial != null) return partial.copy(
+                    value = evidence.copy(windowRevisionAtDeliveryCheck = now.windowRevision)
+                )
                 return AccessibilityReadResult.Partial(
                     evidence.copy(
                         partialReason = ReadRejection.STALE,
@@ -1198,15 +1216,21 @@ class PublicRuntimeImpl(
             return AccessibilityReadResult.Rejected(ReadRejection.STALE)
         }
 
+        var evaluatedLeaf: OperationAuthorization? = null
+        var includesOwner = false
         val (owner, alternatives, reporter) = synchronized(lock) {
             candidateFailureLocked(preserveContent = true)?.let { return it }
             val current = lease
-            if (current == null || businesses.size < 2) {
-                installCompletePageLocked(evidence)
+            if (partial == null && (current == null || businesses.size < 2)) {
+                installPageLocked(evidence)
                 return null
             }
-            Triple(current, businesses.values.filter { it.id != current.businessId },
-                businesses[current.businessId]?.takeIf {
+            evaluatedLeaf = currentAuthorizationLocked()
+            // A partial root candidate needs a positive entrance proof. An
+            // active child does not re-prove its parent's main admission.
+            includesOwner = partial != null && children.isEmpty()
+            Triple(current, businesses.values.filter { includesOwner || it.id != current?.businessId },
+                current?.let { businesses[it.businessId] }?.takeIf {
                     children.isEmpty() && pendingAction == null && !editorInFlight &&
                         returning == null && closingNavigation == null
                 })
@@ -1224,14 +1248,16 @@ class PublicRuntimeImpl(
 
         fun ownershipFailureLocked(preserveContent: Boolean = false): AccessibilityReadResult<PageSnapshot>? {
             val failure = candidateFailureLocked(preserveContent)
-            if (lease !== owner || alternatives.size != businesses.size - 1 ||
-                alternatives.any { businesses[it.id] !== it }
+            val expectedCount = businesses.size - if (includesOwner || owner == null) 0 else 1
+            if (lease !== owner || alternatives.size != expectedCount ||
+                alternatives.any { businesses[it.id] !== it } ||
+                partial != null && currentAuthorizationLocked() !== evaluatedLeaf
             ) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
             return failure
         }
 
         fun reportEligibleLocked(): Boolean =
-            reporter != null && businesses[owner.businessId] === reporter &&
+            owner != null && reporter != null && businesses[owner.businessId] === reporter &&
                 ownsLocked(owner) && children.isEmpty() && pendingAction == null &&
                 !editorInFlight && returning == null && closingNavigation == null
 
@@ -1239,6 +1265,10 @@ class PublicRuntimeImpl(
             ownershipFailureLocked(
                 preserveContent = !callbackFailed && !unresolved && matched.size <= 1
             )?.let { return it }
+            // No positive entrance proof: preserve the sampled fact, not a
+            // usable page. In particular a partial child page is not admitted
+            // through the parent's entrance or a guessed competing route.
+            if (partial != null && matched.isEmpty() && !callbackFailed) return partial
             if (callbackFailed || unresolved || matched.size > 1) {
                 // A failed or inconclusive competing judgment is not exclusion.
                 // Neither the old owner nor a destination may act on this candidate.
@@ -1256,10 +1286,10 @@ class PublicRuntimeImpl(
                     factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.UNKNOWN,
                         stage, evidence = evidence, owner = null, taskId = null)
                 }
-                return AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = stage)
+                return partial ?: AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = stage)
             }
-            if (matched.isEmpty()) {
-                installCompletePageLocked(evidence)
+            if (owner == null || matched.isEmpty() || matched.singleOrNull()?.id == owner.businessId) {
+                installPageLocked(evidence)
                 return null
             }
             val closing = closingNavigation
@@ -1271,12 +1301,12 @@ class PublicRuntimeImpl(
                 if (!closing.secondCompleted) {
                     // The original declared continuation alone may use this version.
                     closing.destinationVersion = evidence.version
-                    installCompletePageLocked(evidence)
+                    installPageLocked(evidence)
                     return null
                 }
                 page = null
                 clearOwnershipLocked("CLOSING_NAVIGATION_COMPLETE", RuntimeRoundOutcome.COMPLETE, evidence)
-                installCompletePageLocked(evidence)
+                installPageLocked(evidence)
                 retry = 0
                 scheduleLocked(0)
                 return null
@@ -1291,7 +1321,7 @@ class PublicRuntimeImpl(
             // The original business receives a read-only candidate check, not a
             // current-page/write capability. Storage remains outside the runtime lock.
             runCatching {
-                checkNotNull(reporter).roundOutcomeOnHandoff(owner, evidence) {
+                checkNotNull(reporter).roundOutcomeOnHandoff(checkNotNull(owner), evidence) {
                     synchronized(lock) {
                         ownershipFailureLocked() == null && reportEligibleLocked() && page == null
                     }
@@ -1309,7 +1339,7 @@ class PublicRuntimeImpl(
             ownershipFailureLocked()?.let { return@synchronized it }
             val outcome = reported.takeIf { reportEligibleLocked() }
             clearOwnershipLocked("MAIN_PAGE_CHANGED", outcome, evidence)
-            installCompletePageLocked(evidence)
+            installPageLocked(evidence)
             retry = 0
             scheduleLocked(0)
             null
@@ -1727,6 +1757,8 @@ class PublicRuntimeImpl(
                 return reject(EditorOutcome.Reason.CANCELLED)
             reconcileLocked(now)
             if (!validLocked(now)) return reject(EditorOutcome.Reason.TARGET_LOST)
+            // Editor-specific evidence has not yet migrated to local coverage.
+            if (evidence.partialReason != null) return reject(EditorOutcome.Reason.UNAVAILABLE)
             if ((pendingAction != null || editorInFlight)) return reject(EditorOutcome.Reason.BUSY)
             now
         }
