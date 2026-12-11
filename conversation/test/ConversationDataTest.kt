@@ -24,11 +24,11 @@ class ConversationDataTest {
             check(!failAfterSave)
         }
     }
-    private class Fixture {
+    private class Fixture(private val reportFacts: Boolean = true) {
         val disk = Memory()
         var time = 1000L
         val facts = mutableListOf<DataFact>()
-        fun restart() = ConversationData(disk, { time }, { facts += it })
+        fun restart() = ConversationData(disk, { time }, if (reportFacts) ({ fact -> facts += fact }) else null)
         val data = restart()
         val scope = ConversationScope("momo", "account", "contact", "conversation")
         fun row(id: String?, text: String, index: Int = 0, batch: String = "batch-1",
@@ -145,6 +145,16 @@ class ConversationDataTest {
         f.claim("independent-task")
         assertEquals(hashText("independent-task"), f.facts.last().taskDigest)
         assertNull(f.facts.last().dispatchDigest)
+
+        val without = Fixture(reportFacts = false)
+        val prepared = without.prepared("scoped-task")
+        val reservedWithout = without.data.reserveDispatch(without.scope, prepared.request.taskId,
+            prepared.claimId!!, 0, "回复", "dispatch-one")
+        assertEquals(TaskState.COMPLETED, without.data.confirm(reservedWithout, without.receipt()).state)
+        assertEquals(TaskState.COMPLETED, without.restart().task(without.scope, "scoped-task")?.state)
+        without.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { without.claim("failed-task") }
+        assertTrue(without.facts.isEmpty())
     }
 
     @Test fun visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState() {

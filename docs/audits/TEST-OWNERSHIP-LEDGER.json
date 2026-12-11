@@ -53,7 +53,11 @@
         "fullButtonRestoresToTheSameEdge",
         "verticalPlacementRespectsInsetsAndSmallScreens",
         "wakeClickCountsAsFirstAndSecondStopsWithin600Millis",
-        "lateClickStartsNewPairAndDragOrCancelClearsPair"
+        "lateClickStartsNewPairAndDragOrCancelClearsPair",
+        "presentationUsesBindingAndOnlyCurrentRunNormalEvidence",
+        "allNonNormalNaturesHoldAttentionUntilTheirOwnScopeEnds",
+        "seriesAndActionClosuresRequireExactSourceAndScope",
+        "unscopedAndOverflowAttentionAreRetainedUntilStop"
       ]
     },
     {
@@ -285,7 +289,7 @@
         "contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence",
         "contentChangeBeforeNodeReadDoesNotInvalidateNewlySampledEvidence",
         "contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority",
-        "runIndicatorUsesExistingForegroundProofWithoutBusinessAdmission",
+        "runIntentReadDoesNotQueryPlatformOrGrantAdmission",
         "capturePreservesRejectedQueryDetailsAtEveryReadBoundary",
         "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges",
         "timedOutSlotFaultRequiresMatchingExistingPageAuthority",

@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Toast
+import android.widget.TextView
 import com.freedom.FreedomApplication
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.business.receivedgreetings.GreetingSetting
@@ -22,13 +23,14 @@ import com.freedom.R
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityTarget
 import com.freedom.ui.components.dp
+import com.freedom.ui.components.dialogActions
+import com.freedom.ui.components.fitNumericText
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
 import com.freedom.ui.components.showUiDialog
 import com.freedom.ui.components.runButtonBackground
-import com.freedom.ui.components.renderRunIndicator
-import com.freedom.runtime.api.RunIndicator
+import com.freedom.ui.components.renderConnectionIndicator
 import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
@@ -46,10 +48,8 @@ class HomePage(
         val title: String,
         val helper: String,
         val age: Boolean = false,
-        val greeting: GreetingSetting? = null
+        val greeting: GreetingSetting
     ) {
-        MESSAGE("消息拦截", "回复消息满足后执行 / 0 不开启；留空按 0 保存"),
-        IMAGE("图片预回复", "回复消息满足后发送图片 / 0 不开启；留空按 0 保存"),
         ACTIVE("活跃时间", "输入分钟；输入 0 表示不限；留空按 0 保存", greeting = GreetingSetting.ACTIVE),
         DISTANCE("最大距离", "输入km；输入 0 表示不限；留空按 0 保存", greeting = GreetingSetting.DISTANCE),
         MIN_AGE("最低年龄", "输入岁；输入 0 表示不限；留空按 0 保存", true, GreetingSetting.MIN_AGE),
@@ -57,16 +57,16 @@ class HomePage(
         ROUND_LIMIT("单轮招呼回复人数", "输入人数；0 表示处理全部符合条件的未读；留空按 0 保存", greeting = GreetingSetting.ROUND_LIMIT)
     }
 
-    private val values = Field.entries.filter { it.greeting == null }.associateWith { 0 }.toMutableMap()
     private val greetingConfiguration = GreetingConfiguration(context)
     private var greetingSettings = greetingConfiguration.read()
     private var roundCard = false
+    private val valueLabels = mutableMapOf<Field, TextView>()
+    private lateinit var targetLabel: TextView
     private val pageInset = context.dp(20)
     private val trailingWidth = context.dp(64)
     private val metricInset = context.dp(6)
 
-    private fun valueText(field: Field): String = field.greeting?.let { greetingSettings?.get(it)?.toString() ?: "—" }
-        ?: values.getValue(field).toString()
+    private fun valueText(field: Field): String = greetingSettings?.get(field.greeting)?.toString() ?: "—"
     private val accessibility = AccessibilityAccess.controls(context)
     private val defaultTarget = "com.immomo.momo"
     private val selectedPackage get() = accessibility.status().target?.packageName ?: defaultTarget
@@ -74,11 +74,8 @@ class HomePage(
     private val runtime get() = (context.applicationContext as FreedomApplication).runtime
     private var runControl: ImageView? = null
 
-    fun refreshRunState() {
-        // Freedom's own home is not the monitored application's foreground.
-        runControl?.renderRunIndicator(
-            if (runtime.runIndicator() == RunIndicator.STOPPED) RunIndicator.STOPPED else RunIndicator.WAITING
-        )
+    fun refreshConnectionState() {
+        runControl?.renderConnectionIndicator(accessibility.status().bound)
     }
     private var edgeTracking = false
     private var edgeDownX = 0f
@@ -87,7 +84,7 @@ class HomePage(
     init {
         orientation = VERTICAL
         setBackgroundColor(context.color(UiColors.background))
-        build()
+        buildContent()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -119,8 +116,17 @@ class HomePage(
         return super.dispatchTouchEvent(event) || edgeTracking
     }
 
-    private fun build() {
-        removeAllViews()
+    private fun refreshValues() {
+        valueLabels.forEach { (field, label) ->
+            val value = valueText(field)
+            if (label.text.toString() != value) {
+                label.text = value
+                label.contentDescription = "${field.title} $value${if (field.age) " 岁" else ""}"
+            }
+        }
+    }
+
+    private fun buildContent() {
         addView(header(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(68)))
 
         val scroll = ScrollView(context).apply {
@@ -134,9 +140,9 @@ class HomePage(
         scroll.addView(body, FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
         body.addView(targetSection())
         body.addView(personalizationRow(), marginParams(context.dp(2), context.dp(18), 0, 0))
-        body.addView(numericRow(Field.MESSAGE), marginParams(0, context.dp(4), 0, 0))
+        body.addView(unavailableRow("消息拦截"), marginParams(0, context.dp(4), 0, 0))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
-        body.addView(numericRow(Field.IMAGE))
+        body.addView(unavailableRow("图片预回复"))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
         body.addView(Space(context), LayoutParams(1, 0, 1f))
         body.addView(filterCard(), marginParams(0, context.dp(12), 0, 0))
@@ -161,7 +167,7 @@ class HomePage(
             val export = ImageView(context).apply {
                 setImageResource(R.drawable.ic_floating_export)
                 imageTintList = ColorStateList.valueOf(context.color(UiColors.forest))
-                contentDescription = "采集与导出"
+                contentDescription = "综合导出 ZIP，选择保存路径"
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 val horizontalPadding = (trailingWidth - context.dp(24)) / 2
                 setPadding(horizontalPadding, context.dp(12), horizontalPadding, context.dp(12))
@@ -175,7 +181,9 @@ class HomePage(
         vertical(context).apply {
             addView(label(context, "选择目标应用", 11f, UiColors.muted), LayoutParams(-1, context.dp(22)))
             val row = horizontal(context).apply {
-                addView(label(context, targetName, 26f, UiColors.forest, true), LayoutParams(0, context.dp(54), 1f))
+                targetLabel = label(context, targetName, 26f, UiColors.forest, true)
+                targetLabel.minHeight = context.dp(54)
+                addView(targetLabel, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 addView(
                     homeChevron(down = true),
                     LayoutParams(trailingWidth, context.dp(54))
@@ -216,19 +224,14 @@ class HomePage(
             }, FrameLayout.LayoutParams(context.dp(24), context.dp(24), Gravity.CENTER))
         }
 
-    private fun numericRow(field: Field): View =
+    private fun unavailableRow(title: String): View =
         horizontal(context).apply {
             minimumHeight = context.dp(54)
+            addView(label(context, title, 14f, UiColors.forest, true), LayoutParams(0, -2, 1f))
             addView(
-                label(context, field.title, 14f, UiColors.forest, true),
-                LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+                label(context, "暂未接入", 12f, UiColors.secondary, gravity = Gravity.END),
+                LayoutParams(-2, -2)
             )
-            val value = label(context, valueText(field), 20f, UiColors.forest, true, Gravity.CENTER)
-            value.contentDescription = "${field.title} ${valueText(field)}"
-            value.background = context.roundedBackground(context.color(UiColors.surface), 9f)
-            addView(value, LayoutParams(trailingWidth, context.dp(40)))
-            setOnClickListener { editValue(field) }
-            isClickable = true
         }
 
     private fun filterCard(): View =
@@ -382,8 +385,9 @@ class HomePage(
         val row = horizontal(context).apply {
             setPadding(metricInset, context.dp(7), metricInset, context.dp(2))
             addView(label(context, field.title, 13f, UiColors.panelMuted), LayoutParams(0, context.dp(40), 1f))
-            val number = label(context, valueText(field), 34f, UiColors.lime, false, Gravity.END)
+            val number = label(context, valueText(field), 34f, UiColors.lime, false, Gravity.END).apply { fitNumericText(34) }
             number.contentDescription = "${field.title} ${valueText(field)}"
+            valueLabels[field] = number
             addView(number, LayoutParams(context.dp(54), context.dp(40)))
             setOnClickListener { editValue(field) }
             isClickable = true
@@ -418,9 +422,10 @@ class HomePage(
     }
 
     private fun LinearLayout.addAgeValue(field: Field) {
-        val value = label(context, valueText(field), 15f, android.R.color.white, true, Gravity.CENTER)
+        val value = label(context, valueText(field), 15f, android.R.color.white, true, Gravity.CENTER).apply { fitNumericText(15) }
         value.background = context.roundedBackground(context.color(UiColors.ageInput), 8f, context.color(UiColors.ageStroke))
         value.contentDescription = "${field.title} ${valueText(field)} 岁"
+        valueLabels[field] = value
         addView(value, LayoutParams(context.dp(52), context.dp(34)))
         value.setOnClickListener { editValue(field) }
     }
@@ -437,11 +442,11 @@ class HomePage(
                     } else {
                         startSelectedTarget()
                     }
-                    refreshRunState()
+                    refreshConnectionState()
                 }
             }
             runControl = control
-            refreshRunState()
+            refreshConnectionState()
             addView(control, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(56)))
         }
 
@@ -485,7 +490,7 @@ class HomePage(
                 row.setOnClickListener {
                     if (item == "陌陌") {
                         accessibility.setTarget(AccessibilityTarget(defaultTarget))
-                        build()
+                        targetLabel.text = targetName
                         windowDialog?.dismiss()
                     } else {
                         windowDialog?.dismiss()
@@ -498,6 +503,12 @@ class HomePage(
     }
 
     private var windowDialog: android.app.Dialog? = null
+
+    override fun onDetachedFromWindow() {
+        windowDialog?.dismiss()
+        windowDialog = null
+        super.onDetachedFromWindow()
+    }
 
     private fun editTargetPackage() {
         val content = vertical(context).apply { setPadding(context.dp(18), context.dp(16), context.dp(18), context.dp(10)) }
@@ -512,16 +523,16 @@ class HomePage(
             imeOptions = EditorInfo.IME_ACTION_DONE
         }
         content.addView(input, LayoutParams(-1, context.dp(52)))
-        val error = label(context, "", 12f, UiColors.error)
-        content.addView(error, LayoutParams(-1, context.dp(28)))
-        val actions = actionRow("取消", "保存目标", onLeft = { windowDialog?.dismiss() }, onRight = {
+        val error = label(context, "", 12f, UiColors.error).apply { minHeight = context.dp(28) }
+        content.addView(error, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
+        val actions = dialogActions(context, "取消", "保存目标", onLeft = { windowDialog?.dismiss() }, onRight = {
             val candidate = input.text.toString().trim()
             if (!isAndroidPackageName(candidate)) {
                 error.text = "请输入有效的 Android 应用包名"
             } else {
                 accessibility.setTarget(AccessibilityTarget(candidate))
                 windowDialog?.dismiss()
-                build()
+                targetLabel.text = targetName
                 Toast.makeText(context, "已设置本次进程的监控目标，没有启动应用", Toast.LENGTH_SHORT).show()
             }
         })
@@ -550,20 +561,10 @@ class HomePage(
             label(context, field.helper, 12f, UiColors.muted),
             marginParams(0, context.dp(8), 0, context.dp(6))
         )
-        if (field == Field.IMAGE) {
-            content.addView(label(context, "发送图片", 13f, UiColors.forest, true), LayoutParams(-1, context.dp(34)))
-            val import = label(context, "导入图片（已导入 0 张）", 13f, UiColors.secondary, true, Gravity.CENTER)
-            import.background = context.roundedBackground(context.color(UiColors.divider), 4f)
-            import.minHeight = context.dp(40)
-            content.addView(import, LayoutParams(-1, context.dp(40)))
-            import.setOnClickListener {
-                Toast.makeText(context, "本阶段仅展示图片池，不会打开文件选择器", Toast.LENGTH_SHORT).show()
-            }
-        }
-        val error = label(context, "", 12f, UiColors.error)
-        content.addView(error, LayoutParams(-1, context.dp(28)))
+        val error = label(context, "", 12f, UiColors.error).apply { minHeight = context.dp(28) }
+        content.addView(error, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
         content.addView(
-            actionRow("取消", "保存", onLeft = { windowDialog?.dismiss() }, onRight = {
+            dialogActions(context, "取消", "保存", onLeft = { windowDialog?.dismiss() }, onRight = {
                 val number = parseIntegerInput(input.text.toString())
                 val message = when {
                     number == null -> "请输入有效数字"
@@ -574,19 +575,14 @@ class HomePage(
                 if (message != null) {
                     error.text = message
                 } else {
-                    val setting = field.greeting
-                    if (setting != null) {
-                        if (!greetingConfiguration.save(setting, number ?: 0)) {
-                            error.text = "配置不可读取或保存失败"
-                            return@actionRow
-                        }
-                        greetingSettings = greetingConfiguration.read()
-                    } else {
-                        values[field] = number ?: 0
+                    if (!greetingConfiguration.save(field.greeting, number ?: 0)) {
+                        error.text = "配置不可读取或保存失败"
+                        return@dialogActions
                     }
+                    greetingSettings = greetingConfiguration.read()
                     windowDialog?.dismiss()
-                    build()
-                    Toast.makeText(context, if (setting != null) "配置已更新" else "仅更新本页预览，没有保存配置", Toast.LENGTH_SHORT).show()
+                    refreshValues()
+                    Toast.makeText(context, "配置已更新", Toast.LENGTH_SHORT).show()
                 }
             }),
             LayoutParams(-1, context.dp(48))
@@ -618,32 +614,6 @@ class HomePage(
         setSingleLine(true)
         if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
     }
-
-    private fun actionRow(
-        left: String,
-        right: String,
-        onLeft: () -> Unit,
-        onRight: () -> Unit,
-        rightColor: Int = UiColors.accentDark
-    ): View =
-        horizontal(context).apply {
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            val cancel = label(context, left, 14f, UiColors.muted, gravity = Gravity.CENTER)
-            cancel.minWidth = context.dp(64)
-            cancel.minHeight = context.dp(44)
-            addView(cancel)
-            cancel.setOnClickListener { onLeft() }
-            val save = label(context, right, 14f, rightColor, true, Gravity.CENTER)
-            save.minWidth = context.dp(74)
-            save.minHeight = context.dp(44)
-            addView(
-                save,
-                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = context.dp(8)
-                }
-            )
-            save.setOnClickListener { onRight() }
-        }
 
     private fun marginParams(
         start: Int,

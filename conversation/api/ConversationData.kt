@@ -127,16 +127,16 @@ interface ConversationReplies {
 class ConversationData internal constructor(
     private val storage: ConversationStorage,
     private val clock: () -> Long,
-    private val observation: (DataFact) -> Unit = {}
+    private val observation: ((DataFact) -> Unit)? = null
 ) : VisitRounds, ConversationReplies {
-    private constructor(context: Context, observation: (DataFact) -> Unit) :
+    private constructor(context: Context, observation: ((DataFact) -> Unit)?) :
         this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis, observation)
 
     companion object {
         private var processOwner: ConversationData? = null
 
         @Synchronized
-        fun forProcess(context: Context, observation: (DataFact) -> Unit = {}): ConversationData =
+        fun forProcess(context: Context, observation: ((DataFact) -> Unit)? = null): ConversationData =
             processOwner ?: ConversationData(context, observation).also { processOwner = it }
     }
 
@@ -147,7 +147,7 @@ class ConversationData internal constructor(
         taskId: String? = null,
         dispatchId: String? = null
     ) {
-        runCatching { observation(DataFact(value, taskId?.let(::hashText), dispatchId?.let(::hashText))) }
+        runCatching { observation?.invoke(DataFact(value, taskId?.let(::hashText), dispatchId?.let(::hashText))) }
     }
 
     private fun fail(code: DataError): Nothing = throw ConversationDataException(code)

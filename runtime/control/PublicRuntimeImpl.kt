@@ -42,8 +42,6 @@ class PublicRuntimeImpl(
     private var capturing: PageCapture? = null
     private var generation = 0L
     private var running = false
-    // Display-only projection of existing active-window results; never consumed by execution.
-    @Volatile private var indicator = RunIndicator.STOPPED
     private var closed = false
     // Last accepted immutable observation. Current-use proof is evaluated separately.
     private var page: PageSnapshot? = null
@@ -396,7 +394,6 @@ class PublicRuntimeImpl(
             check(!closed) { "Runtime is closed" }
             if (!running) {
                 running = true
-                indicator = RunIndicator.WAITING
                 generation++
                 invalidateLocked()
                 clearOwnershipLocked()
@@ -414,7 +411,6 @@ class PublicRuntimeImpl(
     private fun stopLocked(reason: String) {
         if (running) factLocked(RuntimeFactKind.STOPPED, reason = reason)
         running = false
-        indicator = RunIndicator.STOPPED
         // Finish the logical wait, not the physical capture. Its original owner
         // alone releases the occupied slot after actual completion.
         capturing?.result?.complete(AccessibilityReadResult.Rejected(ReadRejection.STALE))
@@ -429,25 +425,6 @@ class PublicRuntimeImpl(
     }
 
     override fun isRunning() = synchronized(lock) { running }
-
-    override fun runIndicator(): RunIndicator = indicator
-
-    // Reuse the existing target-window query, independently of node completeness and leases.
-    private fun recordIndicatorWindow(
-        expected: RuntimeGeneration,
-        checked: AccessibilityStatus,
-        result: AccessibilityReadResult<WindowSnapshot>
-    ) = synchronized(lock) {
-        if (!currentRun(expected) || platform?.scope() != checked.scope() ||
-            platform?.windowTopologyRevision != checked.windowTopologyRevision) return@synchronized
-        indicator = when (result) {
-            is AccessibilityReadResult.Success -> if (result.value.isActive &&
-                result.value.packageName == checked.target?.packageName) RunIndicator.READY else RunIndicator.WAITING
-            is AccessibilityReadResult.Partial -> RunIndicator.WAITING
-            is AccessibilityReadResult.Rejected ->
-                if (result.reason == ReadRejection.BUSY) indicator else RunIndicator.WAITING
-        }
-    }
 
     fun register(business: RuntimeBusiness): Boolean =
         synchronized(lock) {
@@ -558,10 +535,6 @@ class PublicRuntimeImpl(
     /** Platform scope changes revoke old evidence/lease, ordinary page changes do not. */
     private fun reconcileLocked(now: AccessibilityStatus) {
         val previous = platform
-        if (running && (previous?.scope() != now.scope() || now.rejection() != null ||
-                previous?.windowTopologyRevision != now.windowTopologyRevision)) {
-            indicator = RunIndicator.WAITING
-        }
         if (previous?.scope() != now.scope() || now.rejection() != null) {
             capturing?.let { capture ->
                 // Do not cancel a new capture before it has sampled its scope.
@@ -643,7 +616,6 @@ class PublicRuntimeImpl(
                 clearOwnershipLocked()
                 unsubscribeLocked()
                 platform = null
-                indicator = RunIndicator.WAITING
             }
             reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
             ReadRejection.PLATFORM_ERROR
@@ -1059,7 +1031,6 @@ class PublicRuntimeImpl(
             before.rejection()?.let { return reject(it, "CAPTURE_ADMISSION") }
             if (!capture.third) return reject(ReadRejection.BUSY, "CAPTURE_ADMISSION")
             val windowRead = accessibility.activeWindow()
-            recordIndicatorWindow(expected, before, windowRead)
             val window = when (val read = windowRead) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> return reject(
@@ -1095,7 +1066,6 @@ class PublicRuntimeImpl(
             val nodeStage = (nodeRead as? AccessibilityReadResult.Partial)?.queryStage
                 ?: "NODE_TRUNCATION_REASON_UNKNOWN".takeIf { nodeRead is AccessibilityReadResult.Success && nodes.truncated }
             val afterWindow = accessibility.activeWindow()
-            recordIndicatorWindow(expected, nodeScope, afterWindow)
             val result: AccessibilityReadResult<PageSnapshot> = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val after = accessibility.status()

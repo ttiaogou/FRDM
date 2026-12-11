@@ -25,6 +25,8 @@ import com.freedom.ocr.OcrPluginInstallAction
 import com.freedom.ocr.OcrPluginInstaller
 import com.freedom.ocr.api.OcrOptions
 import com.freedom.ui.components.dp
+import com.freedom.ui.components.backControl
+import com.freedom.ui.components.filledAction
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
@@ -58,10 +60,12 @@ class OcrPreviewScreens(
     @Volatile private var disposed = false
     private var managerGeneration = 0L
     private var managerScanGeneration: Long? = null
+    private var pendingManagerRefresh: Boolean? = null
 
     @Volatile private var testGeneration = 0L
     private var managerStatus: TextView? = null
     private var pluginRows: LinearLayout? = null
+    private val displayedPlugins = mutableMapOf<String, PluginRow>()
     private var testStatus: TextView? = null
     private var selectedImageStatus: TextView? = null
     private var selectImageButton: TextView? = null
@@ -83,6 +87,10 @@ class OcrPreviewScreens(
     private var testDialog: Dialog? = null
     private var pluginActionsDialog: Dialog? = null
     private var pluginActionStatus: TextView? = null
+    private var renderPluginActionFields: ((ManagerSnapshot?) -> Unit)? = null
+    private var confirmationDialog: Dialog? = null
+
+    private data class PluginRow(val container: LinearLayout, val title: TextView, val detail: TextView)
 
     private data class ManagerSnapshot(
         val report: OcrPluginDiscoveryReport,
@@ -94,10 +102,13 @@ class OcrPreviewScreens(
 
     private fun refreshManager(loadCatalog: Boolean) {
         if (disposed || managerView?.isAttachedToWindow != true) return
+        if (managerScanGeneration != null) {
+            pendingManagerRefresh = loadCatalog || pendingManagerRefresh == true
+            return
+        }
         val token = ++managerGeneration
         managerScanGeneration = token
         val cached = managerSnapshot
-        managerStatus?.text = "正在读取已安装插件和发行目录…"
         worker.submit {
             val report = runCatching {
                 manager.discoverInstalledPluginsWithDiagnostics(correlationId = newOcrUiCorrelation())
@@ -126,6 +137,13 @@ class OcrPreviewScreens(
                 if (!isManagerCurrent(token)) return@post
                 managerSnapshot = snapshot
                 renderManager(snapshot)
+                if (pluginActionsDialog?.isShowing == true && !operationBusy) {
+                    renderPluginActionFields?.invoke(snapshot)
+                }
+                pendingManagerRefresh?.let { pending ->
+                    pendingManagerRefresh = null
+                    refreshManager(pending)
+                }
             }
         }
     }
@@ -136,7 +154,12 @@ class OcrPreviewScreens(
 
     private fun renderManager(snapshot: ManagerSnapshot) {
         val rows = pluginRows ?: return
-        rows.removeAllViews()
+        val visiblePackages = mutableSetOf<String>()
+        fun addPluginRow(title: String, detail: String, packageName: String) {
+            if (visiblePackages.add(packageName)) {
+                updatePluginRow(rows, title, detail, packageName, visiblePackages.size - 1)
+            }
+        }
         val report = snapshot.report
         val status = report.diagnosticMessage()
         val notes = buildList {
@@ -145,7 +168,11 @@ class OcrPreviewScreens(
             if (!installer.catalogConfigured && snapshot.catalog.isEmpty()) add("未配置在线发行目录；本机已安装状态仍可独立使用。")
             if (installer.catalogConfigured && snapshot.catalog.isEmpty() && snapshot.catalogError == null) add("发行目录当前没有可安装的 OCR 插件。")
         }
-        managerStatus?.text = listOf(status, *notes.toTypedArray()).joinToString("\n")
+        val summary = listOf(status, *notes.toTypedArray()).joinToString("\n")
+        managerStatus?.let {
+            if (it.text.toString() != summary) it.text = summary
+            it.visibility = View.VISIBLE
+        }
         val installedByPackage = report.plugins.associateBy { it.packageName }
         report.plugins.forEach { installed ->
             val entry = snapshot.catalog.firstOrNull { it.packageName == installed.packageName }
@@ -183,38 +210,51 @@ class OcrPreviewScreens(
                 )
             }
         }
+        (displayedPlugins.keys - visiblePackages).forEach { packageName ->
+            displayedPlugins.remove(packageName)?.let { rows.removeView(it.container) }
+        }
     }
 
-    private fun addPluginRow(
+    private fun updatePluginRow(
+        rows: LinearLayout,
         title: String,
         detail: String,
-        packageName: String
+        packageName: String,
+        index: Int
     ) {
-        val rows = pluginRows ?: return
-        val row = horizontal(context).apply {
-            setPadding(context.dp(2), context.dp(8), context.dp(2), context.dp(8))
-            val text = vertical(context)
-            text.addView(
-                label(context, title.take(96), 14f, UiColors.forest, true),
-                LinearLayout.LayoutParams(-1, context.dp(26))
-            )
-            text.addView(
-                label(context, detail.take(240), 11f, UiColors.muted),
-                LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
-            )
-            addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(
-                label(context, "›", 25f, UiColors.secondary, gravity = Gravity.CENTER),
-                LinearLayout.LayoutParams(context.dp(28), context.dp(42))
-            )
-            setOnClickListener {
-                selectedPackage = packageName
-                showPluginActions()
+        val item = displayedPlugins.getOrPut(packageName) {
+            val titleView = label(context, "", 14f, UiColors.background, true)
+            val detailView = label(context, "", 11f, UiColors.panelMuted)
+            val row = horizontal(context).apply {
+                setPadding(context.dp(2), context.dp(8), context.dp(2), context.dp(8))
+                val text = vertical(context)
+                text.addView(titleView, LinearLayout.LayoutParams(-1, context.dp(26)))
+                text.addView(detailView, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(
+                    label(context, "›", 25f, UiColors.panelMuted, gravity = Gravity.CENTER),
+                    LinearLayout.LayoutParams(context.dp(28), context.dp(42))
+                )
+                setOnClickListener {
+                    selectedPackage = packageName
+                    showPluginActions()
+                }
+                isClickable = true
             }
-            isClickable = true
+            val container = vertical(context).apply {
+                addView(row, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
+            }
+            PluginRow(container, titleView, detailView)
         }
-        rows.addView(row, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-        rows.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
+        val titleText = title.take(96)
+        val detailText = detail.take(240)
+        if (item.title.text.toString() != titleText) item.title.text = titleText
+        if (item.detail.text.toString() != detailText) item.detail.text = detailText
+        if (rows.indexOfChild(item.container) != index) {
+            rows.removeView(item.container)
+            rows.addView(item.container, index, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     fun managerContent(): View {
@@ -225,17 +265,17 @@ class OcrPreviewScreens(
         val body = vertical(context).apply {
             val card = vertical(context).apply {
                 setPadding(context.dp(14), context.dp(11), context.dp(14), context.dp(11))
-                background = context.roundedBackground(context.color(UiColors.surface), 12f)
+                background = context.roundedBackground(context.color(UiColors.ageInput), 12f)
                 addView(
-                    label(context, "OCR 原图与识别结果人工核验", 14f, UiColors.forest, true),
+                    label(context, "OCR 原图与识别结果人工核验", 14f, UiColors.background, true),
                     LinearLayout.LayoutParams(-1, context.dp(26))
                 )
                 addView(
-                    label(context, "样本数量未接入；本阶段只预览列表页面。", 11f, UiColors.muted),
+                    label(context, "样本核验暂未接入 · 查看只读预览", 11f, UiColors.panelMuted),
                     LinearLayout.LayoutParams(-1, context.dp(28))
                 )
                 addView(
-                    label(context, "合成示例仅用于布局预览，不会保存图片或识别样本。", 11f, UiColors.muted),
+                    label(context, "合成示例仅用于布局预览，不会保存图片或识别样本。", 11f, UiColors.panelMuted),
                     LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
                 )
                 setOnClickListener {
@@ -244,9 +284,13 @@ class OcrPreviewScreens(
                 isClickable = true
             }
             addView(card, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(10) })
-            managerStatus = label(context, "正在读取本机插件状态…", 12f, UiColors.muted)
-            addView(managerStatus, LinearLayout.LayoutParams(-1, context.dp(42)))
+            addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(10) })
+            managerStatus = label(context, "", 12f, UiColors.panelMuted).apply {
+                visibility = View.GONE
+                minHeight = context.dp(42)
+            }
+            addView(managerStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+            displayedPlugins.clear()
             pluginRows = vertical(context)
             addView(pluginRows, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
@@ -255,16 +299,12 @@ class OcrPreviewScreens(
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(
             horizontal(context).apply {
-                val test = actionButton("测试 OCR", pale = true) {
-                    showTest()
-                }
-                val refresh = actionButton("刷新", pale = true) {
-                    refreshManager(loadCatalog = true)
-                }
-                addView(test, LinearLayout.LayoutParams(0, context.dp(44), 1f))
-                addView(refresh, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) })
+                val test = filledAction(context, "测试 OCR", pale = true) { showTest() }
+                val refresh = filledAction(context, "刷新", pale = true) { refreshManager(loadCatalog = true) }
+                addView(test, LinearLayout.LayoutParams(0, context.dp(48), 1f))
+                addView(refresh, LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) })
             },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
+            LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(10) }
         )
         managerView = root
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -279,12 +319,10 @@ class OcrPreviewScreens(
     }
 
     private fun showReview() {
+        if (disposed) return
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14)) }
         root.addView(
-            header("OCR 人工核验") {
-                reviewDialog?.dismiss();
-                refreshManager(loadCatalog = true)
-            },
+            header("OCR 人工核验") { reviewDialog?.dismiss() },
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
         root.addView(line(context))
@@ -293,7 +331,7 @@ class OcrPreviewScreens(
             LinearLayout.LayoutParams(-1, context.dp(42))
         )
         root.addView(
-            label(context, "数量未接入；下方合成示例仅用于预览详情布局。", 11f, UiColors.muted),
+            label(context, "暂未接入真实样本；下方仅为只读预览。", 11f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(30))
         )
         val sample = vertical(context).apply {
@@ -308,43 +346,25 @@ class OcrPreviewScreens(
                 LinearLayout.LayoutParams(-1, context.dp(24))
             )
             addView(
-                label(context, "状态：待核验（示意）", 11f, UiColors.muted),
+                label(context, "状态：合成示例", 11f, UiColors.muted),
                 LinearLayout.LayoutParams(-1, context.dp(22))
             )
             setOnClickListener {
-                reviewDialog?.dismiss();
+                reviewDialog?.hide()
                 showDetail()
             }
             isClickable = true
         }
         root.addView(sample)
-        root.addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(
-            horizontal(context).apply {
-                addView(
-                    actionButton("全部删除", pale = false) { showDeletePreview() },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f)
-                )
-                addView(
-                    actionButton("关闭", pale = false) {
-                        reviewDialog?.dismiss();
-                        refreshManager(loadCatalog = true)
-                    },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
-                )
-            },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
-        )
-        reviewDialog = showUiDialog(context, root, 0.92f)
+        val review = showUiDialog(context, root, 0.92f)
+        reviewDialog = review
+        review.setOnDismissListener { if (reviewDialog === review) reviewDialog = null }
     }
 
     private fun showDetail() {
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14)) }
         root.addView(
-            header("OCR 样本详情") {
-                detailDialog?.dismiss();
-                showReview()
-            },
+            header("OCR 样本详情") { detailDialog?.dismiss() },
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
         root.addView(line(context))
@@ -364,36 +384,18 @@ class OcrPreviewScreens(
             label(context, "置信度：示意值\n检测行数：示意值\n原图、裁剪图和标注图未接入。", 12f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(72))
         )
-        val correction = android.widget.EditText(context).apply {
-            hint = "纠错文本（仅页面预览）"
-            textSize = 14f
-            setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
-            background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
-        }
-        root.addView(correction, LinearLayout.LayoutParams(-1, context.dp(72)))
         root.addView(
-            horizontal(context).apply {
-                addView(
-                    actionButton("保存更正", pale = true) {
-                        Toast.makeText(context, "本阶段不会保存 OCR 更正", Toast.LENGTH_SHORT).show()
-                    },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f)
-                )
-                addView(
-                    actionButton("删除样本", pale = false) { showDeletePreview() },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
-                )
-                addView(
-                    actionButton("关闭", pale = false) {
-                        detailDialog?.dismiss();
-                        showReview()
-                    },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
-                )
-            },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
+            label(context, "更正与删除功能暂未接入", 12f, UiColors.secondary),
+            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
-        detailDialog = showUiDialog(context, root, 0.92f)
+        val detail = showUiDialog(context, root, 0.92f)
+        detailDialog = detail
+        detail.setOnDismissListener {
+            if (detailDialog === detail) {
+                detailDialog = null
+                if (!disposed && !activity.isFinishing && !activity.isDestroyed) reviewDialog?.show()
+            }
+        }
     }
 
     private fun showTest() {
@@ -403,23 +405,25 @@ class OcrPreviewScreens(
         root.addView(header("OCR 独立测试") { closeTest() }, LinearLayout.LayoutParams(-1, context.dp(48)))
         root.addView(
             label(context, "选择本机图片后，通过已安装插件的本地 Binder 执行单图测试。", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(44))
+            LinearLayout.LayoutParams(-1, context.dp(48))
         )
         selectedImageStatus = label(context, "尚未选择图片", 12f, UiColors.secondary)
-        root.addView(selectedImageStatus, LinearLayout.LayoutParams(-1, context.dp(38)))
+        selectedImageStatus?.minHeight = context.dp(38)
+        root.addView(selectedImageStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         testStatus = label(context, "图片只在本次测试中读取，不会上传或保存为样本。", 12f, UiColors.muted)
-        root.addView(testStatus, LinearLayout.LayoutParams(-1, context.dp(70)))
-        selectImageButton = actionButton("选择图片", pale = true) { beginImageSelection() }
-        root.addView(selectImageButton, LinearLayout.LayoutParams(-1, context.dp(44)))
-        connectionButton = actionButton("本地连接验证", pale = true) { verifyLocalConnection() }
-        root.addView(connectionButton, LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(8) })
-        recognizeButton = actionButton("开始 OCR 识别", pale = true) { recognizeSelectedImage() }
-        root.addView(recognizeButton, LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(8) })
-        cancelButton = actionButton("取消识别", pale = false) { cancelRecognition() }.apply { visibility = View.GONE }
-        root.addView(cancelButton, LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(8) })
+        testStatus?.minHeight = context.dp(70)
+        root.addView(testStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+        selectImageButton = filledAction(context, "选择图片", pale = true) { beginImageSelection() }
+        root.addView(selectImageButton, LinearLayout.LayoutParams(-1, context.dp(48)))
+        connectionButton = filledAction(context, "本地连接验证", pale = true) { verifyLocalConnection() }
+        root.addView(connectionButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
+        recognizeButton = filledAction(context, "开始 OCR 识别", pale = true) { recognizeSelectedImage() }
+        root.addView(recognizeButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
+        cancelButton = filledAction(context, "取消识别", pale = false) { cancelRecognition() }.apply { visibility = View.GONE }
+        root.addView(cancelButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
         root.addView(
-            actionButton("关闭", pale = false) { closeTest() },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(8) }
+            filledAction(context, "关闭", pale = false) { closeTest() },
+            LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) }
         )
         testDialog = showUiDialog(context, root, 0.92f)
         testDialog?.setOnCancelListener { closeTest() }
@@ -617,77 +621,78 @@ class OcrPreviewScreens(
 
     private fun showPluginActions() {
         if (disposed) return
-        pluginActionsDialog?.dismiss()
+        closePluginActions()
         val packageName = selectedPackage ?: MAIN_PLUGIN_PACKAGE
-        val snapshot = managerSnapshot
-        val installed = snapshot?.report?.plugins?.firstOrNull { it.packageName == packageName }
-        val entry = snapshot?.catalog?.firstOrNull { it.packageName == packageName }
-        val installedVersion = snapshot?.installedVersions?.get(packageName)
-        val release = entry?.latestRelease
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(12)) }
-        root.addView(header("OCR 插件操作") { closePluginActions(showManager = true) }, LinearLayout.LayoutParams(-1, context.dp(48)))
+        root.addView(header("OCR 插件操作") { closePluginActions() }, LinearLayout.LayoutParams(-1, context.dp(48)))
+        val title = label(context, packageName, 14f, UiColors.forest, true)
+        val status = label(context, "", 12f, UiColors.muted)
+        pluginActionStatus = status
+        root.addView(title, LinearLayout.LayoutParams(-1, context.dp(32)))
+        status.minHeight = context.dp(72)
+        root.addView(status, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+        var installAction: String? = null
+        val installButton = filledAction(context, "", pale = true) {
+            if (!operationBusy) installAction?.let { action ->
+                confirmPluginAction(action) { startPluginInstall(packageName) }
+            }
+        }
+        val uninstallButton = filledAction(context, "卸载插件", pale = true) {
+            if (!operationBusy) confirmPluginAction("卸载 OCR 插件") { requestPluginUninstall(packageName) }
+        }
+        val identityNote = label(context, "安装身份未通过核验；如需卸载，请使用 Android 系统应用设置。", 11f, UiColors.muted)
+        listOf(installButton, uninstallButton).forEach {
+            root.addView(it, LinearLayout.LayoutParams(-1, context.dp(48)).apply { bottomMargin = context.dp(8) })
+        }
+        root.addView(identityNote, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(
-            label(context, entry?.title?.ifBlank { packageName } ?: packageName, 14f, UiColors.forest, true),
-            LinearLayout.LayoutParams(-1, context.dp(32))
+            filledAction(context, "重新扫描", pale = true) { refreshManager(loadCatalog = true) },
+            LinearLayout.LayoutParams(-1, context.dp(48)).apply { bottomMargin = context.dp(8) }
         )
-        pluginActionStatus = label(
-            context,
-            buildString {
+        root.addView(
+            filledAction(context, "关闭", pale = false) { closePluginActions() },
+            LinearLayout.LayoutParams(-1, context.dp(48))
+        )
+
+        renderPluginActionFields = { snapshot ->
+            val installed = snapshot?.report?.plugins?.firstOrNull { it.packageName == packageName }
+            val entry = snapshot?.catalog?.firstOrNull { it.packageName == packageName }
+            val installedVersion = snapshot?.installedVersions?.get(packageName)
+            val release = entry?.latestRelease
+            title.text = entry?.title?.ifBlank { packageName } ?: packageName
+            status.text = buildString {
                 if (installed != null) append("已验证安装 ${installed.versionName} · 服务可用")
                 else if (installedVersion != null) append(installedOcrFailureDetail(installedVersion, snapshot?.report))
                 else append("当前未发现已验证安装。")
                 if (release != null) append("\n发行目录版本 ${release.versionName} (${release.versionCode})")
                 else if (installer.catalogConfigured.not()) append("\n在线发行目录未配置。")
                 else append("\n当前无可用发行版本。")
-            },
-            12f, UiColors.muted
-        )
-        root.addView(pluginActionStatus, LinearLayout.LayoutParams(-1, context.dp(72)))
-        if (release != null && (installedVersion == null || release.versionCode >= installedVersion)) {
-            val action = when {
-                installedVersion == null -> "安装插件"
-                release.versionCode > installedVersion -> "更新插件"
-                else -> "重新安装插件"
             }
-            root.addView(
-                actionButton(action, pale = true) {
-                    confirmPluginAction(action) { startPluginInstall(packageName) }
-                },
-                LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) }
-            )
+            installAction = if (release != null && (installedVersion == null || release.versionCode >= installedVersion)) {
+                when {
+                    installedVersion == null -> "安装插件"
+                    release.versionCode > installedVersion -> "更新插件"
+                    else -> "重新安装插件"
+                }
+            } else null
+            installButton.text = installAction.orEmpty()
+            installButton.visibility = if (installAction != null) View.VISIBLE else View.GONE
+            val uninstallable = snapshot?.uninstallablePackages?.contains(packageName) == true
+            uninstallButton.visibility = if (uninstallable) View.VISIBLE else View.GONE
+            identityNote.visibility = if (!uninstallable && installedVersion != null) View.VISIBLE else View.GONE
         }
-        if (snapshot?.uninstallablePackages?.contains(packageName) == true) {
-            root.addView(
-                actionButton("卸载插件", pale = true) {
-                    confirmPluginAction("卸载 OCR 插件") { requestPluginUninstall(packageName) }
-                },
-                LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) }
-            )
-        } else if (installedVersion != null) {
-            root.addView(
-                label(context, "安装身份未通过核验；如需卸载，请使用 Android 系统应用设置。", 11f, UiColors.muted),
-                LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
-            )
-        }
-        root.addView(
-            actionButton("重新扫描", pale = true) { closePluginActions(showManager = true) },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) }
-        )
-        root.addView(
-            actionButton("关闭", pale = false) { closePluginActions(showManager = false) },
-            LinearLayout.LayoutParams(-1, context.dp(44))
-        )
+        renderPluginActionFields?.invoke(managerSnapshot)
         pluginActionsDialog = showUiDialog(context, root, 0.92f)
-        pluginActionsDialog?.setOnCancelListener { closePluginActions(showManager = false) }
+        pluginActionsDialog?.setOnCancelListener { closePluginActions() }
     }
 
     private fun confirmPluginAction(
         action: String,
         confirm: () -> Unit
     ) {
-        var confirmation: Dialog? = null
+        confirmationDialog?.dismiss()
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
-        root.addView(label(context, action, 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(44)))
+        root.addView(label(context, action, 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(48)))
         root.addView(
             label(context, "系统将显示最终安装或卸载确认。", 12f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(42))
@@ -695,26 +700,32 @@ class OcrPreviewScreens(
         root.addView(
             horizontal(context).apply {
                 gravity = Gravity.END
-                addView(actionButton("取消", pale = false) { confirmation?.dismiss() })
+                addView(filledAction(context, "取消", pale = false) { confirmationDialog?.dismiss() })
                 addView(
-                    actionButton("确认", pale = true) {
-                        confirmation?.dismiss()
+                    filledAction(context, "确认", pale = true) {
+                        confirmationDialog?.dismiss()
                         confirm()
                     },
-                    LinearLayout.LayoutParams(-2, context.dp(44)).apply { marginStart = context.dp(8) }
+                    LinearLayout.LayoutParams(-2, context.dp(48)).apply { marginStart = context.dp(8) }
                 )
             },
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
-        confirmation = showUiDialog(context, root)
+        val confirmation = showUiDialog(context, root)
+        confirmationDialog = confirmation
+        confirmation.setOnDismissListener {
+            if (confirmationDialog === confirmation) confirmationDialog = null
+        }
     }
 
-    private fun closePluginActions(showManager: Boolean) {
+    private fun closePluginActions() {
+        confirmationDialog?.dismiss()
+        confirmationDialog = null
         pluginActionsDialog?.setOnCancelListener(null)
         pluginActionsDialog?.dismiss()
         pluginActionsDialog = null
         pluginActionStatus = null
-        if (showManager && !disposed) refreshManager(loadCatalog = true)
+        renderPluginActionFields = null
     }
 
     private fun startPluginInstall(packageName: String) {
@@ -759,59 +770,13 @@ class OcrPreviewScreens(
         }
     }
 
-    private fun showDeletePreview() {
-        var dialog: android.app.Dialog? = null
-        val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
-        root.addView(label(context, "删除 OCR 样本", 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(44)))
-        root.addView(
-            label(context, "合成样本仅用于界面预览，不会删除文件或数据。", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(42))
-        )
-        root.addView(
-            horizontal(context).apply {
-                gravity = Gravity.END
-                addView(actionButton("取消", pale = false) { dialog?.dismiss() })
-                addView(
-                    actionButton("确认", pale = true) {
-                        dialog?.dismiss()
-                        Toast.makeText(context, "没有执行删除操作", Toast.LENGTH_SHORT).show()
-                    },
-                    LinearLayout.LayoutParams(-2, context.dp(44)).apply { marginStart = context.dp(8) }
-                )
-            },
-            LinearLayout.LayoutParams(-1, context.dp(48))
-        )
-        dialog = showUiDialog(context, root)
-    }
-
     fun onHostResumed() {
         if (disposed) return
-        when {
-            pluginActionsDialog?.isShowing == true -> {
-                val previous = pluginActionsDialog
-                worker.submit {
-                    val report = runCatching { manager.discoverInstalledPluginsWithDiagnostics(correlationId = newOcrUiCorrelation()) }
-                        .getOrNull() ?: return@submit
-                    val old = managerSnapshot
-                    val known = (
-                        report.plugins.map {
-                            it.packageName
-                        } + old?.catalog.orEmpty().map { it.packageName } + MAIN_PLUGIN_PACKAGE
-                    ).distinct()
-                    val versions = known.associateWith { manager.installedPluginVersionCode(it) }
-                    val uninstallable = known.filter { manager.canUninstallPlugin(it) }.toSet()
-                    val snapshot = ManagerSnapshot(report, old?.catalog.orEmpty(), old?.catalogError, versions, uninstallable)
-                    mainHandler.post {
-                        if (disposed || previous !== pluginActionsDialog || previous?.isShowing != true) return@post
-                        managerSnapshot = snapshot
-                        renderManager(snapshot)
-                        showPluginActions()
-                    }
-                }
-            }
-            managerView?.isAttachedToWindow == true && managerScanGeneration == null &&
-                testDialog?.isShowing != true && reviewDialog?.isShowing != true &&
-                detailDialog?.isShowing != true -> refreshManager(loadCatalog = false)
+        if (managerView?.isAttachedToWindow == true &&
+            testDialog?.isShowing != true && reviewDialog?.isShowing != true &&
+            detailDialog?.isShowing != true
+        ) {
+            refreshManager(loadCatalog = false)
         }
     }
 
@@ -819,12 +784,12 @@ class OcrPreviewScreens(
         if (disposed) return
         disposed = true
         managerGeneration++
+        pendingManagerRefresh = null
+        displayedPlugins.clear()
         closeTest(openManager = false)
-        pluginActionsDialog?.setOnCancelListener(null)
-        pluginActionsDialog?.dismiss()
+        closePluginActions()
         reviewDialog?.dismiss()
         detailDialog?.dismiss()
-        pluginActionsDialog = null
         managerView = null
         reviewDialog = null
         detailDialog = null
@@ -836,30 +801,13 @@ class OcrPreviewScreens(
         onBack: () -> Unit
     ) = horizontal(context).apply {
         addView(
-            label(context, "‹", 28f, UiColors.forest, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(42);
-                setOnClickListener { onBack() }
-            }
+            backControl(context, UiColors.forest, "返回", onBack),
+            LinearLayout.LayoutParams(context.dp(48), context.dp(48))
         )
         addView(label(context, title, 19f, UiColors.forest, true), LinearLayout.LayoutParams(0, -1, 1f))
-        addView(
-            label(context, "×", 28f, UiColors.forest, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(36);
-                setOnClickListener { onBack() }
-            }
-        )
     }
 
-    private fun actionButton(
-        title: String,
-        pale: Boolean,
-        onClick: () -> Unit
-    ) = label(context, title, 13f, if (pale) UiColors.limeDark else UiColors.forest, pale, Gravity.CENTER).apply {
-        minHeight = context.dp(44)
-        background = if (pale) context.roundedBackground(context.color(UiColors.limeWash), 12f)
-        else context.roundedBackground(context.color(UiColors.surface), 12f, context.color(UiColors.divider))
-        setOnClickListener { onClick() }
-    }
+
 }
 
 internal const val MAX_PREVIEW_IMAGE_BYTES = 32L * 1024L * 1024L

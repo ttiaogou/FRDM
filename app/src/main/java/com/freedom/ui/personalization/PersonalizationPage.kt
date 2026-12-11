@@ -5,35 +5,37 @@ import com.freedom.ai.api.AiSettings
 import com.freedom.ai.api.Personalization
 import android.os.Handler
 import android.os.Looper
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
-import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
+import android.widget.Toast
 import com.freedom.ui.components.dp
+import com.freedom.ui.components.backControl
+import com.freedom.ui.components.choiceBox
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
 import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
-import com.freedom.ui.theme.roundedBackground
 
 class PersonalizationPage(
     context: android.content.Context,
     private val ai: AiConfiguration,
+    private val onPresented: () -> Unit,
     private val onBack: () -> Unit
 ) : LinearLayout(context) {
     private val selected = PersonalizationCatalog.groups.map { it.defaultIndex }.toMutableList()
+    private val spinners = mutableListOf<Spinner>()
     private var busy = false
+    private var readThread: Thread? = null
     private val main = Handler(Looper.getMainLooper())
-
-    private fun replaceContent(view: View) {
-        if (childCount > 1) removeViewAt(1)
-        addView(view, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    private val failure = label(context, "", 13f, UiColors.secondary).apply {
+        visibility = View.GONE
+        setPadding(context.dp(18), context.dp(8), context.dp(18), context.dp(8))
+        setOnClickListener { loadOrSave(ai::settings) }
     }
 
     private fun loadOrSave(
@@ -42,29 +44,64 @@ class PersonalizationPage(
     ) {
         if (busy) return
         busy = true
-        replaceContent(label(context, if (saved) "正在保存…" else "正在读取配置…", 13f, UiColors.secondary))
-        Thread {
+        spinners.forEach { it.isEnabled = false }
+        val worker = Thread {
             val result = runCatching(operation)
+            val completed = Thread.currentThread()
             main.post {
-                busy = false
-                if (isAttachedToWindow) {
-                    result
-                        .onSuccess { settings ->
-                            val value = settings.personalization
-                            PersonalizationCatalog.groups.forEachIndexed { index, group ->
-                                selected[index] = group.ids.indexOf(value.ids[index])
-                            }
-                            replaceContent(content())
-                        }.onFailure {
-                            replaceContent(
-                                label(context, if (saved) "配置保存失败，点击重新读取" else "配置读取失败，点击重试", 13f, UiColors.secondary).apply {
-                                    setOnClickListener { loadOrSave(ai::settings) }
-                                }
-                            )
-                        }
+                if (!saved) {
+                    if (readThread !== completed) return@post
+                    readThread = null
                 }
+                if (isAttachedToWindow) {
+                    val firstPresentation = childCount == 0
+                    if (firstPresentation) {
+                        addView(header(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(54)))
+                        addView(failure, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                    }
+                    result.onSuccess { settings ->
+                        val value = settings.personalization
+                        PersonalizationCatalog.groups.forEachIndexed { index, group ->
+                            selected[index] = group.ids.indexOf(value.ids[index])
+                        }
+                        failure.visibility = View.GONE
+                        if (spinners.isEmpty()) {
+                            addView(content(), LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+                        } else {
+                            restoreSelections()
+                        }
+                        spinners.forEach { it.isEnabled = true }
+                        if (saved) Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        failure.text = if (saved) "配置保存失败，点击重新读取" else "配置读取失败，点击重试"
+                        failure.visibility = View.VISIBLE
+                        restoreSelections()
+                    }
+                    if (firstPresentation) {
+                        setBackgroundColor(context.color(UiColors.background))
+                        onPresented()
+                    }
+                }
+                busy = false
             }
-        }.start()
+        }
+        if (!saved) readThread = worker
+        worker.start()
+    }
+
+    private fun cancelRead() {
+        val worker = readThread ?: return
+        readThread = null
+        worker.interrupt()
+        busy = false
+    }
+
+    private fun restoreSelections() {
+        spinners.forEachIndexed { index, spinner ->
+            if (spinner.selectedItemPosition != selected[index]) {
+                spinner.setSelection(selected[index], false)
+            }
+        }
     }
 
     override fun onAttachedToWindow() {
@@ -72,21 +109,37 @@ class PersonalizationPage(
         loadOrSave(ai::settings)
     }
 
+    override fun onDetachedFromWindow() {
+        cancelRead()
+        super.onDetachedFromWindow()
+    }
+
+    fun requestBack() {
+        if (busy && readThread == null) {
+            Toast.makeText(context, "正在保存配置，请稍候", Toast.LENGTH_SHORT).show()
+            return
+        }
+        onBack()
+    }
+
     init {
         orientation = VERTICAL
-        setBackgroundColor(context.color(UiColors.background))
-        addView(header(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(54)))
-        replaceContent(label(context, "正在读取配置…", 13f, UiColors.secondary))
+        // Until the first read completes, keep the home visible behind this touch-blocking page.
+        isClickable = true
     }
 
     private fun header(): View =
         FrameLayout(context).apply {
-            val back = label(context, "‹", 34f, UiColors.forest, gravity = Gravity.CENTER)
-            addView(back, FrameLayout.LayoutParams(context.dp(48), context.dp(54), Gravity.START or Gravity.TOP))
-            back.setOnClickListener { if (!busy) onBack() }
             addView(
                 label(context, "个性化", 19f, UiColors.forest, true, Gravity.CENTER),
-                FrameLayout.LayoutParams(-1, context.dp(54))
+                FrameLayout.LayoutParams(-1, context.dp(54)).apply {
+                    marginStart = context.dp(48)
+                    marginEnd = context.dp(48)
+                }
+            )
+            addView(
+                backControl(context, UiColors.forest, "返回首页", ::requestBack),
+                FrameLayout.LayoutParams(context.dp(48), context.dp(54), Gravity.START or Gravity.TOP)
             )
         }
 
@@ -109,29 +162,13 @@ class PersonalizationPage(
         vertical(context).apply {
             setPadding(context.dp(2), context.dp(6), context.dp(2), context.dp(8))
             addView(
-                label(context, group.label, 13f, UiColors.secondary),
-                LinearLayout.LayoutParams(-1, context.dp(28))
+                label(context, group.label, 13f, UiColors.secondary).apply { minHeight = context.dp(28) },
+                LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
             )
-            val wrapper = FrameLayout(context).apply {
-                background = context.roundedBackground(
-                    context.color(UiColors.surface), 10f,
-                    context.color(UiColors.divider)
-                )
+            val wrapper = choiceBox(context, group.choices, selected[index], group.label) {
+                !busy && failure.visibility != View.VISIBLE
             }
-            val spinner = Spinner(context).apply {
-                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, group.choices).also {
-                    it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-                }
-                setSelection(selected[index], false)
-                background = ColorDrawable(Color.TRANSPARENT)
-                setPadding(context.dp(8), context.dp(2), context.dp(36), context.dp(2))
-                dropDownVerticalOffset = context.dp(4)
-                setPopupBackgroundDrawable(
-                    context.roundedBackground(
-                        context.color(UiColors.surface), 10f,
-                        context.color(UiColors.divider)
-                    )
-                )
+            val spinner = (wrapper.getChildAt(0) as Spinner).apply {
                 onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(
                         parent: android.widget.AdapterView<*>?,
@@ -139,7 +176,7 @@ class PersonalizationPage(
                         position: Int,
                         id: Long
                     ) {
-                        if (busy || parent?.isAttachedToWindow != true || position == selected[index]) return
+                        if (busy || failure.visibility == View.VISIBLE || parent?.isAttachedToWindow != true || position == selected[index]) return
                         val value = Personalization(
                             PersonalizationCatalog.groups.mapIndexed { i, choice ->
                                 choice.ids[if (i == index) position else selected[i]]
@@ -151,10 +188,7 @@ class PersonalizationPage(
                     override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
                 }
             }
-            wrapper.addView(spinner, FrameLayout.LayoutParams(-1, context.dp(48)))
-            val arrow = label(context, "⌄", 20f, UiColors.secondary, gravity = Gravity.CENTER)
-            wrapper.addView(arrow, FrameLayout.LayoutParams(context.dp(36), context.dp(48), Gravity.END))
-            arrow.setOnClickListener { spinner.performClick() }
+            spinners.add(spinner)
             addView(wrapper, LinearLayout.LayoutParams(-1, context.dp(48)))
             addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(8) })
         }

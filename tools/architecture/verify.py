@@ -135,7 +135,7 @@ def execution_public_symbols(path, source):
         "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
             "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
-            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeControl", "RunIndicator", "PageEvidence",
+            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeControl", "PageEvidence",
             "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime"},
         "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
@@ -703,12 +703,22 @@ def observation(root):
                  if "com.freedom.observation" in path.read_text(encoding="utf-8")]
     assert set(connected) == {"app/src/main/java/com/freedom/MainActivity.kt", "app/src/main/java/com/freedom/FreedomApplication.kt"}, f"Observation host access spread: {connected}"
     activity = (root / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
-    assert "ACTION_CREATE_DOCUMENT" in activity and "Observation.forProcess(" in activity
+    assert "ACTION_CREATE_DOCUMENT" in activity and "observation = (application as FreedomApplication).observationOwner" in activity
+    assert "Observation.forProcess(" not in activity, "Activity must reuse the process archive owner"
     assert "setDefaultUncaughtExceptionHandler" in api_text and "previous.uncaughtException(" in api_text
     assert "setDefaultUncaughtExceptionHandler" not in activity and "observation.close()" not in activity, "Observation lifetime must not belong to Activity"
     assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     host = (root / RUNTIME_HOST).read_text(encoding="utf-8")
     assert "runtimeImpl.installObservationSink" in host and '"runtime.foundation"' in host
+    host_code = code_without_comments(host)
+    assert host_code.count("Observation.forProcess(") == 1, "Only one optional process archive owner"
+    runtime_callback = host_code.split("runtimeImpl.installObservationSink {", 1)[1].split("AccessibilityAccess.installDiagnosticSink {", 1)[0]
+    assert runtime_callback.index("publishRuntimeVisual(") < runtime_callback.index("observation ?: return@installObservationSink"), "Runtime presentation must not require archive availability"
+    platform_callback = host_code.split("AccessibilityAccess.installDiagnosticSink {", 1)[1]
+    assert platform_callback.index("FloatingWindowService.feedbackChanged()") < platform_callback.index("observation ?: return@installDiagnosticSink"), "Connection presentation must not require archive availability"
+    assert "ConversationData.forProcess(this, observationOwner?.let" in host_code, "Storage reports must have a real archive consumer"
+    visual = host_code.split("private fun publishRuntimeVisual(", 1)[1].split("internal fun isRunningFromFloating", 1)[0]
+    assert "fact.faultSeries" not in visual and "fact.faultBoundary" not in visual and "ObservationRecord" not in visual, "Presentation consumes source facts, not archive lifecycle metadata"
     assert "source.submit(ObservationRecord(" in host
     app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",
@@ -740,7 +750,7 @@ def runtime_capability_boundary(root, paths):
     api_path = "runtime/api/RuntimeTypes.kt"
     api = code_without_comments((root / api_path).read_text(encoding="utf-8"))
     for contract, allowed in {
-        "RuntimeControl": {"start", "stop", "isRunning", "runIndicator"},
+        "RuntimeControl": {"start", "stop", "isRunning"},
         "PageEvidence": {"isPageCurrent"},
         "PageAccess": {"refreshPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
@@ -1298,7 +1308,7 @@ def business_capability_boundary(root, paths):
             allowed = {
                 "app/src/main/java/com/freedom/ui/home/HomePage.kt": {"runtime"},
                 "app/src/main/java/com/freedom/ui/UiHost.kt": {"aiModel", "ocrManager"},
-                "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt": {"reportFloating", "floatingRunIndicator", "stopFromFloating"},
+                "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt": {"reportFloating", "floatingPresentation", "isRunningFromFloating", "stopFromFloating"},
             }.get(path, set())
             actual = set(re.findall(r"\bFreedomApplication\s*\)\s*\.\s*(\w+)", source))
             assert actual <= allowed, f"UI host capability bypass: {path}: {sorted(actual - allowed)}"

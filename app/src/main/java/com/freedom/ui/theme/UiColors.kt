@@ -16,12 +16,13 @@ object UiColors {
     val lime = R.color.freedom_lime
     val limeDark = R.color.freedom_lime_dark
     val limeWash = R.color.freedom_lime_wash
-    val switchTrackOff = R.color.freedom_switch_track_off
     val error = R.color.freedom_error
     val accentDark = R.color.freedom_accent_dark
     val darkPanel = R.color.freedom_dark_panel
     val panelMuted = R.color.freedom_panel_muted
     val panelDivider = R.color.freedom_panel_divider
+    val panelSwitchTrackOn = R.color.freedom_panel_switch_track_on
+    val panelError = R.color.freedom_panel_error
     val ageInput = R.color.freedom_age_input
     val ageStroke = R.color.freedom_age_stroke
     val runWaiting = R.color.freedom_run_waiting
