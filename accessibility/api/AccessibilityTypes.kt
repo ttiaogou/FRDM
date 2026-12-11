@@ -127,12 +127,23 @@ class NodeSnapshot(
     val classNameRead: FieldRead = FieldRead.UNKNOWN,
     val viewIdRead: FieldRead = FieldRead.UNKNOWN,
     val textRead: FieldRead = FieldRead.UNKNOWN,
-    val contentDescriptionRead: FieldRead = FieldRead.UNKNOWN
+    val contentDescriptionRead: FieldRead = FieldRead.UNKNOWN,
+    childGaps: List<ChildGap> = emptyList()
 ) {
     /** Completeness of an individual platform field, not page freshness or subtree coverage.
      * COMPLETE includes a platform-returned null or empty value; it does not prove UI absence.
      * UNKNOWN means no field-level read evidence was supplied. */
     enum class FieldRead { COMPLETE, TRUNCATED, NOT_REQUESTED, SUPPRESSED, UNKNOWN }
+
+    /** Actual omission of direct child slots in this sampled parent. A range
+     * includes the unread suffix when traversal stops, not a claim that each
+     * child was attempted. STALE means the read's current check failed, not
+     * that a particular UI component disappeared. Unrecorded gaps stay unknown. */
+    data class ChildGap(val firstIndex: Int, val endIndexExclusive: Int, val reason: ReadRejection) {
+        init {
+            require(firstIndex >= 0 && endIndexExclusive > firstIndex)
+        }
+    }
 
     /** Evidence from the consumer's existing search of its actual relevant scope.
      * Count distinct confirmed matches, not repeated references to a node.
@@ -173,6 +184,8 @@ class NodeSnapshot(
 
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
     val actionIds: List<Int> = Collections.unmodifiableList(ArrayList(actionIds))
+    val childGaps: List<ChildGap> = if (childGaps.isEmpty()) emptyList()
+        else Collections.unmodifiableList(ArrayList(childGaps))
 
     /** Whether every reported direct child slot was captured in order.
      * Null means the count or index evidence was not recorded. This is only

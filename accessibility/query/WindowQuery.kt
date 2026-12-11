@@ -334,7 +334,9 @@ internal class WindowQuery(
                 if (!faultEvidence && !isCurrent())
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE,
                         queryStage = QueryStage.TREE_TRAVERSAL.name)
-                if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason), queryStage = QueryStage.TREE_TRAVERSAL.name)
+                budget.visit(0)?.let {
+                    return@withWindows AccessibilityReadResult.Rejected(it, queryStage = QueryStage.TREE_TRAVERSAL.name)
+                }
                 captureNodeTree(root, targetPackage, expected.windowId, includeText, budget, isCurrent)
             } finally {
                 root.recycle()

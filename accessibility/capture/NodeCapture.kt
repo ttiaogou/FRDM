@@ -68,24 +68,37 @@ internal fun captureNodeTree(
         val item = node.collectionItemInfo
         val childCount = node.childCount
         val children = ArrayList<NodeSnapshot>()
+        var childGaps: MutableList<NodeSnapshot.ChildGap>? = null
+        fun omit(first: Int, end: Int, reason: ReadRejection) {
+            val gaps = childGaps ?: ArrayList<NodeSnapshot.ChildGap>().also { childGaps = it }
+            gaps += NodeSnapshot.ChildGap(first, end, reason)
+        }
         for (childIndex in 0 until childCount) {
             if (!isCurrent()) {
                 budget.mark(ReadRejection.STALE)
+                omit(childIndex, childCount, ReadRejection.STALE)
                 break
             }
-            if (!budget.visit(depth + 1)) break
+            val blocked = budget.visit(depth + 1)
+            if (blocked != null) {
+                omit(childIndex, childCount, blocked)
+                break
+            }
             val child = node.getChild(childIndex)
             if (child == null) {
                 budget.mark(ReadRejection.NODE_UNAVAILABLE)
+                omit(childIndex, childIndex + 1, ReadRejection.NODE_UNAVAILABLE)
                 continue
             }
             try {
                 if (!matchesTargetNode(child.packageName?.toString(), child.windowId, targetPackage, windowId)) {
                     budget.mark(ReadRejection.NOT_TARGET)
+                    omit(childIndex, childIndex + 1, ReadRejection.NOT_TARGET)
                 } else if (isCurrent()) {
                     children += read(child, textAllowed, depth + 1, childIndex)
                 } else {
                     budget.mark(ReadRejection.STALE)
+                    omit(childIndex, childIndex + 1, ReadRejection.STALE)
                 }
             } finally {
                 child.recycle()
@@ -134,7 +147,8 @@ internal fun captureNodeTree(
             classNameRead = nameRead,
             viewIdRead = viewIdRead,
             textRead = textRead,
-            contentDescriptionRead = descriptionRead
+            contentDescriptionRead = descriptionRead,
+            childGaps = childGaps.orEmpty()
         )
     }
     return read(root, includeText, 0, -1)

@@ -225,7 +225,8 @@
         "completedPartialResultIsNotReclassifiedWhenCallerResumesAfterDeadline",
         "deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult",
         "blockedObservationDoesNotOccupyActionQueryLaneAndActionLaneStaysExclusive",
-        "interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot"
+        "interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot",
+        "directChildOmissionReasonsStayLocalDespiteEarlierAggregateLimit"
       ]
     },
     {

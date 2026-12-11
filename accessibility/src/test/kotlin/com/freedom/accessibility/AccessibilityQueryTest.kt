@@ -18,45 +18,45 @@ import java.util.concurrent.atomic.AtomicReference
 class AccessibilityQueryTest {
     @Test fun exactNodeBudgetIsCompleteButExtraAttemptIsExplicitlyPartial() {
         val budget = ReadBudget(maxNodes = 2, clock = { 0L })
-        assertTrue(budget.visit(0))
-        assertTrue(budget.visit(1))
+        assertNull(budget.visit(0))
+        assertNull(budget.visit(1))
         assertEquals(AccessibilityReadResult.Success(2), budget.result(2))
-        assertFalse(budget.visit(1))
+        assertEquals(ReadRejection.BUDGET_NODES, budget.visit(1))
         assertEquals(AccessibilityReadResult.Partial(2, ReadRejection.BUDGET_EXCEEDED), budget.result(2))
     }
 
     @Test fun depthAndMonotonicTimeLimitsRejectFurtherTraversal() {
         var now = 0L
         val depth = ReadBudget(maxDepth = 2, clock = { now })
-        assertTrue(depth.visit(0))
-        assertTrue(depth.visit(1))
-        assertFalse(depth.visit(2))
+        assertNull(depth.visit(0))
+        assertNull(depth.visit(1))
+        assertEquals(ReadRejection.BUDGET_DEPTH, depth.visit(2))
         val time = ReadBudget(maxNanos = 50L, clock = { now })
-        assertTrue(time.visit(0))
+        assertNull(time.visit(0))
         now = 50L
         assertFalse(time.timeAvailable())
-        assertFalse(time.visit(1))
+        assertEquals(ReadRejection.BUDGET_TIME, time.visit(1))
         assertEquals(AccessibilityReadResult.Partial("prefix", ReadRejection.BUDGET_EXCEEDED), time.result("prefix"))
     }
 
     @Test fun fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit() {
         var now = 0L
         val nodes = ReadBudget.fullTree { now }
-        repeat(5000) { assertTrue(nodes.visit(0)) }
+        repeat(5000) { assertNull(nodes.visit(0)) }
         assertEquals(AccessibilityReadResult.Success(5000), nodes.result(5000))
-        assertFalse(nodes.visit(0))
+        assertEquals(ReadRejection.BUDGET_NODES, nodes.visit(0))
         assertEquals(AccessibilityReadResult.Partial(5000, ReadRejection.BUDGET_NODES), nodes.result(5000))
 
         val depth = ReadBudget.fullTree { now }
-        assertTrue(depth.visit(63))
-        assertFalse(depth.visit(64))
+        assertNull(depth.visit(63))
+        assertEquals(ReadRejection.BUDGET_DEPTH, depth.visit(64))
         assertEquals(ReadRejection.BUDGET_DEPTH, depth.reason)
 
         val time = ReadBudget.fullTree { now }
         now = 1_499_999_999L
-        assertTrue(time.visit(0))
+        assertNull(time.visit(0))
         now = 1_500_000_000L
-        assertFalse(time.visit(0))
+        assertEquals(ReadRejection.BUDGET_TIME, time.visit(0))
         assertEquals(ReadRejection.BUDGET_TIME, time.reason)
 
         val field = ReadBudget.fullTree { now }
@@ -128,8 +128,8 @@ class AccessibilityQueryTest {
             val budget = ReadBudget.fullTree(maxNanos = null, clock = {
                 error("Business tree must not start or consult a second clock")
             })
-            repeat(5000) { assertTrue(budget.visit(0)) }
-            assertFalse(budget.visit(0))
+            repeat(5000) { assertNull(budget.visit(0)) }
+            assertEquals(ReadRejection.BUDGET_NODES, budget.visit(0))
             assertEquals(ReadRejection.BUDGET_NODES, budget.reason)
             assertTrue(current())
             budget.result(5000)
@@ -143,7 +143,7 @@ class AccessibilityQueryTest {
         val expired = bounded.run(operation = QueryOperation.NODE_SNAPSHOT) { current ->
             val budget = ReadBudget.fullTree(maxNanos = null)
             assertTrue(current())
-            assertTrue(budget.visit(0))
+            assertNull(budget.visit(0))
             now.set(1_500_000_000L)
             assertFalse(current())
             budget.result(1)
@@ -158,7 +158,7 @@ class AccessibilityQueryTest {
         val rootIssues = budget.issueCount
         budget.mark(ReadRejection.NODE_UNAVAILABLE)
         val siblingIssues = budget.issueCount
-        assertTrue(budget.visit(1))
+        assertNull(budget.visit(1))
         assertEquals(siblingIssues, budget.issueCount)
         budget.mark(ReadRejection.NODE_UNAVAILABLE)
         assertNotEquals(siblingIssues, budget.issueCount)
@@ -246,6 +246,50 @@ class AccessibilityQueryTest {
         val unavailable = node(-1, 1, truncated = true)
         assertEquals(false, unavailable.directChildrenComplete)
         assertEquals(false, unavailable.subtreeStructureComplete)
+    }
+
+    @Test fun directChildOmissionReasonsStayLocalDespiteEarlierAggregateLimit() {
+        var now = 0L
+        val budget = ReadBudget(maxNodes = 2, maxDepth = 3, maxNanos = 50L,
+            clock = { now }, detailed = true)
+        assertNull(budget.visit(0))
+        budget.field { "x".repeat(4097) }
+        assertNull(budget.visit(1))
+        budget.mark(ReadRejection.NODE_UNAVAILABLE)
+        val blocked = checkNotNull(budget.visit(1))
+        assertEquals(ReadRejection.BUDGET_NODES, blocked)
+        assertEquals(ReadRejection.BUDGET_FIELD, budget.reason)
+        val depth = ReadBudget.fullTree { 0L }
+        depth.mark(ReadRejection.NODE_UNAVAILABLE)
+        assertEquals(ReadRejection.BUDGET_DEPTH, depth.visit(64))
+        assertEquals(ReadRejection.NODE_UNAVAILABLE, depth.reason)
+        val time = ReadBudget(maxNanos = 50L, clock = { now }, detailed = true)
+        time.mark(ReadRejection.NOT_TARGET)
+        now = 50L
+        assertEquals(ReadRejection.BUDGET_TIME, time.visit(1))
+        assertEquals(ReadRejection.NOT_TARGET, time.reason)
+
+        val bounds = ScreenBounds(0, 0, 10, 10)
+        val omitted = arrayListOf(
+            NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE),
+            NodeSnapshot.ChildGap(2, 1_000_000, blocked)
+        )
+        val healthy = NodeSnapshot("node", null, null, null, bounds, true, false,
+            emptyList(), false, originalChildCount = 0, indexInParent = 1)
+        val parent = NodeSnapshot("parent", null, null, null, bounds, true, false,
+            listOf(healthy), true, originalChildCount = 1_000_000, childGaps = omitted)
+        omitted.clear()
+        assertEquals(2, parent.childGaps.size)
+        assertEquals(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE), parent.childGaps[0])
+        assertEquals(NodeSnapshot.ChildGap(2, 1_000_000, ReadRejection.BUDGET_NODES), parent.childGaps[1])
+        assertEquals(false, parent.directChildrenComplete)
+        assertEquals(true, healthy.subtreeStructureComplete)
+        assertTrue(healthy.childGaps.isEmpty())
+        assertTrue(runCatching { (parent.childGaps as MutableList<NodeSnapshot.ChildGap>).clear() }.isFailure)
+        val unrecorded = NodeSnapshot("parent", null, null, null, bounds, true, false,
+            emptyList(), true, originalChildCount = 1)
+        assertEquals(false, unrecorded.directChildrenComplete)
+        assertTrue(unrecorded.childGaps.isEmpty())
     }
 
     @Test fun scopeProofDistinguishesExistenceAbsenceUniquenessAndUnknownReasons() {

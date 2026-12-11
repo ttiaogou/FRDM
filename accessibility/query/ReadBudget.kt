@@ -154,8 +154,9 @@ internal class ReadBudget(
         if (this.reason == null || reason == ReadRejection.BUDGET_EXCEEDED) this.reason = reason
     }
 
-    private fun exceed(reason: ReadRejection) {
+    private fun exceed(reason: ReadRejection): ReadRejection {
         mark(if (detailed) reason else ReadRejection.BUDGET_EXCEEDED)
+        return reason
     }
 
     fun field(omission: FieldRead? = null, read: () -> CharSequence?): Pair<String?, FieldRead> {
@@ -173,18 +174,14 @@ internal class ReadBudget(
         return false
     }
 
-    fun visit(depth: Int): Boolean {
-        if (depth >= maxDepth) {
-            exceed(ReadRejection.BUDGET_DEPTH)
-            return false
-        }
-        if (attempts >= maxNodes) {
-            exceed(ReadRejection.BUDGET_NODES)
-            return false
-        }
-        if (!timeAvailable()) return false
+    /** Null admits this attempt; a rejection is this attempt's actual limit,
+     * independent of the earlier aggregate reason retained for the whole read. */
+    fun visit(depth: Int): ReadRejection? {
+        if (depth >= maxDepth) return exceed(ReadRejection.BUDGET_DEPTH)
+        if (attempts >= maxNodes) return exceed(ReadRejection.BUDGET_NODES)
+        if (!timeAvailable()) return ReadRejection.BUDGET_TIME
         attempts++
-        return true
+        return null
     }
 
     fun <T> result(value: T): AccessibilityReadResult<T> {
