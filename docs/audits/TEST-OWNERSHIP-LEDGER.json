@@ -245,7 +245,9 @@
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes",
         "automaticInputReadbackSharesScheduledCaptureAfterEditorResize",
         "activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns",
-        "joinedRefreshRejectsCaptureInvalidatedByNewRevision"
+        "joinedRefreshRejectsCaptureInvalidatedByNewRevision",
+        "capturePreservesRejectedQueryDetailsAtEveryReadBoundary",
+        "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges"
       ]
     },
     {
