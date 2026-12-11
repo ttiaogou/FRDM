@@ -136,6 +136,28 @@ class NodeSnapshot(
 
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
     val actionIds: List<Int> = Collections.unmodifiableList(ArrayList(actionIds))
+
+    /** Whether every reported direct child slot was captured in order.
+     * Null means the count or index evidence was not recorded. This is only
+     * structural coverage of the sampled nodes, not field or temporal completeness. */
+    val directChildrenComplete: Boolean? = when {
+        originalChildCount == null -> null
+        this.children.size != originalChildCount -> false
+        this.children.withIndex().any { (index, child) ->
+            child.indexInParent != null && child.indexInParent != index
+        } -> false
+        this.children.any { it.indexInParent == null } -> null
+        else -> true
+    }
+
+    /** Structural coverage of this node and its descendants. Compute bottom-up
+     * from the same immutable child evidence, without another platform traversal.
+     * A known missing slot takes precedence over an unrecorded child count/index. */
+    val subtreeStructureComplete: Boolean? = when {
+        directChildrenComplete == false || this.children.any { it.subtreeStructureComplete == false } -> false
+        directChildrenComplete == null || this.children.any { it.subtreeStructureComplete == null } -> null
+        else -> true
+    }
 }
 
 /** Counters belong to the current process; overflow is never reported as delivery. */

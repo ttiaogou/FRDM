@@ -187,6 +187,67 @@ class AccessibilityQueryTest {
         assertEquals(ScreenBounds(1, 2, 3, 4), root.bounds)
     }
 
+    @Test fun directChildCoverageIsIndependentOfDescendantAndFieldLimits() {
+        val bounds = ScreenBounds(0, 0, 10, 10)
+        fun node(
+            index: Int?,
+            count: Int?,
+            children: List<NodeSnapshot> = emptyList(),
+            truncated: Boolean = false,
+            textRead: NodeSnapshot.FieldRead = NodeSnapshot.FieldRead.COMPLETE
+        ) = NodeSnapshot("node", null, null, null, bounds, true, false,
+            children, truncated, originalChildCount = count, indexInParent = index,
+            textRead = textRead)
+
+        val fieldLimited = node(0, 0, truncated = true, textRead = NodeSnapshot.FieldRead.TRUNCATED)
+        assertEquals(true, fieldLimited.directChildrenComplete)
+        assertEquals(true, fieldLimited.subtreeStructureComplete)
+        assertTrue(fieldLimited.truncated)
+        assertEquals(NodeSnapshot.FieldRead.TRUNCATED, fieldLimited.textRead)
+
+        val missing = node(1, 2, listOf(node(1, 0)), truncated = true)
+        val healthy = node(2, 1, listOf(node(0, 0)))
+        val captured = arrayListOf(fieldLimited, missing, healthy)
+        val root = node(-1, 3, captured, truncated = true)
+        captured.clear()
+        assertEquals(true, root.directChildrenComplete)
+        assertEquals(false, root.subtreeStructureComplete)
+        assertEquals(false, missing.directChildrenComplete)
+        assertEquals(false, missing.subtreeStructureComplete)
+        assertEquals(true, healthy.directChildrenComplete)
+        assertEquals(true, healthy.subtreeStructureComplete)
+        assertEquals(3, root.children.size)
+        assertTrue(root.truncated)
+
+        // Matching counts alone cannot prove coverage if slots are duplicated,
+        // omitted, reordered or lack original index evidence.
+        for (invalid in listOf(
+            node(-1, 2, listOf(node(0, 0), node(0, 0))),
+            node(-1, 2, listOf(node(0, 0), node(2, 0))),
+            node(-1, 2, listOf(node(1, 0), node(0, 0)))
+        )) {
+            assertEquals(false, invalid.directChildrenComplete)
+            assertEquals(false, invalid.subtreeStructureComplete)
+        }
+        val unknownIndex = node(-1, 1, listOf(node(null, 0)))
+        assertNull(unknownIndex.directChildrenComplete)
+        assertNull(unknownIndex.subtreeStructureComplete)
+        val unknownCount = node(0, null)
+        assertNull(unknownCount.directChildrenComplete)
+        assertNull(unknownCount.subtreeStructureComplete)
+        val unknownDescendant = node(-1, 1, listOf(unknownCount))
+        assertEquals(true, unknownDescendant.directChildrenComplete)
+        assertNull(unknownDescendant.subtreeStructureComplete)
+        assertEquals(false, node(-1, 2, listOf(unknownCount, missing)).subtreeStructureComplete)
+
+        val empty = node(-1, 0)
+        assertEquals(true, empty.directChildrenComplete)
+        assertEquals(true, empty.subtreeStructureComplete)
+        val unavailable = node(-1, 1, truncated = true)
+        assertEquals(false, unavailable.directChildrenComplete)
+        assertEquals(false, unavailable.subtreeStructureComplete)
+    }
+
     @Test fun concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure() {
         val admission = QueryAdmission()
         val entered = CountDownLatch(1)

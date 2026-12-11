@@ -210,6 +210,7 @@
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
         "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit",
         "individualFieldReadPreservesLimitsAndDistinguishesOmissionFromNull",
+        "directChildCoverageIsIndependentOfDescendantAndFieldLimits",
         "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard",
         "captureRetainsPurposeSpecificTargetRevisionContract",
         "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization",
