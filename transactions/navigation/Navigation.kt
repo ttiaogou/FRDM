@@ -180,6 +180,18 @@ internal class Navigation(
 
     fun active(auth: OperationAuthorization) = !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
+    /** Preparation can consume existing current evidence. Result confirmation still
+     * calls read/confirmed for an independent sample, never a reused observation. */
+    fun readExistingOrFresh(
+        auth: OperationAuthorization,
+        accept: (PageSnapshot) -> Boolean
+    ): PageSnapshot? {
+        if (!active(auth)) return null
+        val existing = runtime.currentPage(auth)
+        if (existing != null && accept(existing) && runtime.isPageCurrent(auth, existing)) return existing
+        return read(auth, accept)
+    }
+
     fun read(
         auth: OperationAuthorization,
         accept: (PageSnapshot) -> Boolean

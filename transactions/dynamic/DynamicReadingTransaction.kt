@@ -97,8 +97,10 @@ internal class DynamicReadingTransaction(
 
     override fun execute(auth: ChildAuthorization): Long? {
         if (!active(auth) || (owner != null && owner !== auth)) return null
+        val firstInvocation = owner == null
         owner = auth
-        val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+        val page = ((if (firstInvocation) runtime.currentPage(auth) else null)
+            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value)
             ?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)

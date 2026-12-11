@@ -182,7 +182,7 @@ internal class ConversationTransactionImpl(
     ): ConversationResult? {
         if (final == null && (contactId == null || profileAuth != null)) {
             if (profile == null) {
-                val page = nav.read(auth, source) ?: return retry("SOURCE_NOT_CONFIRMED")
+                val page = nav.readExistingOrFresh(auth, source) ?: return retry("SOURCE_NOT_CONFIRMED")
                 val child = ProfileTransaction(
                     runtime, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail
                 )
@@ -228,7 +228,7 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && chatWindow == null) {
                 if (!entry.submitted) {
-                    val page = nav.read(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
+                    val page = nav.readExistingOrFresh(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
                     val tree = PageTree.read(page) ?: return retry("SOURCE_INCOMPLETE")
                     val target = selected.locateSelectedRow(page)
                     val exact = tree.entries.singleOrNull {

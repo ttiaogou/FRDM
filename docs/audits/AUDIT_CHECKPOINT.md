@@ -1,5 +1,12 @@
 # Main 检查点
 
+## R03-01/R03-03 关联候选｜现有页面结构证明的消费复用（CI_PENDING / 未闭合）
+
+- Main 5e50058895187de3402cc553ba4262ae266146c0；前候选 284dec46cb82e943fd7b048e06b1d316d16e83ca CI48679871708 success。结构识别证据：ConversationTransaction 使用 sourceMatches、locateSelectedRow、PageTree 内节点身份、可用性及触控区域；ProfileTransaction 使用 origin、avatar、profileSurface/profileId；PersonalDynamicTransaction 使用 profileShell/tab；DynamicReadingTransaction 使用 sourceMatches/locateRegions；各自负责目标。物理执行端 GestureIntent 仅持有坐标区域，PublicRuntimeImpl.actionGuardRejectionLocked 与 WindowQuery.validateActionWindow 复核授权、窗口、遮挡及修订，不能证明相同窗口同一坐标仍属于原业务目标。普通内容事件不证明目标变化；但删除全局修订条件而不复核目标亦不能证明目标未变。此项继续登记，不引入第二套业务识别/安全机制，不解除现有写权断言。
+- Q01：直接退役准备阶段已有当前证据仍必读的调用条件。Q02：业务/事务传入原页面结构谓词，Navigation 复用原证据供应，不替业务识别。Q03：已有证据不匹配仅回到原 bounded read，不否定其他消费者。Q04：首次动态详情及会话/资料/个人动态入口准备无需强制独立采样；真实结果确认继续 fresh read/confirmed。Q05：原 transactions→runtime 方向不变；无反向业务依赖。Q06：不改变页面、授权、动作及业务状态所有权。Q07：复用原 read 的有界重检和实际失败报告，不增加重试层。Q08：现有证据复用与独立采样正反保护补齐；全局内容修订、部分证据消费仍未闭合。Q09：复用既有 currentPage、isPageCurrent、read 与原业务结构识别。Q10：仅实际入口准备消费者，无新接口、缓存、状态、线程、管理器。Q11：避免重复平台读取，保留明确独立采样与最后写权复核。
+- A03 既有 unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl 增强：同一现有页面实例可被准备消费、confirmed 必须取得更新版本且间隔不少于500ms，原动作未知/真实返回/授权断言保留。DynamicReadingTest 两个既有代理接入 currentPage；不把已有对象冒充独立采样。此项与 R03-03 相邻但仅修改入口准备，授权切换清空及其他消费者尚待统一裁决。未改变业务目标识别、手势参数、发送校验或规范。设备 NOT_RUN，不核销，不合入 Main。
+
+
 ## R03-01｜末次窗口复核真实结果与证据失效分离（候选子项 / CI_PENDING / 未闭合）
 
 - Main 5e50058895187de3402cc553ba4262ae266146c0；候选基线 e62ee5df3a108f344b1bed50ae7ef2543aadb5cd CI48676374617 success。事实：PublicRuntimeImpl.capturePageOnce 原将末次 activeWindow 任意失败经 nullable next 统一转 STALE；reportUnavailable 对 BUSY/预算保留仍有效的旧页、对 STALE 撤销，因此末次局部预算失败绕过已有隔离。首窗及节点 Rejected 原亦丢失结构化原因。

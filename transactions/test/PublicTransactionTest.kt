@@ -254,9 +254,14 @@ class PublicTransactionTest {
             val from: (PageSnapshot) -> Boolean = { profileSurface(it) != null }
             val to: (PageSnapshot) -> Boolean = { chatSurface(it) != null }
             val current = checkNotNull(nav.read(auth, from))
-            val back = checkNotNull(backControl(checkNotNull(PageTree.read(current)), ReturnSource.PROFILE))
+            // Reusing the current source for preparation must not perform another observation.
+            assertSame(current, nav.readExistingOrFresh(auth, from))
+            val independentlyConfirmed = checkNotNull(nav.confirmed(auth, current, from))
+            assertTrue(independentlyConfirmed.version > current.version)
+            assertTrue(independentlyConfirmed.capturedAtMillis >= current.capturedAtMillis + 500L)
+            val back = checkNotNull(backControl(checkNotNull(PageTree.read(independentlyConfirmed)), ReturnSource.PROFILE))
             val step = ActionStep()
-            assertEquals(GestureStatus.UNKNOWN, nav.tap(auth, current, back, step))
+            assertEquals(GestureStatus.UNKNOWN, nav.tap(auth, independentlyConfirmed, back, step))
             assertTrue(step.submitted)
             assertTrue(from(checkNotNull(nav.settledTransition(auth, from, to))))
             assertEquals(1, requests.size)

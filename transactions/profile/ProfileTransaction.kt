@@ -262,7 +262,7 @@ internal class ProfileTransaction(
             authorization = auth
             if (readout == null) {
                 if (!entry.submitted) {
-                    val source = nav.read(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val source = nav.readExistingOrFresh(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val target = avatar(source)
                     if (target == null) {
                         runtime.reportPageFact(auth, "PROFILE_AVATAR_UNAVAILABLE", faultConfirmed = false)
@@ -316,7 +316,7 @@ internal class ProfileTransaction(
                     return !identity.conflict && (identity.value == null || identity.value == readout?.contactId)
                 }
                 if (dynamicAuth == null) {
-                    val page = nav.read(auth, ::sameProfile) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val page = nav.readExistingOrFresh(auth, ::sameProfile) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val tab = personalDynamicTab(checkNotNull(profileSurface(page)))
                     if (tab == null || tab.count <= 10) {
                         dynamicDone = true

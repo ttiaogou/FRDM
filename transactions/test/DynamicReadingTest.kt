@@ -187,6 +187,7 @@ class DynamicReadingTest {
             when (method.name) {
                 "isCurrent" -> active && args[0] === auth
                 "isPageCurrent" -> active && !pendingEntry && args[0] === auth && args[1] === evidence
+                "currentPage" -> evidence.takeIf { active && !pendingEntry && args[0] === auth }
                 "refreshPage" -> {
                     val raw = fixture(scene)
                     val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
@@ -676,6 +677,7 @@ class DynamicReadingTest {
             when (method.name) {
                 "isCurrent" -> outcome == null && args[0] === (detailAuth ?: auth)
                 "isPageCurrent" -> !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
+                "currentPage" -> currentPage.takeIf { !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) }
                 "refreshPage" -> AccessibilityReadResult.Success(page().also { currentPage = it })
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction" -> {

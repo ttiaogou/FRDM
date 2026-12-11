@@ -125,7 +125,7 @@ internal class PersonalDynamicTransaction(
         if (ending) { finish(auth); return }
         if (plan == null) {
             if (!entry.submitted) {
-                var page = nav.read(auth, origin) ?: return
+                var page = nav.readExistingOrFresh(auth, origin) ?: return
                 var tab = profileShell(page)?.let(::personalDynamicTab)
                 if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
                     // Recheck the actual parent using the existing navigation confirmation.
