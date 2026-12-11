@@ -254,6 +254,7 @@
         "invalidatedHandoffCandidateDoesNotStartRoundClosureOrDeliverSuccess",
         "ownerAndJoinerRejectCompletePageInvalidatedDuringNotification",
         "handoffCandidateIsReadOnlyUntilOldLeaseIsRevoked",
+        "stoppedHandoffDrainsWithoutPublishingLateCandidateIntoNewRun",
         "joinedRefreshRejectsCaptureInvalidatedByNewRevision",
         "refreshKeepsCurrentEvidenceUntilSuccessfulReplacement",
         "finalWindowMismatchWithdrawsEarlierObservationEvenWithoutContentEvent",

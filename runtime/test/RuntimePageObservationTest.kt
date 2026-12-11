@@ -1411,6 +1411,108 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun stoppedHandoffDrainsWithoutPublishingLateCandidateIntoNewRun() {
+        val source = Source()
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val candidate = java.util.concurrent.atomic.AtomicReference<PageSnapshot>()
+        val validBefore = java.util.concurrent.atomic.AtomicBoolean(false)
+        val validAfter = java.util.concurrent.atomic.AtomicBoolean(true)
+        val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            val originalPages = CopyOnWriteArrayList<PageSnapshot>()
+            val destinationPages = CopyOnWriteArrayList<PageSnapshot>()
+            val original = object : RuntimeBusiness {
+                override val id = "first"
+                override val automatic = false
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewId == "root-id") null else "OTHER_PAGE"
+                override fun execute(lease: OperationLease): Long? = null
+                override fun onPage(snapshot: PageSnapshot) { originalPages += snapshot }
+                override fun roundOutcomeOnHandoff(
+                    lease: OperationLease,
+                    destination: PageSnapshot,
+                    isDestinationCurrent: () -> Boolean
+                ): RuntimeRoundOutcome? {
+                    candidate.set(destination)
+                    validBefore.set(isDestinationCurrent())
+                    entered.countDown()
+                    check(drain.await(10, TimeUnit.SECONDS))
+                    validAfter.set(isDestinationCurrent())
+                    // A late report of completed durable work cannot restore
+                    // the revoked lease or publish its old-generation page.
+                    return RuntimeRoundOutcome.COMPLETE
+                }
+            }
+            val destination = object : RuntimeBusiness {
+                override val id = "second"
+                override val automatic = false
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewId == "destination") null else "OTHER_PAGE"
+                override fun execute(lease: OperationLease): Long? = null
+                override fun onPage(snapshot: PageSnapshot) { destinationPages += snapshot }
+            }
+            runtime.installObservationSink { facts += it }
+            runtime.register(original)
+            runtime.register(destination)
+            val initial = runtime.start()
+            await { originalPages.isNotEmpty() && destinationPages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(original.id) as Admission.Granted).lease
+            source.rootId = "destination"
+            val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            var joiner: Thread? = null
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                assertTrue(validBefore.get())
+                val oldCandidate = candidate.get()
+                assertEquals(initial, oldCandidate.generation)
+                assertNull(runtime.currentPage(lease))
+                assertFalse(runtime.isPageCurrent(lease, oldCandidate))
+                val readsWhileClosing = source.reads.get()
+                val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                joiner = joining
+                await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
+                assertTrue(joining.isAlive)
+
+                runtime.stop()
+                joining.join(2000)
+                assertFalse("Stop must end shared wait even during round closure", joining.isAlive)
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), second.get())
+                assertTrue("Original closure still owns the in-flight capture", owner.isAlive)
+                assertFalse(runtime.isCurrent(lease))
+
+                val restarted = runtime.start()
+                assertNotEquals(initial, restarted)
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.refreshPage())
+                assertEquals(readsWhileClosing, source.reads.get())
+                assertTrue(runtime.requestAdmission(destination.id) is Admission.Rejected)
+                assertFalse(destinationPages.any { it === oldCandidate })
+
+                drain.countDown()
+                owner.join(3000)
+                assertFalse(owner.isAlive)
+                assertFalse(validAfter.get())
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
+                await { destinationPages.lastOrNull()?.generation == restarted }
+                val fresh = destinationPages.last()
+                assertEquals("destination", fresh.nodes.viewId)
+                assertNotSame(oldCandidate, fresh)
+                assertFalse(destinationPages.any { it === oldCandidate })
+                assertFalse(facts.any { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                    it.reason == "MAIN_PAGE_CHANGED" && it.roundOutcome == RuntimeRoundOutcome.COMPLETE })
+                val nextLease = (runtime.requestAdmission(destination.id) as Admission.Granted).lease
+                assertSame(fresh, runtime.currentPage(nextLease))
+                assertFalse(runtime.isCurrent(lease))
+            } finally {
+                drain.countDown()
+                owner.join(5000)
+                joiner?.join(5000)
+            }
+        }
+    }
+
     @Test fun joinedRefreshRejectsCaptureInvalidatedByNewRevision() {
         val source = Source()
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)
