@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'test/horizontal-paging-calibration']
   workflow_dispatch:
 
 permissions:
