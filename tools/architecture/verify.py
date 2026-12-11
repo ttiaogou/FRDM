@@ -135,7 +135,7 @@ def execution_public_symbols(path, source):
         "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
             "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
-            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeControl", "RunIndicator", "PageEvidence",
+            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeControl", "PageEvidence",
             "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime"},
         "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
@@ -733,7 +733,7 @@ def runtime_capability_boundary(root, paths):
     api_path = "runtime/api/RuntimeTypes.kt"
     api = code_without_comments((root / api_path).read_text(encoding="utf-8"))
     for contract, allowed in {
-        "RuntimeControl": {"start", "stop", "isRunning", "runIndicator"},
+        "RuntimeControl": {"start", "stop", "isRunning"},
         "PageEvidence": {"isPageCurrent"},
         "PageAccess": {"refreshPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
@@ -1291,7 +1291,7 @@ def business_capability_boundary(root, paths):
             allowed = {
                 "app/src/main/java/com/freedom/ui/home/HomePage.kt": {"runtime"},
                 "app/src/main/java/com/freedom/ui/UiHost.kt": {"aiModel", "ocrManager"},
-                "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt": {"reportFloating", "floatingRunIndicator", "stopFromFloating"},
+                "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt": {"reportFloating", "floatingConnectionBound", "isRunningFromFloating", "stopFromFloating"},
             }.get(path, set())
             actual = set(re.findall(r"\bFreedomApplication\s*\)\s*\.\s*(\w+)", source))
             assert actual <= allowed, f"UI host capability bypass: {path}: {sorted(actual - allowed)}"

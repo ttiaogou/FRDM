@@ -1786,36 +1786,42 @@ class RuntimePageObservationTest {
         }
     }
 
-    @Test fun runIndicatorUsesExistingForegroundProofWithoutBusinessAdmission() {
+    @Test fun runIntentReadDoesNotQueryPlatformOrGrantAdmission() {
         val source = Source()
         source.state = source.state.copy(bound = false)
         PublicRuntimeImpl(source).use { runtime ->
-            assertEquals(RunIndicator.STOPPED, runtime.runIndicator())
-            val before = source.activeWindowQueries.get()
-            repeat(100) { assertEquals(RunIndicator.STOPPED, runtime.runIndicator()) }
-            assertEquals(before, source.activeWindowQueries.get())
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            val beforeWindows = source.activeWindowQueries.get()
+            val beforeNodes = source.reads.get()
+            val beforeStatus = source.statusReads.get()
+            repeat(100) { assertFalse(runtime.isRunning()) }
+            assertEquals(beforeWindows, source.activeWindowQueries.get())
+            assertEquals(beforeNodes, source.reads.get())
+            assertEquals(beforeStatus, source.statusReads.get())
             runtime.start()
-            assertEquals(RunIndicator.WAITING, runtime.runIndicator())
+            assertTrue(runtime.isRunning())
             source.normalPartial = ReadRejection.BUDGET_NODES
             source.state = source.state.copy(bound = true, connectionGeneration = 2)
-            await { runtime.runIndicator() == RunIndicator.READY }
+            await { facts.any { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.outcome == RuntimeFactOutcome.UNKNOWN } }
             assertEquals(Admission.Rejected(Admission.Reason.NO_PAGE), runtime.requestAdmission("none"))
-            assertEquals(RunIndicator.READY, runtime.runIndicator())
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             source.event(revision = source.state.windowRevision)
-            assertEquals(RunIndicator.READY, runtime.runIndicator())
+            assertTrue(runtime.isRunning())
             source.failure = ReadRejection.NOT_TARGET
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
                 windowTopologyRevision = source.state.windowTopologyRevision + 1)
             source.event(revision = source.state.windowRevision)
-            await { runtime.runIndicator() == RunIndicator.WAITING }
+            await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.reason == ReadRejection.NOT_TARGET.name } }
+            assertTrue(runtime.isRunning())
+            val partials = facts.count { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.outcome == RuntimeFactOutcome.UNKNOWN }
             source.failure = null
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
                 windowTopologyRevision = source.state.windowTopologyRevision + 1)
             source.event(revision = source.state.windowRevision)
-            await { runtime.runIndicator() == RunIndicator.READY }
+            await { facts.count { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.outcome == RuntimeFactOutcome.UNKNOWN } > partials }
             runtime.stop()
-            assertEquals(RunIndicator.STOPPED, runtime.runIndicator())
+            assertFalse(runtime.isRunning())
         }
     }
 

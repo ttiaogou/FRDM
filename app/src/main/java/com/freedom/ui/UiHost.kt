@@ -97,8 +97,12 @@ class UiHost(
         if (hasWindowFocus) onSystemBarsDark(Color.luminance(barPaint.color) < 0.179f)
     }
 
+    fun refreshConnectionState() {
+        homePage.refreshConnectionState()
+    }
+
     fun refreshFloatingState() {
-        homePage.refreshRunState()
+        refreshConnectionState()
         settingsMenu?.refreshFloatingState(isFloatingEnabled())
     }
 

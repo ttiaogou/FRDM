@@ -81,7 +81,12 @@ class FreedomApplication : Application() {
     private lateinit var runtimeImpl: PublicRuntimeImpl
     internal val runtime: RuntimeControl get() = runtimeImpl
 
-    internal fun floatingRunIndicator() = runtimeImpl.runIndicator()
+    internal fun floatingConnectionBound(): Boolean = AccessibilityAccess.controls(this).status().bound
+
+    internal fun isRunningFromFloating(): Boolean = runtimeImpl.isRunning()
+
+    // A single foreground Activity callback consumes the existing platform lifecycle facts.
+    internal var onAccessibilityConnectionChanged: (() -> Unit)? = null
 
     /** The floating user control may stop, but cannot start or acquire business authority. */
     internal fun stopFromFloating(): Boolean {
@@ -454,6 +459,9 @@ class FreedomApplication : Application() {
             })
         }
         AccessibilityAccess.installDiagnosticSink { fact ->
+            if (fact.kind == AccessibilityDiagnosticKind.CONNECTED ||
+                fact.kind == AccessibilityDiagnosticKind.DISCONNECTED
+            ) onAccessibilityConnectionChanged?.invoke()
             val source = observation ?: return@installDiagnosticSink
             val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
                 fact.kind == AccessibilityDiagnosticKind.SCREENSHOT_REJECTED ||

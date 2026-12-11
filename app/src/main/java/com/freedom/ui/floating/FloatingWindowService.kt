@@ -28,8 +28,7 @@ import com.freedom.FreedomApplication
 import com.freedom.R
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.runButtonBackground
-import com.freedom.ui.components.renderRunIndicator
-import com.freedom.runtime.api.RunIndicator
+import com.freedom.ui.components.renderConnectionIndicator
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -43,7 +42,7 @@ class FloatingWindowService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private var capsule: View? = null
     private val clicks = FloatingClickPair()
-    private var displayedIndicator: RunIndicator? = null
+    private var displayedConnection: Boolean? = null
     private var animation: ValueAnimator? = null
     private var screen = Point()
     private var right = true
@@ -194,16 +193,18 @@ class FloatingWindowService : Service() {
     }
 
     private fun refreshIndicator() {
-        val state = (application as FreedomApplication).floatingRunIndicator()
-        if (displayedIndicator == state) return
-        displayedIndicator = state
-        if (state == RunIndicator.STOPPED) clicks.reset()
-        image?.renderRunIndicator(state)
+        if (clicks.isPending(SystemClock.uptimeMillis()) &&
+            !(application as FreedomApplication).isRunningFromFloating()
+        ) clicks.reset()
+        val bound = (application as FreedomApplication).floatingConnectionBound()
+        if (displayedConnection == bound) return
+        displayedConnection = bound
+        image?.renderConnectionIndicator(bound)
         launcher?.contentDescription = image?.contentDescription
     }
 
     private fun onEffectiveClick(now: Long) {
-        if ((application as FreedomApplication).floatingRunIndicator() == RunIndicator.STOPPED) {
+        if (!(application as FreedomApplication).isRunningFromFloating()) {
             clicks.reset()
             return
         }
@@ -362,7 +363,7 @@ class FloatingWindowService : Service() {
         launcher = null
         image = null
         capsule = null
-        displayedIndicator = null
+        displayedConnection = null
         params = null
         runCatching { appOps.stopWatchingMode(permissionChanged) }
         if (active === this) active = null
@@ -434,6 +435,8 @@ internal class FloatingClickPair {
         first = now
         return false
     }
+
+    fun isPending(now: Long): Boolean = first?.let { now - it in 0L..600L } == true
 
     fun reset() { first = null }
 }

@@ -275,7 +275,7 @@
         "contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence",
         "contentChangeBeforeNodeReadDoesNotInvalidateNewlySampledEvidence",
         "contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority",
-        "runIndicatorUsesExistingForegroundProofWithoutBusinessAdmission",
+        "runIntentReadDoesNotQueryPlatformOrGrantAdmission",
         "capturePreservesRejectedQueryDetailsAtEveryReadBoundary",
         "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges",
         "timedOutSlotFaultRequiresMatchingExistingPageAuthority"

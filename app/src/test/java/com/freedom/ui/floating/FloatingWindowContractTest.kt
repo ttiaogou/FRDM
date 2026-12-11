@@ -32,7 +32,10 @@ class FloatingWindowContractTest {
     @Test fun wakeClickCountsAsFirstAndSecondStopsWithin600Millis() {
         val clicks = FloatingClickPair()
         assertFalse(clicks.click(1000))
+        assertTrue(clicks.isPending(1600))
+        assertFalse(clicks.isPending(1601))
         assertTrue(clicks.click(1600))
+        assertFalse(clicks.isPending(1600))
         assertFalse(clicks.click(1700))
     }
 

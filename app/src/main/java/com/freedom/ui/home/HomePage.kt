@@ -30,8 +30,7 @@ import com.freedom.ui.components.label
 import com.freedom.ui.components.line
 import com.freedom.ui.components.showUiDialog
 import com.freedom.ui.components.runButtonBackground
-import com.freedom.ui.components.renderRunIndicator
-import com.freedom.runtime.api.RunIndicator
+import com.freedom.ui.components.renderConnectionIndicator
 import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
@@ -75,12 +74,8 @@ class HomePage(
     private val runtime get() = (context.applicationContext as FreedomApplication).runtime
     private var runControl: ImageView? = null
 
-    fun refreshRunState() {
-        // Freedom's own home is not the monitored application's foreground.
-        runControl?.renderRunIndicator(
-            if (runtime.runIndicator() == RunIndicator.STOPPED) RunIndicator.STOPPED else RunIndicator.WAITING,
-            stoppedColor = UiColors.panelMuted
-        )
+    fun refreshConnectionState() {
+        runControl?.renderConnectionIndicator(accessibility.status().bound)
     }
     private var edgeTracking = false
     private var edgeDownX = 0f
@@ -447,11 +442,11 @@ class HomePage(
                     } else {
                         startSelectedTarget()
                     }
-                    refreshRunState()
+                    refreshConnectionState()
                 }
             }
             runControl = control
-            refreshRunState()
+            refreshConnectionState()
             addView(control, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(56)))
         }
 
