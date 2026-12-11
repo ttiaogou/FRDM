@@ -90,6 +90,11 @@ class UiHost(
         }
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) onSystemBarsDark(Color.luminance(barPaint.color) < 0.179f)
+    }
+
     private fun display(view: android.view.View) {
         removeAllViews()
         addView(view, LayoutParams(-1, -1))
