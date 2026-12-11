@@ -62,6 +62,17 @@ private fun scope(inbox: Inbox): List<Any> =
         inbox.page.configurationGeneration, inbox.page.window
     )
 
+private fun scrollDecision(
+    inbox: Inbox,
+    direction: VerticalSwipeDirection
+): Decision {
+    val available = if (direction == VerticalSwipeDirection.UP) inbox.list.canScrollForward
+    else inbox.list.canScrollBackward
+    val b = inbox.scrollRegion ?: return Decision.Deferred("SCROLL_REGION_UNAVAILABLE")
+    return if (available == true || available == null && inbox.list.scrollable) Decision.Scroll(direction, b)
+    else Decision.Deferred("SCROLL_CAPABILITY_UNCONFIRMED")
+}
+
 internal class Traversal {
     private enum class Phase { SEEK_READ_BOUNDARY, SCAN_UP, HISTORY_DOWN, DONE }
 
@@ -166,7 +177,7 @@ internal class Traversal {
             if (!inbox.readBoundary) {
                 if (!inbox.bottom) {
                     mark = null
-                    return scroll(inbox, VerticalSwipeDirection.UP)
+                    return scrollDecision(inbox, VerticalSwipeDirection.UP)
                 }
                 if (!stable(inbox, "PHYSICAL_BOTTOM")) return Decision.Wait("BOTTOM_CONFIRMATION_PENDING")
             }
@@ -206,7 +217,7 @@ internal class Traversal {
             return Decision.Done
         }
         mark = null
-        return scroll(inbox, VerticalSwipeDirection.DOWN)
+        return scrollDecision(inbox, VerticalSwipeDirection.DOWN)
     }
 
     /** Runs only after ordinary unread traversal has independently reached the top.
@@ -254,19 +265,10 @@ internal class Traversal {
             return Decision.HistoryExhausted(absent)
         }
         mark = null
-        return scroll(inbox, VerticalSwipeDirection.UP)
+        return scrollDecision(inbox, VerticalSwipeDirection.UP)
     }
 
-    private fun scroll(
-        inbox: Inbox,
-        direction: VerticalSwipeDirection
-    ): Decision {
-        val available = if (direction == VerticalSwipeDirection.UP) inbox.list.canScrollForward
-        else inbox.list.canScrollBackward
-        val b = inbox.scrollRegion ?: return Decision.Deferred("SCROLL_REGION_UNAVAILABLE")
-        return if (available == true || available == null && inbox.list.scrollable) Decision.Scroll(direction, b)
-        else Decision.Deferred("SCROLL_CAPABILITY_UNCONFIRMED")
-    }
+
 }
 
 /** Read-only evidence of a completed round. Changed visible rows or a new platform scope
@@ -415,7 +417,10 @@ internal class PrivateMessagesBusiness(
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), next.direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll"
         )
-        return when (val result = runtime.submitAction(auth, page.version, request)) {
+        val result = runtime.submitAction(auth, page.version, request) { fresh ->
+            list(fresh)?.let { scrollDecision(it, next.direction) as? Decision.Scroll }?.bounds
+        }
+        return when (result) {
             is ActionResult.Submitted -> true
             is ActionResult.Rejected -> {
                 // The runtime may report ACTION_PENDING after an engine submission exception.
@@ -428,7 +433,8 @@ internal class PrivateMessagesBusiness(
 
     /** Do not retain old nodes/coordinates. Reuse the already parsed current snapshot. */
     private fun locateSelectedRow(current: SessionSelection, inbox: Inbox): InboxRow? {
-        if (traversal.selection !== current) return null
+        // The selected immutable row identity is bound to the issued child authority.
+        // Do not read the mutable traversal from the gesture dispatch thread.
         return inbox.rows.singleOrNull { it.hint == current.hint }
             ?.takeIf {
                 it.full && it.target != null && it.badge == current.badge &&

@@ -319,8 +319,9 @@ internal class ReceivedGreetingsBusiness(
     }
 
     private fun submitScroll(lease: OperationLease, page: PageSnapshot, list: GreetingList): Long? {
-        if (list.forward != true || list.loading) return null
-        val region = list.scrollRegion ?: return null
+        fun scrollTarget(candidate: GreetingList) =
+            candidate.scrollRegion?.takeIf { candidate.forward == true && !candidate.loading }
+        val region = scrollTarget(list) ?: return null
         val coordinates = runtime.gestureCoordinates(lease, page) ?: return null
         val action = UUID.randomUUID().toString()
         val pending = Scroll(lease, page.version, action, list.position)
@@ -329,7 +330,10 @@ internal class ReceivedGreetingsBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        return when (val result = runtime.submitAction(lease, page.version, request)) {
+        val result = runtime.submitAction(lease, page.version, request) { fresh ->
+            GreetingList.read(fresh)?.let(::scrollTarget)
+        }
+        return when (result) {
             is ActionResult.Submitted -> 500L
             is ActionResult.Rejected -> {
                 if (result.reason != ActionResult.Reason.ACTION_PENDING) scroll = null

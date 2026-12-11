@@ -162,9 +162,10 @@ internal class DynamicBrowsingBusiness(
         // local capability excludes only its own action; an alternative must fit the
         // original round budget using its own serial gesture allowance.
         val remaining = current.totalMs - elapsed
-        val scrollRegion = feed.scrollRegion?.takeIf {
-            feed.scrollable && feed.forward != false && remaining >= LIST_SWIPE_MS
+        fun scrollTarget(candidate: DynamicFeed) = candidate.scrollRegion?.takeIf {
+            !candidate.loading && candidate.scrollable && candidate.forward != false
         }
+        val scrollRegion = scrollTarget(feed)?.takeIf { remaining >= LIST_SWIPE_MS }
         val canClick = feed.cards.isNotEmpty() && remaining >= LIST_CLICK_MS
         if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
             // Random current card; the shared detail chooses a safe region and reconfirms it.
@@ -181,7 +182,10 @@ internal class DynamicBrowsingBusiness(
                 VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-list-scroll"
         )
-        return when (val result = runtime.submitAction(lease, page.version, request)) {
+        val result = runtime.submitAction(lease, page.version, request) { fresh ->
+            DynamicFeed.read(fresh)?.let(::scrollTarget)
+        }
+        return when (result) {
             is ActionResult.Submitted -> ListStep.Scrolling
             is ActionResult.Rejected -> {
                 // A submission exception may leave the runtime's physical action unresolved.

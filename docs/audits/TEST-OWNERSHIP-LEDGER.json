@@ -303,6 +303,8 @@
         "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff",
         "roundCompletionIsExplicitAndOnlyReportedForCurrentLease",
         "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",
+        "firstDispatchUsesFreshTargetEvidenceInsteadOfOriginalContentRevision",
+        "reservedSendRechecksActualDraftThroughReadOnlyEditorOperation",
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
         "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",

@@ -319,10 +319,14 @@ internal class Navigation(
         auth: OperationAuthorization,
         page: PageSnapshot,
         target: ScreenBounds,
-        step: ActionStep
+        step: ActionStep,
+        locateTarget: (PageSnapshot) -> ScreenBounds?
     ): GestureStatus {
         if (!page.window.bounds.contains(target)) return GestureStatus.NOT_DISPATCHED
-        return perform(auth, page, GestureIntent.Tap(target.rect(), target.rect(), 90L), step, "transaction-tap")
+        return perform(
+            auth, page, GestureIntent.Tap(target.rect(), target.rect(), 90L),
+            step, "transaction-tap", locateTarget
+        )
     }
 
     fun swipeUp(
@@ -330,12 +334,13 @@ internal class Navigation(
         page: PageSnapshot,
         viewport: ScreenBounds,
         step: ActionStep,
-        description: String = "profile-id-scroll"
+        description: String = "profile-id-scroll",
+        locateTarget: (PageSnapshot) -> ScreenBounds?
     ): GestureStatus {
         if (!page.window.bounds.contains(viewport)) return GestureStatus.NOT_DISPATCHED
         return perform(
             auth, page, GestureIntent.VerticalSwipe(viewport.rect(), VerticalSwipeDirection.UP, 520L),
-            step, description
+            step, description, locateTarget
         )
     }
 
@@ -344,7 +349,8 @@ internal class Navigation(
         page: PageSnapshot,
         intent: GestureIntent,
         step: ActionStep,
-        description: String
+        description: String,
+        locateTarget: (PageSnapshot) -> ScreenBounds?
     ): GestureStatus {
         if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
         if (!active(auth) || !runtime.isPageCurrent(auth, page)) return GestureStatus.NOT_DISPATCHED
@@ -352,7 +358,7 @@ internal class Navigation(
         return submit(
             auth, page,
             GestureIntentRequest(UUID.randomUUID().toString(), intent, GestureExecutionContext(coordinate), description),
-            step
+            step, locateTarget = locateTarget
         )
     }
 
@@ -361,7 +367,9 @@ internal class Navigation(
         auth: OperationAuthorization,
         page: PageSnapshot,
         request: GestureIntentRequest,
-        step: ActionStep
+        step: ActionStep,
+        expectedDraft: Pair<EditorTarget, String>? = null,
+        locateTarget: (PageSnapshot) -> ScreenBounds?
     ): GestureStatus {
         if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
         val p = synchronized(this) {
@@ -371,7 +379,7 @@ internal class Navigation(
             }
         }
         try {
-            when (val submitted = runtime.submitAction(auth, page.version, request)) {
+            when (val submitted = runtime.submitAction(auth, page.version, request, expectedDraft, locateTarget)) {
                 is ActionResult.Rejected -> {
                     val status = synchronized(this) {
                         if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
@@ -465,7 +473,10 @@ internal class Navigation(
             runtime.reportPageFact(auth, "RETURN_CONTROL_UNAVAILABLE", faultConfirmed = false)
             return null
         }
-        if (tap(auth, page, target, step) == GestureStatus.NOT_DISPATCHED) return null
+        val status = tap(auth, page, target, step) { fresh ->
+            if (sourceOnly(fresh)) control(fresh) else null
+        }
+        if (status == GestureStatus.NOT_DISPATCHED) return null
         // Even completed physical gestures are not a return receipt.
         return confirmed(auth, accept = destinationOnly)
     }

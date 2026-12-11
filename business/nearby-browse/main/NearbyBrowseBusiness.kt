@@ -152,7 +152,10 @@ internal class NearbyBrowseBusiness(
             closing = PendingAction(lease, page.version, actionId)
             val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                 GestureExecutionContext(coordinates), "nearby-ad-close")
-            return when (val result = runtime.submitAction(lease, page.version, request)) {
+            val result = runtime.submitAction(lease, page.version, request) { fresh ->
+                NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close
+            }
+            return when (result) {
                 is ActionResult.Submitted -> random.nextLong(500, 701)
                 is ActionResult.Rejected -> {
                     if (result.reason != ActionResult.Reason.ACTION_PENDING) closing = null
@@ -190,7 +193,10 @@ internal class NearbyBrowseBusiness(
                 VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "nearby-list-scroll"
         )
-        return when (val submitted = runtime.submitAction(lease, page.version, request)) {
+        val submitted = runtime.submitAction(lease, page.version, request) { fresh ->
+            NearbyPage.read(fresh)?.scrollRegion
+        }
+        return when (submitted) {
             is ActionResult.Submitted -> random.nextLong(500, 701)
             is ActionResult.Rejected -> {
                 if (submitted.reason != ActionResult.Reason.ACTION_PENDING) {
@@ -228,8 +234,12 @@ internal class NearbyBrowseBusiness(
         endingAction = PendingAction(lease, page.version, actionId)
         val request = GestureIntentRequest(actionId, intent, GestureExecutionContext(coordinate),
             if (endingStep == 0) "nearby-close-dynamic" else "nearby-close-home")
-        return when (val result = runtime.submitClosingNavigation(lease, page.version, request,
-            "dynamic-browsing", NearbyPage::homeControl)) {
+        val result = runtime.submitClosingNavigation(
+            lease, page.version, request, "dynamic-browsing",
+            if (intent is GestureIntent.Tap) NearbyPage::dynamicControl else NearbyPage::homeControl,
+            NearbyPage::homeControl
+        )
+        return when (result) {
             is ActionResult.Submitted -> random.nextLong(500, 701)
             is ActionResult.Rejected -> {
                 if (result.reason != ActionResult.Reason.ACTION_PENDING) endingAction = null

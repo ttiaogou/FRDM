@@ -861,8 +861,11 @@ class DynamicReadingTest {
                                       onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
                 if (partial) AccessibilityReadResult.Partial(partialRoot, ReadRejection.NODE_UNAVAILABLE,
                     queryStage = "TREE_TRAVERSAL") else AccessibilityReadResult.Success(original.nodes)
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds) =
-                AccessibilityReadResult.Success(Unit)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
+                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
+                if (includeText == null) AccessibilityReadResult.Success(null)
+                else nodeSnapshot(expected.windowId, includeText,
+                    com.freedom.accessibility.api.CapturePurpose.BUSINESS, null)
         }
         com.freedom.runtime.control.PublicRuntimeImpl(source).use { runtime ->
             val admitted = java.util.concurrent.atomic.AtomicReference<OperationLease?>()

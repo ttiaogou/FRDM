@@ -387,8 +387,32 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         override fun validateActionWindow(
             expected: WindowSnapshot,
-            area: ScreenBounds
-        ): AccessibilityReadResult<Unit> = read(topologyOnly = true, queryOperation = QueryOperation.ACTION_WINDOW) { it.validateActionWindow(expected, area) }
+            area: ScreenBounds,
+            includeText: Boolean?
+        ): AccessibilityReadResult<NodeSnapshot?> =
+            read(topologyOnly = includeText == null, queryOperation = QueryOperation.ACTION_WINDOW) { query ->
+                val nodes: AccessibilityReadResult<NodeSnapshot?> = if (includeText == null) {
+                    AccessibilityReadResult.Success(null)
+                } else {
+                    var selected: WindowSnapshot? = null
+                    val sampled = query.nodeSnapshot(expected.windowId, includeText, CapturePurpose.BUSINESS) {
+                        selected = it
+                    }
+                    if (sampled is AccessibilityReadResult.Rejected) return@read sampled
+                    if (selected != expected) return@read AccessibilityReadResult.Rejected(
+                        ReadRejection.STALE, queryStage = QueryStage.WINDOW_SELECTION.name
+                    )
+                    sampled
+                }
+                // Check the actual trajectory and obstruction after sampling, in the same bounded lane.
+                when (val window = query.validateActionWindow(expected, area)) {
+                    is AccessibilityReadResult.Success -> nodes
+                    is AccessibilityReadResult.Rejected -> window
+                    is AccessibilityReadResult.Partial -> AccessibilityReadResult.Rejected(
+                        window.reason, queryStage = window.queryStage
+                    )
+                }
+            }
 
         override fun nodeSnapshot(
             windowId: Int?,

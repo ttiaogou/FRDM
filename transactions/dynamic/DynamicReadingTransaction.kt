@@ -379,7 +379,26 @@ internal class DynamicReadingTransaction(
         val step = Pending(auth, page.version, request.id, kind, before, expected,
             page.window.takeIf { kind == Kind.COMMENTS && before?.position != null })
         pending = step
-        return when (val submitted = runtime.submitAction(auth, page.version, request)) {
+        val entryRegion = (intent as? GestureIntent.Tap)?.targetBounds?.let {
+            ScreenBounds(it.left, it.top, it.right, it.bottom)
+        }
+        val submitted = runtime.submitAction(auth, page.version, request) { fresh ->
+            if (kind == Kind.ENTRY) {
+                if (sourceMatches(fresh)) locateRegions(fresh)?.singleOrNull { it == entryRegion } else null
+            } else {
+                val surface = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)
+                val current = surface?.takeIf {
+                    it.kind == before?.kind && it.readingEvidenceComplete
+                }
+                when (kind) {
+                    Kind.VERTICAL -> current?.takeUnless { it.bottom }?.viewport
+                    Kind.HORIZONTAL -> current?.takeIf { it.position != null && it.position == before?.position }?.viewport
+                    Kind.COMMENTS -> current?.takeIf { it.position == before?.position }?.commentControl
+                    Kind.ENTRY -> null
+                }
+            }
+        }
+        return when (submitted) {
             is ActionResult.Submitted -> 250L
             is ActionResult.Rejected -> {
                 if (submitted.reason == ActionResult.Reason.ACTION_PENDING) {

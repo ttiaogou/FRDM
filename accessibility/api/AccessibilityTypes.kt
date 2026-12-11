@@ -388,11 +388,13 @@ interface AccessibilityClient {
         onWindowSelected: ((WindowSnapshot) -> Unit)? = null
     ): AccessibilityReadResult<NodeSnapshot>
 
-    /** Bounded off-main check of current action-window topology. */
+    /** Bounded action-lane evidence. A first dispatch requests a detached tree
+     * with its normal field policy; retained-pointer continuations need topology only. */
     fun validateActionWindow(
         expected: WindowSnapshot,
-        area: ScreenBounds
-    ): AccessibilityReadResult<Unit> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+        area: ScreenBounds,
+        includeText: Boolean?
+    ): AccessibilityReadResult<NodeSnapshot?> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
 
     /** Internal platform access for the runtime's authorized editor operation only. */
     fun accessEditor(

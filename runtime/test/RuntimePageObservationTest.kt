@@ -65,9 +65,14 @@ class RuntimePageObservationTest {
             activeWindowQueries.incrementAndGet()
             return failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
         }
-        override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
-            if (actionWindowAllowed && expected == window && actionAreaAllowed(area)) AccessibilityReadResult.Success(Unit)
+        override fun validateActionWindow(
+            expected: WindowSnapshot, area: ScreenBounds, includeText: Boolean?
+        ): AccessibilityReadResult<NodeSnapshot?> {
+            val sampled = if (includeText == null) AccessibilityReadResult.Success(null)
+            else nodeSnapshot(window.windowId, includeText, CapturePurpose.BUSINESS, null)
+            return if (actionWindowAllowed && expected == window && actionAreaAllowed(area)) sampled
             else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
+        }
         override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
                                   onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
             reads.incrementAndGet()

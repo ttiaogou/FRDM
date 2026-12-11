@@ -290,8 +290,11 @@ internal class ProfileTransaction(
                     if (target == null) {
                         runtime.reportPageFact(auth, "PROFILE_AVATAR_UNAVAILABLE", faultConfirmed = false)
                         readout = ProfileResult(ProfileOutcome.MISSING)
-                    } else if (nav.tap(auth, source, target, entry) == GestureStatus.NOT_DISPATCHED) {
-                        readout = ProfileResult(ProfileOutcome.MISSING)
+                    } else {
+                        val status = nav.tap(auth, source, target, entry) { fresh ->
+                            if (origin(fresh)) avatar(fresh) else null
+                        }
+                        if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
                     }
                 }
                 if (readout == null) {
@@ -316,7 +319,14 @@ internal class ProfileTransaction(
                             if (viewport == null) {
                                 runtime.reportPageFact(auth, "PROFILE_VIEWPORT_UNAVAILABLE", faultConfirmed = false)
                             } else {
-                                if (nav.swipeUp(auth, current, viewport, scroll) == GestureStatus.NOT_DISPATCHED)
+                                val status = nav.swipeUp(auth, current, viewport, scroll) { fresh ->
+                                    if (fresh.window.windowId != current.window.windowId || origin(fresh)) null
+                                    else profileSurface(fresh)?.takeIf {
+                                        val identity = profileId(it)
+                                        identity.value == null && !identity.conflict
+                                    }?.let(::profileViewport)
+                                }
+                                if (status == GestureStatus.NOT_DISPATCHED)
                                     return ProfileResult(ProfileOutcome.RETRYABLE)
                                 // The already confirmed visit may consume identity as a sampled
                                 // fact. Return navigation and further actions still obtain their

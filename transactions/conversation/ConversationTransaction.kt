@@ -39,6 +39,18 @@ class ConversationEntry(
         require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
         require(matchedContactId == null || locateSelectedAvatar != null && !browsePersonalDynamics)
     }
+    internal fun entryBounds(page: PageSnapshot, tree: PageTree): ScreenBounds? {
+        val target = locateSelectedRow(page)
+        val exact = tree.entries.singleOrNull {
+            it.node === target && tree.usable(it) && it.node.clickable
+        }
+        return exact?.let { entry ->
+            locateEntryRegion(page, entry.node)?.takeIf {
+                entry.node.bounds.contains(it) && tree.window.contains(it)
+            }
+        }
+    }
+
     internal fun avatarBounds(page: PageSnapshot): ScreenBounds? {
         val tree = PageTree.read(page, requireText = false) ?: return null
         val row = locateSelectedRow(page) ?: return null
@@ -236,20 +248,17 @@ internal class ConversationTransactionImpl(
                 if (!entry.submitted) {
                     val page = nav.readExistingOrFresh(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
                     val tree = PageTree.read(page, requireText = false) ?: return retry("SOURCE_INCOMPLETE")
-                    val target = selected.locateSelectedRow(page)
-                    val exact = tree.entries.singleOrNull {
-                        it.node === target && tree.usable(it) && it.node.clickable
-                    }
-                    val region = exact?.let { entry ->
-                        selected.locateEntryRegion(page, entry.node)?.takeIf {
-                            entry.node.bounds.contains(it) && tree.window.contains(it)
-                        }
-                    }
+                    val region = selected.entryBounds(page, tree)
                     if (region == null) {
                         runtime.reportPageFact(auth, "SELECTED_ROW_NOT_ACTIONABLE", faultConfirmed = false)
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
-                    } else if (nav.tap(auth, page, region, entry) == GestureStatus.NOT_DISPATCHED) {
-                        final = retry("ENTRY_NOT_DISPATCHED")
+                    } else {
+                        val status = nav.tap(auth, page, region, entry) { fresh ->
+                            if (selected.sourceMatches(fresh))
+                                PageTree.read(fresh, requireText = false)?.let { selected.entryBounds(fresh, it) }
+                            else null
+                        }
+                        if (status == GestureStatus.NOT_DISPATCHED) final = retry("ENTRY_NOT_DISPATCHED")
                     }
                 }
                 if (final == null) {

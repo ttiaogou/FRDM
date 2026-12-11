@@ -79,7 +79,11 @@ class PublicRuntimeImpl(
         val page: PageSnapshot,
         val request: GestureIntentRequest,
         val area: ScreenBounds,
-        val taskId: String?
+        val taskId: String?,
+        val topologyRevision: Long,
+        val includeText: Boolean,
+        val locateTarget: (PageSnapshot) -> ScreenBounds?,
+        val expectedDraft: Pair<EditorTarget, String>?
     ) {
         var cancelRequested = false
         var reported = false
@@ -1186,6 +1190,22 @@ class PublicRuntimeImpl(
             factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = evidence)
     }
 
+    /** Reuse the same competing-page interpretation for ordinary observations and
+     * detached action evidence. Neither this read-only check nor an idle match grants a lease. */
+    private fun matchMainPages(
+        evidence: PageSnapshot,
+        candidates: List<RuntimeBusiness>
+    ): Triple<List<RuntimeBusiness>, Boolean, Boolean> {
+        val evaluated = candidates.map { business ->
+            business to runCatching { business.admissionRejection(evidence) }
+        }
+        val matched = evaluated.filter { (_, result) ->
+            result.isSuccess && (result.getOrNull() == null || result.getOrNull() == "ADMISSION_IDLE")
+        }.map { it.first }
+        return Triple(matched, evaluated.any { it.second.isFailure },
+            evaluated.any { it.second.getOrNull() == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN })
+    }
+
     /** Keep the newly sampled evidence local until its ownership is resolved.
      * Unknown/transition pages alone never revoke an authorized parent-child chain.
      * A confirmed different main page is not usable by the old owner during round closure. */
@@ -1247,21 +1267,13 @@ class PublicRuntimeImpl(
                         returning == null && closingNavigation == null
                 })
         }
-        val evaluated = alternatives.map { business ->
-            business to runCatching { business.admissionRejection(evidence) }
-        }
-        val matched = evaluated.filter { (_, result) ->
-            result.isSuccess && (result.getOrNull() == null || result.getOrNull() == "ADMISSION_IDLE")
-        }.map { it.first }
+        val (matched, mainCallbackFailed, unresolved) = matchMainPages(evidence, alternatives)
         val childProof = evaluatedChild?.let { child ->
             runCatching { child.transaction.confirmsScopedPage(evidence) }
         }
         val childMatched = childProof?.getOrNull() == true
-        val callbackFailed = evaluated.any { it.second.isFailure } || childProof?.isFailure == true
+        val callbackFailed = mainCallbackFailed || childProof?.isFailure == true
         val conflict = matched.size > 1 || childMatched && matched.isNotEmpty()
-        val unresolved = evaluated.any {
-            it.second.getOrNull() == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
-        }
 
         fun ownershipFailureLocked(preserveContent: Boolean = false): AccessibilityReadResult<PageSnapshot>? {
             val failure = candidateFailureLocked(preserveContent)
@@ -1693,8 +1705,12 @@ class PublicRuntimeImpl(
                 synchronized(lock) { denied(reservation, "TRAJECTORY_OUTSIDE_AUTHORIZED_AREA") }
                 return@GestureRequestGuard false
             }
-            val validation = accessibility.validateActionWindow(reservation.page.window, actual)
-            if (validation !is AccessibilityReadResult.Success) {
+            val validation = accessibility.validateActionWindow(
+                reservation.page.window, actual, reservation.includeText.takeIf { segmentIndex == 0 }
+            )
+            if (validation is AccessibilityReadResult.Rejected ||
+                segmentIndex != 0 && validation !is AccessibilityReadResult.Success
+            ) {
                 synchronized(lock) {
                     val rejected = validation as? AccessibilityReadResult.Rejected
                     val queryFault = rejected?.reason == ReadRejection.BUSY &&
@@ -1709,10 +1725,103 @@ class PublicRuntimeImpl(
                 }
                 return@GestureRequestGuard false
             }
+            if (segmentIndex == 0) {
+                val nodes = when (validation) {
+                    is AccessibilityReadResult.Success -> validation.value
+                    is AccessibilityReadResult.Partial -> validation.value
+                    is AccessibilityReadResult.Rejected -> null
+                }
+                if (nodes == null) {
+                    synchronized(lock) { denied(reservation, "TARGET_EVIDENCE_UNAVAILABLE") }
+                    return@GestureRequestGuard false
+                }
+                val partial = (validation as? AccessibilityReadResult.Partial)?.reason
+                    ?: ReadRejection.EVIDENCE_UNKNOWN.takeIf { nodes.truncated }
+                val (candidate, alternatives, closingDestination) = synchronized(lock) {
+                    val now = accessibility.status()
+                    val rejection = actionGuardRejectionLocked(reservation, now, segmentIndex)
+                        ?: "TARGET_SAMPLE_CHANGED".takeIf { now != checkedStatus }
+                    if (rejection != null) {
+                        denied(reservation, rejection)
+                        null
+                    } else Triple(
+                        PageSnapshot(
+                            ++version, reservation.page.generation, now.connectionGeneration,
+                            now.configurationGeneration, reservation.page.window,
+                            System.nanoTime() / 1_000_000L, nodes, checkedStatus.windowRevision, partial,
+                            windowRevisionAfterCapture = now.windowRevision,
+                            queryStage = (validation as? AccessibilityReadResult.Partial)?.queryStage
+                                ?: "NODE_TRUNCATION_REASON_UNKNOWN".takeIf {
+                                    validation is AccessibilityReadResult.Success && nodes.truncated
+                                }
+                        ),
+                        businesses.values.filter { it.id != reservation.authorization.businessId },
+                        closingNavigation?.takeIf { it.secondId == request.id }?.destination
+                    )
+                } ?: return@GestureRequestGuard false
+                // No installation, owner readmission, publication or business state changes.
+                // The original owner supplies its existing pure target projection.
+                val located = runCatching { reservation.locateTarget(candidate) }
+                val targetRejection = when {
+                    located.isFailure -> "TARGET_CALLBACK_FAILED"
+                    located.getOrNull() != reservation.area -> "TARGET_NOT_CONFIRMED"
+                    else -> {
+                        val (matched, failed, unresolved) = matchMainPages(candidate, alternatives)
+                        when {
+                            failed -> "TARGET_PAGE_CALLBACK_FAILED"
+                            unresolved -> "TARGET_PAGE_OWNERSHIP_UNKNOWN"
+                            closingDestination == null && matched.isNotEmpty() ||
+                                closingDestination != null && matched.singleOrNull()?.id != closingDestination ->
+                                "TARGET_PAGE_OWNERSHIP_CHANGED"
+                            else -> null
+                        }
+                    }
+                }
+                if (targetRejection != null) {
+                    synchronized(lock) {
+                        val current = actionGuardRejectionLocked(reservation, accessibility.status(), segmentIndex)
+                        if (current == null) {
+                            // The old observation cannot prove this target, even without an event.
+                            // Retain the lease and let the original result/recheck path observe again.
+                            invalidateLocked()
+                        }
+                        denied(reservation, current ?: targetRejection,
+                            faultConfirmed = current == null && targetRejection in
+                                setOf("TARGET_CALLBACK_FAILED", "TARGET_PAGE_CALLBACK_FAILED"))
+                    }
+                    return@GestureRequestGuard false
+                }
+                reservation.expectedDraft?.let { (editor, expected) ->
+                    val read = accessibility.accessEditor(
+                        candidate.window, editor, EditorOperation.Read,
+                        EditorDispatchGuard { readText ->
+                            val allowed = synchronized(lock) {
+                                val now = accessibility.status()
+                                actionGuardRejectionLocked(reservation, now, 0) == null && now == checkedStatus
+                            }
+                            if (allowed) readText() else EditorOutcome.Rejected(EditorOutcome.Reason.CANCELLED)
+                        }
+                    )
+                    if ((read as? EditorOutcome.Text)?.value != expected) {
+                        synchronized(lock) {
+                            val current = actionGuardRejectionLocked(reservation, accessibility.status(), 0)
+                            if (current == null) invalidateLocked()
+                            val failure = read as? EditorOutcome.Rejected
+                            val queryFault = failure?.reason == EditorOutcome.Reason.BUSY &&
+                                queryBlockedInScope(failure.queryBlockedScope, checkedStatus) && current == null
+                            denied(reservation, current ?: if (queryFault) "EDITOR_QUERY_SLOT_BLOCKED_AFTER_DEADLINE"
+                                else "DRAFT_" + (failure?.readReason?.name ?: failure?.reason?.name ?: "NOT_CONFIRMED"),
+                                faultConfirmed = queryFault)
+                        }
+                        return@GestureRequestGuard false
+                    }
+                }
+            }
             synchronized(lock) {
                 val now = accessibility.status()
                 val rejection = actionGuardRejectionLocked(reservation, now, segmentIndex)
                     ?: "WINDOW_TOPOLOGY_CHANGED".takeIf { now.windowTopologyRevision != checkedStatus.windowTopologyRevision }
+                    ?: "TARGET_SAMPLE_CHANGED".takeIf { segmentIndex == 0 && now.windowRevision != checkedStatus.windowRevision }
                 if (rejection != null) {
                     denied(reservation, rejection)
                     false
@@ -1743,9 +1852,9 @@ class PublicRuntimeImpl(
         if (closingNavigation?.let { it.owner === action.authorization && it.expired() } == true)
             return "CLOSING_NAVIGATION_EXPIRED"
         if (segmentIndex == 0) {
-            if (!freshEvidenceLocked(action.page, now))
+            if (page !== action.page || now.windowTopologyRevision != action.topologyRevision)
                 return "STALE_PAGE"
-            if (action.dispatchTopologyRevision != null) return "FIRST_ALREADY_DISPATCHED"
+            if (action.dispatchAttempted || action.dispatchTopologyRevision != null) return "FIRST_ALREADY_DISPATCHED"
         } else {
             // The trusted adapter's continuation belongs to the original reservation.
             // Window/state signals can indicate a same-window route change. Stop
@@ -2004,21 +2113,26 @@ class PublicRuntimeImpl(
     override fun submitAction(
         authorization: OperationAuthorization,
         pageVersion: Long,
-        request: GestureIntentRequest
-    ): ActionResult = submit(authorization, pageVersion, request, null)
+        request: GestureIntentRequest,
+        expectedDraft: Pair<EditorTarget, String>?,
+        locateTarget: (PageSnapshot) -> ScreenBounds?
+    ): ActionResult = submit(authorization, pageVersion, request, locateTarget, expectedDraft, null)
 
     override fun submitClosingNavigation(
         lease: OperationLease,
         pageVersion: Long,
         request: GestureIntentRequest,
         destinationBusinessId: String,
+        locateTarget: (PageSnapshot) -> ScreenBounds?,
         locateContinuation: (PageSnapshot) -> ScreenBounds?
-    ): ActionResult = submit(lease, pageVersion, request, destinationBusinessId to locateContinuation)
+    ): ActionResult = submit(lease, pageVersion, request, locateTarget, null, destinationBusinessId to locateContinuation)
 
     private fun submit(
         authorization: OperationAuthorization,
         pageVersion: Long,
         request: GestureIntentRequest,
+        locateTarget: (PageSnapshot) -> ScreenBounds?,
+        expectedDraft: Pair<EditorTarget, String>?,
         route: Pair<String, (PageSnapshot) -> ScreenBounds?>?
     ): ActionResult {
         // Business-owned component projection runs outside the authority lock.
@@ -2088,7 +2202,10 @@ class PublicRuntimeImpl(
                     closing.secondId = request.id
                 }
             }
-            PendingAction(authorization, owner, host, evidence, request, area, authorization.rootTaskId).also {
+            PendingAction(
+                authorization, owner, host, evidence, request, area, authorization.rootTaskId,
+                now.windowTopologyRevision, needsPageTextLocked(), locateTarget, expectedDraft
+            ).also {
                 pendingAction = it
                 actionFactLocked(it, RuntimeFactKind.ACTION_REQUESTED)
             }

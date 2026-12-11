@@ -712,6 +712,20 @@ internal class MessageTransactionImpl(
                         action, GestureIntent.Tap(rect, rect, Random.nextLong(80, 121)),
                         GestureExecutionContext(coordinates), "message-send"
                     )
+                    // Use the existing parser's detached native row facts, not another
+                    // alignment, OCR request or durable side effect inside the guard.
+                    val raw = MessageParser.parse(ready.page)
+                    fun rowFacts(observed: MessageObservation) = observed.rows.map {
+                        listOf(it.visualIdentity, it.contentRevision, it.direction, it.kind,
+                            it.status, it.structureConfirmed, it.ocrRegion)
+                    }
+                    val baseline = rowFacts(raw)
+                    // Native verified rows can be re-proven after unrelated content changes.
+                    // Opaque content and admitted OCR pixels have no equivalent detached
+                    // node proof: retain the prior revision restriction for that baseline.
+                    val requiresOriginalRevision = raw.rows.any {
+                        it.quality != ContentQuality.VERIFIED || it.ocrRegion != null
+                    } || ready.observation.rows.any { it.ocrEvidence != null }
                     if (!input.matches(auth, ready.page, controls.editor, text))
                         return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                     // Persist the pre-dispatch baseline before any platform submission.
@@ -724,7 +738,21 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "FINAL_EVIDENCE_STALE", confirmedCount)
                     }
                     val step = ActionStep()
-                    val gesture = nav.submit(auth, ready.page, intent, step)
+                    val gesture = nav.submit(auth, ready.page, intent, step, controls.editor to text) { fresh ->
+                        val proof = target.prove(fresh)
+                        if (proof == null || proof.scope != scope || !proof.directChat || !proof.atLatest ||
+                            requiresOriginalRevision && fresh.windowRevision != ready.page.windowRevision
+                        ) null
+                        else {
+                            val current = MomoComposer.resolve(fresh)
+                            val observed = MessageParser.parse(fresh)
+                            if (current != null && current.editor == controls.editor &&
+                                observed.chatCandidate == raw.chatCandidate &&
+                                observed.status == raw.status && observed.listBounds == raw.listBounds &&
+                                rowFacts(observed) == baseline
+                            ) current.send else null
+                        }
+                    }
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
                         data.confirmNotDispatched(ticket)
                         dispatched = false

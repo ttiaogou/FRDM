@@ -351,10 +351,16 @@ interface PublicRuntime : PageAccess {
 
     fun release(lease: OperationLease, roundOutcome: RuntimeRoundOutcome? = null): Boolean
 
+    /** The owner re-locates this exact target on detached fresh evidence, without
+     * accessing runtime operations, waiting, storing data or changing business state.
+     * A null or different region cannot authorize the already generated command.
+     * A send additionally supplies the draft to re-read through the existing editor channel. */
     fun submitAction(
         authorization: OperationAuthorization,
         pageVersion: Long,
-        request: GestureIntentRequest
+        request: GestureIntentRequest,
+        expectedDraft: Pair<EditorTarget, String>? = null,
+        locateTarget: (PageSnapshot) -> ScreenBounds?
     ): ActionResult
 
     /** One root-owned closing route: tap, then a fresh target-bound double tap on the
@@ -365,6 +371,7 @@ interface PublicRuntime : PageAccess {
         pageVersion: Long,
         request: GestureIntentRequest,
         destinationBusinessId: String,
+        locateTarget: (PageSnapshot) -> ScreenBounds?,
         locateContinuation: (PageSnapshot) -> ScreenBounds?
     ): ActionResult = ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
 

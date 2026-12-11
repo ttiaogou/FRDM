@@ -36,6 +36,12 @@ class RuntimeAuthorizationTest {
         override fun execute(lease: OperationLease): Long? = null
     }
 
+    private fun fixtureActionTarget(rootId: String, area: ScreenRect): (PageSnapshot) -> ScreenBounds? =
+        { page ->
+            ScreenBounds(area.left, area.top, area.right, area.bottom)
+                .takeIf { page.nodes.viewId == rootId && page.partialReason == null }
+        }
+
     private fun await(condition: () -> Boolean) {
         val end = System.nanoTime() + 5_000_000_000L
         while (!condition() && System.nanoTime() < end) Thread.sleep(10)
@@ -780,7 +786,7 @@ class RuntimeAuthorizationTest {
             val request = GestureIntentRequest("drain-fault", GestureIntent.Tap(rect, rect, 100),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
             val initial = business.version()
-            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, initial, request))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, initial, request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             val callback = checkNotNull(listener)
             callback.onResult(GestureResult(request.id, GestureStatus.UNKNOWN, "test_unknown"))
             assertFalse(runtime.release(root))
@@ -836,8 +842,9 @@ class RuntimeAuthorizationTest {
             val locate: (PageSnapshot) -> ScreenBounds? = {
                 if (it.nodes.viewId == "second-page") ScreenBounds(40, 40, 60, 60) else null
             }
-            assertTrue(runtime.submitClosingNavigation(root, first.version(), double, second.id, locate) is ActionResult.Rejected)
-            assertEquals(ActionResult.Submitted(tap.id), runtime.submitClosingNavigation(root, first.version(), tap, second.id, locate))
+            assertTrue(runtime.submitClosingNavigation(root, first.version(), double, second.id, locate, locate) is ActionResult.Rejected)
+            assertEquals(ActionResult.Submitted(tap.id), runtime.submitClosingNavigation(root, first.version(), tap, second.id,
+                fixtureActionTarget("first-page", a), locate))
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(tap, a, 0) { markAttempted -> markAttempted(); true })
             source.rootId = "second-page"
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
@@ -847,10 +854,10 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.isCurrent(root))
             assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
             assertNull(runtime.authorizeChild(root, first.version(), Transaction("forbidden")) { _, _ -> })
-            assertTrue(runtime.submitAction(root, first.version(), double) is ActionResult.Rejected)
+            assertTrue(runtime.submitAction(root, first.version(), double, locateTarget = locate) is ActionResult.Rejected)
             val wrong = double.copy(id = "wrong-control", intent = GestureIntent.DoubleTap(a, a, 90, 150))
-            assertTrue(runtime.submitClosingNavigation(root, first.version(), wrong, second.id, locate) is ActionResult.Rejected)
-            assertEquals(ActionResult.Submitted(double.id), runtime.submitClosingNavigation(root, first.version(), double, second.id, locate))
+            assertTrue(runtime.submitClosingNavigation(root, first.version(), wrong, second.id, locate, locate) is ActionResult.Rejected)
+            assertEquals(ActionResult.Submitted(double.id), runtime.submitClosingNavigation(root, first.version(), double, second.id, locate, locate))
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(double, z, 0) { markAttempted -> markAttempted(); true })
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(double, z, 1) { markAttempted -> markAttempted(); true })
             listener!!.onResult(GestureResult(double.id, GestureStatus.COMPLETED))
@@ -889,7 +896,8 @@ class RuntimeAuthorizationTest {
                 val rect = ScreenRect(10, 10, 30, 30)
                 val request = GestureIntentRequest("closing", GestureIntent.Tap(rect, rect, 90),
                     GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
-                assertTrue(runtime.submitClosingNavigation(root, first.version(), request, second.id) {
+                assertTrue(runtime.submitClosingNavigation(root, first.version(), request, second.id,
+                    fixtureActionTarget("first-page", rect)) {
                     ScreenBounds(10, 10, 30, 30)
                 } is ActionResult.Submitted)
                 assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
@@ -1060,11 +1068,11 @@ class RuntimeAuthorizationTest {
             val request = GestureIntentRequest("test-action", GestureIntent.Tap(rect, rect, 100),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
             assertEquals(ActionResult.Rejected(ActionResult.Reason.NOT_CURRENT_OWNER),
-                runtime.submitAction(root, child.version(), request))
+                runtime.submitAction(root, child.version(), request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             assertEquals(ActionResult.Rejected(ActionResult.Reason.NOT_CURRENT_OWNER),
-                runtime.submitAction(authorization.copy(), child.version(), request))
+                runtime.submitAction(authorization.copy(), child.version(), request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             assertEquals(ActionResult.Submitted(request.id),
-                runtime.submitAction(authorization, child.version(), request))
+                runtime.submitAction(authorization, child.version(), request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
             assertFalse(runtime.completeChild(authorization, child.version(), success))
             val before = child.version()
@@ -1088,7 +1096,7 @@ class RuntimeAuthorizationTest {
             await { nextChild.pages.isNotEmpty() }
             val unknownRequest = request.copy(id = "unknown-action")
             assertEquals(ActionResult.Submitted(unknownRequest.id),
-                runtime.submitAction(next, nextChild.version(), unknownRequest))
+                runtime.submitAction(next, nextChild.version(), unknownRequest, locateTarget = fixtureActionTarget(source.rootId, rect)))
             val unknownVersion = nextChild.version()
             listener!!.onResult(GestureResult(unknownRequest.id, GestureStatus.UNKNOWN,
                 "platform_callback_timeout", faultConfirmed = true))
@@ -1174,6 +1182,169 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun firstDispatchUsesFreshTargetEvidenceInsteadOfOriginalContentRevision() {
+        for (mode in listOf("unrelated", "replacement", "partial", "competing", "during_read", "topology", "revoked")) {
+            val source = RuntimePageObservationTest.Source()
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            var listener: GestureListener? = null
+            PublicRuntimeImpl(source).use { runtime ->
+                runtime.installObservationSink { facts += it }
+                runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                    override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                        listener = callback
+                        return true
+                    }
+                    override fun cancel(id: String) = true
+                    override fun close() = Unit
+                })
+                var ownerAdmissions = 0
+                val business = Business("target-owner") { ownerAdmissions++; true }
+                val competitor = Business("other-owner") { page ->
+                    page.nodes.children.any { it.viewId == "other-main" }
+                }
+                runtime.register(business)
+                runtime.register(competitor)
+                runtime.start()
+                await { business.pages.isNotEmpty() }
+                val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+                val original = business.pages.last()
+                val admissions = ownerAdmissions
+                val rect = ScreenRect(10, 10, 30, 30)
+                val request = GestureIntentRequest("target-$mode", GestureIntent.Tap(rect, rect, 100),
+                    GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+                var sampled: PageSnapshot? = null
+                val locate = fixtureActionTarget(source.rootId, rect)
+                assertEquals(ActionResult.Submitted(request.id),
+                    runtime.submitAction(root, original.version, request) { evidence ->
+                        sampled = evidence
+                        locate(evidence)
+                    })
+                when (mode) {
+                    "unrelated" -> {
+                        source.editorNode = NodeSnapshot("TextView", "decoration", "changed", null,
+                            ScreenBounds(60, 60, 80, 80), true, false, emptyList(), false)
+                        source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                        source.event(revision = source.state.windowRevision)
+                        assertFalse(runtime.isPageCurrent(root, original))
+                    }
+                    "replacement" -> source.rootId = "other-target"
+                    "partial" -> source.normalPartial = ReadRejection.NODE_UNAVAILABLE
+                    "competing" -> source.editorNode = NodeSnapshot("View", "other-main", null, null,
+                        ScreenBounds(60, 60, 80, 80), true, false, emptyList(), false)
+                    "during_read" -> source.actionAreaAllowed = {
+                        source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                        true
+                    }
+                    "topology" -> source.state = source.state.copy(
+                        windowTopologyRevision = source.state.windowTopologyRevision + 1)
+                    "revoked" -> source.actionAreaAllowed = { runtime.stop(); true }
+                }
+                var attempts = 0
+                val dispatched = runtime.gestureGuard(source.state.connectionGeneration)
+                    .dispatchIfAllowed(request, rect, 0) { markAttempted ->
+                        markAttempted()
+                        attempts++
+                        true
+                    }
+                val allowed = mode == "unrelated"
+                assertEquals(mode, allowed, dispatched)
+                assertEquals(mode, if (allowed) 1 else 0, attempts)
+                assertEquals(mode, if (allowed) 1 else 0,
+                    facts.count { it.kind == RuntimeFactKind.ACTION_DISPATCHED })
+                if (mode != "revoked") assertTrue(runtime.isCurrent(root))
+                assertEquals(original.version, business.version())
+                assertEquals(admissions, ownerAdmissions)
+                when (mode) {
+                    "unrelated" -> {
+                        val evidence = checkNotNull(sampled)
+                        assertTrue(evidence.version > original.version)
+                        assertEquals(source.state.windowRevision, evidence.windowRevision)
+                        assertEquals(true, evidence.sampledRevisionsUnchanged)
+                        assertNotSame(original, evidence)
+                    }
+                    "replacement", "partial" -> {
+                        assertFalse(runtime.isPageCurrent(root, original))
+                        assertTrue(facts.any {
+                            it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
+                                it.reason == "FIRST_TARGET_NOT_CONFIRMED" && !it.faultConfirmed
+                        })
+                    }
+                    "competing" -> assertTrue(facts.any {
+                        it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
+                            it.reason == "FIRST_TARGET_PAGE_OWNERSHIP_CHANGED"
+                    })
+                    "during_read" -> assertTrue(facts.any {
+                        it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
+                            it.reason == "FIRST_TARGET_SAMPLE_CHANGED"
+                    })
+                }
+                source.normalPartial = null
+                source.actionAreaAllowed = { true }
+                val callback = checkNotNull(listener)
+                callback.onResult(GestureResult(request.id,
+                    if (allowed) GestureStatus.COMPLETED else GestureStatus.NOT_DISPATCHED))
+                callback.onDrained(request.id)
+                if (mode == "competing") await { !runtime.isCurrent(root) }
+                else if (mode != "revoked") {
+                    assertEquals(original.version, business.receipts.single().pageVersion)
+                    assertEquals(if (allowed) GestureStatus.COMPLETED else GestureStatus.NOT_DISPATCHED,
+                        business.receipts.single().result.status)
+                }
+            }
+        }
+    }
+
+    @Test fun reservedSendRechecksActualDraftThroughReadOnlyEditorOperation() {
+        for (actual in listOf("expected", "changed")) {
+            val source = RuntimePageObservationTest.Source()
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            val editor = EditorTarget("editor", "android.widget.EditText", ScreenBounds(5, 40, 70, 60))
+            source.editorNode = NodeSnapshot(editor.className, editor.viewId, null, null, editor.bounds,
+                true, false, emptyList(), false, editable = true, enabled = true)
+            var reads = 0
+            source.editorCall = { operation, guard ->
+                assertEquals(EditorOperation.Read, operation)
+                reads++
+                guard.execute { EditorOutcome.Text(actual) }
+            }
+            PublicRuntimeImpl(source).use { runtime ->
+                runtime.installObservationSink { facts += it }
+                runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                    override fun submit(request: GestureIntentRequest, callback: GestureListener) = true
+                    override fun cancel(id: String) = true
+                    override fun close() = Unit
+                })
+                val business = Business("send-owner")
+                runtime.register(business)
+                runtime.start()
+                await { business.pages.isNotEmpty() }
+                val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+                val original = business.pages.last()
+                val rect = ScreenRect(75, 40, 95, 60)
+                val request = GestureIntentRequest("draft-check", GestureIntent.Tap(rect, rect, 100),
+                    GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+                assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(
+                    root, original.version, request, editor to "expected", fixtureActionTarget(source.rootId, rect)))
+                assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.BUSY),
+                    runtime.operateEditor(root, original, editor, EditorOperation.Replace("", "x")))
+                assertEquals(0, reads)
+                var attempts = 0
+                val dispatched = runtime.gestureGuard(source.state.connectionGeneration)
+                    .dispatchIfAllowed(request, rect, 0) { markAttempted ->
+                        markAttempted()
+                        attempts++
+                        true
+                    }
+                assertEquals(actual == "expected", dispatched)
+                assertEquals(1, reads)
+                assertEquals(if (actual == "expected") 1 else 0, attempts)
+                if (actual != "expected") assertTrue(facts.any {
+                    it.kind == RuntimeFactKind.ACTION_GUARD_DENIED && it.reason == "FIRST_DRAFT_NOT_CONFIRMED"
+                })
+            }
+        }
+    }
+
     @Test fun finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt() {
         val source = RuntimePageObservationTest.Source()
         var listener: GestureListener? = null
@@ -1195,7 +1366,7 @@ class RuntimeAuthorizationTest {
             val rect = ScreenRect(10, 10, 30, 30)
             val request = GestureIntentRequest("guarded", GestureIntent.Tap(rect, rect, 100),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
-            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertFalse(guard.dispatchIfAllowed(request.copy(), rect, 0) { error("forged request") })
             source.actionWindowAllowed = false
@@ -1241,14 +1412,14 @@ class RuntimeAuthorizationTest {
             val rect = ScreenRect(10, 10, 30, 30)
             val request = GestureIntentRequest("reserved-page-action", GestureIntent.Tap(rect, rect, 100),
                 GestureExecutionContext(coordinates))
-            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(lease, page.version, request))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(lease, page.version, request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             assertTrue(runtime.isPageCurrent(lease, page))
             assertSame(page, runtime.currentPage(lease))
             assertFalse(runtime.isPageCurrent(lease.copy(), page))
             assertFalse(runtime.isPageCurrent(lease, page.copy()))
             assertNull(runtime.gestureCoordinates(lease, page))
             assertEquals(ActionResult.Rejected(ActionResult.Reason.ACTION_PENDING),
-                runtime.submitAction(lease, page.version, request.copy(id = "second")))
+                runtime.submitAction(lease, page.version, request.copy(id = "second"), locateTarget = fixtureActionTarget(source.rootId, rect)))
             assertNull(runtime.authorizeChild(lease, page.version, Transaction("child")) { _, _ -> })
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION),
                 runtime.capturePage(lease, page, ScreenBounds(10, 10, 30, 30)))
@@ -1279,7 +1450,7 @@ class RuntimeAuthorizationTest {
         var blocked = scope.copy(connectionGeneration = scope.connectionGeneration + 1)
         val gateway = object : com.freedom.accessibility.api.AccessibilityClient by source {
             override fun validateActionWindow(expected: com.freedom.accessibility.api.WindowSnapshot,
-                area: ScreenBounds): AccessibilityReadResult<Unit> =
+                area: ScreenBounds, includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
                 AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED",
                     queryBlockedScope = blocked)
         }
@@ -1310,7 +1481,7 @@ class RuntimeAuthorizationTest {
             val rect = ScreenRect(10, 10, 30, 30)
             val request = GestureIntentRequest("blocked-query-guard", GestureIntent.Tap(rect, rect, 100),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
-            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, page.version, request))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, page.version, request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             blocked = scope.copy(configurationGeneration = scope.configurationGeneration + 1)
             assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Blocked query must not dispatch") })
@@ -1351,7 +1522,7 @@ class RuntimeAuthorizationTest {
                 GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
             val originalVersion = business.version()
-            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, originalVersion, request))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, originalVersion, request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertFalse(guard.dispatchIfAllowed(request, trajectory, 1) { error("unstarted continuation") })
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true })
@@ -1422,7 +1593,7 @@ class RuntimeAuthorizationTest {
             val request = GestureIntentRequest("child-continuation-handoff",
                 GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
-            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(auth, original, request))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(auth, original, request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true })
 
@@ -1497,7 +1668,7 @@ class RuntimeAuthorizationTest {
             val request = GestureIntentRequest("topology",
                 GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
-            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true })
             source.actionAreaAllowed = {
@@ -1551,7 +1722,7 @@ class RuntimeAuthorizationTest {
                         java.util.UUID.randomUUID().toString(),
                         GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520),
                         GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0))
-                    ))
+                    ), locateTarget = fixtureActionTarget(source.rootId, rect))
                     return 0L
                 }
             }
@@ -1603,9 +1774,11 @@ class RuntimeAuthorizationTest {
                         java.util.UUID.randomUUID().toString(), intent,
                         GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0))
                     )
-                    val result = runtime.submitAction(lease, page.version, request(first))
+                    val result = runtime.submitAction(lease, page.version, request(first),
+                        locateTarget = fixtureActionTarget(source.rootId, first.viewport))
                     if (receipts.size >= 2 && result == ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)) {
-                        runtime.submitAction(lease, page.version, request(other))
+                        runtime.submitAction(lease, page.version, request(other),
+                            locateTarget = fixtureActionTarget(source.rootId, other.viewport))
                     }
                     return 0L
                 }
@@ -1680,7 +1853,7 @@ class RuntimeAuthorizationTest {
             val rect = ScreenRect(10, 10, 30, 30)
             val request = GestureIntentRequest("editor-mutual-exclusion", GestureIntent.Tap(rect, rect, 100),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
-            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(lease, page.version, request))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(lease, page.version, request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.BUSY),
                 runtime.operateEditor(lease, page, target, op))
             assertEquals(0, writes)

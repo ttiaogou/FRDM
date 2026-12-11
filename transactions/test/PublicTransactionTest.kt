@@ -306,7 +306,8 @@ class PublicTransactionTest {
             override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
                                       onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
                 AccessibilityReadResult.Success(initial.nodes)
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
+                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
                 error("Read must not dispatch")
         }
         PublicRuntimeImpl(source).use { runtime ->
@@ -383,7 +384,8 @@ class PublicTransactionTest {
                                       onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
                 if (partial) AccessibilityReadResult.Partial(root, ReadRejection.NODE_UNAVAILABLE,
                     queryStage = "TREE_TRAVERSAL") else AccessibilityReadResult.Success(initial.nodes)
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
+                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
                 error("Read-only fact must not dispatch")
         }
         PublicRuntimeImpl(source).use { runtime ->
@@ -472,8 +474,9 @@ class PublicTransactionTest {
             override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
                                       onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
                 AccessibilityReadResult.Success(shown)
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
-                AccessibilityReadResult.Success(Unit)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
+                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
+                AccessibilityReadResult.Success(shown.takeIf { includeText != null })
         }
         PublicRuntimeImpl(source).use { runtime ->
             val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
@@ -530,7 +533,9 @@ class PublicTransactionTest {
             assertTrue(independentlyConfirmed.capturedAtMillis >= current.capturedAtMillis + 500L)
             val back = checkNotNull(backControl(checkNotNull(PageTree.read(independentlyConfirmed)), ReturnSource.PROFILE))
             val step = ActionStep()
-            assertEquals(firstStatus, nav.tap(auth, independentlyConfirmed, back, step))
+            assertEquals(firstStatus, nav.tap(auth, independentlyConfirmed, back, step) { fresh ->
+                PageTree.read(fresh)?.let { backControl(it, ReturnSource.PROFILE) }
+            })
             assertTrue(step.submitted)
             assertTrue(from(checkNotNull(nav.settledTransition(auth, from, to))))
             assertEquals(1, requests.size)

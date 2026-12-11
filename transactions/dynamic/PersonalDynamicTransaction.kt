@@ -164,7 +164,12 @@ internal class PersonalDynamicTransaction(
                     return
                 }
                 val target = tab.bounds?.takeUnless { tab.selected } ?: return
-                if (nav.tap(auth, page, target, entry) == GestureStatus.NOT_DISPATCHED) return
+                val status = nav.tap(auth, page, target, entry) { fresh ->
+                    if (origin(fresh)) profileShell(fresh, requireText = false)?.let(::personalDynamicTab)
+                        ?.takeIf { it.count > 10 && !it.selected }?.bounds
+                    else null
+                }
+                if (status == GestureStatus.NOT_DISPATCHED) return
             }
             val arrived = nav.settledTransition(auth, origin, ::sourceMatches) ?: return
             if (origin(arrived)) {
@@ -251,7 +256,9 @@ internal class PersonalDynamicTransaction(
         }
         val region = scrollRegion ?: return
         val step = ActionStep()
-        val status = nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll")
+        val status = nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll") { fresh ->
+            feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
+        }
         if (status != GestureStatus.NOT_DISPATCHED) scroll = step
     }
 

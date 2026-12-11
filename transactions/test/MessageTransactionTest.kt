@@ -155,7 +155,8 @@ class MessageTransactionTest {
             override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
                                       onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
                 AccessibilityReadResult.Success(shown)
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
+                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
                 error("generation must not write")
         }
         fun <T> unused(type: Class<T>): T = type.cast(java.lang.reflect.Proxy.newProxyInstance(
@@ -379,7 +380,8 @@ class MessageTransactionTest {
                     AccessibilityReadResult.Partial(snapshot.nodes, it, queryStage = "TREE_TRAVERSAL")
                 } ?: AccessibilityReadResult.Success(snapshot.nodes)
             }
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
+                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
                 error("physical dispatch is not used in JVM test")
             fun display(snapshot: PageSnapshot) {
                 shown = snapshot
@@ -413,8 +415,16 @@ class MessageTransactionTest {
                 override fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot) =
                     com.freedom.core.accessibility.gesture.GestureCoordinateContext(0, 1000, 1000, 1f, 0)
                 override fun submitAction(authorization: OperationAuthorization, pageVersion: Long,
-                                          request: com.freedom.core.accessibility.gesture.GestureIntentRequest): ActionResult {
+                                          request: com.freedom.core.accessibility.gesture.GestureIntentRequest,
+                                          expectedDraft: Pair<EditorTarget, String>?,
+                                          locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
                     check(runtime.isCurrent(authorization) && typed == "回")
+                    val current = checkNotNull(runtime.currentPage(authorization))
+                    val actual = checkNotNull(locateTarget(current))
+                    val target = (request.intent as com.freedom.core.accessibility.gesture.GestureIntent.Tap).targetBounds
+                    assertEquals(ScreenBounds(target.left, target.top, target.right, target.bottom), actual)
+                    assertEquals(MomoComposer.resolve(current)?.editor, expectedDraft?.first)
+                    assertEquals(typed, expectedDraft?.second)
                     sends++
                     typed = ""
                     source.display(chat(true, sent = true))
