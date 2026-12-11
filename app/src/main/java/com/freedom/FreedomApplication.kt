@@ -85,11 +85,7 @@ class FreedomApplication : Application() {
                 runCatching {
                     val occurredAt = System.nanoTime()
                     ocrObservationRecords(event).forEach { record ->
-                        // Only recognition facts with an original transaction scope request page evidence.
-                        // Management diagnostics do not acquire the current business identity.
-                        val fault = if (record.nature != ObservationNature.NORMAL && record.correlation.transactionId != null)
-                            ObservationFaultRequest(occurredAt) else null
-                        source.submit(record, fault)
+                        source.submit(record, occurredAtNanos = occurredAt)
                     }
                 }
                 Unit
@@ -145,7 +141,7 @@ class FreedomApplication : Application() {
                 val record = ObservationRecord.fromInput(scope, requestId, expectedLength, result.confirmedUtf16Length,
                     result.attemptedSegments, result.lastWriteUnverified, result.status.name, result.faultConfirmed)
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
-                    record, fault = if (record.nature != ObservationNature.NORMAL) ObservationFaultRequest(occurredAt) else null
+                    record, occurredAtNanos = occurredAt
                 )
             })
     }
@@ -325,10 +321,8 @@ class FreedomApplication : Application() {
                         .toObservationScene(fact.pageSnapshot,
                             retainPrior = fact.kind == RuntimeFactKind.UNKNOWN_EVENT)
                 }
-            } ?: if (record.nature == ObservationNature.ANOMALY &&
-                (fact.kind == RuntimeFactKind.PAGE_ISSUE || fact.kind == RuntimeFactKind.ACTION_RESULT) &&
-                (fact.transactionId != null || fact.taskId != null || fact.pageVersion != null))
-                ObservationFaultRequest(occurredAt) else null,
+            },
+                occurredAtNanos = occurredAt,
                 nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
                 // independent node writer, not under the runtime authority lock.

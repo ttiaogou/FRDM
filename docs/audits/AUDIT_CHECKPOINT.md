@@ -1,6 +1,13 @@
 # Main 检查点
 
-## C1-04｜八项迁移验收与共性旧实现退役（专项候选 CI_PENDING / 设备 NOT_RUN）
+## C2-01｜三组现场取证触发条件收归观测（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 授权分支 obs/semantic-isolation-20261211，基线 3e3a1043e2c76b2520d17d0ff24c1fcb799d03e8，C1-04 CI48779459657 completed/success，架构、全模块登记回归、真实编译边界、双APK构建及配对发布通过，CodeQL skipped。Gradle554/Python49，C1共性八项迁移验收闭合；OCR专属、C2取证、C3源锁与字段、C4载体、C5/C6保持原批次，未核销MAIN-OBS-001。Main仍42a6b3c7，用户明确全部阶段后统一整合冲突。AGENTS及00/01/02/03/11/12/13/14/15、架构治理与业务保护规则已实读。
+- M04/C2-01：FreedomApplication原OCR、输入终态、运行异常三处record.nature/事务/页面/事件种类触发条件全部删除。既有唯一Observation.submit增加可选源发生时刻参数（原事实、非取证命令），在原nodes独立分支后，按原性质判定，优先使用原明确ObservationFaultRequest上下文，否则仅在已有源时刻时由观测判断原三类范围：input.execution INPUT_RESULT非NORMAL；ocr.host非NORMAL且原transactionId非空；runtime.foundation ANOMALY且PAGE_ISSUE/ACTION_RESULT并有原transactionId/taskId/pageIdentity。Runtime fromRuntime的pageIdentity与原pageVersion空值等价，明确故障无上下文不擅自新增默认采集；其他事实、未带源时刻的原调用保持原行为。宿主仅传原时刻及原平台只读适配，明确context时刻/截图闭包优先，原历史树/普通PAGE_SNAPSHOT路径保持原样，D01三处旧条件物理移除候选。
+- 原observeScene及双独立实时无等待队列、captureScene先发起再普通事件接纳、Incident后关联、隐私与无伪造父事件、原容量/缺失/忙时合同均未改；不新增入口/模块/管理器/线程/队列/重试或业务准入。C2-02专门核对平台读取、历史树/截图身份与资源关闭等边界；C2-03全量专项验收后才核销D01，不提前宣称设备或物理删除通过。
+- B05仅在现有ObservationTest新增 sourceScenePolicyPreservesOriginalScopeAndExactContext，覆盖原输入/有无事务OCR/运行异常范围、正常/无关/无源上下文排除、原身份原时刻、两实际读取、明确截图上下文优先与真实关联；原declaredPageFaultUsesInstalledSceneSourceWithoutSecondCallerReader及两个sourceAnomaly组合改走迁移后的自动触发入口，原断言保留；原explicitAndUnknownCaptureAttemptsSurviveFullLogQueue保留明确故障与未知两场景，再增加迁移后自动异常满队列仍读场景。原源业务及全部门禁不删不弱化。Gradle554→555，Python49不变，CI_PENDING；无完整本地Android构建，继续授权原远端CI。下一批 C2-02，先核实本次CI。
+
+## C1-04｜八项迁移验收与共性旧实现退役（CI48779459657 PASS / 设备 NOT_RUN）
 
 - 基线 98e0af563004d52e12ac84d4d099deddeedc72a5，C1-03 CI48777556232 completed/success，架构、全模块登记回归、真实编译边界、双APK构建签名及配对哈希发布通过，CodeQL skipped。Gradle553/Python49，报告artifact16519793463（GitHub清单digest 029a34f643d2151ab094d6f913f9373533f55508f515c82d1e58a083b3af6c60，未下载实际报告，不冒称回读校验）。按已批准V1.0第4节C1-04实际核对；Main仍42a6b3c7，用户明确全部阶段后统一整合冲突。
 - 对比C3-01最终组合 c63a41037f4b07a0d165e84b3065c8c0ffed1d39 至98e0af56共4提交、10个修改文件、生产仅FreedomApplication/MainActivity/ObservationEvent（无生产能力新增，无新文件）。两个宿主原共性直接构造与语义级别结果规则已消失；实际剩余OCR专属构造及三处取证条件分别属于C5/C2，OCR适配相较基线仅复用C1-02字段命名/分组；C3源锁与运行字段、C4事实载体原位保留。ObservationRecord原数据、nature优先级及Codec/Store/Pipeline在C1基线后不变；D02/D05/D06/D09共性旧实现静态无并存，不把OCR或源端必要事实接口列作本批删除。
@@ -13,7 +20,7 @@
 - M12：原inputObservationRecord迁至fromInput，原3回调直接使用；sourceInputSemanticsPreserveProgressAndExplicitFault及原TextInputTest保护真实计数、身份、等待起止、故障声明/输入业务；原宿主方法及InputStatus import退役，取证与载体分别留C2/C4。
 - M16：原MainActivity lifecycleEvent/uiEvent及FreedomApplication.reportFloating保留最薄实际接线，各调用fromLifecycle/fromUi/fromFloating；原HomePage/SettingsMenu/UiHost/FloatingWindowService及SAF真实行为未改；sourceUiAndFloatingSemanticsPreserveActualResultsWithoutDeclaringFaults、accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection及原UI回归通过；原宿主记录构造、MainActivity观测级别/结果import退役。
 - 架构：原verify.py唯一入口、观测反向依赖禁令、唯一两宿主、实际运行/无障碍接线负例均未削弱；C1-01由全宿主文字误匹配收紧到真实监听器范围，相关Python A01及真实编译负例CI通过。既有历史v1和退役阈值读取、隐私、OCR导出、AI传输、输入、UI等登记回归在固定98e0af56 CI通过。
-- 独立验收缺口：前九项B05源族/身份/分组用例主要核对实际submit及内存事件，任务书还要求实际ZIP，故仅在原ObservationTest新增 sourceSemanticsSurvivePersistenceRestartAndUnifiedExport：实际source构造、唯一submit、真实writer、重启、唯一导出、按原eventId逐项核对性质/结果/级别/原关联/字段及分组、真实等待metric、正常闭环commit、明确故障与隐私拒绝。原历史读兼容和OCR导出用例全部保留。生产改动0；Gradle553→554、Python49不变，不新增文件/管理层。新测试尚未执行，不能据静态写入宣称C1-04通过。
+- 独立验收缺口：前九项B05源族/身份/分组用例主要核对实际submit及内存事件，任务书还要求实际ZIP，故仅在原ObservationTest新增 sourceSemanticsSurvivePersistenceRestartAndUnifiedExport：实际source构造、唯一submit、真实writer、重启、唯一导出、按原eventId逐项核对性质/结果/级别/原关联/字段及分组、真实等待metric、正常闭环commit、明确故障与隐私拒绝。原历史读兼容和OCR导出用例全部保留。生产改动0；Gradle553→554、Python49不变，不新增文件/管理层。新测试及所有适用门禁已由CI48779459657实际通过。
 - 下一恢复点：核实本次专项CI真实报告及新增B05断言；通过后C1共性范围验收闭合，进入C2-01；失败先定位实际断言/夹具/生产语义差异，保留原契约。C2取证、C3源端同步、C4契约、C5 OCR专属、C6物理反证及真机未完成，不提前核销MAIN-OBS-001。无完整本地Android构建；原T14实现锚点待C6按任务书等效调整，未实际删除模拟；不整合Main。
 
 ## C1-03｜输入、UI 与悬浮窗观测语义收敛（CI48777556232 PASS / 设备 NOT_RUN）

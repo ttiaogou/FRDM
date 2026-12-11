@@ -88,6 +88,7 @@
         "pendingNodeCanFreezeWithOriginalFaultAfterLogPersistence",
         "faultFreezesRetainedPriorNodesAndReusesExactPayloadWithoutAbsorbingLaterPages",
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
+        "sourceScenePolicyPreservesOriginalScopeAndExactContext",
         "declaredPageFaultUsesInstalledSceneSourceWithoutSecondCallerReader",
         "liveFaultNodesAndScreenshotAreDispatchedAndSavedIndependently",
         "independentScenePartsRequireSamePersistedTriggerAndCompleteNodeTree",
