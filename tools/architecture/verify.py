@@ -657,7 +657,8 @@ def accessibility(root):
     assert "FLAG_INCLUDE_NOT_IMPORTANT_VIEWS" in (root / ACC_SERVICE).read_text(encoding="utf-8"), "Full node visibility missing from runtime configuration"
     assert "flagReportViewIds" in config.get(ANDROID + "accessibilityFlags", "")
     host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
-    assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host and ".submit(ObservationRecord(" in host
+    assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host
+    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", host), "Missing accessibility fact submission"
     app = ET.parse(root / "app/src/main/AndroidManifest.xml").getroot().find("application")
     assert app is not None and app.get(ANDROID + "name") == ".FreedomApplication", "Missing process diagnostic host"
 
@@ -701,8 +702,9 @@ def observation(root):
     assert "setDefaultUncaughtExceptionHandler" not in activity and "observation.close()" not in activity, "Observation lifetime must not belong to Activity"
     assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     host = (root / RUNTIME_HOST).read_text(encoding="utf-8")
-    assert "runtimeImpl.installObservationSink" in host and '"runtime.foundation"' in host
-    assert "source.submit(ObservationRecord(" in host
+    assert "runtimeImpl.installObservationSink" in host and "val record = ObservationRecord.fromRuntime(" in host
+    assert "source.submit(record," in host, "Missing runtime fact submission"
+    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", host), "Missing accessibility fact submission"
     app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",
                          app_manifest, re.I), "Observation integration must not add broad storage/network permissions"

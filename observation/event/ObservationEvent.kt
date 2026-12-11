@@ -150,6 +150,178 @@ data class ObservationRecord(
             eventType == "PAGE_ISSUE" -> ObservationNature.ANOMALY
             else -> ObservationNature.NORMAL
         }
+    companion object {
+        /** Convert source-reported facts; this is record construction, never a second write entry. */
+        fun fromAi(
+            code: String,
+            provider: String?,
+            attempt: Int,
+            elapsedMs: String?,
+            correlation: ObservationCorrelation,
+            faultConfirmed: Boolean
+        ): ObservationRecord {
+            val transportStage = code in setOf(
+                "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
+                "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
+                "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
+            )
+            return ObservationRecord(
+                if (transportStage || code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK"))
+                    ObservationLevel.INFO else ObservationLevel.WARN,
+                "ai.generation", if (transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
+                when (code) {
+                    "ATTEMPT", "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED",
+                    "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_BODY_READING" -> ObservationResult.UNKNOWN
+                    "REPLY", "LOCAL_FALLBACK", "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
+                    "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ" -> ObservationResult.SUCCESS
+                    "WAIT", "DO_NOT_REPLY" -> ObservationResult.UNKNOWN
+                    "CANCELLED" -> ObservationResult.CANCELLED
+                    else -> ObservationResult.FAILURE
+                },
+                reason = code, correlation = correlation,
+                attributes = buildMap {
+                    provider?.let { put("provider", it) }
+                    put("attempt", attempt.toString())
+                },
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
+                nonFaultNature = when {
+                    transportStage -> ObservationNature.NORMAL
+                    code in setOf(
+                        "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429",
+                        "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
+                        "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL"
+                    ) -> ObservationNature.ANOMALY
+                    else -> null
+                },
+                metric = elapsedMs?.toLongOrNull()?.takeIf { it >= 0L }
+                    ?.let { ObservationMetric("ai_attempt_duration", it.toDouble(), "ms") },
+                nonSensitiveContentConfirmed = true
+            )
+        }
+
+        fun fromStorage(
+            kind: String,
+            correlation: ObservationCorrelation,
+            faultConfirmed: Boolean
+        ): ObservationRecord {
+            val failure = kind in setOf("STORAGE_FAILED", "CAPACITY_REACHED", "TASK_FAILED")
+            return ObservationRecord(
+                if (failure) ObservationLevel.WARN else ObservationLevel.INFO,
+                "conversation.storage", kind,
+                if (failure) ObservationResult.FAILURE
+                else if (kind == "DISPATCH_RESERVED") ObservationResult.UNKNOWN
+                else ObservationResult.SUCCESS,
+                correlation = correlation,
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
+                nonSensitiveContentConfirmed = true
+            )
+        }
+
+        fun fromMessage(
+            outcome: String?,
+            reason: String,
+            correlation: ObservationCorrelation,
+            framePhase: String?,
+            frameAttempt: Int?,
+            receiptSample: Int?,
+            rowIndex: Int?
+        ): ObservationRecord {
+            if (outcome == null) {
+                return ObservationRecord(
+                    ObservationLevel.INFO, "message.transaction", "FRAME_EVIDENCE",
+                    if (reason in setOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED",
+                            "FRAME_MESSAGES_ALIGNED", "OCR_REUSED", "OCR_REUSED_PARTIAL"))
+                        ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                    reason = reason, correlation = correlation,
+                    attributes = buildMap {
+                        framePhase?.let { put("frame_phase", it) }
+                        frameAttempt?.let { put("frame_attempt", it.toString()) }
+                        receiptSample?.let { put("receipt_sample", it.toString()) }
+                        rowIndex?.let { put("row_index", it.toString()) }
+                    },
+                    nonSensitiveContentConfirmed = true, nonFaultNature = ObservationNature.NORMAL
+                )
+            }
+            val successful = outcome in setOf("SENT", "ALREADY_COMPLETED")
+            // A carried transaction outcome is not a second fault declaration,
+            // and SEND_UNKNOWN is not itself a new unknown page event.
+            return ObservationRecord(
+                when {
+                    successful -> ObservationLevel.INFO
+                    outcome == "SEND_UNKNOWN" -> ObservationLevel.ERROR
+                    else -> ObservationLevel.WARN
+                },
+                "message.transaction", outcome,
+                when {
+                    successful -> ObservationResult.SUCCESS
+                    outcome == "CANCELLED" -> ObservationResult.CANCELLED
+                    outcome == "FAILED" -> ObservationResult.FAILURE
+                    else -> ObservationResult.UNKNOWN
+                },
+                reason = reason, correlation = correlation.copy(pageIdentity = null, windowIdentity = null),
+                nonSensitiveContentConfirmed = true
+            )
+        }
+
+        fun fromRuntime(
+            kind: String,
+            outcome: String,
+            reason: String?,
+            correlation: ObservationCorrelation,
+            attributes: Map<String, String>,
+            cycle: ObservationCycle?,
+            faultConfirmed: Boolean,
+            gestureStatus: String?
+        ): ObservationRecord = ObservationRecord(
+            if (outcome == "FAILURE" || outcome == "UNKNOWN") ObservationLevel.WARN else ObservationLevel.INFO,
+            "runtime.foundation", kind,
+            when (cycle?.phase) {
+                ObservationCyclePhase.ABORT -> ObservationResult.CANCELLED
+                ObservationCyclePhase.DEFERRED -> ObservationResult.UNKNOWN
+                else -> ObservationResult.valueOf(outcome)
+            },
+            reason = reason, correlation = correlation, attributes = attributes,
+            nonSensitiveContentConfirmed = true, cycle = cycle,
+            faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
+            nonFaultNature = when {
+                kind == "PAGE_ISSUE" && reason in setOf(
+                    "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
+                    "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED",
+                    "SELECTED_ROW_NOT_ACTIONABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
+                    "CONVERSATION_CHANGED", "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE",
+                    "DYNAMIC_OCR_REQUEST_CANCELLED"
+                ) -> ObservationNature.NORMAL
+                kind == "ACTION_RESULT" && gestureStatus == "FAILED" -> ObservationNature.ANOMALY
+                else -> null
+            }
+        )
+
+        fun fromAccessibility(
+            kind: String,
+            reason: String?,
+            correlation: ObservationCorrelation,
+            attributes: Map<String, String>,
+            faultConfirmed: Boolean
+        ): ObservationRecord {
+            val failure = kind == "CONFIGURATION_FAILED" || kind == "SCREENSHOT_REJECTED" ||
+                kind == "QUERY_REJECTED" && reason in setOf("PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT")
+            val warning = failure || kind in setOf("QUERY_REJECTED", "QUERY_PARTIAL", "EVENT_OVERFLOW")
+            return ObservationRecord(
+                if (warning) ObservationLevel.WARN else ObservationLevel.INFO,
+                "accessibility.foundation", kind,
+                if (failure) ObservationResult.FAILURE else if (warning) ObservationResult.UNKNOWN
+                else ObservationResult.SUCCESS,
+                reason = reason, correlation = correlation,
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
+                nonFaultNature = when {
+                    kind == "EVENT_OVERFLOW" || kind == "CONFIGURATION_FAILED" ||
+                        kind == "QUERY_REJECTED" && failure -> ObservationNature.ANOMALY
+                    else -> null
+                },
+                attributes = attributes, nonSensitiveContentConfirmed = true
+            )
+        }
+    }
 }
 
 /** Exact queued repetitions represented by one stable evidence ID and the latest occurrence. */

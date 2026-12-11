@@ -48,6 +48,195 @@ class ObservationTest {
     private fun record(message: String = "safe summary", level: ObservationLevel = ObservationLevel.INFO) =
         ObservationRecord(level, "app.lifecycle", "started", ObservationResult.SUCCESS, message = message, nonSensitiveContentConfirmed = true)
 
+
+    @Test fun sourceAiSemanticsPreserveTransportDecisionAndFaultSeparation() {
+        val root = Files.createTempDirectory("obs-ai-source-semantics").toFile()
+        val scope = ObservationCorrelation(taskId = "task-1", actionId = "request-1")
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                val starts = listOf("HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED",
+                    "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_BODY_READING")
+                val ends = listOf("HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
+                    "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ")
+                val anomalies = listOf("HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413",
+                    "HTTP_429", "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
+                    "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL")
+                fun check(code: String, result: ObservationResult, level: ObservationLevel,
+                    nature: ObservationNature, transport: Boolean = false, fault: Boolean = false) {
+                    val record = ObservationRecord.fromAi(code, "OPENAI", 2, "17", scope, fault)
+                    val receipt = observation.submit(record) as ObservationSubmission.Accepted
+                    val event = observation.recent().single { it.eventId == receipt.eventId }
+                    assertEquals(if (transport) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT", event.eventType)
+                    assertEquals(code, event.reason)
+                    assertEquals(scope, event.correlation)
+                    assertEquals(mapOf("provider" to "OPENAI", "attempt" to "2"), event.attributes)
+                    assertEquals(ObservationMetric("ai_attempt_duration", 17.0, "ms"), event.metric)
+                    assertEquals(result, event.result)
+                    assertEquals(level, event.level)
+                    assertEquals(nature, event.nature)
+                    assertEquals(fault, event.incident != null)
+                }
+                starts.forEach { check(it, ObservationResult.UNKNOWN, ObservationLevel.INFO, ObservationNature.NORMAL, true) }
+                ends.forEach { check(it, ObservationResult.SUCCESS, ObservationLevel.INFO, ObservationNature.NORMAL, true) }
+                check("ATTEMPT", ObservationResult.UNKNOWN, ObservationLevel.INFO, ObservationNature.NORMAL)
+                listOf("REPLY", "LOCAL_FALLBACK").forEach { check(it, ObservationResult.SUCCESS, ObservationLevel.INFO, ObservationNature.NORMAL) }
+                listOf("WAIT", "DO_NOT_REPLY").forEach { check(it, ObservationResult.UNKNOWN, ObservationLevel.WARN, ObservationNature.NORMAL) }
+                check("CANCELLED", ObservationResult.CANCELLED, ObservationLevel.WARN, ObservationNature.NORMAL)
+                anomalies.forEach { check(it, ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.ANOMALY) }
+                check("TIMEOUT", ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.FAULT, fault = true)
+                val missing = ObservationRecord.fromAi("WAIT", null, 0, "-1", scope, false)
+                assertNull(missing.metric)
+                assertEquals(mapOf("attempt" to "0"), missing.attributes)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+
+    @Test fun sourceStorageSemanticsKeepCapacityAndTaskFailureDistinctFromConfirmedFault() {
+        val root = Files.createTempDirectory("obs-storage-source-semantics").toFile()
+        val scope = ObservationCorrelation(taskId = "task-1", actionId = "dispatch-1")
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                for (kind in listOf("OBSERVATION_SAVED", "TASK_CLAIMED", "DRAFT_PREPARED", "DISPATCH_RESERVED",
+                    "SEND_CONFIRMED", "TASK_FAILED", "TASK_COMPLETED", "STORAGE_FAILED", "CAPACITY_REACHED", "HISTORY_EXPIRED")) {
+                    val fault = kind == "STORAGE_FAILED"
+                    val failure = kind in setOf("TASK_FAILED", "STORAGE_FAILED", "CAPACITY_REACHED")
+                    val receipt = observation.submit(ObservationRecord.fromStorage(kind, scope, fault)) as ObservationSubmission.Accepted
+                    val event = observation.recent().single { it.eventId == receipt.eventId }
+                    assertEquals("conversation.storage", event.component)
+                    assertEquals(kind, event.eventType)
+                    assertEquals(scope, event.correlation)
+                    assertEquals(if (failure) ObservationLevel.WARN else ObservationLevel.INFO, event.level)
+                    assertEquals(if (failure) ObservationResult.FAILURE else if (kind == "DISPATCH_RESERVED")
+                        ObservationResult.UNKNOWN else ObservationResult.SUCCESS, event.result)
+                    assertEquals(if (fault) ObservationNature.FAULT else ObservationNature.NORMAL, event.nature)
+                    assertEquals(fault, event.incident != null)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+
+    @Test fun sourceMessageSemanticsKeepFrameEvidenceAndTransactionOutcomeSeparate() {
+        val root = Files.createTempDirectory("obs-message-source-semantics").toFile()
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1",
+            transactionId = "leaf-1", pageIdentity = "page-1", windowIdentity = "window-3")
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                for (reason in listOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
+                    "OCR_REUSED", "OCR_REUSED_PARTIAL", "FRAME_UNAVAILABLE")) {
+                    val receipt = observation.submit(ObservationRecord.fromMessage(null, reason, scope, "READY", 1, 2, 3))
+                        as ObservationSubmission.Accepted
+                    val event = observation.recent().single { it.eventId == receipt.eventId }
+                    assertEquals("FRAME_EVIDENCE", event.eventType)
+                    assertEquals(scope, event.correlation)
+                    assertEquals(ObservationLevel.INFO, event.level)
+                    assertEquals(if (reason == "FRAME_UNAVAILABLE") ObservationResult.UNKNOWN else ObservationResult.SUCCESS, event.result)
+                    assertEquals(mapOf("frame_phase" to "READY", "frame_attempt" to "1", "receipt_sample" to "2", "row_index" to "3"), event.attributes)
+                    assertEquals(ObservationNature.NORMAL, event.nature)
+                }
+                for (outcome in listOf("SENT", "ALREADY_COMPLETED", "NO_REPLY", "FAILED", "RETRYABLE", "CANCELLED",
+                    "SEND_UNKNOWN", "IN_PROGRESS", "IDENTITY_UNAVAILABLE")) {
+                    val receipt = observation.submit(ObservationRecord.fromMessage(outcome, "RESULT", scope, "READY", 1, 2, 3))
+                        as ObservationSubmission.Accepted
+                    val event = observation.recent().single { it.eventId == receipt.eventId }
+                    val success = outcome in setOf("SENT", "ALREADY_COMPLETED")
+                    assertEquals(outcome, event.eventType)
+                    assertEquals(scope.copy(pageIdentity = null, windowIdentity = null), event.correlation)
+                    assertTrue(event.attributes.isEmpty())
+                    assertEquals(if (success) ObservationLevel.INFO else if (outcome == "SEND_UNKNOWN")
+                        ObservationLevel.ERROR else ObservationLevel.WARN, event.level)
+                    assertEquals(if (success) ObservationResult.SUCCESS else when (outcome) {
+                        "FAILED" -> ObservationResult.FAILURE
+                        "CANCELLED" -> ObservationResult.CANCELLED
+                        else -> ObservationResult.UNKNOWN
+                    }, event.result)
+                    assertEquals(ObservationNature.NORMAL, event.nature)
+                    assertNull(event.incident)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+
+    @Test fun sourceRuntimeSemanticsPreserveDeferralUnknownAndExplicitFault() {
+        val root = Files.createTempDirectory("obs-runtime-source-semantics").toFile()
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1", transactionId = "leaf-1")
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                fun check(record: ObservationRecord, nature: ObservationNature, result: ObservationResult,
+                    level: ObservationLevel) {
+                    val receipt = observation.submit(record) as ObservationSubmission.Accepted
+                    val event = observation.recent().single { it.eventId == receipt.eventId }
+                    assertEquals(scope, event.correlation)
+                    assertEquals(nature, event.nature)
+                    assertEquals(result, event.result)
+                    assertEquals(level, event.level)
+                    assertEquals(nature == ObservationNature.FAULT, event.incident != null)
+                }
+                for (reason in listOf("GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
+                    "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED", "SELECTED_ROW_NOT_ACTIONABLE",
+                    "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "CONVERSATION_CHANGED",
+                    "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE", "DYNAMIC_OCR_REQUEST_CANCELLED")) {
+                    check(ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", reason, scope, emptyMap(), null, false, null),
+                        ObservationNature.NORMAL, ObservationResult.UNKNOWN, ObservationLevel.WARN)
+                }
+                check(ObservationRecord.fromRuntime("PAGE_ISSUE", "FAILURE", "PAGE_CHANGED", scope, emptyMap(), null, false, null),
+                    ObservationNature.ANOMALY, ObservationResult.FAILURE, ObservationLevel.WARN)
+                check(ObservationRecord.fromRuntime("ACTION_RESULT", "FAILURE", "ENGINE_FAILURE", scope, emptyMap(), null, false, "FAILED"),
+                    ObservationNature.ANOMALY, ObservationResult.FAILURE, ObservationLevel.WARN)
+                check(ObservationRecord.fromRuntime("UNKNOWN_EVENT", "UNKNOWN", "INVALIDATION_ONLY", scope,
+                    mapOf("event_origin" to "UNKNOWN"), null, false, null),
+                    ObservationNature.UNKNOWN, ObservationResult.UNKNOWN, ObservationLevel.WARN)
+                check(ObservationRecord.fromRuntime("PAGE_ISSUE", "FAILURE", "PROFILE_ID_MISSING", scope, emptyMap(), null, true, null),
+                    ObservationNature.FAULT, ObservationResult.FAILURE, ObservationLevel.WARN)
+                for ((phase, result) in listOf(ObservationCyclePhase.ABORT to ObservationResult.CANCELLED,
+                    ObservationCyclePhase.DEFERRED to ObservationResult.UNKNOWN)) {
+                    check(ObservationRecord.fromRuntime("OWNERSHIP_RELEASED", "SUCCESS", "RELEASED", scope,
+                        emptyMap(), ObservationCycle("business", "task-1", phase), false, null),
+                        ObservationNature.NORMAL, result, ObservationLevel.INFO)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+
+    @Test fun sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults() {
+        val root = Files.createTempDirectory("obs-accessibility-source-semantics").toFile()
+        val scope = ObservationCorrelation(generation = 1)
+        val attributes = mapOf("configuration_generation" to "2", "count" to "1")
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                fun check(kind: String, reason: String?, result: ObservationResult, level: ObservationLevel,
+                    nature: ObservationNature, fault: Boolean = false) {
+                    val receipt = observation.submit(ObservationRecord.fromAccessibility(kind, reason, scope, attributes, fault))
+                        as ObservationSubmission.Accepted
+                    val event = observation.recent().single { it.eventId == receipt.eventId }
+                    assertEquals("accessibility.foundation", event.component)
+                    assertEquals(kind, event.eventType)
+                    assertEquals(reason, event.reason)
+                    assertEquals(scope, event.correlation)
+                    assertEquals(attributes, event.attributes)
+                    assertEquals(result, event.result)
+                    assertEquals(level, event.level)
+                    assertEquals(nature, event.nature)
+                    assertEquals(fault, event.incident != null)
+                }
+                listOf("CONNECTED", "CONFIGURATION_APPLIED", "INTERRUPTED", "DISCONNECTED").forEach {
+                    check(it, null, ObservationResult.SUCCESS, ObservationLevel.INFO, ObservationNature.NORMAL)
+                }
+                check("CONFIGURATION_FAILED", "PLATFORM_ERROR", ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.FAULT, true)
+                check("SCREENSHOT_REJECTED", "PLATFORM_ERROR", ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.NORMAL)
+                listOf("PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT").forEach {
+                    check("QUERY_REJECTED", it, ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.ANOMALY)
+                }
+                check("QUERY_REJECTED", "NOT_CONNECTED", ObservationResult.UNKNOWN, ObservationLevel.WARN, ObservationNature.NORMAL)
+                check("QUERY_PARTIAL", "BUDGET_NODES", ObservationResult.UNKNOWN, ObservationLevel.WARN, ObservationNature.NORMAL)
+                check("EVENT_OVERFLOW", null, ObservationResult.UNKNOWN, ObservationLevel.WARN, ObservationNature.ANOMALY)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes() {
         val root = Files.createTempDirectory("obs-node-roll").toFile()
         val observation = Observation(root, FakeClock())

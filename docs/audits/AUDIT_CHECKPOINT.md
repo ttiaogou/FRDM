@@ -1,6 +1,12 @@
 # Main 检查点
 
-## C3-01｜方案 A：专项 CI_PASS，真实撤权及新执行最终组合补验（CI_PENDING / 设备 NOT_RUN）
+## C1-01｜共性语义、结果及级别收敛（候选 CI_PENDING / 设备 NOT_RUN）
+
+- C3-01共享前置核销：最终组合 c63a41037f4b07a0d165e84b3065c8c0ffed1d39 CI48766493089 success，架构、完整登记回归、真实编译边界、双APK及配对发布通过；CodeQL按配置skipped。C3-01仅共享接纳前置通过，MAIN-OBS-001整体未核销，C3-02/03/04、设备内存/长时及实际故障仍待验证。C1-01从该固定树开始，Main未变；本地完整Android构建环境未建立，继续用户授权分支原CI。
+- C1-01候选：M01/M02/M03及D02/D05/D09共性部分，原AI、会话存储、消息、运行、无障碍五组分类/结果/级别迁至现有ObservationRecord伴生构造方法fromAi/fromStorage/fromMessage/fromRuntime/fromAccessibility。原宿主同一调用点只传责任源事实码、明确faultConfirmed、原身份和必要字段；不新增写入口、模块、文件或生产状态，不改原源端故障判定及行为。原AI分组、inRound、diagnosticKey留C1-02，输入/UI/floating留C1-03，OCR特有规则留C5，运行等待/手势/闭环字段及取证条件留C2/C3，均不宣称提前核销。原RuntimeFactOutcome与ObservationResult目前同名四值，fromRuntime按原名字转换并保留ABORT/DEFERRED结果覆盖；源未来新增枚举需同步契约回归。原四类性质的faultConfirmed优先、正常未知结果与UNKNOWN_EVENT区别、消息SEND_UNKNOWN不重复故障、真实frame/终态字段区别不变。
+- B05新增5个源族语义真实submit保护，覆盖原各码、级别、结果、明确故障、原身份和重要字段；原测试不删，Gradle544→549。原verify.py两处宿主字面锚点随真实接线迁移，仍要求运行事实映射/submit及无障碍直接提交，不撤销现有唯一入口、依赖、宿主接入、权限和负向检测；A01原文件新增实际宿主及独立移除接线/反向依赖负例，Python48→49。CI_PENDING，未实编不得宣称退役已验收。
+
+### C3-01 已验证历史与剩余限制
 
 - 用户授权独立分支 `obs/semantic-isolation-20261211`，基线 `375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c`、原 CI 48702361443 success；不操作 main 或 PP-DEV。任务书 C1–C6、16迁移/13退役裁决不变。无本地 Android 构建环境，沿用远端原 CI。
 - 本次先建立失败基线：`RuntimeObservationContractTest.runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation` 通过原生产 Observation 构造及真实 Clock 接缝在独立普通事件 elapsedTimeNanos 采样暂停，执行真实 PublicRuntimeImpl.stop/start，释放后先核实原代次 STOPPED/新 STARTED/普通事件均 Accepted，再断言停启在释放前已经返回；不改原测试、不新增生产钩子。现有 Pipeline.admit 的 elapsedTimeNanos 位于事件锁内，预期该独立边界断言在未修复基线失败；CI 未取得前不得写为已复现。原 wallTime/Incident 保护继续。此探针不等于 C3-01 整体完成、真实设备故障复现或所有锁已解决。

@@ -18,13 +18,11 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
-import com.freedom.conversation.api.DataFactKind
 import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
 import com.freedom.transactions.message.createMessageTransaction
-import com.freedom.transactions.message.MessageOutcome
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
@@ -37,7 +35,6 @@ import com.freedom.business.nearbybrowse.createNearbyBrowseBusiness
 import com.freedom.transactions.profile.createProfileVisitTransaction
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.accessibility.api.AccessibilityAccess
-import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationCycle
@@ -111,44 +108,12 @@ class FreedomApplication : Application() {
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AiModelSystem.forProcess(this) { fact ->
             val observation = Observation.forProcess(File(filesDir, "observation"))
-            val transportStage = fact.code in setOf(
-                "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
-                "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
-                "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
-            )
-            val record = ObservationRecord(
-                    if (transportStage || fact.code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK")) ObservationLevel.INFO else ObservationLevel.WARN,
-                    "ai.generation", if (transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
-                    when (fact.code) {
-                        "ATTEMPT", "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED",
-                        "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_BODY_READING" -> ObservationResult.UNKNOWN
-                        "REPLY", "LOCAL_FALLBACK", "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
-                        "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ" -> ObservationResult.SUCCESS
-                        "WAIT", "DO_NOT_REPLY" -> ObservationResult.UNKNOWN
-                        "CANCELLED" -> ObservationResult.CANCELLED
-                        else -> ObservationResult.FAILURE
-                    },
-                    reason = fact.code,
-                    correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                    attributes = buildMap {
-                        fact.provider?.let { put("provider", it.name) }
-                        put("attempt", fact.attempt.toString())
-                    },
-                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
-                    // The producer has actually reported a transport or response problem, not a normal AI decision.
-                    nonFaultNature = when (fact.code) {
-                        "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
-                        "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
-                        "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ" -> ObservationNature.NORMAL
-                        "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429",
-                        "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
-                        "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL" -> ObservationNature.ANOMALY
-                        else -> null
-                    },
-                    metric = fact.attributes["elapsedMs"]?.toLongOrNull()?.takeIf { it >= 0L }
-                        ?.let { ObservationMetric("ai_attempt_duration", it.toDouble(), "ms") },
-                    nonSensitiveContentConfirmed = true
-                ).inRound(fact.diagnosticScope)
+            val record = ObservationRecord.fromAi(
+                code = fact.code, provider = fact.provider?.name, attempt = fact.attempt,
+                elapsedMs = fact.attributes["elapsedMs"],
+                correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
+                faultConfirmed = fact.faultConfirmed
+            ).inRound(fact.diagnosticScope)
             if (observation != null) groupedObservationFields(record, fact.attributes.entries.map { diagnosticKey(it.key) to it.value })
                 .forEach { observation.submit(it) }
         }
@@ -158,17 +123,11 @@ class FreedomApplication : Application() {
     private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         ConversationData.forProcess(this) { fact ->
             val observation = Observation.forProcess(File(filesDir, "observation"))
-            val failure = fact.kind in setOf(DataFactKind.STORAGE_FAILED, DataFactKind.CAPACITY_REACHED, DataFactKind.TASK_FAILED)
             observation?.submit(
-                ObservationRecord(
-                    if (failure) ObservationLevel.WARN else ObservationLevel.INFO,
-                    "conversation.storage", fact.kind.name,
-                    if (failure) ObservationResult.FAILURE
-                    else if (fact.kind == DataFactKind.DISPATCH_RESERVED) ObservationResult.UNKNOWN
-                    else ObservationResult.SUCCESS,
+                ObservationRecord.fromStorage(
+                    kind = fact.kind.name,
                     correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
-                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
-                    nonSensitiveContentConfirmed = true
+                    faultConfirmed = fact.faultConfirmed
                 )
             )
         }
@@ -200,52 +159,16 @@ class FreedomApplication : Application() {
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
         createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
             val source = Observation.forProcess(File(filesDir, "observation"))
-            val outcome = fact.outcome
-            if (outcome == null) {
-                val attributes = mutableMapOf<String, String>()
-                fact.framePhase?.let { attributes["frame_phase"] = it }
-                fact.frameAttempt?.let { attributes["frame_attempt"] = it.toString() }
-                fact.receiptSample?.let { attributes["receipt_sample"] = it.toString() }
-                fact.rowIndex?.let { attributes["row_index"] = it.toString() }
-                source?.submit(ObservationRecord(
-                    ObservationLevel.INFO, "message.transaction", "FRAME_EVIDENCE",
-                    if (fact.reason in setOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
-                        "OCR_REUSED", "OCR_REUSED_PARTIAL"))
-                        ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
-                    reason = fact.reason,
+            source?.submit(
+                ObservationRecord.fromMessage(
+                    outcome = fact.outcome?.name, reason = fact.reason,
                     correlation = ObservationCorrelation(
-                        runId = "run-${fact.generation}", generation = fact.generation, taskId = fact.taskDigest,
-                        transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-$it" },
-                        windowIdentity = fact.windowId?.let { "window-$it" }
+                        runId = "run-" + fact.generation, generation = fact.generation, taskId = fact.taskDigest,
+                        transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-" + it },
+                        windowIdentity = fact.windowId?.let { "window-" + it }
                     ),
-                    attributes = attributes, nonSensitiveContentConfirmed = true,
-                    nonFaultNature = ObservationNature.NORMAL
-                ).inRound(fact.diagnosticScope))
-                return@createMessageTransaction
-            }
-            val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
-            source?.submit(ObservationRecord(
-                    when {
-                        successful -> ObservationLevel.INFO
-                        fact.outcome == MessageOutcome.SEND_UNKNOWN -> ObservationLevel.ERROR
-                        else -> ObservationLevel.WARN
-                    },
-                    "message.transaction", outcome.name,
-                    when {
-                        successful -> ObservationResult.SUCCESS
-                        fact.outcome == MessageOutcome.CANCELLED -> ObservationResult.CANCELLED
-                        fact.outcome == MessageOutcome.FAILED -> ObservationResult.FAILURE
-                        else -> ObservationResult.UNKNOWN
-                    },
-                    reason = fact.reason,
-                    // This is the actual transaction outcome, not a second declaration of the
-                    // page/input/storage failure already reported by its owner. A carried
-                    // SEND_UNKNOWN is not itself a new unknown page event.
-                    correlation = ObservationCorrelation(
-                        runId = "run-${fact.generation}", generation = fact.generation, taskId = fact.taskDigest,
-                        transactionId = fact.transactionId
-                    ),
-                    nonSensitiveContentConfirmed = true
+                    framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
+                    receiptSample = fact.receiptSample, rowIndex = fact.rowIndex
                 ).inRound(fact.diagnosticScope)
             )
         }
@@ -388,45 +311,18 @@ class FreedomApplication : Application() {
                 }
                 ObservationCycle(requireNotNull(fact.businessId), requireNotNull(fact.taskId), phase)
             } else null
-            val record = ObservationRecord(
-                if (fact.outcome == RuntimeFactOutcome.FAILURE || fact.outcome == RuntimeFactOutcome.UNKNOWN)
-                    ObservationLevel.WARN else ObservationLevel.INFO,
-                "runtime.foundation", fact.kind.name,
-                when (cycle?.phase) {
-                    ObservationCyclePhase.ABORT -> ObservationResult.CANCELLED
-                    ObservationCyclePhase.DEFERRED -> ObservationResult.UNKNOWN
-                    else -> when (fact.outcome) {
-                        RuntimeFactOutcome.SUCCESS -> ObservationResult.SUCCESS
-                        RuntimeFactOutcome.FAILURE -> ObservationResult.FAILURE
-                        RuntimeFactOutcome.CANCELLED -> ObservationResult.CANCELLED
-                        RuntimeFactOutcome.UNKNOWN -> ObservationResult.UNKNOWN
-                    }
-                },
-                reason = fact.reason,
+            val record = ObservationRecord.fromRuntime(
+                kind = fact.kind.name, outcome = fact.outcome.name, reason = fact.reason,
                 correlation = ObservationCorrelation(
-                    runId = "run-${fact.generation}", generation = fact.generation,
+                    runId = "run-" + fact.generation, generation = fact.generation,
                     taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
                     requestId = fact.waitRequestId,
-                    traceId = fact.unknownEvent?.let { "event-${it.sequence}" },
-                    pageIdentity = fact.pageVersion?.let { "page-$it" },
-                    windowIdentity = fact.windowId?.let { "window-$it" }
+                    traceId = fact.unknownEvent?.let { "event-" + it.sequence },
+                    pageIdentity = fact.pageVersion?.let { "page-" + it },
+                    windowIdentity = fact.windowId?.let { "window-" + it }
                 ),
-                attributes = attributes,
-                nonSensitiveContentConfirmed = true,
-                cycle = cycle,
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
-                nonFaultNature = when {
-                    fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason in setOf(
-                        "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
-                        "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED",
-                        "SELECTED_ROW_NOT_ACTIONABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
-                        "CONVERSATION_CHANGED", "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE",
-                        "DYNAMIC_OCR_REQUEST_CANCELLED"
-                    ) -> ObservationNature.NORMAL // explicit deferral, safety refusal or cancellation
-                    fact.kind == RuntimeFactKind.ACTION_RESULT &&
-                        fact.gestureStatus == com.freedom.gesture.api.GestureStatus.FAILED -> ObservationNature.ANOMALY
-                    else -> null
-                }
+                attributes = attributes, cycle = cycle,
+                faultConfirmed = fact.faultConfirmed, gestureStatus = fact.gestureStatus?.name
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) {
@@ -446,14 +342,6 @@ class FreedomApplication : Application() {
         }
         AccessibilityAccess.installDiagnosticSink { fact ->
             val source = observation ?: return@installDiagnosticSink
-            val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
-                fact.kind == AccessibilityDiagnosticKind.SCREENSHOT_REJECTED ||
-                fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && fact.reason?.name in setOf(
-                    "PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT"
-                )
-            val warning = failure || fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED ||
-                fact.kind == AccessibilityDiagnosticKind.QUERY_PARTIAL ||
-                fact.kind == AccessibilityDiagnosticKind.EVENT_OVERFLOW
             val attributes = mutableMapOf(
                 "configuration_generation" to fact.configurationGeneration.toString(),
                 "count" to fact.count.toString()
@@ -471,22 +359,11 @@ class FreedomApplication : Application() {
                 attributes["stale_discarded"] = it.staleDiscarded.toString()
                 attributes["observer_failures"] = it.observerFailures.toString()
             }
-            source.submit(ObservationRecord(
-                    if (warning) ObservationLevel.WARN else ObservationLevel.INFO,
-                    "accessibility.foundation", fact.kind.name,
-                    if (failure) ObservationResult.FAILURE else if (warning) ObservationResult.UNKNOWN
-                    else ObservationResult.SUCCESS,
-                    reason = fact.reason?.name,
+            source.submit(
+                ObservationRecord.fromAccessibility(
+                    kind = fact.kind.name, reason = fact.reason?.name,
                     correlation = ObservationCorrelation(generation = fact.connectionGeneration),
-                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
-                    nonFaultNature = when {
-                        fact.kind == AccessibilityDiagnosticKind.EVENT_OVERFLOW ||
-                            fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
-                            fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && failure -> ObservationNature.ANOMALY
-                        else -> null
-                    },
-                    attributes = attributes,
-                    nonSensitiveContentConfirmed = true // only fixed diagnostic codes and numeric counters
+                    attributes = attributes, faultConfirmed = fact.faultConfirmed
                 )
             )
         }

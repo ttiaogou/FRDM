@@ -717,6 +717,38 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Observation host bypass"):
             verify.independent_capability_boundary(self.root, ["runtime/control/PublicRuntimeImpl.kt"])
 
+
+    def test_observation_semantic_factories_preserve_host_submission_boundary(self):
+        # Exercise the actual migrated host and the existing observation gate,
+        # then remove each connection independently. No production test hook.
+        source_root = Path(__file__).resolve().parents[2]
+        import shutil
+        shutil.copytree(source_root / "observation", self.root / "observation",
+                        ignore=shutil.ignore_patterns("build", ".gradle"))
+        for path in ("settings.gradle.kts", "app/build.gradle", "app/src/main/AndroidManifest.xml",
+                     verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt"):
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source_root / path, target)
+        verify.observation(self.root)
+        host = self.root / verify.RUNTIME_HOST
+        original = host.read_text(encoding="utf-8")
+        for before, after in (
+            ("val record = ObservationRecord.fromRuntime(", "val record = removedRuntimeMapping("),
+            ("source.submit(record, fact.faultContext", "source.removedSubmit(record, fact.faultContext"),
+            ("ObservationRecord.fromAccessibility(", "removedAccessibilityMapping("),
+        ):
+            self.assertIn(before, original)
+            host.write_text(original.replace(before, after, 1), encoding="utf-8")
+            with self.subTest(removed=before), self.assertRaises(AssertionError):
+                verify.observation(self.root)
+        host.write_text(original, encoding="utf-8")
+        event = self.root / "observation/event/ObservationEvent.kt"
+        event.write_text(event.read_text(encoding="utf-8") +
+                         "\nimport com.freedom.runtime.api.RuntimeFact\n", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Observation reverse dependency"):
+            verify.observation(self.root)
+
     def test_independent_capability_rejects_reexposure(self):
         path = "ai/config/Store.kt"
         candidate = self.root / path
