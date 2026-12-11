@@ -105,7 +105,14 @@ class UiHost(
     }
 
     private fun openPersonalization() {
-        display(PersonalizationPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
+        if (childCount != 1 || getChildAt(0) !== homePage) return
+        val page = PersonalizationPage(
+            context,
+            (context.applicationContext as com.freedom.FreedomApplication).aiModel,
+            onPresented = { removeView(homePage) },
+            onBack = { display(homePage) }
+        )
+        addView(page, LayoutParams(-1, -1))
     }
 
     val isSettingsOpen: Boolean get() = settingsMenu?.isClosing == false

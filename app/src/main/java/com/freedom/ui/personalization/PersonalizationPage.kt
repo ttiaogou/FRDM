@@ -25,15 +25,17 @@ import com.freedom.ui.theme.roundedBackground
 class PersonalizationPage(
     context: android.content.Context,
     private val ai: AiConfiguration,
+    private val onPresented: () -> Unit,
     private val onBack: () -> Unit
 ) : LinearLayout(context) {
     private val selected = PersonalizationCatalog.groups.map { it.defaultIndex }.toMutableList()
+    private val spinners = mutableListOf<Spinner>()
     private var busy = false
     private val main = Handler(Looper.getMainLooper())
-
-    private fun replaceContent(view: View) {
-        if (childCount > 1) removeViewAt(1)
-        addView(view, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    private val failure = label(context, "", 13f, UiColors.secondary).apply {
+        visibility = View.GONE
+        setPadding(context.dp(18), context.dp(8), context.dp(18), context.dp(8))
+        setOnClickListener { loadOrSave(ai::settings) }
     }
 
     private fun loadOrSave(
@@ -42,29 +44,49 @@ class PersonalizationPage(
     ) {
         if (busy) return
         busy = true
-        replaceContent(label(context, if (saved) "正在保存…" else "正在读取配置…", 13f, UiColors.secondary))
+        spinners.forEach { it.isEnabled = false }
         Thread {
             val result = runCatching(operation)
             main.post {
-                busy = false
                 if (isAttachedToWindow) {
-                    result
-                        .onSuccess { settings ->
-                            val value = settings.personalization
-                            PersonalizationCatalog.groups.forEachIndexed { index, group ->
-                                selected[index] = group.ids.indexOf(value.ids[index])
-                            }
-                            replaceContent(content())
-                        }.onFailure {
-                            replaceContent(
-                                label(context, if (saved) "配置保存失败，点击重新读取" else "配置读取失败，点击重试", 13f, UiColors.secondary).apply {
-                                    setOnClickListener { loadOrSave(ai::settings) }
-                                }
-                            )
+                    val firstPresentation = childCount == 0
+                    if (firstPresentation) {
+                        addView(header(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(54)))
+                        addView(failure, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                    }
+                    result.onSuccess { settings ->
+                        val value = settings.personalization
+                        PersonalizationCatalog.groups.forEachIndexed { index, group ->
+                            selected[index] = group.ids.indexOf(value.ids[index])
                         }
+                        failure.visibility = View.GONE
+                        if (spinners.isEmpty()) {
+                            addView(content(), LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+                        } else {
+                            restoreSelections()
+                        }
+                        spinners.forEach { it.isEnabled = true }
+                    }.onFailure {
+                        failure.text = if (saved) "配置保存失败，点击重新读取" else "配置读取失败，点击重试"
+                        failure.visibility = View.VISIBLE
+                        restoreSelections()
+                    }
+                    if (firstPresentation) {
+                        setBackgroundColor(context.color(UiColors.background))
+                        onPresented()
+                    }
                 }
+                busy = false
             }
         }.start()
+    }
+
+    private fun restoreSelections() {
+        spinners.forEachIndexed { index, spinner ->
+            if (spinner.selectedItemPosition != selected[index]) {
+                spinner.setSelection(selected[index], false)
+            }
+        }
     }
 
     override fun onAttachedToWindow() {
@@ -74,9 +96,8 @@ class PersonalizationPage(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(context.color(UiColors.background))
-        addView(header(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(54)))
-        replaceContent(label(context, "正在读取配置…", 13f, UiColors.secondary))
+        // Until the first read completes, keep the home visible behind this touch-blocking page.
+        isClickable = true
     }
 
     private fun header(): View =
@@ -139,7 +160,7 @@ class PersonalizationPage(
                         position: Int,
                         id: Long
                     ) {
-                        if (busy || parent?.isAttachedToWindow != true || position == selected[index]) return
+                        if (busy || failure.visibility == View.VISIBLE || parent?.isAttachedToWindow != true || position == selected[index]) return
                         val value = Personalization(
                             PersonalizationCatalog.groups.mapIndexed { i, choice ->
                                 choice.ids[if (i == index) position else selected[i]]
@@ -151,10 +172,11 @@ class PersonalizationPage(
                     override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
                 }
             }
+            spinners.add(spinner)
             wrapper.addView(spinner, FrameLayout.LayoutParams(-1, context.dp(48)))
             val arrow = label(context, "⌄", 20f, UiColors.secondary, gravity = Gravity.CENTER)
             wrapper.addView(arrow, FrameLayout.LayoutParams(context.dp(36), context.dp(48), Gravity.END))
-            arrow.setOnClickListener { spinner.performClick() }
+            arrow.setOnClickListener { if (spinner.isEnabled && !busy) spinner.performClick() }
             addView(wrapper, LinearLayout.LayoutParams(-1, context.dp(48)))
             addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(8) })
         }
