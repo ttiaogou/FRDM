@@ -194,10 +194,14 @@ internal class ReceivedGreetingsBusiness(
     override fun admissionRejection(page: PageSnapshot): String? =
         if (GreetingList.read(page) != null) null else "GREETINGS_LIST_UNCONFIRMED"
 
-    override fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? {
+    override fun roundOutcomeOnHandoff(
+        lease: OperationLease,
+        destination: PageSnapshot,
+        isDestinationCurrent: () -> Boolean
+    ): RuntimeRoundOutcome? {
         val end = ending?.takeIf { it.root === lease && messageInboxWorkspace(destination) != null } ?: return null
         if (end.confirmed) return end.outcome
-        if (!runtime.isPageCurrent(lease, destination)) return null
+        if (!isDestinationCurrent()) return null
         return if (close(end)) end.outcome else RuntimeRoundOutcome.DEFERRED
     }
 

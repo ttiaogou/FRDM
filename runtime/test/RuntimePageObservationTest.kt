@@ -1223,7 +1223,11 @@ class RuntimePageObservationTest {
                     if (page.nodes.viewId == "root-id") null else "OTHER_PAGE"
                 override fun execute(lease: OperationLease): Long? = null
                 override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
-                override fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? {
+                override fun roundOutcomeOnHandoff(
+                    lease: OperationLease,
+                    destination: PageSnapshot,
+                    isDestinationCurrent: () -> Boolean
+                ): RuntimeRoundOutcome? {
                     reported.incrementAndGet()
                     return RuntimeRoundOutcome.COMPLETE
                 }
@@ -1324,6 +1328,85 @@ class RuntimePageObservationTest {
                 drain.countDown()
                 owner.join(5000)
                 joiner?.join(5000)
+            }
+        }
+    }
+
+    @Test fun handoffCandidateIsReadOnlyUntilOldLeaseIsRevoked() {
+        val source = Source()
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val candidate = java.util.concurrent.atomic.AtomicReference<PageSnapshot>()
+        val result = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            val originalPages = CopyOnWriteArrayList<PageSnapshot>()
+            val destinationPages = CopyOnWriteArrayList<PageSnapshot>()
+            val original = object : RuntimeBusiness {
+                override val id = "first"
+                override val automatic = false
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewId == "root-id") null else "OTHER_PAGE"
+                override fun execute(lease: OperationLease): Long? = null
+                override fun onPage(snapshot: PageSnapshot) { originalPages += snapshot }
+                override fun roundOutcomeOnHandoff(
+                    lease: OperationLease,
+                    destination: PageSnapshot,
+                    isDestinationCurrent: () -> Boolean
+                ): RuntimeRoundOutcome? {
+                    candidate.set(destination)
+                    if (!isDestinationCurrent()) return null
+                    entered.countDown()
+                    check(drain.await(10, TimeUnit.SECONDS))
+                    return RuntimeRoundOutcome.COMPLETE.takeIf { isDestinationCurrent() }
+                }
+            }
+            val destination = object : RuntimeBusiness {
+                override val id = "second"
+                override val automatic = false
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewId == "destination") null else "OTHER_PAGE"
+                override fun execute(lease: OperationLease): Long? = null
+                override fun onPage(snapshot: PageSnapshot) { destinationPages += snapshot }
+            }
+            runtime.installObservationSink { facts += it }
+            runtime.register(original)
+            runtime.register(destination)
+            runtime.start()
+            await { originalPages.isNotEmpty() && destinationPages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(original.id) as Admission.Granted).lease
+            val previous = originalPages.last()
+            source.rootId = "destination"
+            val owner = Thread { result.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                val next = candidate.get()
+                assertTrue(runtime.isCurrent(lease))
+                assertNull(runtime.currentPage(lease))
+                assertFalse(runtime.isPageCurrent(lease, previous))
+                assertFalse(runtime.isPageCurrent(lease, next))
+                assertNull(runtime.authorizeChild(lease, next.version, object : RuntimeTransaction {
+                    override val id = "not-authorized"
+                }) { _, _ -> })
+                assertTrue(runtime.requestAdmission(destination.id) is Admission.Rejected)
+                assertFalse(destinationPages.any { it === next })
+                assertTrue(owner.isAlive)
+                drain.countDown()
+                owner.join(3000)
+                assertFalse(owner.isAlive)
+                assertSame(next, (result.get() as AccessibilityReadResult.Success).value)
+                assertFalse(runtime.isCurrent(lease))
+                assertSame(next, destinationPages.last())
+                val release = facts.single { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                    it.reason == "MAIN_PAGE_CHANGED" }
+                assertEquals(RuntimeRoundOutcome.COMPLETE, release.roundOutcome)
+                assertEquals(next.version, release.pageVersion)
+                val newLease = (runtime.requestAdmission(destination.id) as Admission.Granted).lease
+                assertSame(next, runtime.currentPage(newLease))
+                assertEquals(2, source.reads.get())
+            } finally {
+                drain.countDown()
+                owner.join(5000)
             }
         }
     }

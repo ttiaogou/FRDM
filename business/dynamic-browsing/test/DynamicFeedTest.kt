@@ -527,10 +527,11 @@ class DynamicFeedTest {
         // A successful physical receipt without arrival must not release the root.
         business.execute(h.lease)
         check(h.requests.size == 1 && h.released == 0)
-        check(business.roundOutcomeOnHandoff(h.lease, h.page) == null)
+        check(business.roundOutcomeOnHandoff(h.lease, h.page) { h.runtime.isPageCurrent(h.lease, h.page) } == null)
         nearby = true
         h.page = checkNotNull(h.refresh).invoke()
-        check(business.roundOutcomeOnHandoff(h.lease, h.page) == RuntimeRoundOutcome.COMPLETE)
+        check(business.roundOutcomeOnHandoff(h.lease, h.page) { h.runtime.isPageCurrent(h.lease, h.page) } == RuntimeRoundOutcome.COMPLETE)
+        check(business.roundOutcomeOnHandoff(h.lease, h.page) { false } == null)
         business.execute(h.lease)
         check(h.released == 1 && h.requests.size == 1)
         check(business.admissionRejection(h.page) != null)

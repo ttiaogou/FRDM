@@ -379,7 +379,7 @@ class GreetingListTest {
             repeat(80) { if (released == null) business.execute(lease) }
             check(released != null && returns == 1)
             check(returnActionId != null && returnWaitId == null && completedReturnWaits == 1)
-            check(business.roundOutcomeOnHandoff(lease, evidence) == released)
+            check(business.roundOutcomeOnHandoff(lease, evidence) { runtime.isPageCurrent(lease, evidence) } == released)
         }
     }
 

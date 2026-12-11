@@ -443,10 +443,12 @@ class PublicRuntimeImpl(
 
     private fun clearOwnershipLocked(
         reason: String = "PLATFORM_SCOPE_CHANGED",
-        roundOutcome: RuntimeRoundOutcome? = null
+        roundOutcome: RuntimeRoundOutcome? = null,
+        evidence: PageSnapshot? = currentEvidenceLocked()
     ) {
         if (lease != null) factLocked(
             RuntimeFactKind.OWNERSHIP_RELEASED, reason = reason,
+            evidence = evidence,
             owner = currentAuthorizationLocked() ?: lease,
             roundOutcome = roundOutcome
         )
@@ -1049,13 +1051,6 @@ class PublicRuntimeImpl(
                     factLocked(RuntimeFactKind.PAGE_SNAPSHOT,
                         if (partial == null) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
                         reason = partial?.name, evidence = it)
-                    if (partial == null) {
-                        page = it
-                        val recovered = lastUnavailable != null
-                        lastUnavailable = null
-                        // Routine fresh snapshots are not separate diagnostic milestones.
-                        if (recovered || it.version == 1L) factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = it)
-                    }
                 }
                 if (partial == null) AccessibilityReadResult.Success(next)
                 else AccessibilityReadResult.Partial(next, partial)
@@ -1067,7 +1062,8 @@ class PublicRuntimeImpl(
                     synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
                 }
                 is AccessibilityReadResult.Success -> {
-                    handoffOnPage(result.value)
+                    if (!acceptCompletePage(result.value, nodeScope, capture.first))
+                        return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                     publish(result.value)
                     // A synchronous handoff or notification may outlive the
                     // sampled page. The owner and joiners have the same contract.
@@ -1081,70 +1077,110 @@ class PublicRuntimeImpl(
         }
     }
 
-    /** A different main-page fingerprint revokes the old root, even during a child transaction.
+    private fun installCompletePageLocked(evidence: PageSnapshot) {
+        page = evidence
+        val recovered = lastUnavailable != null
+        lastUnavailable = null
+        if (recovered || evidence.version == 1L)
+            factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = evidence)
+    }
+
+    /** Keep the newly sampled evidence local until its ownership is resolved.
      * Unknown/transition pages alone never revoke an authorized parent-child chain.
-     * No business-specific page rules or priority are held here. */
-    private fun handoffOnPage(evidence: PageSnapshot) {
+     * A confirmed different main page is not usable by the old owner during round closure. */
+    private fun acceptCompletePage(
+        evidence: PageSnapshot,
+        sampled: AccessibilityStatus,
+        epoch: Long
+    ): Boolean {
+        fun candidateCurrentLocked(): Boolean {
+            if (!currentRun(evidence.generation)) return false
+            val now = accessibility.status()
+            reconcileLocked(now)
+            return evidenceEpoch == epoch && now == sampled &&
+                now.rejection() == null && !editorInFlight && pendingAction?.reported != false
+        }
+
         val (owner, alternatives, reporter) = synchronized(lock) {
-            val current = lease ?: return
-            if (currentEvidenceLocked() !== evidence || businesses.size < 2) return
+            if (!candidateCurrentLocked()) return false
+            val current = lease
+            if (current == null || businesses.size < 2) {
+                installCompletePageLocked(evidence)
+                return true
+            }
             Triple(current, businesses.values.filter { it.id != current.businessId },
-                businesses[current.businessId]?.takeIf { children.isEmpty() && (pendingAction == null && !editorInFlight) && returning == null && closingNavigation == null })
+                businesses[current.businessId]?.takeIf {
+                    children.isEmpty() && pendingAction == null && !editorInFlight &&
+                        returning == null && closingNavigation == null
+                })
         }
         val matched = alternatives.filter { business ->
             runCatching { business.admissionRejection(evidence) }.let {
                 it.isSuccess && (it.getOrNull() == null || it.getOrNull() == "ADMISSION_IDLE")
             }
         }
-        if (matched.isEmpty()) return
-        val reported = reporter?.let {
-            // Alternative matching runs outside the lock. A real scope change,
-            // revoked owner or new child/write interval must not start an old
-            // business's potentially persistent round closure.
-            val eligible = synchronized(lock) {
-                if (!currentRun(evidence.generation)) return
-                val status = accessibility.status()
-                reconcileLocked(status)
-                if (!freshEvidenceLocked(evidence, status) || lease !== owner ||
-                    alternatives.any { businesses[it.id] !== it }) return
-                businesses[owner.businessId] === it && ownsLocked(owner) &&
-                    children.isEmpty() && pendingAction == null && !editorInFlight &&
-                    returning == null && closingNavigation == null
+
+        fun ownershipCurrentLocked(): Boolean =
+            candidateCurrentLocked() && lease === owner &&
+                alternatives.size == businesses.size - 1 &&
+                alternatives.all { businesses[it.id] === it }
+
+        fun reportEligibleLocked(): Boolean =
+            reporter != null && businesses[owner.businessId] === reporter &&
+                ownsLocked(owner) && children.isEmpty() && pendingAction == null &&
+                !editorInFlight && returning == null && closingNavigation == null
+
+        val report = synchronized(lock) {
+            if (!ownershipCurrentLocked()) return false
+            if (matched.isEmpty()) {
+                installCompletePageLocked(evidence)
+                return true
             }
-            if (eligible) runCatching { it.roundOutcomeOnHandoff(owner, evidence) }.getOrNull()
-            else null
-        }
-        synchronized(lock) {
-            if (!currentRun(evidence.generation)) return
-            val status = accessibility.status()
-            reconcileLocked(status)
-            if (!freshEvidenceLocked(evidence, status) || lease !== owner) return
-            if (alternatives.any { businesses[it.id] !== it }) return
             val closing = closingNavigation
             if (closing != null && closing.owner === owner && !closing.expired() &&
                 closing.firstCompleted && closing.sameWindow(evidence) &&
                 matched.singleOrNull()?.id == closing.destination &&
-                ownsLocked(owner) && (pendingAction == null && !editorInFlight) && freshEvidenceLocked(evidence, status)
+                ownsLocked(owner) && pendingAction == null && !editorInFlight
             ) {
                 if (!closing.secondCompleted) {
-                    // Only the next exact declared control can consume this version.
+                    // The original declared continuation alone may use this version.
                     closing.destinationVersion = evidence.version
-                    return
+                    installCompletePageLocked(evidence)
+                    return true
                 }
-                clearOwnershipLocked("CLOSING_NAVIGATION_COMPLETE", RuntimeRoundOutcome.COMPLETE)
-                lastUnavailable = null
+                page = null
+                clearOwnershipLocked("CLOSING_NAVIGATION_COMPLETE", RuntimeRoundOutcome.COMPLETE, evidence)
+                installCompletePageLocked(evidence)
                 retry = 0
                 scheduleLocked(0)
-                return
+                return true
             }
-            val outcome = reported.takeIf {
-                reporter != null && businesses[owner.businessId] === reporter &&
-                    ownsLocked(owner) && (pendingAction == null && !editorInFlight) && freshEvidenceLocked(evidence, status)
-            }
-            clearOwnershipLocked("MAIN_PAGE_CHANGED", outcome)
-            lastUnavailable = null
+            // Positive different-main-page evidence withdraws the old usable page.
+            // The candidate is still local; no new page is exposed under the old lease.
+            page = null
+            reportEligibleLocked()
+        }
+
+        val reported = if (report) {
+            // The original business receives a read-only candidate check, not a
+            // current-page/write capability. Storage remains outside the runtime lock.
+            runCatching {
+                checkNotNull(reporter).roundOutcomeOnHandoff(owner, evidence) {
+                    synchronized(lock) {
+                        ownershipCurrentLocked() && reportEligibleLocked() && page == null
+                    }
+                }
+            }.getOrNull()
+        } else null
+
+        return synchronized(lock) {
+            if (!ownershipCurrentLocked()) return@synchronized false
+            val outcome = reported.takeIf { reportEligibleLocked() }
+            clearOwnershipLocked("MAIN_PAGE_CHANGED", outcome, evidence)
+            installCompletePageLocked(evidence)
             retry = 0
             scheduleLocked(0)
+            true
         }
     }
 

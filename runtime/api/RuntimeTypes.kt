@@ -67,9 +67,15 @@ interface RuntimeBusiness : RuntimeTransaction {
 
     /** Optional outcome of a finished round when the existing main-page handoff occurs.
      * The owner may commit its already prepared round closure on the confirmed destination.
-     * No UI actions, admission, scheduling or ownership changes. Called outside the runtime lock;
-     * a failed durable commit must not block handoff. The runtime rechecks current evidence. */
-    fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? = null
+     * The destination is an unpublished read-only candidate, not a page usable with the old lease.
+     * Check isDestinationCurrent before committing. No UI actions, admission, scheduling or
+     * ownership changes. Called outside the runtime lock; a failed durable commit must not
+     * block handoff. The runtime rechecks current evidence before release and publication. */
+    fun roundOutcomeOnHandoff(
+        lease: OperationLease,
+        destination: PageSnapshot,
+        isDestinationCurrent: () -> Boolean
+    ): RuntimeRoundOutcome? = null
 }
 
 sealed interface Admission {

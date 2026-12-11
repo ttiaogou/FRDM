@@ -491,7 +491,11 @@ class RuntimeAuthorizationTest {
                     override fun admissionRejection(page: PageSnapshot): String? =
                         if (page.nodes.viewId == "first-page") null else "BUSINESS_REJECTED"
                     override fun execute(lease: OperationLease): Long? = null
-                    override fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? {
+                    override fun roundOutcomeOnHandoff(
+                    lease: OperationLease,
+                    destination: PageSnapshot,
+                    isDestinationCurrent: () -> Boolean
+                ): RuntimeRoundOutcome? {
                         if (destination.nodes.viewId != "second-page") return null
                         reported += lease
                         return RuntimeRoundOutcome.COMPLETE

@@ -79,9 +79,13 @@ internal class DynamicBrowsingBusiness(
     override fun admissionRejection(page: PageSnapshot): String? =
         if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
 
-    override fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? =
+    override fun roundOutcomeOnHandoff(
+        lease: OperationLease,
+        destination: PageSnapshot,
+        isDestinationCurrent: () -> Boolean
+    ): RuntimeRoundOutcome? =
         if (ending === lease && DynamicFeed.nearbySelected(destination) &&
-            runtime.isPageCurrent(lease, destination)) RuntimeRoundOutcome.COMPLETE else null
+            isDestinationCurrent()) RuntimeRoundOutcome.COMPLETE else null
 
     @Synchronized override fun onActionResult(receipt: RuntimeActionReceipt) {
         exitNavigation.onActionResult(receipt)
