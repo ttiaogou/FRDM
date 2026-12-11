@@ -135,7 +135,7 @@ def execution_public_symbols(path, source):
         "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
             "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
-            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeControl", "PageEvidence",
+            "RuntimeRoundOutcome", "RuntimeFactNature", "RuntimeFact", "RuntimeControl", "PageEvidence",
             "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime"},
         "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
