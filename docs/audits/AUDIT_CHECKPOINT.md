@@ -1,12 +1,21 @@
 # Main 检查点
 
-## 生产执行与观测加工同步耦合｜业务夹具与真实源隔离反证候选（CI48822065410失败，原位修复候选）
+## 生产执行与观测加工同步耦合｜剩余独立调用链反证候选（CI_PENDING，未核销）
+
+- 授权仓库 ttiaogou/FRDM、分支 obs/semantic-isolation-20261211，固定HEAD 3da5c210d13d92c676879d2b34510949373f867c，Main 42a6b3c7；CI48823875979 completed/success，架构、全登记回归、双APK与配对发布通过，CodeQL skipped。原输入/无障碍真实组件阻塞组合、消息/招呼夹具迁移已通过，Gradle567/Python49。重新阅读AGENTS、00/01/02/03/04/09/10/11/12/13/14/15与治理/业务保护规范，不返工统一接纳。
+- 真实AI调用链候选 actualAiGenerationAndCancellationDoNotAwaitObservationValidation：原AiModelSystem、AiHttp、原协议JSON、原repository接口（合成内存设置）→实际transport阶段→源fact→原投影/分组→原submit/实际writer完整校验暂停。使用JVM合成HTTPS连接，不发外部请求、不读真实凭据；验证合法生成/取消、断开连接、请求及任务身份、真实阶段与取消源、实际有界分组、无正文/密钥、原接纳序号及最终校验。App测试复用ai模块已固定org.json:json:20240303，仅testImplementation，不引入生产依赖。
+- 真实消息事务候选 actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation：原MessageTransaction worker、实际PublicRuntimeImpl root/child授权、原ConversationData存储边界、真实消息解析/帧/输入、原导航回执及双样本确认→真实完成持久化→父事务消费；JVM合成页面/编辑器/手势回执及存储，不是真机或实际外发。阻塞首个真实FRAME_MESSAGES_ALIGNED完整校验，验证真实完成与局部composer缺失安全拒绝、原回执/计数/授权释放及不额外发送；所有消息事实走原投影/submit并检查终态。原有效业务测试不改。
+- UI宿主报告候选 actualActivityReportMethodsReturnWhileObservationWriterIsBlocked：原MainActivity.uiEvent/lifecycleEvent真实方法在原writer被暂停时返回，验证公开ZIP里的取消、请求已提交及生命周期实际事实；JVM仅为测试注入observation引用而绕过Android构造，未调用真实Activity生命周期、View、Looper或系统权限/SAF。源码复核MainActivity、UiHost、HomePage、SettingsMenu、FloatingWindowService全部已定位接线仍为最小接纳，其他UI/浮窗投影已有CI48818813048通过；不能冒称实际Android UI操作或主线程ANR真机反证。保留真机NOT_RUN，必要验收仍待实际设备。新WriterProbe仅测试本地复用真实codec暂停及清理，不改生产接口/资源机制。
+- 综合证据：运行/排空、存储、OCR宿主、输入/无障碍组件及现有全源投影、容量/等待/现场/归档/拒绝测试沿已通过CI继承；AI有界实际分组增加组合验证，OCR既有字段上限源码裁决及24字段分组验证保留，极限组合/真实设备耗时不冒充已测。Gradle567→570/Python49，新增测试文件0，生产Kotlin0，运行时依赖0、线程/队列/补偿0。本次修复只加测试及原台账，不关闭MAIN-OBS-001；待本次CI、全源反证综合核验并明确设备与OCR极限验证缺口后裁决第一步，不能提前核销，未进入第二步；Main/PP-DEV及另两专项不操作。
+
+
+## 生产执行与观测加工同步耦合｜业务夹具与真实源隔离反证（CI48823875979 PASS）
 
 - 授权分支 obs/semantic-isolation-20261211，HEAD 18220093f7ff3a4154e440071f8d05be393a05e5，Main 42a6b3c7；全源统一接纳及M10/11迁移CI48818813048 completed/success，架构、全登记回归、双APK及配对发布通过，CodeQL skipped。实读AGENTS、00/02/03/09/10/11/12/13/14/15及治理/业务保护，不返工通过的统一接纳。
 - 真实夹具解耦：MessageTransactionTest 的afterDraft及FRAME_MESSAGES_REUSED控制改为既有ConversationReplies权威prepare成功返回和reconcileLatest复用返回的测试侧委托；实际ConversationData仍完成原真实保存/复用，额外核对返回/持有草稿、admitted非空；原observe只记录。原4个恢复/生成用例断言、发送计数/未知/新代/复用/过期保护原样保留。GreetingListTest 的release不再消费returnWaitId；真实导航/动作/父子及释放条件保持，reportWaitFact仅记当时上下文/参数/时序，在原run完成后校验完整START/END/RELEASE序列、相同身份/8000ms/真实回执；不删原有效保护，不新增生产接口。
 - 新B05 actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked：真实InputExecution的busy、分段/实际读回/释放及第二次调用、真实AccessibilityDiagnostics.captureRejected保留原拒绝对象，原writer完整校验阻塞期间均能返回，检查真实提交顺序、关联未结束和最终校验。使用JVM编辑器、时钟及平台边界夹具，不等同TextInput真实运行授权/Android服务全栈。原测试不删，Gradle566→567/Python49。生产代码0、新文件0。
 - 同步分组成本边界：AI原源端每事实固定字段集合（transport headers/body阶段及明确metadata/error白名单，providerRequestId<=100，HTTP有效状态/usage Int及固定code，不携带响应正文）；OCR原23字段=20数值+3序列，series字段每项<=2048且限定字符，112字符拆分最多每序列19片（20+57+carrier=78条性能键），原hostFacts按固定code/白名单、标量最多96字符；现有分组由有限字段线性加工并保留原16/11字段与分组接纳序号。当前不引入额外队列/异步组装/补偿来搬移这些有界操作：移入writer会改变组接纳容量、事件顺序、等待和现场时间；保留为现有最小交接前准备。该结论为源码有界性，不是设备实际耗时测量；OCR跨APK原文本解析/诊断桥仍按第四步治理。还需检查真实源极限分组与拒绝/满压、AI/UI及消息生产者独立阻塞反证，不宣称所有同步加工无性能影响。
-- CI48822065410 completed/failure：架构及双APK构建通过，发布因回归失败跳过，CodeQL skipped。下载原Gradle测试报告artifact16544101696，唯一失败为B05新增actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked，IllegalArgumentException: Array contains more than one matching element（原报告RuntimeObservationContractTest.kt:1409）；原源码以startsWith+参数数量筛选InputExecution.enter及两个诊断方法，Kotlin生成的局部函数可能同前缀同参数数。此候选依真实生产签名精确选择enter(Object,String,String,Long,Function0,Function2,Function0)、install(Function1)及captureRejected(AccessibilityStatus,CapturePurpose,Integer,Rejected)，不改生产、不调整原断言、不绕过测试。失败基线03fd541f，修复CI_PENDING，Gradle567/Python49不变。其余实际报告无失败，测试夹具迁移保留。
+- CI48822065410 completed/failure：架构及双APK构建通过，发布因回归失败跳过，CodeQL skipped。下载原Gradle测试报告artifact16544101696，唯一失败为B05新增actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked，IllegalArgumentException: Array contains more than one matching element（原报告RuntimeObservationContractTest.kt:1409）；原源码以startsWith+参数数量筛选InputExecution.enter及两个诊断方法，Kotlin生成的局部函数可能同前缀同参数数。此候选依真实生产签名精确选择enter(Object,String,String,Long,Function0,Function2,Function0)、install(Function1)及captureRejected(AccessibilityStatus,CapturePurpose,Integer,Rejected)，不改生产、不调整原断言、不绕过测试。失败基线03fd541f，修复CI48823875979实际通过，Gradle567/Python49不变。其余实际报告无失败，测试夹具迁移保留。
 - 本提交仅测试与原治理记录，CI_PENDING；后续按真实CI结果完成第一步全调用链综合验收，实际Android及Binder设备NOT_RUN；不核销MAIN-OBS-001，不进入第二步，其他专项与Main/PP-DEV不操作。
 
 

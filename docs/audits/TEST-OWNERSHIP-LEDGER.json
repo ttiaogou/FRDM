@@ -799,7 +799,10 @@
         "runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart",
         "runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation",
         "storageCommitAndReceiptDoNotAwaitObservationValidation",
-        "actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked"
+        "actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked",
+        "actualAiGenerationAndCancellationDoNotAwaitObservationValidation",
+        "actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation",
+        "actualActivityReportMethodsReturnWhileObservationWriterIsBlocked"
       ]
     }
   ],

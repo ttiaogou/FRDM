@@ -59,4 +59,6 @@ dependencies {
     implementation project(':gesture')
     implementation project(':ocr')
     testImplementation 'junit:junit:4.13.2'
+    // Same JVM JSON implementation as the existing :ai tests; not packaged in either APK.
+    testImplementation 'org.json:json:20240303'
 }
