@@ -798,7 +798,8 @@
         "runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation",
         "runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart",
         "runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation",
-        "storageCommitAndReceiptDoNotAwaitObservationValidation"
+        "storageCommitAndReceiptDoNotAwaitObservationValidation",
+        "actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked"
       ]
     }
   ],

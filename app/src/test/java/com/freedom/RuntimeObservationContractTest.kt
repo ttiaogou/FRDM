@@ -2,6 +2,8 @@ package com.freedom
 
 import com.freedom.accessibility.api.*
 import com.freedom.conversation.api.*
+import com.freedom.input.api.InputResult
+import com.freedom.input.api.InputStatus
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.core.accessibility.api.ScreenRect
@@ -895,6 +897,162 @@ class RuntimeObservationContractTest {
             release.countDown()
             successful.forEach { assertValidated(it.second) }
             assertValidated(failed.second)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            observation.close()
+            for (workerName in listOf("worker", "nodeWorker")) {
+                val thread = pipeline.javaClass.getDeclaredField(workerName)
+                    .apply { isAccessible = true }.get(pipeline) as? Thread
+                thread?.join(5000)
+            }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked() {
+        val root = Files.createTempDirectory("input-accessibility-observation").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockOnce = AtomicBoolean(true)
+        val executor = Executors.newSingleThreadExecutor()
+        val inputReceipts = mutableListOf<ObservationSubmission>()
+        val diagnosticReceipts = mutableListOf<ObservationSubmission>()
+        val rootId = "a".repeat(64)
+        val leaf = "b".repeat(64)
+        val scope = "private-messages/7/$rootId/$leaf"
+        val requestId = "input-contract"
+        val text = "测试文字"
+        var editor = ""
+        var reads = 0
+        val writes = mutableListOf<String>()
+        val pauses = mutableListOf<Long>()
+
+        fun report(record: ObservationRecord, block: Boolean = false) {
+            val projected = if (block) {
+                val fields = record.attributes
+                record.copy(attributes = object : Map<String, String> by fields {
+                    override val entries: Set<Map.Entry<String, String>>
+                        get() {
+                            if (Thread.currentThread().stackTrace.any {
+                                    it.className.endsWith(".ObservationCodec") && it.methodName == "validate"
+                                } && blockOnce.compareAndSet(true, false)) {
+                                entered.countDown()
+                                check(release.await(30, TimeUnit.SECONDS))
+                            }
+                            return fields.entries
+                        }
+                })
+            } else record
+            inputReceipts += observation.submit(projected, runtimeHandoff = true)
+        }
+
+        // Use the production execution owner, including its actual busy flag,
+        // segmented writes and readback. Only the editor and clock are fixtures.
+        val inputType = Class.forName("com.freedom.input.execution.InputExecution")
+        val access: (String, EditorOperation) -> EditorOutcome = { target, op ->
+            check(target == "editor")
+            when (op) {
+                EditorOperation.Read -> { reads++; EditorOutcome.Text(editor) }
+                is EditorOperation.Replace -> {
+                    check(op.expected == editor)
+                    editor = op.replacement
+                    writes += editor
+                    EditorOutcome.Accepted
+                }
+            }
+        }
+        val dwell: () -> Long = { 500L }
+        val pause: (Long) -> Unit = { pauses += it }
+        val choose: (List<Int>) -> Int = { it.first() }
+        val input = inputType.getDeclaredConstructor(Function2::class.java, Function0::class.java,
+            Function1::class.java, Function1::class.java).apply { isAccessible = true }
+            .newInstance(access, dwell, pause, choose)
+        val enter = inputType.declaredMethods.single {
+            it.name.startsWith("enter") && it.parameterCount == 7
+        }.apply { isAccessible = true }
+        val cancelled: () -> Boolean = { false }
+        val started: () -> Unit = {
+            report(ObservationRecord.fromInput(scope, requestId, text.length, 0, 0, false,
+                started = true), block = true)
+        }
+        val progress: (Int, Int) -> Unit = { confirmed, attempted ->
+            report(ObservationRecord.fromInput(scope, requestId, text.length, confirmed, attempted, false))
+        }
+        val diagnosticType = Class.forName("com.freedom.accessibility.service.AccessibilityDiagnostics")
+        val diagnostics = diagnosticType.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+        val sink: (AccessibilityDiagnostic) -> Unit = { fact ->
+            diagnosticReceipts += observation.submit(ObservationRecord.fromAccessibility(
+                fact.kind.name, fact.reason?.name, ObservationCorrelation(generation = fact.connectionGeneration),
+                buildMap {
+                    put("configuration_generation", fact.configurationGeneration.toString())
+                    put("count", fact.count.toString())
+                    fact.capturePurpose?.let { put("capture_purpose", it.name) }
+                    fact.captureStage?.let { put("screenshot_stage", it.name) }
+                    fact.screenshotErrorCode?.let { put("screenshot_error_code", it.toString()) }
+                    fact.requestedWindowId?.let { put("requested_window", "window-$it") }
+                }, fact.faultConfirmed), runtimeHandoff = true)
+        }
+        diagnosticType.declaredMethods.single { it.name.startsWith("install") && it.parameterCount == 1 }
+            .apply { isAccessible = true }.invoke(diagnostics, sink)
+        val captureRejected = diagnosticType.declaredMethods.single {
+            it.name.startsWith("captureRejected") && it.parameterCount == 4
+        }.apply { isAccessible = true }
+        try {
+            assertValidated(observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
+                ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId, transactionId = leaf),
+                emptyMap(), false, null, businessId = "private-messages"), runtimeHandoff = true))
+            val completed = executor.submit<InputResult> {
+                (enter.invoke(input, "editor", "", text, null, started, progress, cancelled) as InputResult)
+                    .also { result ->
+                        report(ObservationRecord.fromInput(scope, requestId, text.length,
+                            result.confirmedUtf16Length, result.attemptedSegments, result.lastWriteUnverified,
+                            result.status.name, result.faultConfirmed))
+                    }
+            }
+            assertTrue("Actual input-start full validation must be reached", entered.await(5, TimeUnit.SECONDS))
+            val result = completed.get(5, TimeUnit.SECONDS)
+            assertEquals(InputStatus.COMPLETE, result.status)
+            assertEquals(text, editor)
+            assertEquals(text.length, result.confirmedUtf16Length)
+            assertTrue(writes.size > 1)
+            assertEquals(writes.size, result.attemptedSegments)
+            assertEquals(writes.size + 1, reads)
+            assertEquals(writes.size, pauses.size)
+            assertTrue(pauses.all { it == 500L })
+            assertFalse(result.lastWriteUnverified)
+            assertEquals(writes.size + 2, inputReceipts.size)
+
+            // A second invocation must acquire the actual busy flag after the
+            // first returned, even though its reports are not yet validated.
+            val quietStart: () -> Unit = {}
+            val quietProgress: (Int, Int) -> Unit = { _, _ -> }
+            val next = executor.submit<InputResult> {
+                enter.invoke(input, "editor", text, text, null, quietStart, quietProgress, cancelled) as InputResult
+            }.get(5, TimeUnit.SECONDS)
+            assertEquals(InputStatus.COMPLETE, next.status)
+            assertEquals(text.length, next.confirmedUtf16Length)
+
+            val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                AccessibilityTarget("com.example.target"), 2L, 3L, true, 4L)
+            val original = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+                captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
+            val returned = executor.submit<Any> {
+                captureRejected.invoke(diagnostics, status, CapturePurpose.BUSINESS, 9, original)
+            }.get(5, TimeUnit.SECONDS)
+            assertSame(original, returned)
+            assertEquals(1, diagnosticReceipts.size)
+            val receipts = (inputReceipts + diagnosticReceipts).map { it as ObservationSubmission.Accepted }
+            assertTrue(receipts.zipWithNext().all { it.first.sequence < it.second.sequence })
+            val association = receipts.first().javaClass.getDeclaredField("association")
+                .apply { isAccessible = true }.get(receipts.first()) as CompletableFuture<*>
+            assertFalse("Actual execution and platform return must not await writer validation", association.isDone)
+            release.countDown()
+            receipts.forEach(::assertValidated)
         } finally {
             release.countDown()
             executor.shutdownNow()

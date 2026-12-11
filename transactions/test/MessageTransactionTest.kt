@@ -260,16 +260,12 @@ class MessageTransactionTest {
             }
         }
         val dataFacts = mutableListOf<DataFact>()
-        var afterDraft: () -> Unit = {}
         val constructor = ConversationData::class.java.declaredConstructors.single {
             it.parameterCount == 3 && it.parameterTypes.firstOrNull() == storageType
         }.apply { isAccessible = true }
         fun restart(): ConversationData {
             val clock: () -> Long = System::currentTimeMillis
-            val observe: (DataFact) -> Unit = {
-                dataFacts += it
-                if (it.kind == DataFactKind.DRAFT_PREPARED) afterDraft()
-            }
+            val observe: (DataFact) -> Unit = { dataFacts += it }
             return constructor.newInstance(storage, clock, observe) as ConversationData
         }
         val scope = ConversationScope("momo", "peer")
@@ -396,6 +392,47 @@ class MessageTransactionTest {
                 it.name == "executeWorker" && it.parameterCount == 2
             }.apply { isAccessible = true }
             fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean): Pair<ChildAuthorization, MessageResult> {
+                // The real data owner returns authoritative results. Simulate a page
+                // change after successful persistence or positive continuation reuse,
+                // independently of whether any observation fact is emitted.
+                var preparedThisInvocation = false
+                val replies = object : ConversationReplies by data {
+                    override fun prepare(
+                        scope: ConversationScope,
+                        taskId: String,
+                        claimId: String,
+                        segments: List<String>,
+                        baseline: SendBaseline?,
+                        projection: String?
+                    ): ReplyTask {
+                        val result = data.prepare(scope, taskId, claimId, segments, baseline, projection)
+                        if (generateFirst) {
+                            preparedThisInvocation = true
+                            assertEquals(TaskState.EXECUTING, result.state)
+                            assertEquals(result.segments, checkNotNull(data.task(scope, taskId)).segments)
+                            source.display(chat(!deferGenerated))
+                        }
+                        return result
+                    }
+
+                    override fun reconcileLatest(
+                        scope: ConversationScope,
+                        evidence: List<MessageEvidence>,
+                        unreadCount: Int?,
+                        latestIncomingRowIndex: Int?,
+                        replyRequested: Boolean,
+                        admitted: LatestObservation?
+                    ): LatestObservation? {
+                        val result = data.reconcileLatest(scope, evidence, unreadCount,
+                            latestIncomingRowIndex, replyRequested, admitted)
+                        if (preparedThisInvocation && !revisionDuringReuse && result?.reused == true) {
+                            assertNotNull(admitted)
+                            revisionDuringReuse = true
+                            source.display(chat(!deferGenerated, decorated = true))
+                        }
+                        return result
+                    }
+                }
                 transaction = MessageTransactionImpl(actions, runtime, TextInput(editorRuntime),
                     AiReplyGenerator { request ->
                         modelCalls++
@@ -405,17 +442,7 @@ class MessageTransactionTest {
                         val ctor = AiResult.Decision::class.java.declaredConstructors.single { it.parameterCount == 6 }
                             .apply { isAccessible = true }
                         ctor.newInstance("REPLY", null, "回", AiMetadata(AiProvider.CUSTOM, "fixture"), 1, false) as AiResult.Decision
-                    }, data, ocr, target) { fact ->
-                    facts += fact
-                    // Invalidate the page AFTER the data owner returned an admitted
-                    // continuation. The existing bounded next round must still
-                    // acquire current evidence, with no extra full alignment.
-                    if (generateFirst && !revisionDuringReuse && fact.framePhase == "BEFORE_INPUT" &&
-                        fact.reason == "FRAME_MESSAGES_REUSED") {
-                        revisionDuringReuse = true
-                        source.display(chat(!deferGenerated, decorated = true))
-                    }
-                }
+                    }, replies, ocr, target) { fact -> facts += fact }
                 val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
                     consumed += result to checkNotNull(transaction.resultFor(owner))
@@ -424,12 +451,6 @@ class MessageTransactionTest {
                     MessageRequest(taskId, MessageMode.Generated(1, includeHistory), resumeOnly)) as MessageResult)
             }
 
-            if (generateFirst) {
-                // The actual persistence callback occurs after DRAFT_PREPARED.
-                // Remove the unrelated decoration; in the recovery case the
-                // local editor also becomes unavailable, not a different chat.
-                afterDraft = { source.display(chat(!deferGenerated)) }
-            }
             if (generateFirst && !deferGenerated) {
                 val data = restart()
                 val (_, completed) = invoke(data, visit.taskId, false)

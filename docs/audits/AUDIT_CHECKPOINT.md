@@ -1,6 +1,15 @@
 # Main 检查点
 
-## 生产执行与观测加工同步耦合｜统一接纳候选（CI_PENDING，未核销）
+## 生产执行与观测加工同步耦合｜业务夹具与真实源隔离反证候选（CI_PENDING）
+
+- 授权分支 obs/semantic-isolation-20261211，HEAD 18220093f7ff3a4154e440071f8d05be393a05e5，Main 42a6b3c7；全源统一接纳及M10/11迁移CI48818813048 completed/success，架构、全登记回归、双APK及配对发布通过，CodeQL skipped。实读AGENTS、00/02/03/09/10/11/12/13/14/15及治理/业务保护，不返工通过的统一接纳。
+- 真实夹具解耦：MessageTransactionTest 的afterDraft及FRAME_MESSAGES_REUSED控制改为既有ConversationReplies权威prepare成功返回和reconcileLatest复用返回的测试侧委托；实际ConversationData仍完成原真实保存/复用，额外核对返回/持有草稿、admitted非空；原observe只记录。原4个恢复/生成用例断言、发送计数/未知/新代/复用/过期保护原样保留。GreetingListTest 的release不再消费returnWaitId；真实导航/动作/父子及释放条件保持，reportWaitFact仅记当时上下文/参数/时序，在原run完成后校验完整START/END/RELEASE序列、相同身份/8000ms/真实回执；不删原有效保护，不新增生产接口。
+- 新B05 actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked：真实InputExecution的busy、分段/实际读回/释放及第二次调用、真实AccessibilityDiagnostics.captureRejected保留原拒绝对象，原writer完整校验阻塞期间均能返回，检查真实提交顺序、关联未结束和最终校验。使用JVM编辑器、时钟及平台边界夹具，不等同TextInput真实运行授权/Android服务全栈。原测试不删，Gradle566→567/Python49。生产代码0、新文件0。
+- 同步分组成本边界：AI原源端每事实固定字段集合（transport headers/body阶段及明确metadata/error白名单，providerRequestId<=100，HTTP有效状态/usage Int及固定code，不携带响应正文）；OCR原23字段=20数值+3序列，series字段每项<=2048且限定字符，112字符拆分最多每序列19片（20+57+carrier=78条性能键），原hostFacts按固定code/白名单、标量最多96字符；现有分组由有限字段线性加工并保留原16/11字段与分组接纳序号。当前不引入额外队列/异步组装/补偿来搬移这些有界操作：移入writer会改变组接纳容量、事件顺序、等待和现场时间；保留为现有最小交接前准备。该结论为源码有界性，不是设备实际耗时测量；OCR跨APK原文本解析/诊断桥仍按第四步治理。还需检查真实源极限分组与拒绝/满压、AI/UI及消息生产者独立阻塞反证，不宣称所有同步加工无性能影响。
+- 本提交仅测试与原治理记录，CI_PENDING；后续按真实CI结果完成第一步全调用链综合验收，实际Android及Binder设备NOT_RUN；不核销MAIN-OBS-001，不进入第二步，其他专项与Main/PP-DEV不操作。
+
+
+## 生产执行与观测加工同步耦合｜统一接纳（CI48818813048 PASS，技术问题未核销）
 
 - 仓库 ttiaogou/FRDM、授权分支 obs/semantic-isolation-20261211、固定HEAD d75762f688d87fa3a0e7496e84a1ceca821f1951、Main 42a6b3c7；生产基线58c153f CI48811708162通过，文档提交无生产差异。实读AGENTS及00/01/02/03/04/09/10/11/12/13/14/15、治理及业务保护规范。以独立技术问题施工，C3/4/5仅映射。
 - 已定位接线核实：AccessibilityDiagnostics.emit→FreedomAccessibilityService连接/配置/中断/断连及Client.read/captureRejected真实返回→App；AI generate snapshot/validity在repository锁外报告、同步HTTP阶段及真实结果；InputExecution busy占用跨started/segment回读报告，TextInput真实返回后报告；MessageTransaction.frame/reconcileLatest实际返回及isPageCurrent、真实结果后handoff；MainActivity/UiHost/HomePage/SettingsMenu/FloatingWindowService原真实UI回调→App；与已验证Runtime/Storage/OCR汇聚唯一submit。宿主直接调用不消费观测回执，不新增控制条件；真实锁/顺序、权威、业务期限及回执保留，不称已证实死锁。
