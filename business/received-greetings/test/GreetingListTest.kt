@@ -305,7 +305,8 @@ class GreetingListTest {
                     @Suppress("UNCHECKED_CAST")
                     val id = (args[1] as () -> String).invoke()
                     @Suppress("UNCHECKED_CAST")
-                    val (reason, outcome) = (args[3] as () -> Pair<String, RuntimeFactOutcome>).invoke()
+                    val result = (args[3] as () -> Pair<String, RuntimeFactOutcome>).invoke()
+                    val (reason, outcome) = result
                     returnWaitFacts.add(listOf(args[0], id, args[2], reason, args[4], args[5], outcome, args[6]))
                     returnTimeline += args[2].toString()
                     Unit
