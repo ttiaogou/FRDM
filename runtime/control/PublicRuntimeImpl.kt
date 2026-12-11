@@ -1139,10 +1139,15 @@ class PublicRuntimeImpl(
                         returning == null && closingNavigation == null
                 })
         }
-        val matched = alternatives.filter { business ->
-            runCatching { business.admissionRejection(evidence) }.let {
-                it.isSuccess && (it.getOrNull() == null || it.getOrNull() == "ADMISSION_IDLE")
-            }
+        val evaluated = alternatives.map { business ->
+            business to runCatching { business.admissionRejection(evidence) }
+        }
+        val matched = evaluated.filter { (_, result) ->
+            result.isSuccess && (result.getOrNull() == null || result.getOrNull() == "ADMISSION_IDLE")
+        }.map { it.first }
+        val callbackFailed = evaluated.any { it.second.isFailure }
+        val unresolved = callbackFailed || evaluated.any {
+            it.second.getOrNull() == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
         }
 
         fun ownershipCurrentLocked(): Boolean =
@@ -1157,6 +1162,17 @@ class PublicRuntimeImpl(
 
         val report = synchronized(lock) {
             if (!ownershipCurrentLocked()) return false
+            if (unresolved || matched.size > 1) {
+                // A failed or inconclusive competing judgment is not exclusion.
+                // Neither the old owner nor a destination may act on this candidate.
+                page = null
+                if (callbackFailed) {
+                    factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                        "HANDOFF_ADMISSION_CALLBACK_FAILED", evidence = evidence,
+                        missing = true, faultConfirmed = true)
+                }
+                return false
+            }
             if (matched.isEmpty()) {
                 installCompletePageLocked(evidence)
                 return true
@@ -1317,6 +1333,8 @@ class PublicRuntimeImpl(
                 }
                 if (lease != null || (pendingAction != null || editorInFlight) || matchingPages > 1)
                     return rejectAdmission(Admission.Reason.CONFLICT, currentPage)
+                if (evaluated.any { it.second == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN })
+                    return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
                 val selected = matching.singleOrNull()
                 if (id == null && selected?.automatic != true) {
                     val rejected = evaluated.filter { it.first.automatic && it.second != null && it.second != "ADMISSION_IDLE" }

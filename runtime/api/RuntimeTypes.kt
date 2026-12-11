@@ -63,7 +63,15 @@ interface RuntimeTransaction {
 
 /** Only registered main businesses participate in admission. */
 interface RuntimeBusiness : RuntimeTransaction {
-    /** Null means eligible; a fixed diagnostic code explains a rejection without page content. */
+    companion object {
+        const val ADMISSION_EVIDENCE_UNKNOWN = "ADMISSION_EVIDENCE_UNKNOWN"
+    }
+
+    /** Null means eligible; ADMISSION_IDLE means a matching page without work.
+     * ADMISSION_EVIDENCE_UNKNOWN means the required entrance evidence cannot decide
+     * membership, not that the page belongs elsewhere. Other fixed rejection codes
+     * retain their existing meaning for complete page evidence. A caller must not
+     * use a missing fact in partial evidence as proof of non-membership. */
     fun admissionRejection(page: PageSnapshot): String?
 
     /** Production businesses execute on admission; passive fixtures are retained for controlled tests. */

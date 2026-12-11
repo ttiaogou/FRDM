@@ -445,6 +445,88 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun unresolvedCompetingEntranceCannotGrantOrCompleteHandoff() {
+        for (withChild in listOf(false, true)) {
+            val source = RuntimePageObservationTest.Source()
+            source.rootId = "first-page"
+            val mode = java.util.concurrent.atomic.AtomicReference("unknown")
+            val reports = CopyOnWriteArrayList<OperationLease>()
+            PublicRuntimeImpl(source).use { runtime ->
+                val first = object : Transaction("first"), RuntimeBusiness {
+                    override val automatic = false
+                    override fun admissionRejection(page: PageSnapshot): String? =
+                        if (page.nodes.viewId == "first-page") null else "BUSINESS_REJECTED"
+                    override fun execute(lease: OperationLease): Long? = null
+                    override fun roundOutcomeOnHandoff(
+                        lease: OperationLease,
+                        destination: PageSnapshot,
+                        isDestinationCurrent: () -> Boolean
+                    ): RuntimeRoundOutcome? {
+                        if (destination.nodes.viewId != "second-page" || !isDestinationCurrent()) return null
+                        reports += lease
+                        return RuntimeRoundOutcome.COMPLETE
+                    }
+                }
+                val second = Business("second") { it.nodes.viewId == "second-page" }
+                val competitor = object : Transaction("competitor"), RuntimeBusiness {
+                    override val automatic = false
+                    override fun admissionRejection(page: PageSnapshot): String? =
+                        when (mode.get()) {
+                            "unknown" -> RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+                            "failure" -> error("entrance evaluation failed")
+                            "idle" -> if (page.nodes.viewId == "second-page") "ADMISSION_IDLE" else "BUSINESS_REJECTED"
+                            else -> "BUSINESS_REJECTED"
+                        }
+                    override fun execute(lease: OperationLease): Long? = null
+                }
+                runtime.register(first)
+                runtime.register(second)
+                runtime.register(competitor)
+                runtime.start()
+                await { first.pages.isNotEmpty() && second.pages.isNotEmpty() && competitor.pages.isNotEmpty() }
+                assertEquals(Admission.Rejected(Admission.Reason.BUSINESS_REJECTED),
+                    runtime.requestAdmission(first.id))
+                mode.set("failure")
+                assertEquals(Admission.Rejected(Admission.Reason.BUSINESS_REJECTED),
+                    runtime.requestAdmission(first.id))
+                mode.set("excluded")
+                val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+                val original = checkNotNull(runtime.currentPage(root))
+                val child = if (withChild) checkNotNull(runtime.authorizeChild(root, original.version,
+                    Transaction("child")) { _, _ -> }) else null
+                val leaf = child ?: root
+
+                mode.set("unknown")
+                source.rootId = "second-page"
+                for (unresolved in listOf("unknown", "failure", "idle")) {
+                    mode.set(unresolved)
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.refreshPage())
+                    assertTrue(runtime.isCurrent(leaf))
+                    assertNull(runtime.currentPage(leaf))
+                    assertFalse(runtime.isPageCurrent(leaf, original))
+                    assertNull(runtime.authorizeChild(leaf, original.version, Transaction("unconfirmed")) { _, _ -> })
+                    if (child != null) {
+                        assertFalse(runtime.completeChild(child, original.version, ChildResult(ChildResult.Status.COMPLETED, true)))
+                    }
+                    assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
+                    assertTrue(reports.isEmpty())
+                    assertFalse(second.pages.any { it.nodes.viewId == "second-page" })
+                }
+
+                mode.set("excluded")
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                val recovered = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                assertEquals("second-page", recovered.nodes.viewId)
+                assertFalse(runtime.isCurrent(leaf))
+                assertFalse(runtime.isCurrent(root))
+                assertEquals(if (withChild) emptyList<OperationLease>() else listOf(root), reports.toList())
+                val destination = (runtime.requestAdmission(second.id) as Admission.Granted).lease
+                assertSame(recovered, runtime.currentPage(destination))
+            }
+        }
+    }
+
     @Test fun differentMainPageRevokesRootAndChildButUnknownPageDoesNot() {
         val source = RuntimePageObservationTest.Source()
         source.rootId = "first-page"

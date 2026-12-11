@@ -276,6 +276,7 @@
       "suite": "com.freedom.runtime.RuntimeAuthorizationTest",
       "cases": [
         "conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership",
+        "unresolvedCompetingEntranceCannotGrantOrCompleteHandoff",
         "nestedChildReturnsOnlyToItsDirectParentWithoutReadmission",
         "childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes",
         "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff",
