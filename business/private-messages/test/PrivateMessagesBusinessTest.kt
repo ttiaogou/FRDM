@@ -124,8 +124,11 @@ class PrivateMessagesBusinessTest {
         assertEquals(Badge(Unread.UNREAD, 1), inbox.rows.single().badge)
         assertEquals(false, local.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout"))
         assertEquals(false, local.nodes.viewIdPresence("com.immomo.momo:id/listview"))
-        assertNull(Inbox.read(sampled(full, "chatlist_item_tv_content")))
+        val missingRow = sampled(full, "chatlist_item_tv_content")
+        assertNull(Inbox.read(missingRow))
+        assertTrue(Inbox.matches(missingRow))
         assertNull(Inbox.read(sampled(full, "tab_title")))
+        assertFalse(Inbox.matches(sampled(full, "tab_title")))
         assertNull(Inbox.read(local.copy(windowRevisionAtDeliveryCheck = local.windowRevision + 1)))
         val runtime = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
             arrayOf(PublicRuntime::class.java)) { _, _, _ -> error("Admission must not call runtime") } as PublicRuntime
@@ -136,6 +139,10 @@ class PrivateMessagesBusinessTest {
         } as com.freedom.conversation.api.ConversationVisits
         val business = createPrivateMessagesBusiness(runtime, visits) { _, _ -> error("Not admitted yet") }
         assertNull(business.admissionRejection(local))
+        assertNull(business.admissionRejection(missingRow))
+        val otherTab = sampled(page(row(200), top = "招呼", bottom = true,
+            overlay = node("unrelated_text", "TextView", text = "长文字")), "unrelated_text")
+        assertEquals("INBOX_OTHER_TAB_CONFIRMED", business.admissionRejection(otherTab))
         assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
             business.admissionRejection(sampled(full, "tab_title")))
         assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,

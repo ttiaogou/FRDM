@@ -1,6 +1,8 @@
 package com.freedom.business.dynamicbrowsing
 
 import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.transactions.dynamic.dynamicContentRegions
@@ -51,20 +53,27 @@ internal data class DynamicFeed(
         // The selected main tab and selected dynamic category establish the
         // foreground business, not the usability of their controls.
         private fun homePager(page: PageSnapshot, requiredLabel: String = "动态"): NodeSnapshot? {
-            if (page.partialReason != null || !page.window.isActive || page.window.packageName != MOMO ||
-                page.nodes.nodes().any { it.truncated }) return null
+            if (!page.window.isActive || page.window.packageName != MOMO) return null
             val nodes = page.nodes.nodes().toList()
+            if (page.partialReason != null) {
+                if (page.partialReason != ReadRejection.BUDGET_FIELD || page.sampledRevisionsUnchanged != true ||
+                    page.nodes.subtreeStructureComplete != true || nodes.any {
+                        it.childGaps.isNotEmpty() || it.classNameRead != FieldRead.COMPLETE || it.viewIdRead != FieldRead.COMPLETE
+                    } || nodes.none { it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
+                ) return null
+            } else if (nodes.any { it.truncated }) return null
             val home = nodes.singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
             val mainTab = nodes.singleOrNull { it.id("maintab_layout_nearby") } ?: return null
             if (!mainTab.selected) return null
             val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
             val titles = tabs.nodes().filter { it.id("tab_title") && it.kind("TextView") }.toList()
             val active = titles.singleOrNull { it.selected } ?: return null
+            if (page.partialReason != null && active.textRead != FieldRead.COMPLETE) return null
             val label = active.text?.takeIf { it.isNotBlank() }
             if (label != null) {
                 if (label != requiredLabel) return null
             } else {
-                if (requiredLabel != "动态") return null
+                if (requiredLabel != "动态" || page.partialReason != null) return null
                 // A textless snapshot still has the observed selected first-tab structure.
                 val firstTab = tabs.nodes().firstOrNull { it.kind("ActionBar\$Tab") }
                 if (titles.firstOrNull() !== active || firstTab?.nodes()?.any { it === active } != true) return null
@@ -81,6 +90,9 @@ internal data class DynamicFeed(
             if (!matches(page)) return null
             val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") } ?: return null
             val tabs = home.nodes().singleOrNull { it.id("tablayout_id") && it.usable() } ?: return null
+            if (page.partialReason != null && tabs.nodes().any {
+                    it.id("tab_title") && it.kind("TextView") && it.textRead != FieldRead.COMPLETE
+                }) return null
             val tab = tabs.nodes().singleOrNull { candidate ->
                 candidate.kind("ActionBar\$Tab") && candidate.usable() && candidate.clickable &&
                     !candidate.selected && candidate.nodes().singleOrNull {
@@ -122,6 +134,10 @@ internal data class DynamicFeed(
             }
             val rows = list.children.filter { it.visibleRegion() && it.bounds.intersect(viewport) != null }
                 .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+            // Only the original projected rows consume clickable text.
+            if (page.partialReason != null && rows.any { row ->
+                    row.nodes().any { it.clickable && it.kind("TextView") && it.textRead != FieldRead.COMPLETE }
+                }) return null
             val cards = rows.mapIndexedNotNull { index, row ->
                 val bounds = row.bounds.intersect(viewport) ?: return@mapIndexedNotNull null
                 if (!row.usable()) return@mapIndexedNotNull null

@@ -1,6 +1,8 @@
 package com.freedom.business.nearbybrowse
 
 import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
 
@@ -18,11 +20,16 @@ private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
 internal object NearbyPage {
     fun matches(page: PageSnapshot): Boolean = listRoot(page) != null
 
-    private fun listRoot(page: PageSnapshot): NodeSnapshot? {
-        if (page.partialReason != null || !page.window.isActive || page.window.packageName != MOMO ||
-            page.nodes.nodes().any { it.truncated }) return null
-
+    private fun homeCategory(page: PageSnapshot, label: String): NodeSnapshot? {
+        if (!page.window.isActive || page.window.packageName != MOMO) return null
         val nodes = page.nodes.nodes().toList()
+        if (page.partialReason != null) {
+            if (page.partialReason != ReadRejection.BUDGET_FIELD || page.sampledRevisionsUnchanged != true ||
+                page.nodes.subtreeStructureComplete != true || nodes.any {
+                    it.childGaps.isNotEmpty() || it.classNameRead != FieldRead.COMPLETE || it.viewIdRead != FieldRead.COMPLETE
+                } || nodes.none { it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
+            ) return null
+        } else if (nodes.any { it.truncated }) return null
         val home = nodes.singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
         val mainTab = nodes.singleOrNull { it.id("maintab_layout_nearby") && it.kind("FrameLayout") }
             ?: return null
@@ -33,8 +40,15 @@ internal object NearbyPage {
         val selected = tabs.nodes().singleOrNull {
             it.id("tab_title") && it.kind("TextView") && it.selected
         } ?: return null
-        if (selected.text != "附近") return null
+        if (page.partialReason != null && selected.textRead != FieldRead.COMPLETE) return null
+        if (selected.text != label) return null
+        return home
+    }
 
+    fun dynamicSelected(page: PageSnapshot): Boolean = homeCategory(page, "动态") != null
+
+    private fun listRoot(page: PageSnapshot): NodeSnapshot? {
+        val home = homeCategory(page, "附近") ?: return null
         val pager = home.nodes().singleOrNull { it.id("pagertabcontent") && it.kind("ViewPager") }
             ?: return null
         val listRoot = pager.children.singleOrNull { it.id("view_root") && it.kind("FrameLayout") }
@@ -61,6 +75,9 @@ internal object NearbyPage {
         if (!matches(page)) return null
         val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") } ?: return null
         val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
+        if (page.partialReason != null && tabs.nodes().any {
+                it.id("tab_title") && it.textRead != FieldRead.COMPLETE
+            }) return null
         val tab = tabs.nodes().singleOrNull { it.kind("ActionBar\$Tab") && it.clickable && it.usable() &&
             it.nodes().any { title -> title.id("tab_title") && title.text == "动态" && title.visibleToUser }
         } ?: return null
@@ -70,21 +87,25 @@ internal object NearbyPage {
     }
 
     fun homeControl(page: PageSnapshot): ScreenBounds? {
-        if (page.partialReason != null || !page.window.isActive || page.window.packageName != MOMO ||
-            page.nodes.nodes().any { it.truncated }) return null
-        val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
+        if (!page.window.isActive || page.window.packageName != MOMO) return null
+        val partial = page.partialReason != null
+        val home = if (partial) homeCategory(page, "动态") ?: return null else {
+            if (page.nodes.nodes().any { it.truncated }) return null
+            page.nodes.nodes().singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
+        }
         val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
         val selected = tabs.nodes().singleOrNull { it.id("tab_title") && it.kind("TextView") && it.selected }
             ?: return null
         if (selected.text != "动态") return null
         val bottom = page.nodes.nodes().singleOrNull { it.id("maintab_bottom_container") } ?: return null
+        if (partial && bottom.nodes().any { it.id("tab_item_tv_label") && it.textRead != FieldRead.COMPLETE }) return null
         val control = bottom.nodes().singleOrNull { it.id("maintab_layout_nearby") && it.kind("FrameLayout") &&
             it.selected && it.clickable && it.usable() &&
             it.nodes().any { label -> label.id("tab_item_tv_label") && label.text == "首页" && label.visibleToUser }
         } ?: return null
         return control.bounds.takeIf {
             bottom.bounds.contains(it) && page.window.bounds.contains(it) &&
-                unobstructed(it, advertisement(home, page.window.bounds))
+                unobstructed(it, advertisement(home, page.window.bounds, partial))
         }
     }
 
@@ -103,12 +124,15 @@ internal object NearbyPage {
     /** Recognize the actual ad independently of whether its close control is usable. */
     fun advertisement(page: PageSnapshot): Advertisement? {
         val root = listRoot(page) ?: return null
-        return advertisement(root, page.window.bounds)
+        return advertisement(root, page.window.bounds, page.partialReason != null)
     }
 
-    private fun advertisement(root: NodeSnapshot, window: ScreenBounds): Advertisement? {
+    private fun advertisement(root: NodeSnapshot, window: ScreenBounds, partial: Boolean = false): Advertisement? {
         val listNodes = outerLists(root).flatMap { it.nodes() }.toSet()
         val outside = root.nodes().filter { it !in listNodes && it.visibleToUser }.toList()
+        // Unknown advertising labels must not become a proof of absence.
+        if (partial && outside.any { it.textRead != FieldRead.COMPLETE })
+            return Advertisement(null)
         val labels = outside.filter { it.kind("TextView") &&
             it.text in setOf("帮我找", "还没有找合适的？", "小陌按你的偏好找人") }
         val candidates = outside.filter { candidate ->
@@ -152,8 +176,9 @@ internal object NearbyPage {
         val body = outerLists(root).single().children.mapNotNull {
             it.children.singleOrNull()?.children?.singleOrNull()
         }.singleOrNull { it.bounds == bounds } ?: return null
-        val labels = body.children[1].nodes().filter { it.kind("TextView") && it.visibleToUser }
-            .mapNotNull { it.text?.takeIf(String::isNotBlank) }.toList()
+        val fields = body.children[1].nodes().filter { it.kind("TextView") && it.visibleToUser }.toList()
+        if (page.partialReason != null && fields.any { it.textRead != FieldRead.COMPLETE }) return null
+        val labels = fields.mapNotNull { it.text?.takeIf(String::isNotBlank) }
         return Target(bounds, labels).takeIf { labels.isNotEmpty() }
     }
 

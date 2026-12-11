@@ -32,6 +32,7 @@ private fun NodeSnapshot.visibleIn(b: ScreenBounds) =
 
 fun messageInboxWorkspace(
     page: PageSnapshot,
+    requireRows: Boolean = true,
     rejected: (String) -> Unit = {}
 ): Pair<NodeSnapshot, List<Pair<NodeSnapshot, List<NodeSnapshot>>>>? {
     fun reject(reason: String): Nothing? {
@@ -67,9 +68,9 @@ fun messageInboxWorkspace(
                 n.classNameRead != FieldRead.COMPLETE || n.viewIdRead != FieldRead.COMPLETE)
         ) return false
         if (partial && (n.textRead != FieldRead.COMPLETE || n.contentDescriptionRead != FieldRead.COMPLETE)) {
-            // The raw list supplies all row text; only selected tab titles use
-            // text outside it. Other workspace anchors consume structure/geometry.
-            if (n.id("recyclerview") || parents.any { it.id("recyclerview") } ||
+            // The raw list supplies row text only to row consumers. Identity
+            // and return use selected tab labels and structural anchors.
+            if (requireRows && (n.id("recyclerview") || parents.any { it.id("recyclerview") }) ||
                 n.id("tab_title") && n.selected
             ) return false
             if (n.textRead !in setOf(FieldRead.COMPLETE, FieldRead.TRUNCATED) ||
@@ -93,7 +94,7 @@ fun messageInboxWorkspace(
     }?.first ?: return reject("INBOX_LIST_STRUCTURE")
     // This function also returns the original list for row consumers. Its raw
     // subtree must be complete, not only the filtered workspace entries.
-    if (partial && (list.truncated || list.subtreeStructureComplete != true))
+    if (partial && (requireRows && list.truncated || list.subtreeStructureComplete != true))
         return reject("INBOX_PARTIAL_TREE")
 
     // PP-DEV's three independent routes, using the actual Main snapshot hierarchy.
@@ -116,7 +117,8 @@ fun messageInboxWorkspace(
         p.first.id("tab_title") && p.first.kind("TextView") && p.first.selected &&
             p.first.label() in setOf("招呼", "收到的招呼") && under(p, "tablayout_id")
     }
-    if (otherTop || !(top || bottom || (search && contacts))) return reject("INBOX_ANCHOR_STRUCTURE")
+    if (otherTop) return reject(if (partial) "INBOX_OTHER_TAB_CONFIRMED" else "INBOX_ANCHOR_STRUCTURE")
+    if (!(top || bottom || (search && contacts))) return reject("INBOX_ANCHOR_STRUCTURE")
     return list to entries
 }
 

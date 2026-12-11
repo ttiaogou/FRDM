@@ -56,6 +56,7 @@ internal class NearbyBrowseBusiness(
 
     override fun admissionRejection(page: PageSnapshot): String? = when {
         NearbyPage.matches(page) -> null
+        NearbyPage.dynamicSelected(page) -> "NEARBY_HOME_UNCONFIRMED"
         page.partialReason != null &&
             (page.sampledRevisionsUnchanged != true ||
                 page.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout") != false) ->
@@ -204,8 +205,7 @@ internal class NearbyBrowseBusiness(
 
     private fun finish(lease: OperationLease): Long? {
         if (!runtime.isCurrent(lease)) return null
-        val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
-            ?.takeIf { runtime.isPageCurrent(lease, it) } ?: return null
+        val page = fresh()?.takeIf { runtime.isPageCurrent(lease, it) } ?: return null
         endingAction?.let { action ->
             val status = action.status ?: return null
             if (!action.drained || page.version <= action.version) return null
@@ -238,10 +238,16 @@ internal class NearbyBrowseBusiness(
         }
     }
 
+    private fun fresh() = when (val result = runtime.refreshPage()) {
+        is AccessibilityReadResult.Success -> result.value
+        is AccessibilityReadResult.Partial -> result.value
+        is AccessibilityReadResult.Rejected -> null
+    }
+
     private fun currentList(lease: OperationLease, reuseCurrent: Boolean = false): PageSnapshot? {
         if (!runtime.isCurrent(lease)) return null
         val page = (if (reuseCurrent) runtime.currentPage(lease) else null)
-            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+            ?: fresh()
         return page?.takeIf { runtime.isPageCurrent(lease, it) && NearbyPage.matches(it) }
     }
 }

@@ -78,6 +78,7 @@ internal class DynamicBrowsingBusiness(
 
     override fun admissionRejection(page: PageSnapshot): String? = when {
         DynamicFeed.matches(page) -> null
+        DynamicFeed.nearbySelected(page) -> "DYNAMIC_HOME_UNCONFIRMED"
         page.partialReason != null &&
             (page.sampledRevisionsUnchanged != true ||
                 page.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout") != false) ->
@@ -111,8 +112,14 @@ internal class DynamicBrowsingBusiness(
     internal fun advance(lease: OperationLease): ListStep {
         if (lease.businessId != id || !runtime.isCurrent(lease)) return ListStep.Waiting
         val page = (if (owner !== lease) runtime.currentPage(lease) else null)
-            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return ListStep.Waiting
+            ?: fresh() ?: return ListStep.Waiting
         return advance(lease, page)
+    }
+
+    private fun fresh() = when (val result = runtime.refreshPage()) {
+        is AccessibilityReadResult.Success -> result.value
+        is AccessibilityReadResult.Partial -> result.value
+        is AccessibilityReadResult.Rejected -> null
     }
 
     @Synchronized private fun advance(lease: OperationLease, page: PageSnapshot): ListStep {
@@ -228,7 +235,7 @@ internal class DynamicBrowsingBusiness(
         } else if (active != null) {
             if (active.result == null || !runtime.isCurrent(lease)) return active.child.execute(active.owner)
             val result = active.result ?: return null
-            val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
+            val page = fresh() ?: return null
             if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || !DynamicFeed.matches(page)) return null
             if (!acceptReturned(lease, active.chosen, result, page)) return null
             flight = null

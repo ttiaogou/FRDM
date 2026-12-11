@@ -1,6 +1,8 @@
 package com.freedom.business.receivedgreetings
 
 import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
@@ -100,21 +102,46 @@ internal class GreetingList(
         list.children.filter { it.visibleToUser }.map { it.bounds }, rows.map { it.rowKey to it.badge })
 
     companion object {
-        fun read(page: PageSnapshot): GreetingList? {
+        private fun workspace(page: PageSnapshot): Pair<NodeSnapshot, NodeSnapshot>? {
             val window = page.window
-            if (!window.isActive || window.packageName != MOMO || !window.bounds.valid() ||
-                page.partialReason != null || page.nodes.nodes().any { it.truncated }) return null
+            if (!window.isActive || window.packageName != MOMO || !window.bounds.valid()) return null
             val nodes = page.nodes.nodes().toList()
+            if (page.partialReason != null) {
+                if (page.partialReason != ReadRejection.BUDGET_FIELD || page.sampledRevisionsUnchanged != true ||
+                    page.nodes.subtreeStructureComplete != true || nodes.any {
+                        it.childGaps.isNotEmpty() || it.classNameRead != FieldRead.COMPLETE || it.viewIdRead != FieldRead.COMPLETE
+                    } || nodes.none { it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
+                ) return null
+            } else if (nodes.any { it.truncated }) return null
             val bar = nodes.singleOrNull { it.id("appbar_id") && it.usable(window.bounds) } ?: return null
             val toolbar = bar.nodes().singleOrNull { it.id("toolbar_id") && it.kind("ViewGroup") &&
                 it.usable(bar.bounds) } ?: return null
-            if (toolbar.nodes().count { it.kind("TextView") && it.usable(toolbar.bounds) &&
-                    title.matches(it.label()) } != 1) return null
+            val titles = toolbar.nodes().filter { it.kind("TextView") && it.usable(toolbar.bounds) }.toList()
+            if (page.partialReason != null && titles.any {
+                    it.textRead != FieldRead.COMPLETE || it.contentDescriptionRead != FieldRead.COMPLETE
+                }) return null
+            if (titles.count { title.matches(it.label()) } != 1) return null
             val list = nodes.singleOrNull { it.id("listview") && it.kind("RecyclerView") &&
                 it.usable(window.bounds) && it.bounds.top >= toolbar.bounds.bottom } ?: return null
-            val back = toolbar.children.singleOrNull { it.kind("ImageButton") && it.clickable &&
-                it.usable(toolbar.bounds) && it.bounds.right <= toolbar.bounds.left +
-                    (toolbar.bounds.right - toolbar.bounds.left) / 3 }
+            return list to toolbar
+        }
+
+        fun matches(page: PageSnapshot): Boolean = workspace(page) != null
+
+        private fun back(toolbar: NodeSnapshot) = toolbar.children.singleOrNull {
+            it.kind("ImageButton") && it.clickable && it.usable(toolbar.bounds) &&
+                it.bounds.right <= toolbar.bounds.left + (toolbar.bounds.right - toolbar.bounds.left) / 3
+        }
+
+        fun backControl(page: PageSnapshot): ScreenBounds? = workspace(page)?.second?.let(::back)?.bounds
+
+        fun read(page: PageSnapshot): GreetingList? {
+            val (list, toolbar) = workspace(page) ?: return null
+            // Row data and unread/bottom decisions require their original full text scope.
+            if (page.partialReason != null && list.nodes().any {
+                    it.textRead != FieldRead.COMPLETE || it.contentDescriptionRead != FieldRead.COMPLETE
+                }) return null
+            val back = back(toolbar)
             val rows = list.children.mapNotNull { holder ->
                 if (!holder.kind("ViewGroup") || !holder.clickable || !holder.visibleToUser ||
                     !holder.bounds.overlaps(list.bounds)) return@mapNotNull null

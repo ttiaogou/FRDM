@@ -116,10 +116,10 @@ internal class Inbox(
 
     companion object {
         fun matches(page: PageSnapshot, rejected: (String) -> Unit = {}): Boolean =
-            messageInboxWorkspace(page, rejected) != null
+            messageInboxWorkspace(page, requireRows = false, rejected = rejected) != null
 
         fun read(page: PageSnapshot, rejected: (String) -> Unit = {}): Inbox? {
-            val (list, entries) = messageInboxWorkspace(page, rejected) ?: return null
+            val (list, entries) = messageInboxWorkspace(page, rejected = rejected) ?: return null
             val rows = ArrayList<InboxRow>()
             val rowFailures = linkedSetOf<String>()
             var anonymous = false

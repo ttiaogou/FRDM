@@ -192,7 +192,7 @@ internal class ReceivedGreetingsBusiness(
     private var bottom: Bottom? = null
 
     override fun admissionRejection(page: PageSnapshot): String? = when {
-        GreetingList.read(page) != null -> null
+        GreetingList.matches(page) -> null
         page.partialReason != null &&
             (page.sampledRevisionsUnchanged != true ||
                 page.nodes.viewIdPresence("com.immomo.momo:id/listview") != false) ->
@@ -205,7 +205,7 @@ internal class ReceivedGreetingsBusiness(
         destination: PageSnapshot,
         isDestinationCurrent: () -> Boolean
     ): RuntimeRoundOutcome? {
-        val end = ending?.takeIf { it.root === lease && messageInboxWorkspace(destination) != null } ?: return null
+        val end = ending?.takeIf { it.root === lease && messageInboxWorkspace(destination, requireRows = false) != null } ?: return null
         if (end.confirmed) return end.outcome
         if (!isDestinationCurrent()) return null
         return if (close(end)) end.outcome else RuntimeRoundOutcome.DEFERRED
@@ -232,7 +232,11 @@ internal class ReceivedGreetingsBusiness(
         scroll?.takeIf { it.id == actionId }?.drained = true
     }
 
-    private fun fresh() = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+    private fun fresh() = when (val result = runtime.refreshPage()) {
+        is AccessibilityReadResult.Success -> result.value
+        is AccessibilityReadResult.Partial -> result.value
+        is AccessibilityReadResult.Rejected -> null
+    }
 
     private fun begin(lease: OperationLease): Boolean {
         if (!runtime.isCurrent(lease)) return false
@@ -268,9 +272,9 @@ internal class ReceivedGreetingsBusiness(
             ending = Ending(lease, checkpoint, outcome)
         }
         val arrived = returnNavigation.returnTo(lease,
-            { GreetingList.read(it) != null },
-            { messageInboxWorkspace(it) != null },
-            { GreetingList.read(it)?.back?.bounds })
+            GreetingList::matches,
+            { messageInboxWorkspace(it, requireRows = false) != null },
+            GreetingList::backControl)
         // With private messages registered, the existing runtime handoff releases this root
         // on the actual destination. Without that module, Navigation confirms and we release.
         if (arrived != null && runtime.isPageCurrent(lease, arrived)) {
@@ -346,7 +350,7 @@ internal class ReceivedGreetingsBusiness(
             val receipt = active.receipt ?: return null
             if (!receipt.returnedToParent || !runtime.isCurrent(lease)) return null
             val page = fresh() ?: return null
-            if (GreetingList.read(page) == null || !runtime.isPageCurrent(lease, page)) return null
+            if (!GreetingList.matches(page) || !runtime.isPageCurrent(lease, page)) return null
             val outcome = active.child.resultFor(active.authorization)?.outcome ?: return null
             val successful = receipt.status == ChildResult.Status.COMPLETED &&
                 outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY)
@@ -424,7 +428,7 @@ internal class ReceivedGreetingsBusiness(
                 ?.takeIf { it.target != null && it.targetRegion != null && it.badge.status != Unread.UNKNOWN &&
                     (existing != null || it.badge == row.badge && it.rejection(work.settings) == null) }
         }
-        val entry = ConversationEntry(row.name, visit.contactId, { GreetingList.read(it) != null },
+        val entry = ConversationEntry(row.name, visit.contactId, GreetingList::matches,
             { locate(it)?.target },
             null,
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },

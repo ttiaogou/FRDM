@@ -306,12 +306,17 @@ internal class PrivateMessagesBusiness(
         var reason = "INBOX_ANCHOR_STRUCTURE"
         val previous = completed
         fun unmatched(): String =
-            if (page.partialReason != null &&
+            if (reason != "INBOX_OTHER_TAB_CONFIRMED" && page.partialReason != null &&
                 (page.sampledRevisionsUnchanged != true ||
                 page.nodes.viewIdPresence("com.immomo.momo:id/recyclerview") != false)
             ) RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN else reason
         if (previous == null) return if (Inbox.matches(page) { reason = it }) null else unmatched()
-        val inbox = Inbox.read(page) { reason = it } ?: return unmatched()
+        val inbox = Inbox.read(page) { reason = it }
+        if (inbox == null) {
+            // Known ownership with temporarily unavailable row evidence is not
+            // a positive rescan decision and not exclusion of this business.
+            return if (Inbox.matches(page) { reason = it }) "ADMISSION_IDLE" else unmatched()
+        }
         return if (previous.shouldRescan(inbox)) null else "ADMISSION_IDLE"
     }
 
@@ -460,8 +465,7 @@ internal class PrivateMessagesBusiness(
                 val receipt = active.receipt ?: return false
                 if (!receipt.returnedToParent || !runtime.isCurrent(auth)) return false
                 val page = fresh() ?: return false
-                list(page) ?: return false
-                if (!runtime.isPageCurrent(auth, page)) return false
+                if (!Inbox.matches(page) || !runtime.isPageCurrent(auth, page)) return false
                 val outcome = active.child.resultFor(active.owner)?.outcome ?: return false
                 if (receipt.status == ChildResult.Status.COMPLETED &&
                     outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY)
