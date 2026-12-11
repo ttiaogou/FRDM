@@ -813,7 +813,7 @@ internal class ObservationPipeline(
                         hash, AttachmentAvailability.NOT_AVAILABLE, "PENDING_PERSISTENCE")
                 } else ObservationAttachment("node-tree", "node-tree.json", "application/json", 0,
                     availability = AttachmentAvailability.NOT_AVAILABLE,
-                    missingReason = if (encoded.exceptionOrNull() is Observation.NodeAttachmentBudgetExceeded ||
+                    missingReason = if (encoded.exceptionOrNull() is ObservationCodec.NodeAttachmentBudgetExceeded ||
                         bytes != null && bytes.size > Observation.MAX_NODE_ATTACHMENT_BYTES
                     ) "ATTACHMENT_BUDGET" else "NODE_ENCODING_FAILED")
                 val event = node.event.copy(attachments = listOf(attachment),

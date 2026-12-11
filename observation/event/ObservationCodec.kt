@@ -4,6 +4,7 @@ import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationRejectReason
 import java.nio.charset.StandardCharsets
 import java.io.StringReader
+import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 import com.google.gson.GsonBuilder
 import com.google.gson.Strictness
@@ -13,6 +14,23 @@ import com.google.gson.stream.JsonToken
 internal object ObservationCodec {
     const val SCHEMA_VERSION = 2
     const val MAX_EVENT_BYTES = 16 * 1024
+
+    internal class NodeAttachmentBudgetExceeded : IllegalArgumentException("Node attachment exceeds 4 MiB")
+
+    /** Internal UTF-8 encoding buffer; no event admission, disk write or export authority.
+     * A single encoder owns it. Reject bytes beyond the existing limit before appending. */
+    internal class NodeAttachmentBuffer : ByteArrayOutputStream() {
+        override fun write(b: Int) {
+            if (size() >= Observation.MAX_NODE_ATTACHMENT_BYTES) throw NodeAttachmentBudgetExceeded()
+            super.write(b)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (len > Observation.MAX_NODE_ATTACHMENT_BYTES - size()) throw NodeAttachmentBudgetExceeded()
+            super.write(b, off, len)
+        }
+    }
+
     private const val MAX_ATTRIBUTES = 16
     private const val MAX_ATTACHMENTS = 8
     private val code = Regex("[A-Za-z0-9][A-Za-z0-9_.:/-]{0,95}")

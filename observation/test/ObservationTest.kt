@@ -1525,7 +1525,7 @@ class ObservationTest {
 
     @Test fun nodeMetadataCapacityKeepsActualReadReasonAndReportsAttachmentBudgetInExport() {
         val directory = Files.createTempDirectory("obs-node-attachment-limit").toFile()
-        val observation = Observation(directory, FakeClock())
+        val observation = Observation(directory, ObservationPipeline.SystemClock)
         try {
             val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 100, 100)
             val bare = com.freedom.observation.api.ObservationFaultNode(
@@ -1572,8 +1572,10 @@ class ObservationTest {
             observation.installSceneSource(nodeReader = { _, _ ->
                 nodeWorker.set(Thread.currentThread())
                 val actual = next.get()
-                ObservationFaultScene(windowId = 3, nodes = { actual }, nodePartial = true,
-                    nodeReason = "NODE_UNAVAILABLE", nodeStage = "TREE_TRAVERSAL")
+                ObservationFaultScene(windowId = 3, windowBounds = bounds, nodes = { actual },
+                    nodePartial = true, nodeReason = "NODE_UNAVAILABLE", nodeStage = "TREE_TRAVERSAL",
+                    capturedRevision = 1, finishedRevision = 1, nodeCapturedLive = true,
+                    nodeCapturedElapsedMillis = System.nanoTime() / 1_000_000L)
             }) { _, _ ->
                 screenshotWorker.set(Thread.currentThread())
                 ObservationFaultScene(screenshotReason = "PLATFORM_ERROR")
@@ -1585,12 +1587,22 @@ class ObservationTest {
                         taskId = "task-$index", transactionId = "leaf-$index", actionId = "action-$index"),
                     faultClass = ObservationFailureClass.UNKNOWN, nonSensitiveContentConfirmed = true)
                 val parent = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+                val association = parent.association.join()
+                assertNotNull(association.incidentId)
+                assertTrue(association.captureScene)
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
-                fun scenes() = observation.recent().filter { it.correlation.parentEventId == parent.eventId }
+                // recent() also includes queued/in-flight events. Capture worker
+                // idleness does not mean their attachment has been persisted.
+                fun scenes() = observation.recent().filter { it.correlation.parentEventId == parent.eventId &&
+                    it.attachments.none { a -> a.missingReason == "PENDING_PERSISTENCE" } }
                 while ((scenes().size < 2 || !awaitingCaptureTask(nodeWorker.get()) ||
-                        !awaitingCaptureTask(screenshotWorker.get())) && System.nanoTime() < deadline) Thread.sleep(10)
+                        !awaitingCaptureTask(screenshotWorker.get()) ||
+                        (scenes().maxOfOrNull { it.sequence } ?: Long.MAX_VALUE) > observation.stats().processed
+                    ) && System.nanoTime() < deadline) Thread.sleep(10)
                 val scenes = scenes()
                 assertEquals(setOf("NODES", "SCREENSHOT"), scenes.map { it.attributes["scene_part"] }.toSet())
+                assertTrue(scenes.all { it.incident?.incidentId == association.incidentId })
+                assertTrue(observation.stats().processed >= scenes.maxOf { it.sequence })
                 val actual = scenes.single { it.attributes["scene_part"] == "NODES" }
                 assertEquals("NODE_UNAVAILABLE", actual.attributes["node_read"])
                 assertEquals("TREE_TRAVERSAL", actual.attributes["node_stage"])
@@ -1598,7 +1610,8 @@ class ObservationTest {
                 return actual
             }
             val available = capture(1)
-            assertEquals(AttachmentAvailability.AVAILABLE, available.attachments.single().availability)
+            assertEquals("Small node must persist: ${available.attachments.single()}",
+                AttachmentAvailability.AVAILABLE, available.attachments.single().availability)
             next.set(oversized)
             val refused = capture(2)
             assertEquals(AttachmentAvailability.NOT_AVAILABLE, refused.attachments.single().availability)

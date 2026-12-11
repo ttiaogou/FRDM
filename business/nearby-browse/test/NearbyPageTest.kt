@@ -720,10 +720,16 @@ class NearbyPageTest {
         check(business.admissionRejection(local) == null && NearbyPage.read(local) != null)
         val classOutside = sampled(root, { false }, unrelatedClass = true)
         check(business.admissionRejection(classOutside) == null && NearbyPage.read(classOutside) != null)
-        val classList = sampled(root, { it.className?.endsWith(".RecyclerView") == true }, classCut = true)
+        val classList = sampled(root, { it.className?.substringAfterLast('.') == "RecyclerView" &&
+            it.bounds == viewport && it.visibleToUser }, classCut = true)
         check(!NearbyPage.matches(classList))
-        val classRow = sampled(root, { it.className?.endsWith(".TextView") == true && it.viewId?.endsWith("/tab_title") != true }, classCut = true)
+        val peopleRoot = nearby(rows = listOf(person(200, 400)))
+        val completePerson = checkNotNull(NearbyPage.read(sampled(peopleRoot, { false })))
+        check(completePerson.people.size == 1)
+        val classRow = sampled(peopleRoot, { it.className?.substringAfterLast('.') == "TextView" &&
+            it.text == "匿名样本" }, classCut = true)
         check(NearbyPage.matches(classRow) && NearbyPage.read(classRow) == null)
+        check(NearbyPage.target(classRow, completePerson.people.single()) == null)
         check(!NearbyPage.matches(sampled(root, { it.selected && it.viewId?.endsWith("/tab_title") == true }, classCut = true)))
         check(business.admissionRejection(sampled(nearby(active = "动态"), { false })) == "NEARBY_HOME_UNCONFIRMED")
         val unknownTitle = sampled(root, { it.selected && it.viewId?.endsWith("/tab_title") == true })

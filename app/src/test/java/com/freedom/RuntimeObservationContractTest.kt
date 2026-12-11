@@ -62,8 +62,11 @@ class RuntimeObservationContractTest {
         assertEquals("PLATFORM_CALL", rejected.nodeStage)
         assertNull(rejected.nodes)
         assertFalse(rejected.nodePartial)
-        val inputRecord = host.declaredMethods.single { it.name == "inputObservationRecord" }
-            .apply { isAccessible = true }
+        val inputRecord = host.getDeclaredMethod("inputObservationRecord",
+            String::class.java, String::class.java, Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+            InputStatus::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+            String::class.java, String::class.java).apply { isAccessible = true }
         val record = inputRecord.invoke(null, "private-messages/1/task", "request", 2, 0, 0, false,
             InputStatus.READ_UNAVAILABLE, false, false, "BUDGET_TIME", "EDITOR_REFRESH") as ObservationRecord
         assertEquals("READ_UNAVAILABLE", record.reason)
@@ -77,13 +80,15 @@ class RuntimeObservationContractTest {
         val directory = Files.createTempDirectory("host-read-reason-export").toFile()
         val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
             .apply { isAccessible = true }.newInstance(directory)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
         try {
             val submitted = observation.submit(record) as ObservationSubmission.Accepted
-            val stats = Observation::class.java.declaredMethods.single {
-                it.name.startsWith("stats") && it.parameterCount == 0
-            }.apply { isAccessible = true }
+            // Use the exact existing pipeline stats method, not a prefix search
+            // over compiler-generated internal/synthetic host methods.
+            val stats = pipeline.javaClass.getDeclaredMethod("stats").apply { isAccessible = true }
             fun processed(): Long {
-                val actual = stats.invoke(observation)
+                val actual = stats.invoke(pipeline)
                 return actual.javaClass.getMethod("getProcessed").invoke(actual) as Long
             }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
@@ -95,7 +100,7 @@ class RuntimeObservationContractTest {
             assertTrue(done.await(10, TimeUnit.SECONDS))
             assertEquals(ObservationExportStatus.SUCCESS, exported.get().status)
             ZipFile(checkNotNull(exported.get().file)).use { zip ->
-                val lines = zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".jsonl") }
+                val lines = zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith("/events.jsonl") }
                     .flatMap { entry -> zip.getInputStream(entry).bufferedReader().use { it.readLines() }.asSequence() }
                 val actual = lines.single { it.contains(submitted.eventId) }
                 assertTrue(actual.contains("BUDGET_TIME"))
@@ -104,10 +109,12 @@ class RuntimeObservationContractTest {
             }
         } finally {
             observation.close()
-            val terminated = Observation::class.java.declaredMethods.single {
-                it.name.startsWith("awaitTermination") && it.parameterCount == 1
-            }.apply { isAccessible = true }
-            assertEquals(true, terminated.invoke(observation, 5_000L))
+            for (name in listOf("worker", "nodeWorker")) {
+                val thread = pipeline.javaClass.getDeclaredField(name).apply { isAccessible = true }
+                    .get(pipeline) as? Thread
+                thread?.join(5_000L)
+                assertFalse("Observation worker $name must terminate", thread?.isAlive == true)
+            }
             directory.deleteRecursively()
         }
     }
