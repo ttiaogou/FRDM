@@ -1,5 +1,13 @@
 # Main 检查点
 
+## C3-02｜公共运行层解耦第一子步：D03归档标签退役候选（CI_PENDING / 设备 NOT_RUN）
+
+- 专项分支 obs/semantic-isolation-20261211，基线 0bc3c5f666d99873503571e165046f4d0ff0e235，C2-03 CI48784177729 completed/success，Main仍42a6b3c7，全部批次后统一整合。已实读AGENTS及00/01/02/03/04/11/12/13/14/15、架构治理与业务回归保护、V1.0第6节、治理四件套/台账。C3-01真实载荷/关联组合前置已通过，不重复施工。
+- 真实同步链审计：PublicRuntimeImpl.factLocked在原权威锁内同步构造RuntimeFact并调用sink→FreedomApplication.fromRuntime/submit；调用点涉及stopLocked/clearOwnershipLocked、start、执行开始/结束、unknownEvent、子授权/消费、动作预约/派发/回执/排空、页面/editor等；STOPPED事实在running=false及租约撤权前、OWNERSHIP_RELEASED在清除前、CHILD_RESULT_CONSUMED在实际消费后且子栈弹出前、ACTION_RESULT在真实reported/unknown赋值后但释放及调度前。不能机械尾移，否则原身份/实际因果、取证时刻与原物理排空不变量可能改变。C3-01只证明下游关联及无关载荷准备不阻塞实际停启，不能证明同源锁内所有加工无等待。本批先独立完成D03实际代码退役，再分步迁移M13/M14/M15、原位最小交接和真实阻塞验证，整体C3-02仍PENDING。
+- D03：RuntimeTypes.RuntimeFact删除两个观测专属字段faultSeries/faultBoundary（35→33字段），PublicRuntimeImpl.factLocked原两组字符串生成及FreedomApplication两处转发物理删除；原实际权威kind/outcome/faultConfirmed、根叶身份、scope、pageSnapshot、原context及所有调用点/锁/物理执行不变。既有ObservationRecord.fromRuntime按原kind、明确faultConfirmed等价生成PAGE_SUPPLY/SERIES_RECOVERED、TRANSACTION_ENDED、ACTION_ENDED、RUN_ENDED；未证实PAGE_UNAVAILABLE、CHILD_RESULT_REJECTED、ACTION_RESULT、STARTED不补写这些标签。原Incident及存储消费者、历史字段协议不改，不新增载体/入口/线程/队列/重试/补偿。默认分支代码搜索定位5个引用文件并核对专项固定SHA实际文件、构造唯一PublicRuntimeImpl；删除后对应五文件无旧字段名；最终全编译仍待CI。
+- 测试：原RuntimeAuthorizationTest平台错误、真实恢复与预算断言保留，原归档字符串断言等效迁至真实RuntimeObservationContractTest的生产fromRuntime接线，实际故障PAGE_SUPPLY、下一代PAGE_AVAILABLE/SERIES_RECOVERED及原STOPPED/RUN_ENDED、原关联阻塞期间新代实际执行及原接受断言保留；原B05新增runtimeArchiveLabelsFollowOnlyAuthorityFacts覆盖全部标签与负向场景，走实际submit和真实事件、源身份及原平台字段。Gradle556→557/Python49不变，无新文件。D03源码退役候选，实际CI通过后核销该子项；D04 evidenceMissing及上游missing及RuntimeAuthorizationTest:961原缺失断言暂完整保留，尚未取得等效删除反证，不用UNKNOWN替代。
+- 未完成：M13/M14/M15宿主等待/手势/闭环等属性加工、M05/M06运行权威锁及最小交接实证、D04条件裁决、C3-03/04、C4—C6及Main整合、设备验证。本批仅D03，不冒称同步解耦完成；当前没有完整本地Android构建，继续授权远端全量CI。下一恢复点先核实本次CI，再完成C3-02剩余实际迁移与源权威交接专项。
+
 ## C2-03｜M04统一现场取证专项验收、D01旧策略核销（自动化 PASS / 设备 NOT_RUN）
 
 - 专项分支 obs/semantic-isolation-20261211，验收固定基线 0613e824839259ef61c26cb327ce87e6965e126d，Main HEAD 42a6b3c7a9c598ab0034d257e9952c1b7d592e15；按用户要求所有批次完成后统一整合冲突，本批不操作Main/PP-DEV。重新实读AGENTS及00/01/02/03/11/12/13/14/15、架构治理与业务回归保护规范、V1.0施工书第5节及治理四件套/测试台账。

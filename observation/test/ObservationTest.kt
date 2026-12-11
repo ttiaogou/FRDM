@@ -574,6 +574,48 @@ class ObservationTest {
     }
 
 
+    @Test fun runtimeArchiveLabelsFollowOnlyAuthorityFacts() {
+        val root = Files.createTempDirectory("obs-runtime-archive-labels").toFile()
+        val owner = ObservationCorrelation(runId = "run-1", generation = 1,
+            taskId = "task-1", transactionId = "leaf-1", actionId = "action-1")
+        val platform = mapOf("connection_generation" to "2", "configuration_generation" to "3",
+            "window_revision" to "4")
+        data class Case(val kind: String, val outcome: String, val fault: Boolean,
+                        val series: String?, val boundary: String?)
+        val cases = listOf(
+            Case("PAGE_UNAVAILABLE", "FAILURE", true, "PAGE_SUPPLY", null),
+            Case("PAGE_UNAVAILABLE", "UNKNOWN", false, null, null),
+            Case("PAGE_AVAILABLE", "SUCCESS", false, "PAGE_SUPPLY", "SERIES_RECOVERED"),
+            Case("CHILD_RESULT_CONSUMED", "FAILURE", false, null, "TRANSACTION_ENDED"),
+            Case("CHILD_RESULT_REJECTED", "FAILURE", true, null, null),
+            Case("ACTION_CHANNEL_RELEASED", "SUCCESS", false, null, "ACTION_ENDED"),
+            Case("ACTION_RESULT", "UNKNOWN", true, null, null),
+            Case("STOPPED", "SUCCESS", false, null, "RUN_ENDED"),
+            Case("STARTED", "SUCCESS", false, null, null)
+        )
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                for ((index, item) in cases.withIndex()) {
+                    // Independent source identities avoid cross-case incident association.
+                    val scope = owner.copy(runId = "run-${index + 1}", generation = index + 1L)
+                    val record = ObservationRecord.fromRuntime(item.kind, item.outcome, null,
+                        scope, platform, null, item.fault, null)
+                    val accepted = observation.submit(record) as ObservationSubmission.Accepted
+                    val event = observation.recent().single { it.eventId == accepted.eventId }
+                    assertEquals(scope, event.correlation)
+                    assertEquals(item.kind, event.eventType)
+                    assertEquals(ObservationResult.valueOf(item.outcome), event.result)
+                    assertEquals(item.fault, event.nature == ObservationNature.FAULT)
+                    assertEquals(item.series, event.attributes["fault_series"])
+                    assertEquals(item.boundary, event.attributes["fault_boundary"])
+                    for ((key, value) in platform) assertEquals(value, event.attributes[key])
+                }
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults() {
         val root = Files.createTempDirectory("obs-accessibility-source-semantics").toFile()
         val scope = ObservationCorrelation(generation = 1)

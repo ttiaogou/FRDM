@@ -70,28 +70,20 @@ class RuntimeObservationContractTest {
         val restarted = CountDownLatch(1)
         val restartError = AtomicReference<Throwable?>()
         val receipts = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
-        // Map only the actual source facts required by this integration contract.
-        // The production host uses the same unique submit entry.
+        // Use the production record mapping for actual runtime declarations,
+        // rather than reproducing the archive policy in the integration fixture.
+        val mapped = ConcurrentLinkedQueue<ObservationRecord>()
         runtime.installObservationSink { fact ->
             if (fact.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.STOPPED,
-                    RuntimeFactKind.PAGE_UNAVAILABLE, RuntimeFactKind.EXECUTION_STARTED)) {
-                val attrs = buildMap<String, String> {
-                    fact.faultSeries?.let { put("fault_series", it) }
-                    fact.faultBoundary?.let { put("fault_boundary", it) }
-                }
-                val result = when (fact.outcome) {
-                    RuntimeFactOutcome.SUCCESS -> ObservationResult.SUCCESS
-                    RuntimeFactOutcome.FAILURE -> ObservationResult.FAILURE
-                    RuntimeFactOutcome.CANCELLED -> ObservationResult.CANCELLED
-                    RuntimeFactOutcome.UNKNOWN -> ObservationResult.UNKNOWN
-                }
-                receipts.add(fact to observation.submit(ObservationRecord(
-                    if (fact.faultConfirmed) ObservationLevel.WARN else ObservationLevel.INFO,
-                    "runtime.foundation", fact.kind.name, result, reason = fact.reason,
-                    correlation = ObservationCorrelation(runId = "run-${fact.generation}",
+                    RuntimeFactKind.PAGE_UNAVAILABLE, RuntimeFactKind.PAGE_AVAILABLE,
+                    RuntimeFactKind.EXECUTION_STARTED)) {
+                val record = ObservationRecord.fromRuntime(
+                    fact.kind.name, fact.outcome.name, fact.reason,
+                    ObservationCorrelation(runId = "run-${fact.generation}",
                         generation = fact.generation, taskId = fact.taskId, transactionId = fact.transactionId),
-                    attributes = attrs, faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
-                    nonSensitiveContentConfirmed = true)))
+                    emptyMap(), null, fact.faultConfirmed, fact.gestureStatus?.name)
+                mapped.add(record)
+                receipts.add(fact to observation.submit(record))
             }
         }
         runtime.register(object : RuntimeBusiness {
@@ -135,6 +127,28 @@ class RuntimeObservationContractTest {
             assertEquals(firstGeneration, oldFault.first.generation)
             assertEquals(firstGeneration, stop.first.generation)
             assertTrue(listOf(oldFault, stop, next).all { it.second is ObservationSubmission.Accepted })
+            val failedRecord = mapped.single {
+                it.eventType == "PAGE_UNAVAILABLE" && it.faultClass != null &&
+                    it.correlation.generation == firstGeneration
+            }
+            assertEquals("PAGE_SUPPLY", failedRecord.attributes["fault_series"])
+            assertNull(failedRecord.attributes["fault_boundary"])
+            val recovered = mapped.single {
+                it.eventType == "PAGE_AVAILABLE" && it.correlation.generation == restartGeneration.get()
+            }
+            assertEquals("PAGE_SUPPLY", recovered.attributes["fault_series"])
+            assertEquals("SERIES_RECOVERED", recovered.attributes["fault_boundary"])
+            assertEquals(ObservationResult.SUCCESS, recovered.result)
+            val ended = mapped.single {
+                it.eventType == "STOPPED" && it.correlation.generation == firstGeneration
+            }
+            assertEquals("RUN_ENDED", ended.attributes["fault_boundary"])
+            assertNull(ended.attributes["fault_series"])
+            assertTrue(receipts.any {
+                it.first.kind == RuntimeFactKind.PAGE_AVAILABLE &&
+                    it.first.generation == restartGeneration.get() &&
+                    it.second is ObservationSubmission.Accepted
+            })
         } finally {
             release.countDown()
             restart.join(5000)

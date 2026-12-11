@@ -190,6 +190,7 @@
         "sourceStorageSemanticsKeepCapacityAndTaskFailureDistinctFromConfirmedFault",
         "sourceMessageSemanticsKeepFrameEvidenceAndTransactionOutcomeSeparate",
         "sourceRuntimeSemanticsPreserveDeferralUnknownAndExplicitFault",
+        "runtimeArchiveLabelsFollowOnlyAuthorityFacts",
         "sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults",
         "exactAdmissionPreservesByteLimitIncludingOneByteOver",
         "delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff",

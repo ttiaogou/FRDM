@@ -226,18 +226,6 @@ class PublicRuntimeImpl(
                     }?.let(::diagnosticId), childResultStatus, faultConfirmed,
                     evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null ||
                         (context != null && exactPage == it?.version) },
-                    faultSeries = "PAGE_SUPPLY".takeIf {
-                        kind == RuntimeFactKind.PAGE_AVAILABLE ||
-                            (kind == RuntimeFactKind.PAGE_UNAVAILABLE && faultConfirmed)
-                    },
-                    // These are actual owner facts, not new deadlines or inferred business recovery.
-                    faultBoundary = when (kind) {
-                        RuntimeFactKind.PAGE_AVAILABLE -> "SERIES_RECOVERED"
-                        RuntimeFactKind.CHILD_RESULT_CONSUMED -> "TRANSACTION_ENDED"
-                        RuntimeFactKind.ACTION_CHANNEL_RELEASED -> "ACTION_ENDED"
-                        RuntimeFactKind.STOPPED -> "RUN_ENDED"
-                        else -> null
-                    },
                     waitRequestId = waitRequestId, waitObject = waitObject, waitLimitMs = waitLimitMs,
                     unknownEvent = unknownEvent,
                     gestureKind = when (intent) {

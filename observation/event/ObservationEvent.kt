@@ -398,7 +398,20 @@ data class ObservationRecord(
                 ObservationCyclePhase.DEFERRED -> ObservationResult.UNKNOWN
                 else -> ObservationResult.valueOf(outcome)
             },
-            reason = reason, correlation = correlation, attributes = attributes,
+            reason = reason, correlation = correlation,
+            // Archive semantics are derived solely from the original authority fact,
+            // never from an inferred failure, recovery, or a later live owner.
+            attributes = when (kind) {
+                "PAGE_AVAILABLE" -> attributes + mapOf(
+                    "fault_series" to "PAGE_SUPPLY", "fault_boundary" to "SERIES_RECOVERED"
+                )
+                "PAGE_UNAVAILABLE" -> if (faultConfirmed)
+                    attributes + ("fault_series" to "PAGE_SUPPLY") else attributes
+                "CHILD_RESULT_CONSUMED" -> attributes + ("fault_boundary" to "TRANSACTION_ENDED")
+                "ACTION_CHANNEL_RELEASED" -> attributes + ("fault_boundary" to "ACTION_ENDED")
+                "STOPPED" -> attributes + ("fault_boundary" to "RUN_ENDED")
+                else -> attributes
+            },
             nonSensitiveContentConfirmed = true, cycle = cycle,
             faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
             nonFaultNature = when {

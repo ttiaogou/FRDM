@@ -227,9 +227,6 @@ data class RuntimeFact(
     val faultConfirmed: Boolean = false,
     /** The detached result of a completed normal read; never a new query capability. */
     val pageSnapshot: PageSnapshot? = null,
-    /** Source-declared continuity and collection boundary; never a recovery instruction. */
-    val faultSeries: String? = null,
-    val faultBoundary: String? = null,
     val waitRequestId: String? = null,
     val waitObject: String? = null,
     val waitLimitMs: Long? = null,

@@ -228,8 +228,6 @@ class FreedomApplication : Application() {
                 attributes["generated_gesture_dx_px"] = (generatedEnd.first - generatedStart.first).toString()
             }
             fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
-            fact.faultSeries?.let { attributes["fault_series"] = it }
-            fact.faultBoundary?.let { attributes["fault_boundary"] = it }
             // These are actual reservation, dispatch and result facts from the
             // action owner, not a second timer or an interpretation of business progress.
             if ((fact.actionId != null || fact.waitRequestId != null) && fact.transactionId != null) {
