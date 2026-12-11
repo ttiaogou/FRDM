@@ -559,7 +559,21 @@ class ModuleBoundariesTest(unittest.TestCase):
         for retired in ("activeWindow(", "targetWindows(", "nodeSnapshot("):
             self.assertNotIn(retired, fault)
         self.assertEqual(1, fault.count("captureWindow(null, started, null, purpose"))
-        self.assertEqual(1, capture.count("activeWindow(recheck = false)"))
+        self.assertEqual(1, capture.count("withWindows {"))
+        self.assertEqual(1, capture.count("readFaultTarget(list, budget, allowInactive = Build.VERSION.SDK_INT >= 34"))
+        fault_tree = query.split("    fun nodeSnapshot(", 1)[1].split("    fun accessEditor(", 1)[0]
+        self.assertEqual(1, fault_tree.count("withWindows {"))
+        self.assertEqual(1, fault_tree.count("readFaultTarget(list, budget, allowInactive = true"))
+        selector = query.split("private fun readFaultTarget(", 1)[1].split("    fun captureWindow(", 1)[0]
+        self.assertEqual(1, selector.count("selectFaultTarget("))
+        self.assertEqual(1, selector.count("window.root"))
+        self.assertIn("root.windowId != expected.windowId", selector)
+        self.assertIn("pkg != targetPackage", selector)
+        self.assertIn("ReadRejection.AMBIGUOUS_WINDOW", query)
+        self.assertIn("windows.size > MAX_WINDOWS", query)
+        self.assertIn("budget.timeAvailable()", query)
+        self.assertIn("prefix.firstOrNull { it.isActive }",
+                      query.split("    fun activeWindow(", 1)[1].split("    fun validateActionWindow(", 1)[0])
         self.assertEqual(1, capture.count("captureScreenshot("))
         self.assertIn("validateBefore = !faultEvidence", capture)
         budget = (root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8")

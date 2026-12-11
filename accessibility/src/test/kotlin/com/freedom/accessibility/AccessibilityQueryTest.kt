@@ -6,6 +6,7 @@ import com.freedom.accessibility.query.editorActualText
 import com.freedom.accessibility.query.ReadBudget
 import com.freedom.accessibility.query.matchesTargetNode
 import com.freedom.accessibility.query.matchesReadWindow
+import com.freedom.accessibility.query.selectFaultTarget
 import com.freedom.accessibility.capture.nodeTextAllowed
 import com.freedom.accessibility.query.verifiedGestureVisualization
 import android.view.accessibility.AccessibilityWindowInfo
@@ -187,6 +188,96 @@ class AccessibilityQueryTest {
         assertFalse(matchesTargetNode(null, 4, "target.app", 4))
         assertFalse(matchesTargetNode("foreign.app", 4, "target.app", 4))
         assertFalse(matchesTargetNode("target.app", 5, "target.app", 4))
+    }
+
+    private data class FaultWindow(val id: Int, val active: Boolean, val owner: ReadRejection? = null)
+
+    @Test fun faultSelectionPreservesActiveTargetAndLegacyScreenshotRange() {
+        val active = FaultWindow(1, true)
+        val other = FaultWindow(2, false)
+        val foreign = FaultWindow(3, true, ReadRejection.NOT_TARGET)
+        val reads = mutableListOf<Int>()
+        fun select(windows: List<FaultWindow>, allowInactive: Boolean): AccessibilityReadResult<Int> {
+            reads.clear()
+            return selectFaultTarget(windows, allowInactive, ReadBudget(clock = { 0L }), { true },
+                { it.active }, { window ->
+                    reads += window.id
+                    window.owner?.let { AccessibilityReadResult.Rejected(it) }
+                        ?: AccessibilityReadResult.Success(window.id)
+                }, { error("No discarded acquired root expected") })
+        }
+        assertEquals(AccessibilityReadResult.Success(1), select(listOf(other, active), true))
+        assertEquals(listOf(1), reads)
+        assertEquals(AccessibilityReadResult.Success(1), select(listOf(other, active), false))
+        assertEquals(listOf(1), reads)
+        assertEquals(ReadRejection.NO_WINDOW,
+            (select(listOf(other), false) as AccessibilityReadResult.Rejected).reason)
+        assertTrue(reads.isEmpty())
+        assertEquals(ReadRejection.NOT_TARGET,
+            (select(listOf(foreign, other), false) as AccessibilityReadResult.Rejected).reason)
+        assertEquals(listOf(3), reads)
+        assertEquals(AccessibilityReadResult.Success(2), select(listOf(foreign, other), true))
+        assertEquals(listOf(3, 2), reads)
+        assertEquals(AccessibilityReadResult.Success(2), select(listOf(other), true))
+        assertEquals(listOf(2), reads)
+    }
+
+    @Test fun faultSelectionRejectsAmbiguityUnknownRootAndIncompleteListWithoutLeakingRoots() {
+        val first = FaultWindow(1, false)
+        val second = FaultWindow(2, false)
+        val released = mutableListOf<Int>()
+        val reads = mutableListOf<Int>()
+        fun select(windows: List<FaultWindow>): ReadRejection {
+            released.clear()
+            reads.clear()
+            val result = selectFaultTarget(windows, true, ReadBudget(clock = { 0L }), { true },
+                { it.active }, { window ->
+                    reads += window.id
+                    window.owner?.let { AccessibilityReadResult.Rejected(it) }
+                        ?: AccessibilityReadResult.Success(window.id)
+                }, { released += it })
+            return (result as AccessibilityReadResult.Rejected).reason
+        }
+        assertEquals(ReadRejection.AMBIGUOUS_WINDOW, select(listOf(first, second)))
+        assertEquals(listOf(2, 1), released)
+        for (reason in listOf(ReadRejection.WINDOW_PACKAGE_UNKNOWN, ReadRejection.NODE_UNAVAILABLE, ReadRejection.STALE)) {
+            assertEquals(reason, select(listOf(first, second.copy(owner = reason))))
+            assertEquals(listOf(1), released)
+        }
+        assertEquals(ReadRejection.BUDGET_EXCEEDED, select(List(65) { first.copy(id = it) }))
+        assertTrue(reads.isEmpty())
+        assertTrue(released.isEmpty())
+        assertEquals(ReadRejection.NO_WINDOW, select(emptyList()))
+        assertEquals(ReadRejection.NOT_TARGET, select(listOf(second.copy(owner = ReadRejection.NOT_TARGET))))
+    }
+
+    @Test fun faultSelectionReleasesIdentityOnScopeLossDeadlineAndPlatformException() {
+        val windows = listOf(FaultWindow(1, false), FaultWindow(2, false))
+        for (reason in listOf(ReadRejection.STALE, ReadRejection.BUDGET_TIME, ReadRejection.PLATFORM_ERROR)) {
+            var current = true
+            var now = 0L
+            val released = mutableListOf<Int>()
+            val result = runCatching {
+                selectFaultTarget(windows, true, ReadBudget(maxNanos = 50L, clock = { now }, detailed = true),
+                    { current }, { it.active }, { window ->
+                        if (window.id == 2) {
+                            when (reason) {
+                                ReadRejection.STALE -> current = false
+                                ReadRejection.BUDGET_TIME -> now = 50L
+                                else -> error("platform read failed")
+                            }
+                        }
+                        AccessibilityReadResult.Success(window.id)
+                    }, { released += it })
+            }
+            if (reason == ReadRejection.PLATFORM_ERROR) {
+                assertTrue(result.isFailure)
+                assertEquals(listOf(1), released)
+            } else {
+                assertEquals(reason, (result.getOrThrow() as AccessibilityReadResult.Rejected).reason)
+                assertEquals(listOf(2, 1), released)
+            }
+        }
     }
 
     @Test fun singleWindowReadRequiresUnchangedTargetAndActualRoot() {

@@ -190,7 +190,7 @@ data class WindowObstruction(
     enum class Owner { SELF, OTHER, UNKNOWN }
 }
 
-enum class ReadRejection { NOT_AUTHORIZED, AUTHORIZATION_UNKNOWN, NOT_CONFIGURED, INITIALIZING, CONFIGURATION_PENDING, NOT_TARGET, NO_WINDOW, DISCONNECTED, STALE, BUDGET_EXCEEDED, PLATFORM_ERROR, BUSY, CALLER_THREAD, SUBSCRIBER_LIMIT, WINDOW_PACKAGE_UNKNOWN, NODE_UNAVAILABLE, BUDGET_TIME, BUDGET_NODES, BUDGET_DEPTH, BUDGET_FIELD }
+enum class ReadRejection { NOT_AUTHORIZED, AUTHORIZATION_UNKNOWN, NOT_CONFIGURED, INITIALIZING, CONFIGURATION_PENDING, NOT_TARGET, NO_WINDOW, DISCONNECTED, STALE, BUDGET_EXCEEDED, PLATFORM_ERROR, BUSY, CALLER_THREAD, SUBSCRIBER_LIMIT, WINDOW_PACKAGE_UNKNOWN, NODE_UNAVAILABLE, BUDGET_TIME, BUDGET_NODES, BUDGET_DEPTH, BUDGET_FIELD, AMBIGUOUS_WINDOW }
 
 interface AccessibilityObserver {
     fun onEvent(event: NormalizedAccessibilityEvent)
@@ -404,7 +404,7 @@ fun AccessibilityClient.readFaultNodes(): AccessibilityFaultNodes {
 
 /** Capture the actual current configured target through the existing platform reader.
  * Historical evidence is optional and only establishes a proven revision for masking.
- * No business operation permission, page lookup, substitute-window search or retry. */
+ * No business operation permission, page lookup, separate window query or retry. */
 fun AccessibilityClient.readFaultScreenshot(
     context: AccessibilityFaultContext
 ): AccessibilityFaultScreenshot {

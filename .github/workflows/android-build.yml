@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'obs-evidence/window-selection-20261211']
   workflow_dispatch:
 
 permissions:

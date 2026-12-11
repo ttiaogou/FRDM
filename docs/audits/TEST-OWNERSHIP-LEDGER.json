@@ -216,6 +216,9 @@
         "captureRetainsPurposeSpecificTargetRevisionContract",
         "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization",
         "singleWindowReadRequiresUnchangedTargetAndActualRoot",
+        "faultSelectionPreservesActiveTargetAndLegacyScreenshotRange",
+        "faultSelectionRejectsAmbiguityUnknownRootAndIncompleteListWithoutLeakingRoots",
+        "faultSelectionReleasesIdentityOnScopeLossDeadlineAndPlatformException",
         "deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult",
         "interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot"
       ]
