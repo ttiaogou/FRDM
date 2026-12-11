@@ -737,6 +737,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("val record = ObservationRecord.fromRuntime(", "val record = removedRuntimeMapping("),
             ("source.submit(record, fact.faultContext", "source.removedSubmit(record, fact.faultContext"),
             ("ObservationRecord.fromAccessibility(", "removedAccessibilityMapping("),
+            ("source.submit(\n                ObservationRecord.fromAccessibility(",
+             "source.removedSubmit(\n                ObservationRecord.fromAccessibility("),
         ):
             self.assertIn(before, original)
             host.write_text(original.replace(before, after, 1), encoding="utf-8")

@@ -1,6 +1,8 @@
 # Main 检查点
 
-## C1-01｜共性语义、结果及级别收敛（候选 CI_PENDING / 设备 NOT_RUN）
+## C1-01｜共性语义收敛验收返工（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 首候选 1a0f2346c187775f4ef53c36c2549a30503e38c9 CI48769454497 failure，真实失败2项：A01新增反证删除运行层submit但整宿主仍命中OCR的同名record提交；B05新增存储语义测试113行 expected false but true，原报告artifact16514762215 SHA256 a59fadefd3e55a9b612255847d7320587c72d81e6852dd65ef8e758569b59735 回读一致，ObservationTest109项1失败。原Incident契约（ObservationIncidents.kt:174–220）允许同一操作正常后续事实关联已有Incident且不增加故障次数，性质仍NORMAL；并非迁移新增故障。纠正本批新测试的错误预期，保留原类别/级别/结果/身份断言，改为检查同身份关联原Incident ID及原次数、不同身份的容量与任务失败无Incident。不得为了测试改变生产归档。A01将原检测锚点限定在真实运行sink区间，并新增无障碍submit删除负例，原负例全保留。本次不改生产代码、不增测试数量、不删安全检测。Main已移动至b32d76c668058a8ff4e7c9356e881538306cc28e，独立施工分支继续原基线，整合前须差异审计和重新验证；本次未操作Main。
 
 - C3-01共享前置核销：最终组合 c63a41037f4b07a0d165e84b3065c8c0ffed1d39 CI48766493089 success，架构、完整登记回归、真实编译边界、双APK及配对发布通过；CodeQL按配置skipped。C3-01仅共享接纳前置通过，MAIN-OBS-001整体未核销，C3-02/03/04、设备内存/长时及实际故障仍待验证。C1-01从该固定树开始，Main未变；本地完整Android构建环境未建立，继续用户授权分支原CI。
 - C1-01候选：M01/M02/M03及D02/D05/D09共性部分，原AI、会话存储、消息、运行、无障碍五组分类/结果/级别迁至现有ObservationRecord伴生构造方法fromAi/fromStorage/fromMessage/fromRuntime/fromAccessibility。原宿主同一调用点只传责任源事实码、明确faultConfirmed、原身份和必要字段；不新增写入口、模块、文件或生产状态，不改原源端故障判定及行为。原AI分组、inRound、diagnosticKey留C1-02，输入/UI/floating留C1-03，OCR特有规则留C5，运行等待/手势/闭环字段及取证条件留C2/C3，均不宣称提前核销。原RuntimeFactOutcome与ObservationResult目前同名四值，fromRuntime按原名字转换并保留ABORT/DEFERRED结果覆盖；源未来新增枚举需同步契约回归。原四类性质的faultConfirmed优先、正常未知结果与UNKNOWN_EVENT区别、消息SEND_UNKNOWN不重复故障、真实frame/终态字段区别不变。

@@ -702,9 +702,17 @@ def observation(root):
     assert "setDefaultUncaughtExceptionHandler" not in activity and "observation.close()" not in activity, "Observation lifetime must not belong to Activity"
     assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     host = (root / RUNTIME_HOST).read_text(encoding="utf-8")
-    assert "runtimeImpl.installObservationSink" in host and "val record = ObservationRecord.fromRuntime(" in host
-    assert "source.submit(record," in host, "Missing runtime fact submission"
-    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", host), "Missing accessibility fact submission"
+    # The OCR sink also submits a local variable named record. Check the
+    # actual runtime and accessibility listener regions, not a whole-host hit.
+    host_code = code_without_comments(host)
+    runtime_parts = host_code.split("runtimeImpl.installObservationSink {", 1)
+    assert len(runtime_parts) == 2, "Missing runtime fact sink"
+    diagnostic_parts = runtime_parts[1].split("AccessibilityAccess.installDiagnosticSink {", 1)
+    assert len(diagnostic_parts) == 2, "Missing accessibility fact sink"
+    runtime_sink, accessibility_sink = diagnostic_parts
+    assert "val record = ObservationRecord.fromRuntime(" in runtime_sink, "Missing runtime fact mapping"
+    assert re.search(r"source\.submit\(\s*record\s*,", runtime_sink), "Missing runtime fact submission"
+    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", accessibility_sink), "Missing accessibility fact submission"
     app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",
                          app_manifest, re.I), "Observation integration must not add broad storage/network permissions"

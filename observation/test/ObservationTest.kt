@@ -97,6 +97,7 @@ class ObservationTest {
         val scope = ObservationCorrelation(taskId = "task-1", actionId = "dispatch-1")
         try {
             Observation(root, FakeClock(), startWorker = false).use { observation ->
+                var originalIncident: ObservationIncident? = null
                 for (kind in listOf("OBSERVATION_SAVED", "TASK_CLAIMED", "DRAFT_PREPARED", "DISPATCH_RESERVED",
                     "SEND_CONFIRMED", "TASK_FAILED", "TASK_COMPLETED", "STORAGE_FAILED", "CAPACITY_REACHED", "HISTORY_EXPIRED")) {
                     val fault = kind == "STORAGE_FAILED"
@@ -110,7 +111,28 @@ class ObservationTest {
                     assertEquals(if (failure) ObservationResult.FAILURE else if (kind == "DISPATCH_RESERVED")
                         ObservationResult.UNKNOWN else ObservationResult.SUCCESS, event.result)
                     assertEquals(if (fault) ObservationNature.FAULT else ObservationNature.NORMAL, event.nature)
-                    assertEquals(fault, event.incident != null)
+                    if (fault) {
+                        originalIncident = checkNotNull(event.incident)
+                        assertEquals(1, originalIncident.occurrenceCount)
+                    } else if (originalIncident == null) {
+                        assertNull(event.incident)
+                    } else {
+                        // Same operation, normal follow-up: retain the existing
+                        // incident identity without declaring or counting another fault.
+                        val followup = checkNotNull(event.incident)
+                        assertEquals(originalIncident.incidentId, followup.incidentId)
+                        assertEquals(originalIncident.occurrenceCount, followup.occurrenceCount)
+                    }
+                }
+                val unrelated = scope.copy(taskId = "task-2", actionId = "dispatch-2")
+                for (kind in listOf("CAPACITY_REACHED", "TASK_FAILED")) {
+                    val receipt = observation.submit(ObservationRecord.fromStorage(kind, unrelated, false))
+                        as ObservationSubmission.Accepted
+                    val event = observation.recent().single { it.eventId == receipt.eventId }
+                    assertEquals(unrelated, event.correlation)
+                    assertEquals(ObservationNature.NORMAL, event.nature)
+                    assertEquals(ObservationResult.FAILURE, event.result)
+                    assertNull(event.incident)
                 }
             }
         } finally { root.deleteRecursively() }
