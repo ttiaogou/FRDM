@@ -794,7 +794,8 @@
       "cases": [
         "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation",
         "runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation",
-        "runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart"
+        "runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart",
+        "runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation"
       ]
     }
   ],

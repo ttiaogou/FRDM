@@ -1,6 +1,10 @@
 package com.freedom
 
 import com.freedom.accessibility.api.*
+import com.freedom.gesture.api.*
+import com.freedom.core.accessibility.gesture.*
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.observation.api.ObservationFaultBounds
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.event.*
@@ -499,6 +503,239 @@ class RuntimeObservationContractTest {
             observation.close()
             for (name in listOf("worker", "nodeWorker")) {
                 val thread = pipeline.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(pipeline) as? Thread
+                thread?.join(5000)
+            }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation() {
+        val root = Files.createTempDirectory("runtime-child-drain-observation").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockOnce = AtomicBoolean(true)
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val window = WindowSnapshot(3, "com.example.target", 1, bounds, true, true)
+        val node = NodeSnapshot("root", "root-id", null, null, bounds, true, false, emptyList(), false)
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget(window.packageName), 1, 1, true, 1)
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            when (method.name) {
+                "status" -> status
+                "subscribe" -> AccessibilityReadResult.Success(AutoCloseable {})
+                "activeWindow" -> AccessibilityReadResult.Success(window)
+                "nodeSnapshot" -> AccessibilityReadResult.Success(node)
+                "validateActionWindow" -> AccessibilityReadResult.Success(Unit)
+                else -> error("Unexpected platform method: " + method.name)
+            }
+        } as AccessibilityClient
+        val runtime = PublicRuntimeImpl(platform)
+        val records = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
+        val lease = AtomicReference<OperationLease>()
+        val executed = CountDownLatch(1)
+        val rootPage = AtomicReference<PageSnapshot>()
+        val childPage = AtomicReference<PageSnapshot>()
+        val nestedPage = AtomicReference<PageSnapshot>()
+        val results = ConcurrentLinkedQueue<ChildAuthorization>()
+        val actionReceipt = AtomicReference<RuntimeActionReceipt>()
+        val drained = ConcurrentLinkedQueue<String>()
+        val listener = AtomicReference<GestureListener>()
+        fun await(condition: () -> Boolean) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!condition() && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue("Expected actual runtime progress", condition())
+        }
+        runtime.installObservationSink { fact ->
+            if (fact.kind in setOf(RuntimeFactKind.ADMISSION, RuntimeFactKind.CHILD_AUTHORIZED,
+                    RuntimeFactKind.CHILD_RESULT_CONSUMED, RuntimeFactKind.ACTION_REQUESTED,
+                    RuntimeFactKind.ACTION_DISPATCHED, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
+                    RuntimeFactKind.ACTION_RESULT, RuntimeFactKind.ACTION_CHANNEL_RELEASED)) {
+                val attributes = buildMap {
+                    fact.connectionGeneration?.let { put("connection_generation", it.toString()) }
+                    fact.configurationGeneration?.let { put("configuration_generation", it.toString()) }
+                    fact.windowRevision?.let { put("window_revision", it.toString()) }
+                    fact.parentTransactionId?.let { put("parent_transaction_id", it) }
+                }
+                val record = ObservationRecord.fromRuntime(fact.kind.name, fact.outcome.name,
+                    fact.reason, ObservationCorrelation(runId = "run-${fact.generation}",
+                        generation = fact.generation, taskId = fact.taskId,
+                        transactionId = fact.transactionId, actionId = fact.actionId,
+                        requestId = fact.waitRequestId, pageIdentity = fact.pageVersion?.let { "page-$it" },
+                        windowIdentity = fact.windowId?.let { "window-$it" }),
+                    attributes, fact.faultConfirmed, fact.gestureStatus?.name,
+                    businessId = fact.businessId, roundOutcome = fact.roundOutcome?.name,
+                    childResultStatus = fact.childResultStatus?.name, waitObject = fact.waitObject,
+                    waitLimitMs = fact.waitLimitMs, gestureKind = fact.gestureKind,
+                    gestureDirection = fact.gestureDirection,
+                    gestureBounds = fact.gestureBounds?.let {
+                        ObservationFaultBounds(it.left, it.top, it.right, it.bottom)
+                    }, gestureDurationMs = fact.gestureDurationMs, gestureReason = fact.gestureReason,
+                    generatedGestureStart = fact.generatedGestureStart,
+                    generatedGestureEnd = fact.generatedGestureEnd)
+                val reported = if (fact.kind == RuntimeFactKind.CHILD_AUTHORIZED) {
+                    val fields = record.attributes
+                    record.copy(attributes = object : Map<String, String> by fields {
+                        override val entries: Set<Map.Entry<String, String>>
+                            get() {
+                                if (Thread.currentThread().stackTrace.any {
+                                        it.className.endsWith(".ObservationCodec") && it.methodName == "validate"
+                                    } && blockOnce.compareAndSet(true, false)) {
+                                    entered.countDown()
+                                    check(release.await(30, TimeUnit.SECONDS))
+                                }
+                                return fields.entries
+                            }
+                    })
+                } else record
+                records.add(fact to observation.submit(reported, runtimeHandoff = true))
+            }
+        }
+        runtime.bindGestureHost(status.connectionGeneration, object : GestureApi {
+            override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                listener.set(callback)
+                return true
+            }
+            override fun cancel(id: String) = true
+            override fun close() = Unit
+        })
+        val child = object : RuntimeTransaction {
+            override val id = "child"
+            override fun onPage(snapshot: PageSnapshot) { childPage.set(snapshot) }
+        }
+        val nested = object : RuntimeTransaction {
+            override val id = "nested"
+            override fun onPage(snapshot: PageSnapshot) { nestedPage.set(snapshot) }
+            override fun onActionResult(receipt: RuntimeActionReceipt) { actionReceipt.set(receipt) }
+            override fun onActionChannelReleased(actionId: String) { drained.add(actionId) }
+        }
+        assertTrue(runtime.register(object : RuntimeBusiness {
+            override val id = "child-drain-test"
+            override fun admissionRejection(page: PageSnapshot): String? = null
+            override fun onPage(snapshot: PageSnapshot) { rootPage.set(snapshot) }
+            override fun execute(issued: OperationLease): Long? {
+                if (lease.compareAndSet(null, issued)) executed.countDown()
+                return 30_000L
+            }
+        }))
+        try {
+            runtime.start()
+            assertTrue(executed.await(5, TimeUnit.SECONDS))
+            await { rootPage.get() != null }
+            val parent = checkNotNull(lease.get())
+            val first = checkNotNull(runtime.authorizeChild(parent, rootPage.get().version, child) { auth, _ ->
+                assertFalse(runtime.isCurrent(parent))
+                results.add(auth)
+            })
+            assertTrue("Child grant must reach actual observation validation", entered.await(5, TimeUnit.SECONDS))
+            val firstFact = records.single { it.first.kind == RuntimeFactKind.CHILD_AUTHORIZED }
+            val firstSubmission = firstFact.second as ObservationSubmission.Accepted
+            await { childPage.get() != null }
+            val second = checkNotNull(runtime.authorizeChild(first, childPage.get().version, nested) { auth, _ ->
+                assertFalse(runtime.isCurrent(first))
+                results.add(auth)
+            })
+            await { nestedPage.get() != null }
+            assertTrue(runtime.isCurrent(second))
+            assertFalse(runtime.isCurrent(first))
+            assertFalse(runtime.isCurrent(parent))
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("child-drain-action", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            val version = nestedPage.get().version
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(second, version, request))
+            val guard = runtime.gestureGuard(status.connectionGeneration)
+            assertTrue(guard.dispatchIfAllowed(request, rect, 0) { true })
+            val callback = checkNotNull(listener.get())
+            callback.onReceiptWaitStarted(request.id, 3100L)
+            callback.onResult(GestureResult(request.id, GestureStatus.UNKNOWN,
+                "platform_callback_timeout", faultConfirmed = true))
+            val unknown = checkNotNull(actionReceipt.get())
+            assertSame(second, unknown.authorization)
+            assertEquals(GestureStatus.UNKNOWN, unknown.result.status)
+            assertEquals(version, unknown.pageVersion)
+            val success = ChildResult(ChildResult.Status.COMPLETED, true)
+            await { nestedPage.get().version > version }
+            assertFalse(runtime.completeChild(second, nestedPage.get().version, success))
+            assertFalse(runtime.release(parent))
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Unknown action dispatched twice") })
+            callback.onDrained(request.id)
+            assertEquals(listOf(request.id), drained.toList())
+            assertTrue(runtime.isCurrent(second))
+            val fresh = nestedPage.get().version
+            await { nestedPage.get().version > fresh || runtime.isPageCurrent(second, nestedPage.get()) }
+            val before = childPage.get().version
+            assertTrue(runtime.completeChild(second, nestedPage.get().version, success))
+            assertEquals(listOf(second), results.toList())
+            assertTrue(runtime.isCurrent(first))
+            assertFalse(runtime.isCurrent(second))
+            await { childPage.get().version > before }
+            assertTrue(runtime.completeChild(first, childPage.get().version, success))
+            assertEquals(listOf(second, first), results.toList())
+            assertTrue(runtime.isCurrent(parent))
+            callback.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            callback.onDrained(request.id)
+            assertSame(unknown, actionReceipt.get())
+            assertEquals(listOf(request.id), drained.toList())
+            assertTrue(runtime.isCurrent(parent))
+            val grants = records.filter { it.first.kind == RuntimeFactKind.CHILD_AUTHORIZED }
+            val handoffs = records.filter { it.first.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED }
+            val action = records.single { it.first.kind == RuntimeFactKind.ACTION_RESULT }
+            val drain = records.single { it.first.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED }
+            val dispatched = records.single { it.first.kind == RuntimeFactKind.ACTION_DISPATCHED }
+            assertEquals(2, grants.size)
+            assertEquals(2, handoffs.size)
+            assertEquals(grants[0].first.transactionId, grants[1].first.parentTransactionId)
+            assertEquals(grants[1].first.transactionId, handoffs[0].first.transactionId)
+            assertEquals(grants[0].first.transactionId, handoffs[1].first.transactionId)
+            assertEquals(grants[1].first.transactionId, action.first.transactionId)
+            assertEquals(dispatched.first.actionId, action.first.actionId)
+            assertEquals(action.first.actionId, drain.first.actionId)
+            assertEquals(RuntimeFactOutcome.UNKNOWN, action.first.outcome)
+            assertEquals("platform_callback_timeout", action.first.reason)
+            assertTrue(action.first.faultConfirmed)
+            assertNotNull(action.first.faultContext)
+            val ordered = listOf(grants[0], grants[1], dispatched, action, drain, handoffs[0], handoffs[1])
+            assertTrue(ordered.all { it.first.taskId == parent.rootTaskId &&
+                it.first.generation == parent.generation.value && it.second is ObservationSubmission.Accepted })
+            val sequences = ordered.map { (it.second as ObservationSubmission.Accepted).sequence }
+            assertTrue(sequences.zipWithNext().all { it.first < it.second })
+            assertFalse("All authority transitions must finish before observation validation resumes",
+                (firstSubmission.javaClass.getDeclaredField("association").apply { isAccessible = true }
+                    .get(firstSubmission) as CompletableFuture<*>).isDone)
+            release.countDown()
+            ordered.forEach { assertValidated(it.second) }
+            val actionId = (action.second as ObservationSubmission.Accepted).eventId
+            val event = observation.recent().single { it.eventId == actionId }
+            assertEquals(ObservationNature.FAULT, event.nature)
+            assertEquals(ObservationResult.UNKNOWN, event.result)
+            assertEquals("platform_callback_timeout", event.reason)
+            assertEquals("UNKNOWN", event.attributes["gesture_status"])
+            assertNotNull(event.incident)
+            assertEquals(action.first.transactionId, event.correlation.transactionId)
+            assertEquals(action.first.actionId, event.correlation.actionId)
+            val drainEvent = observation.recent().single {
+                it.eventId == (drain.second as ObservationSubmission.Accepted).eventId
+            }
+            assertEquals("ACTION_ENDED", drainEvent.attributes["fault_boundary"])
+            handoffs.forEach { (fact, submission) ->
+                val consumed = observation.recent().single {
+                    it.eventId == (submission as ObservationSubmission.Accepted).eventId
+                }
+                assertEquals("TRANSACTION_ENDED", consumed.attributes["fault_boundary"])
+                assertEquals(fact.parentTransactionId, consumed.attributes["parent_transaction_id"])
+            }
+        } finally {
+            release.countDown()
+            runtime.close()
+            observation.close()
+            for (workerName in listOf("worker", "nodeWorker")) {
+                val thread = pipeline.javaClass.getDeclaredField(workerName)
+                    .apply { isAccessible = true }.get(pipeline) as? Thread
                 thread?.join(5000)
             }
             root.deleteRecursively()

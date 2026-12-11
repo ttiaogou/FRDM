@@ -1,10 +1,18 @@
 # Main 检查点
 
-## C3-02｜运行事实交接 CI48796511117 PASS；延期拒绝现场组合补验候选（CI_PENDING）
+## C3-02｜父子事务交接与物理排空组合反证候选；D04等效保护前置（CI_PENDING）
+
+- 授权分支 obs/semantic-isolation-20261211，基线 fc24d9f2d7af4427ea20a25c5db48b7d8e596662，Main 42a6b3c7。CI48800252433 completed/success，架构、全模块登记回归、真实编译边界及配对APK发布通过，CodeQL skipped；延期拒绝独立现场组合已通过。已重读AGENTS、00/01/02/03/04/11/12/13/14/15、持续治理及业务保护规范。
+- B05现有RuntimeObservationContractTest增加 runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation：在真实PublicRuntimeImpl签发第一层子权的同源事实进入实际writer完整校验时暂停，实际二级子权签发、原平台guard派发、真实引擎回执接口UNKNOWN及明确故障、排空前拒绝完成/释放、真实onDrained后直接父事务逐级结果消费及恢复原根权、旧回执隔离均须在释放观测阻塞前完成。保持实际来源/原根叶/动作/序号，验证最终关联、真实故障及UNKNOWN、物理与事务结束归档标签；不增加生产钩子、线程、队列或补偿。Gradle562→563，生产0，新文件0。
+- D04只读核查：RuntimeTypes:218字段、PublicRuntimeImpl:159/221及320/327两级参数，named missing 及1318位置参数、1469–1474编辑器只报告表达式；实际宿主fromRuntime不消费该字段。默认分支索引evidenceMissing仅定义与RuntimeAuthorizationTest:963，RuntimeFact相关索引13文件，不能据索引证明专项全仓零残留。新增组合用例不依赖evidenceMissing，保护真实UNKNOWN回执、实际身份、故障声明/原context、归档及排空；原961（当前963）断言及字段完整保留。待本次CI、全部直接/间接消费者与构造/copy/反射核查后才裁决D04等效退役，不将UNKNOWN一律当故障，不删有效保护。
+- 下一恢复点核实本次CI；若通过再做D04条件裁决及实际删除反证；M05/M06最终验收、C3-03/04、C4–C6、Main整合与真机NOT_RUN仍待完成。不核销MAIN-OBS-001，无本地Android构建，不操作Main/PP-DEV。
+
+
+## C3-02｜运行事实交接 CI48796511117 PASS；延期拒绝现场组合补验（CI48800252433 PASS）
 
 - 授权分支 obs/semantic-isolation-20261211，固定基线 d790f97b730ad2d49b21fe669f5c05e86a4dd081；Main 42a6b3c7a9c598ab0034d257e9952c1b7d592e15。实际查询基线CI48796511117 completed/success，架构、全模块登记结果、真实编译边界负例、双APK签名及配对哈希发布均通过，CodeQL skipped。已重读AGENTS及00/01/02/03/04/11/12/13/14/15、架构治理和业务保护规则。
 - 本批仅现有B05 ObservationTest 新增 runtimeHandoffPreservesIndependentSceneAfterDeferredTriggerRejection，使用实际writer及既有runtimeHandoff接入，暂停独立普通运行事实实际codec校验，提交有原页面/事务身份且后续真实敏感属性拒绝的PAGE_ISSUE。两独立现场读必须在最终校验前真实发起；释放后原Accepted位置最终SENSITIVE_INPUT、原触发不发布；两部分按真实独立证据保留，节点实际有效载荷、截图真实缺失、原代次/叶身份、真实拒绝原因、无虚构父事件或Incident。原即时拒绝测试和所有保护不改。Gradle561→562；生产文件0、无新文件/线程/队列/补偿。
-- 尚待本次真实CI，不宣称补验已通过。M05/M06剩余父子与动作物理排空组合、D04条件退役、C3-03/04、C4–C6、最终整合及设备NOT_RUN仍未完成。无本地Android构建；本批不操作Main/PP-DEV，不核销MAIN-OBS-001。
+- 本次实际CI48800252433已通过。M05/M06剩余父子与动作物理排空组合、D04条件退役、C3-03/04、C4–C6、最终整合及设备NOT_RUN仍未完成。无本地Android构建；本批不操作Main/PP-DEV，不核销MAIN-OBS-001。
 
 
 ## C3-02｜M05/M06 经用户批准的既有接纳位交接改造（候选 CI_PENDING / 设备 NOT_RUN）
