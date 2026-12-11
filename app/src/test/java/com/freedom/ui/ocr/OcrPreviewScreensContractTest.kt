@@ -435,8 +435,53 @@ class OcrPreviewScreensContractTest {
             assertFalse("State transitions and release must not wait for the observation writer",
                 association(accepted.first()).isDone)
             assertTrue(accepted.zipWithNext().all { it.first.sequence < it.second.sequence })
+
+            // Exercise the host's actual accepted performance-field ceiling while
+            // the existing writer is stalled. This synthetic input is a host
+            // protocol boundary, not a claim about native OCR's typical output.
+            val maxSeries = "[" + "1,".repeat(1022) + "10]"
+            assertEquals(2048, maxSeries.length)
+            val performance = OcrPerformanceDiagnostics.fields({ 7L }, { maxSeries }) +
+                ("metricsCarrier" to "RESULT_EXTRAS")
+            assertEquals(24, performance.size)
+            val scope = "private-messages/7/" + "a".repeat(64) + "/" + "b".repeat(64)
+            val maximumGroups = executor.submit<List<Pair<com.freedom.observation.event.ObservationRecord, ObservationSubmission.Accepted>>> {
+                listOf(null, scope).flatMapIndexed { index, diagnosticScope ->
+                    val source = event("INFO", "OCR_CLIENT_PLUGIN_TIMINGS").copy(
+                        requestId = "ocr-max-$index", phase = "REQUEST_PERFORMANCE",
+                        elapsedMs = null, diagnosticScope = diagnosticScope, performanceFields = performance
+                    )
+                    val groups = ocrObservationRecords(source)
+                    val limit = if (diagnosticScope == null) 16 else 11
+                    assertTrue(groups.all { it.attributes.size <= limit })
+                    assertTrue(groups.all { it.correlation.requestId == source.requestId })
+                    assertTrue(groups.all { it.correlation == groups.first().correlation && it.cycle == groups.first().cycle })
+                    val fields = groups.flatMap { it.attributes.entries }.associate { it.key to it.value }
+                    for ((label, _) in OcrPerformanceDiagnostics.numericFields) {
+                        assertEquals("7", fields[com.freedom.observation.event.ObservationRecord.diagnosticKey(label)])
+                    }
+                    for ((label, _) in OcrPerformanceDiagnostics.seriesFields) {
+                        val key = com.freedom.observation.event.ObservationRecord.diagnosticKey(label)
+                        val parts = fields.filterKeys { it.startsWith(key + "_part_") }
+                        assertEquals(19, parts.size)
+                        assertEquals(maxSeries, parts.entries.sortedBy { it.key.substringAfterLast('_').toInt() }
+                            .joinToString("") { it.value })
+                    }
+                    assertEquals("RESULT_EXTRAS", fields["metrics_carrier"])
+                    groups.map { record ->
+                        record to (observation.submit(record, runtimeHandoff = true) as ObservationSubmission.Accepted)
+                    }
+                }
+            }.get(5, TimeUnit.SECONDS)
+            assertTrue(maximumGroups.isNotEmpty())
+            assertTrue(maximumGroups.all { !association(it.second).isDone })
+            assertTrue((accepted + maximumGroups.map { it.second }).zipWithNext().all {
+                it.first.sequence < it.second.sequence
+            })
+
             release.countDown()
             accepted.forEach { assertEquals(null, rejection(it)) }
+            maximumGroups.forEach { assertEquals(null, rejection(it.second)) }
 
             // Preserve the existing metric and grouped payload contract.
             val timed = ocrObservationRecords(event("INFO", "OCR_CLIENT_PLUGIN_TIMINGS")
@@ -450,7 +495,13 @@ class OcrPreviewScreensContractTest {
             val rejected = observation.submit(sensitive, runtimeHandoff = true) as ObservationSubmission.Accepted
             assertEquals(ObservationRejectReason.SENSITIVE_INPUT, rejection(rejected))
 
-            val (events, manifest) = exportPersistedEvents(observation, accepted.size + timings.size)
+            val (events, manifest) = exportPersistedEvents(observation, accepted.size + timings.size + maximumGroups.size)
+            maximumGroups.forEach { (record, submission) ->
+                val line = events.single { it.contains("\"eventId\":\"${submission.eventId}\"") }
+                for ((key, value) in record.attributes) {
+                    assertTrue("Missing maximum OCR field $key", line.contains("\"$key\":\"$value\""))
+                }
+            }
             accepted.forEachIndexed { index, submission ->
                 val line = events.single { it.contains("\"eventId\":\"${submission.eventId}\"") }
                 assertTrue(line.contains("\"state_sequence\":\"${index + 1}\""))

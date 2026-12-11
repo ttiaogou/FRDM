@@ -1,12 +1,15 @@
 # Main 检查点
 
-## 生产执行与观测加工同步耦合｜剩余独立调用链反证候选（CI_PENDING，未核销）
+## 生产执行与观测加工同步耦合｜剩余独立调用链反证（CI48827431283 PASS；OCR极限补验CI_PENDING，未核销）
 
 - 授权仓库 ttiaogou/FRDM、分支 obs/semantic-isolation-20261211，固定HEAD 3da5c210d13d92c676879d2b34510949373f867c，Main 42a6b3c7；CI48823875979 completed/success，架构、全登记回归、双APK与配对发布通过，CodeQL skipped。原输入/无障碍真实组件阻塞组合、消息/招呼夹具迁移已通过，Gradle567/Python49。重新阅读AGENTS、00/01/02/03/04/09/10/11/12/13/14/15与治理/业务保护规范，不返工统一接纳。
 - 真实AI调用链候选 actualAiGenerationAndCancellationDoNotAwaitObservationValidation：原AiModelSystem、AiHttp、原协议JSON、原repository接口（合成内存设置）→实际transport阶段→源fact→原投影/分组→原submit/实际writer完整校验暂停。使用JVM合成HTTPS连接，不发外部请求、不读真实凭据；验证合法生成/取消、断开连接、请求及任务身份、真实阶段与取消源、实际有界分组、无正文/密钥、原接纳序号及最终校验。App测试复用ai模块已固定org.json:json:20240303，仅testImplementation，不引入生产依赖。
 - 真实消息事务候选 actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation：原MessageTransaction worker、实际PublicRuntimeImpl root/child授权、原ConversationData存储边界、真实消息解析/帧/输入、原导航回执及双样本确认→真实完成持久化→父事务消费；JVM合成页面/编辑器/手势回执及存储，不是真机或实际外发。阻塞首个真实FRAME_MESSAGES_ALIGNED完整校验，验证真实完成与局部composer缺失安全拒绝、原回执/计数/授权释放及不额外发送；所有消息事实走原投影/submit并检查终态。原有效业务测试不改。
 - UI宿主报告候选 actualActivityReportMethodsReturnWhileObservationWriterIsBlocked：原MainActivity.uiEvent/lifecycleEvent真实方法在原writer被暂停时返回，验证公开ZIP里的取消、请求已提交及生命周期实际事实；JVM仅为测试注入observation引用而绕过Android构造，未调用真实Activity生命周期、View、Looper或系统权限/SAF。源码复核MainActivity、UiHost、HomePage、SettingsMenu、FloatingWindowService全部已定位接线仍为最小接纳，其他UI/浮窗投影已有CI48818813048通过；不能冒称实际Android UI操作或主线程ANR真机反证。保留真机NOT_RUN，必要验收仍待实际设备。新WriterProbe仅测试本地复用真实codec暂停及清理，不改生产接口/资源机制。
-- 综合证据：运行/排空、存储、OCR宿主、输入/无障碍组件及现有全源投影、容量/等待/现场/归档/拒绝测试沿已通过CI继承；AI有界实际分组增加组合验证，OCR既有字段上限源码裁决及24字段分组验证保留，极限组合/真实设备耗时不冒充已测。Gradle567→570/Python49，新增测试文件0，生产Kotlin0，运行时依赖0、线程/队列/补偿0。本次修复只加测试及原台账，不关闭MAIN-OBS-001；待本次CI、全源反证综合核验并明确设备与OCR极限验证缺口后裁决第一步，不能提前核销，未进入第二步；Main/PP-DEV及另两专项不操作。
+- 综合证据：运行/排空、存储、OCR宿主、输入/无障碍组件及现有全源投影、容量/等待/现场/归档/拒绝测试沿已通过CI继承；AI有界实际分组增加组合验证，OCR既有字段上限源码裁决及24字段分组验证保留，极限组合/真实设备耗时不冒充已测。Gradle567→570/Python49，新增测试文件0，生产Kotlin0，运行时依赖0、线程/队列/补偿0。本次修复只加测试及原台账，不关闭MAIN-OBS-001；AI/消息/UI实际候选5685aa6657fc0dc283bf2e8020c35222b52580fb的CI48827431283 completed/success；架构、全登记回归、真实编译边界、双APK构建及配对发布通过，CodeQL skipped。尚待OCR极限补验及全源综合裁决，未进入第二步；Main/PP-DEV及另两专项不操作。
+
+
+- 本次固定5685aa66补验：实际读取AGENTS、00/11/12/13/14/15、持续架构治理与业务回归保护、原治理四件套相关条目；现有B07 ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation原断言全部保留，在真实writer完整校验暂停期间追加实际OcrPerformanceDiagnostics.fields及宿主ocrObservationRecords两种作用域的合法上限组合（20数值+3个2048字符序列+实际carrier，序列各19片，16/11字段上限），验证接纳返回、原顺序、最终校验及公开ZIP全部原字段；这是合成宿主输入边界，不是真实native/Binder或设备耗时。既有满压/终态/现场回归继承，不新建测试文件、用例、生产机制或改变预算；Gradle570/Python49不变。新候选CI_PENDING，设备NOT_RUN，MAIN-OBS-001仍开放。下一恢复点核实本次CI的实际断言及第一步综合裁决；不重复已通过源端施工、不操作Main/PP-DEV。
 
 
 ## 生产执行与观测加工同步耦合｜业务夹具与真实源隔离反证（CI48823875979 PASS）
