@@ -917,16 +917,17 @@ class PublicRuntimeImpl(
                 status to Triple(evidenceEpoch, businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }, subscription != null)
             }
 
-            fun reject(reason: ReadRejection): AccessibilityReadResult.Rejected {
-                reportUnavailable(expected, reason, capture.first)
-                return AccessibilityReadResult.Rejected(reason)
+            fun reject(failure: AccessibilityReadResult.Rejected): AccessibilityReadResult.Rejected {
+                reportUnavailable(expected, failure.reason, capture.first)
+                return failure
             }
+            fun reject(reason: ReadRejection) = reject(AccessibilityReadResult.Rejected(reason))
             before.rejection()?.let { return reject(it) }
             if (!capture.third) return reject(ReadRejection.BUSY)
             val window = when (val read = accessibility.activeWindow()) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> return reject(read.reason)
-                is AccessibilityReadResult.Rejected -> return reject(read.reason)
+                is AccessibilityReadResult.Rejected -> return reject(read)
             }
             if (window.packageName != before.target?.packageName || !window.isActive)
                 return reject(ReadRejection.NOT_TARGET)
@@ -948,19 +949,28 @@ class PublicRuntimeImpl(
             val nodes = when (nodeRead) {
                 is AccessibilityReadResult.Success -> nodeRead.value
                 is AccessibilityReadResult.Partial -> nodeRead.value
-                is AccessibilityReadResult.Rejected -> return reject(nodeRead.reason)
+                is AccessibilityReadResult.Rejected -> return reject(nodeRead)
             }
             val nodePartial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
                 ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
             val afterWindow = accessibility.activeWindow()
-            val next = synchronized(lock) {
+            val result: AccessibilityReadResult<PageSnapshot> = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val after = accessibility.status()
                 reconcileLocked(after)
                 if (after.copy(windowRevision = nodeScope.windowRevision) != nodeScope ||
-                    afterWindow !is AccessibilityReadResult.Success || afterWindow.value != window ||
                     evidenceEpoch != capture.first || platform != after
-                ) return@synchronized null
+                ) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                // A failed final query is not itself evidence that the window changed.
+                // Preserve the source failure; only positive mismatch or scope loss is stale.
+                when (afterWindow) {
+                    is AccessibilityReadResult.Rejected -> return@synchronized afterWindow
+                    is AccessibilityReadResult.Partial -> return@synchronized AccessibilityReadResult.Rejected(
+                        if (afterWindow.value == window) afterWindow.reason else ReadRejection.STALE
+                    )
+                    is AccessibilityReadResult.Success -> if (afterWindow.value != window)
+                        return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                }
                 // A content signal during or after node sampling changes the current-use
                 // proof, not the existence of the detached read. Preserve its original
                 // partial reason, or report the completed but no longer current tree.
@@ -971,7 +981,7 @@ class PublicRuntimeImpl(
                 // Do not publish a page sampled across an unresolved physical write interval.
                 if (editorInFlight || pendingAction?.reported == false)
                     return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
-                PageSnapshot(
+                val next = PageSnapshot(
                     ++version, expected, before.connectionGeneration, before.configurationGeneration,
                     window, System.nanoTime() / 1_000_000L, nodes, nodeScope.windowRevision, partial
                 ).also {
@@ -988,14 +998,21 @@ class PublicRuntimeImpl(
                         if (recovered || it.version == 1L) factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = it)
                     }
                 }
-            } ?: return reject(ReadRejection.STALE)
-            next.partialReason?.let { partial ->
-                reportUnavailable(expected, partial, capture.first)
-                return AccessibilityReadResult.Partial(next, partial)
+                if (partial == null) AccessibilityReadResult.Success(next)
+                else AccessibilityReadResult.Partial(next, partial)
             }
-            handoffOnPage(next)
-            publish(next)
-            return AccessibilityReadResult.Success(next)
+            return when (result) {
+                is AccessibilityReadResult.Rejected -> reject(result)
+                is AccessibilityReadResult.Partial -> {
+                    reportUnavailable(expected, result.reason, capture.first)
+                    result
+                }
+                is AccessibilityReadResult.Success -> {
+                    handoffOnPage(result.value)
+                    publish(result.value)
+                    result
+                }
+            }
         } catch (_: RuntimeException) {
             // Only this capture owns the read slot. Never clear a replacement run's evidence.
             captureEpoch?.let { reportUnavailable(expected, ReadRejection.PLATFORM_ERROR, it) }

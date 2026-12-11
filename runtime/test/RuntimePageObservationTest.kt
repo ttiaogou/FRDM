@@ -652,6 +652,67 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun finalWindowQueryLocalFailurePreservesCurrentEvidenceAndSourceReason() {
+        val source = Source()
+        val countdown = AtomicInteger(0)
+        var failure = AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION")
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+                if (countdown.decrementAndGet() == 0) failure else source.activeWindow()
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            val published = consumer.pages.size
+            for (localFailure in listOf(
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION"),
+                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE")
+            )) {
+                failure = localFailure
+                countdown.set(2)
+                assertEquals(localFailure, runtime.refreshPage())
+                assertSame(original, runtime.currentPage(lease))
+                assertTrue(runtime.isPageCurrent(lease, original))
+                assertEquals(published, consumer.pages.size)
+            }
+            assertFalse(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE })
+        }
+    }
+
+    @Test fun finalWindowQueryActualLossWithdrawsEvidenceAndPreservesSourceReason() {
+        val source = Source()
+        val countdown = AtomicInteger(0)
+        val failure = AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW, queryStage = "WINDOW_SELECTION")
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (countdown.decrementAndGet() == 0) {
+                    source.failure = failure.reason
+                    return failure
+                }
+                return source.activeWindow()
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            countdown.set(2)
+            assertEquals(failure, runtime.refreshPage())
+            assertNull(runtime.currentPage(lease))
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertTrue(runtime.isCurrent(lease))
+        }
+    }
+
     @Test fun localRefreshBudgetDoesNotWithdrawCurrentEvidence() {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->

@@ -1,5 +1,12 @@
 # Main 检查点
 
+## R03-01｜末次窗口复核真实结果与证据失效分离（候选子项 / CI_PENDING / 未闭合）
+
+- Main 5e50058895187de3402cc553ba4262ae266146c0；候选基线 e62ee5df3a108f344b1bed50ae7ef2543aadb5cd CI48676374617 success。事实：PublicRuntimeImpl.capturePageOnce 原将末次 activeWindow 任意失败经 nullable next 统一转 STALE；reportUnavailable 对 BUSY/预算保留仍有效的旧页、对 STALE 撤销，因此末次局部预算失败绕过已有隔离。首窗及节点 Rejected 原亦丢失结构化原因。
+- Q01：直接退役错误分类，不加重试或补偿。Q02：供应层如实传递平台结果，不代替消费者判定业务。Q03：局部 BUSY/预算仅失败本次读取，不撤销仍有效旧证据；真实 NO_WINDOW 仍撤销。Q04：去除末次复核失败必等于 STALE 的错误前置，不降低成功复核要求。Q05：原有 runtime→accessibility 依赖方向不变，无新编排。Q06：原 reportUnavailable 持有页面失效，原 reconcileLocked 持有真实范围与授权变更，保持所有权。Q07：真实 Rejected 原样返回（含阶段），范围/代次/真实窗口不一致仍 STALE，Partial 窗口不当作成功页；复用现有局部/全局失败处置；报告在锁外发起。Q08：末次查询局部失败及真实窗口丢失正反验证，R03-01 整体未闭合。Q09：复用现有 Rejected、reportUnavailable、reconcileLocked，无新状态。Q10：只改既有采集链及测试，不增功能/预留分支。Q11：使用原结果类型替代 null→统一 STALE 的间接路径，不新增缓存、线程、重试、授权机制。
+- A04新增 finalWindowQueryLocalFailurePreservesCurrentEvidenceAndSourceReason、finalWindowQueryActualLossWithdrawsEvidenceAndPreservesSourceReason，保留原安全断言及 CI 门禁。失败不会发布新页。实际范围变化优先按原失效处理。A01 普通内容全局修订、A02 isPageCurrent 的复合语义、A03 部分证据消费者尚未闭合：在坐标请求不能独立重新证明业务目标前不删除必要安全校验；不以该子项替代 R03-05。设备 NOT_RUN，不核销，不合入 Main。
+
+
 ## P1-04｜节点采样边界候选 CI 修复（待复验 / 未闭合）
 
 - 068e3e2549d4727b1faf1c67ff1aebbd0e4ebfac CI48675710908 failure：架构、主程序及 OCR APK 构建通过；运行层45项测试1项失败，contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority 的 RuntimePageObservationTest.kt:733 错误比较两次独立 NodeSnapshot 实例。NodeSnapshot 非 data class 且无值相等实现；不是该断言所称的证据内容差异。
