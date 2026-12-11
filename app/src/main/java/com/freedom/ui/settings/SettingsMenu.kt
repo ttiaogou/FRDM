@@ -1,11 +1,15 @@
 package com.freedom.ui.settings
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -40,39 +44,51 @@ class SettingsMenu(
     floatingEnabled: Boolean,
     private val panelWidth: Int,
     private val onUiEvent: (String, Boolean, String) -> Unit,
-    private val onRevealProgress: (Float) -> Unit,
+    private val onHomeOffset: (Float) -> Unit,
     private val onClosed: (SettingsMenu) -> Unit,
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onDestination: (MenuDestination) -> View,
     private val onLeaveDestination: () -> Unit,
     private val readAiKeyLength: () -> Int,
 ) : FrameLayout(context) {
-    private val cornerRadius = context.dp(32)
-    private val travel = (panelWidth + cornerRadius).toFloat()
+    private val cornerRadius = minOf(context.dp(32), panelWidth / 4)
+    private val contentWidth = panelWidth - cornerRadius
+    private val travel = panelWidth.toFloat()
+    private var revealAnimator: ValueAnimator? = null
     private val root = FrameLayout(context)
     private val panelShape = object : View(context) {
         private val outline = Path()
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val seam = Path()
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = context.color(UiColors.background)
+        }
+        private val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = context.color(UiColors.divider)
+            style = Paint.Style.STROKE
+            strokeWidth = context.dp(1).toFloat()
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            val edge = panelWidth.toFloat()
             val radius = minOf(cornerRadius.toFloat(), h / 2f)
-            outline.reset()
-            outline.moveTo(0f, 0f)
-            outline.lineTo(edge + radius, 0f)
-            outline.quadTo(edge, 0f, edge, radius)
-            outline.lineTo(edge, h - radius)
-            outline.quadTo(edge, h.toFloat(), edge + radius, h.toFloat())
-            outline.lineTo(0f, h.toFloat())
+            val edge = w - radius
+            val bottom = h.toFloat()
+            // The two mirrored arcs remain inside the panel's width budget.
+            seam.reset()
+            seam.moveTo(w.toFloat(), 0f)
+            seam.arcTo(RectF(edge, 0f, edge + 2f * radius, 2f * radius), -90f, -90f, false)
+            seam.lineTo(edge, bottom - radius)
+            seam.arcTo(RectF(edge, bottom - 2f * radius, edge + 2f * radius, bottom), 180f, -90f, false)
+            outline.set(seam)
+            outline.lineTo(0f, bottom)
+            outline.lineTo(0f, 0f)
             outline.close()
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            canvas.drawPath(outline, paint)
+            canvas.drawPath(outline, fill)
+            canvas.drawPath(seam, divider)
         }
     }
     private val primary = vertical(context)
@@ -80,7 +96,7 @@ class SettingsMenu(
     var destination: MenuDestination? = null
         private set
     private var switching = false
-    private val scrim = View(context)
+    private val closeArea = View(context)
     var isClosing = false
         private set
     private val accessibility = AccessibilityAccess.controls(context)
@@ -98,13 +114,12 @@ class SettingsMenu(
 
     init {
         isClickable = true
-        scrim.setBackgroundColor(Color.BLACK)
-        scrim.alpha = 0f
-        scrim.contentDescription = "关闭配置菜单"
-        scrim.setOnClickListener { close() }
-        addView(scrim, LayoutParams(-1, -1))
+        // Keep tap-to-close without painting a dimming layer over the home page.
+        closeArea.contentDescription = "关闭配置菜单"
+        closeArea.setOnClickListener { close() }
+        addView(closeArea, LayoutParams(-1, -1))
         panelShape.translationX = -travel
-        addView(panelShape, LayoutParams(panelWidth + cornerRadius, -1, Gravity.LEFT or Gravity.TOP))
+        addView(panelShape, LayoutParams(panelWidth, -1, Gravity.LEFT or Gravity.TOP))
         root.isClickable = true
         root.translationX = -travel
         root.clipChildren = true
@@ -151,7 +166,7 @@ class SettingsMenu(
         scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         primary.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        addView(root, LayoutParams(panelWidth, -1, Gravity.LEFT or Gravity.TOP))
+        addView(root, LayoutParams(contentWidth, -1, Gravity.LEFT or Gravity.TOP))
     }
 
     fun open(animate: Boolean) {
@@ -160,36 +175,38 @@ class SettingsMenu(
         if (animate) {
             animateReveal(0f)
         } else {
-            root.translationX = 0f
-            updateReveal()
+            applyReveal(0f)
         }
     }
 
-    /** The outer panel owns one reveal progress; the home, shape and scrim follow it. */
-    private fun updateReveal() {
-        val progress = (1f + root.translationX / travel).coerceIn(0f, 1f)
-        panelShape.translationX = root.translationX
-        scrim.alpha = 0.24f * progress
-        onRevealProgress(progress)
+    /** One horizontal translation keeps the menu's right edge at the home's left edge. */
+    private fun applyReveal(panelX: Float) {
+        root.translationX = panelX
+        panelShape.translationX = panelX
+        onHomeOffset(panelX + travel)
+    }
+
+    private fun cancelReveal() {
+        revealAnimator?.removeAllListeners()
+        revealAnimator?.cancel()
+        revealAnimator = null
     }
 
     private fun animateReveal(targetX: Float, onFinished: (() -> Unit)? = null) {
-        root.animate().cancel()
-        root.animate()
-            .translationX(targetX)
-            .setDuration(280L)
-            .setInterpolator(AccelerateDecelerateInterpolator())
-            .setUpdateListener { updateReveal() }
-            .withEndAction {
-                updateReveal()
-                onFinished?.invoke()
-            }
-            .start()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        updateReveal()
+        cancelReveal()
+        revealAnimator = ValueAnimator.ofFloat(root.translationX, targetX).apply {
+            duration = 280L
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { applyReveal(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    revealAnimator = null
+                    applyReveal(targetX)
+                    onFinished?.invoke()
+                }
+            })
+        }
+        revealAnimator?.start()
     }
 
     fun refreshFloatingState(enabled: Boolean) {
@@ -203,7 +220,7 @@ class SettingsMenu(
         }
     }
 
-    /** Only the content moves; the outer panel, background and scrim stay in place. */
+    /** Only the content moves; the outer panel and home stay in place. */
     fun openDestination(next: MenuDestination, animate: Boolean = true) {
         if (isClosing || switching || secondary != null) return
         val page = vertical(context).apply {
@@ -214,10 +231,10 @@ class SettingsMenu(
         destination = next
         secondary = page
         switching = animate
-        page.translationX = if (animate) panelWidth.toFloat() else 0f
+        page.translationX = if (animate) contentWidth.toFloat() else 0f
         root.addView(page, LayoutParams(-1, -1))
         if (animate) {
-            primary.animate().translationX(-panelWidth.toFloat()).setDuration(220L)
+            primary.animate().translationX(-contentWidth.toFloat()).setDuration(220L)
                 .setInterpolator(DecelerateInterpolator()).start()
             page.animate().translationX(0f).setDuration(220L)
                 .setInterpolator(DecelerateInterpolator()).withEndAction {
@@ -225,7 +242,7 @@ class SettingsMenu(
                     switching = false
                 }.start()
         } else {
-            primary.translationX = -panelWidth.toFloat()
+            primary.translationX = -contentWidth.toFloat()
             primary.visibility = View.INVISIBLE
         }
     }
@@ -243,7 +260,7 @@ class SettingsMenu(
         primary.visibility = View.VISIBLE
         primary.animate().translationX(0f).setDuration(220L)
             .setInterpolator(DecelerateInterpolator()).start()
-        page.animate().translationX(panelWidth.toFloat()).setDuration(220L)
+        page.animate().translationX(contentWidth.toFloat()).setDuration(220L)
             .setInterpolator(DecelerateInterpolator()).withEndAction {
                 root.removeView(page)
                 secondary = null
@@ -272,9 +289,8 @@ class SettingsMenu(
         aiRead = null
         primary.animate().cancel()
         secondary?.animate()?.cancel()
-        root.animate().cancel()
-        root.animate().setUpdateListener(null)
-        onRevealProgress(0f)
+        cancelReveal()
+        onHomeOffset(0f)
         super.onDetachedFromWindow()
     }
 

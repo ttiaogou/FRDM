@@ -11,6 +11,8 @@ import com.freedom.ui.ocr.OcrPreviewScreens
 import com.freedom.ui.export.ExportPreview
 import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
+import com.freedom.ui.theme.UiColors
+import com.freedom.ui.theme.color
 
 /** Minimal UI mount point; page composition and navigation live here, not in the Activity. */
 class UiHost(
@@ -26,6 +28,7 @@ class UiHost(
     private var settingsMenu: SettingsMenu? = null
 
     init {
+        setBackgroundColor(context.color(UiColors.background))
         homePage = HomePage(
             context,
             onOpenMenu = { openMenu() },
@@ -85,10 +88,7 @@ class UiHost(
         val menu = SettingsMenu(
             context, isFloatingEnabled(), panelWidth,
             onUiEvent = onUiEvent,
-            onRevealProgress = { progress ->
-                val hostWidth = width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
-                homePage.translationX = hostWidth * 0.12f * progress
-            },
+            onHomeOffset = { offset -> homePage.translationX = offset },
             onClosed = { closed ->
                 removeView(closed)
                 if (settingsMenu === closed) settingsMenu = null
