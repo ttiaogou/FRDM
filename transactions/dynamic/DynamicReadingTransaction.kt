@@ -54,7 +54,9 @@ internal class DynamicReadingTransaction(
     private enum class Kind { ENTRY, VERTICAL, HORIZONTAL, COMMENTS }
     private class Pending(
         val owner: ChildAuthorization, val version: Long, val id: String, val kind: Kind,
-        val before: ReadingSurface?, val expectedImage: Int?
+        val before: ReadingSurface?, val expectedImage: Int?,
+        // Only original comment-entry evidence. Losing it does not change the reading/return flow.
+        var commentSourceWindow: com.freedom.accessibility.api.WindowSnapshot? = null
     ) {
         @Volatile var status: GestureStatus? = null
         var stableAt: Long? = null
@@ -193,7 +195,11 @@ internal class DynamicReadingTransaction(
                         }
                     }
                     observed?.kind == ReadingKind.IMAGE -> {
+                        if (page.window != p.commentSourceWindow || observed.position != p.before?.position)
+                            p.commentSourceWindow = null
                         if (status != GestureStatus.NOT_DISPATCHED && !stable(p, page)) return 500L
+                        if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null)
+                            runtime.reportPageFact(auth, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS", faultConfirmed = true)
                         pending = null
                         returnRequested = true
                     }
@@ -202,7 +208,10 @@ internal class DynamicReadingTransaction(
                         failureReason = "DYNAMIC_COMMENT_UNEXPECTED_SOURCE"
                         returnRequested = true
                     }
-                    else -> return pageUnconfirmed(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
+                    else -> {
+                        p.commentSourceWindow = null
+                        return pageUnconfirmed(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
+                    }
                 }
             }
         }
@@ -343,7 +352,8 @@ internal class DynamicReadingTransaction(
         }
         val request = GestureIntentRequest(UUID.randomUUID().toString(), intent,
             GestureExecutionContext(coordinates), "dynamic-" + kind.name.lowercase())
-        val step = Pending(auth, page.version, request.id, kind, before, expected)
+        val step = Pending(auth, page.version, request.id, kind, before, expected,
+            page.window.takeIf { kind == Kind.COMMENTS && before?.position != null })
         pending = step
         return when (val submitted = runtime.submitAction(auth, page.version, request)) {
             is ActionResult.Submitted -> 250L

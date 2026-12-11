@@ -186,6 +186,14 @@ class PublicTransactionTest {
     }
 
     @Test fun unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl() {
+        verifyReturnRecovery(GestureStatus.UNKNOWN)
+    }
+
+    @Test fun completedReturnWithoutProgressReportsFaultAndRetainsRecovery() {
+        verifyReturnRecovery(GestureStatus.COMPLETED)
+    }
+
+    private fun verifyReturnRecovery(firstStatus: GestureStatus) {
         val initial = profile()
         val destination = page(node("", "FrameLayout", children = listOf(
             node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标"),
@@ -221,7 +229,7 @@ class PublicTransactionTest {
                         source.shown = destination.nodes
                         source.state = source.state.copy(windowRevision = 2)
                     }
-                    listener.onResult(GestureResult(request.id, GestureStatus.UNKNOWN))
+                    listener.onResult(GestureResult(request.id, if (requests.size == 1) firstStatus else GestureStatus.UNKNOWN))
                     listener.onDrained(request.id)
                     return true
                 }
@@ -261,7 +269,7 @@ class PublicTransactionTest {
             assertTrue(independentlyConfirmed.capturedAtMillis >= current.capturedAtMillis + 500L)
             val back = checkNotNull(backControl(checkNotNull(PageTree.read(independentlyConfirmed)), ReturnSource.PROFILE))
             val step = ActionStep()
-            assertEquals(GestureStatus.UNKNOWN, nav.tap(auth, independentlyConfirmed, back, step))
+            assertEquals(firstStatus, nav.tap(auth, independentlyConfirmed, back, step))
             assertTrue(step.submitted)
             assertTrue(from(checkNotNull(nav.settledTransition(auth, from, to))))
             assertEquals(1, requests.size)
@@ -275,14 +283,23 @@ class PublicTransactionTest {
             assertEquals(2, starts.size)
             assertEquals(2, ends.size)
             assertEquals(2, starts.map { it.waitRequestId }.distinct().size)
-            for ((start, end) in starts.zip(ends)) {
+            for ((index, pair) in starts.zip(ends).withIndex()) {
+                val (start, end) = pair
                 assertEquals(8000L, start.waitLimitMs)
                 assertEquals("NAVIGATION_RECEIPT", start.waitObject)
                 assertEquals(start.waitRequestId, end.waitRequestId)
                 assertEquals(start.actionId, end.actionId)
                 assertEquals(start.transactionId, end.transactionId)
-                assertEquals(RuntimeFactOutcome.UNKNOWN, end.outcome)
+                assertEquals(if (index == 0 && firstStatus == GestureStatus.COMPLETED)
+                    RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN, end.outcome)
                 assertFalse(end.faultConfirmed)
+            }
+            val faults = facts.filter { it.kind == RuntimeFactKind.PAGE_FAULT && it.reason == "RETURN_NO_PROGRESS" }
+            assertEquals(if (firstStatus == GestureStatus.COMPLETED) 1 else 0, faults.size)
+            faults.forEach {
+                assertTrue(it.faultConfirmed)
+                assertEquals(root.rootTaskId, it.taskId)
+                assertNotNull(it.faultContext)
             }
             assertTrue(runtime.completeChild(auth, returned.version, ChildResult(ChildResult.Status.COMPLETED, true)))
             assertTrue(runtime.isCurrent(root))

@@ -169,6 +169,7 @@ class DynamicReadingTest {
         }
         var active = true
         var entryArrives = true
+        var commentArrives = true
         var targetRegions: List<ScreenBounds>? = listOf(ScreenBounds(30, 302, 690, 343))
         var locateOverride: (() -> List<ScreenBounds>?)? = null
         var pendingEntry = false
@@ -211,7 +212,7 @@ class DynamicReadingTest {
                             source?.commentControl?.let {
                                 intent.targetBounds.left == it.left && intent.targetBounds.top == it.top &&
                                     intent.targetBounds.right == it.right && intent.targetBounds.bottom == it.bottom
-                            } == true -> "image-comments"
+                            } == true -> if (commentArrives) "image-comments" else scene
                             source?.close?.let {
                                 intent.targetBounds.left == it.left && intent.targetBounds.top == it.top &&
                                     intent.targetBounds.right == it.right && intent.targetBounds.bottom == it.bottom
@@ -314,6 +315,47 @@ class DynamicReadingTest {
         noComments.advance()
         check(noComments.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(noComments.requests.size == 2)
+    }
+
+    @Test fun commentEntryNoProgressRequiresCompletedReceiptAndSameImage() {
+        for (status in listOf(GestureStatus.COMPLETED, GestureStatus.UNKNOWN, GestureStatus.CANCELLED)) {
+            val h = DetailHarness("image-rich")
+            h.commentArrives = false
+            h.advance()
+            h.advance()
+            h.now += 60_000L
+            h.entryReceipt = status
+            h.advance()
+            check(h.requests.size == 2 && h.outcome == null)
+            h.advance()
+            check(h.confirmedFaults.isEmpty() && h.requests.size == 2)
+            h.now += 600L
+            h.advance()
+            check(h.requests.size == 3 && h.requests.all { it.intent is GestureIntent.Tap })
+            check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+            check(h.confirmedFaults == if (status == GestureStatus.COMPLETED)
+                listOf("DYNAMIC_COMMENT_ENTRY_NO_PROGRESS") else emptyList<String>())
+        }
+    }
+
+    @Test fun commentEntryDifferentFirstImageCannotConfirmOriginalImageNoProgress() {
+        val h = DetailHarness("image-rich")
+        h.commentArrives = false
+        h.advance()
+        h.advance()
+        h.now += 60_000L
+        h.advance()
+        check(h.requests.size == 2 && h.outcome == null)
+        h.modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.endsWith("/include_feed_tv_index") == true) node.copyNode(text = "1/9") else node
+        } }
+        h.advance()
+        check(h.requests.size == 2 && h.confirmedFaults.isEmpty())
+        h.modifyDetail = { it }
+        h.now += 600L
+        h.advance()
+        check(h.requests.size == 3 && h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.confirmedFaults.isEmpty())
     }
 
     @Test fun commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex() {

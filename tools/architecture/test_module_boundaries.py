@@ -739,7 +739,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         api = self.root / "runtime/api/RuntimeTypes.kt"
         api.parent.mkdir(parents=True, exist_ok=True)
         api.write_text(
-            "interface RuntimeControl { fun start(); fun stop(); fun isRunning() }\n"
+            "interface RuntimeControl { fun start(); fun stop(); fun isRunning(); fun runIndicator() }\n"
             "interface PageEvidence { fun isPageCurrent() }\n"
             "interface PageAccess : PageEvidence { fun refreshPage(); fun isCurrent() }\n"
             "interface EditorRuntime : PageAccess { fun operateEditor() }\n"
@@ -761,6 +761,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("input/api/Bypass.kt", "val runtime: PublicRuntimeImpl"),
             ("message/api/Bypass.kt", "val runtime: EditorRuntime"),
             ("business/example/Bypass.kt", "val runtime: RuntimeControl"),
+            ("business/example/Bypass.kt", "val state = runtime.runIndicator()"),
             ("app/src/main/java/com/freedom/ui/Bypass.kt", "val runtime: PublicRuntime"),
             ("input/api/Bypass.kt", "val runtime: CaptureRuntime"),
             ("business/example/Bypass.kt", "runtime.submitClosingNavigation(lease, version, request, destination, locate)"),

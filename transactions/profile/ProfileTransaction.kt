@@ -278,6 +278,8 @@ internal class ProfileTransaction(
                         profileSurface(it) != null && (profileWindow == null || it.window.windowId == profileWindow)
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     if (origin(current)) {
+                        if (entry.status == GestureStatus.COMPLETED)
+                            runtime.reportPageFact(auth, "PROFILE_ENTRY_NO_PROGRESS", faultConfirmed = true)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
                         var surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
