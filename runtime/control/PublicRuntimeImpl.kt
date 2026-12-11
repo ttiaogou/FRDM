@@ -1136,7 +1136,8 @@ class PublicRuntimeImpl(
                 is AccessibilityReadResult.Partial -> {
                     reportUnavailable(expected, result.reason, capture.first,
                         queryStage = result.queryStage,
-                        pageReadBoundary = if (nodePartial != null) "NODE_SNAPSHOT" else "FINAL_PAGE_CHECK")
+                        pageReadBoundary = if (nodePartial != null) "NODE_SNAPSHOT" else "FINAL_PAGE_CHECK",
+                        partialEvidence = result.value)
                     synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
                 }
                 is AccessibilityReadResult.Success -> {
@@ -1343,16 +1344,24 @@ class PublicRuntimeImpl(
         epoch: Long? = null,
         queryBlockedScope: AccessibilityStatus? = null,
         queryStage: String? = null,
-        pageReadBoundary: String? = null
+        pageReadBoundary: String? = null,
+        partialEvidence: PageSnapshot? = null
     ) {
         val recipients = synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
             val repeated = lastUnavailable == reason
             val budgetFault = reason.isReadBudgetLimit()
-            // A local read limit is not evidence that an existing current page changed.
+            // A partial node read has already passed both target-window checks.
+            // NOT_TARGET there may be an omitted foreign child, not a rejected
+            // target window. Only unchanged recorded revisions permit the same
+            // preservation of earlier current evidence as other local limitations.
+            val localTargetOmission = reason == ReadRejection.NOT_TARGET &&
+                partialEvidence?.sampledRevisionsUnchanged == true
             // Return the failed/partial fresh read to its caller, never substitute old data.
             if (page != null) {
-                if (budgetFault || reason == ReadRejection.BUSY || reason == ReadRejection.NODE_UNAVAILABLE) {
+                if (budgetFault || reason == ReadRejection.BUSY ||
+                    reason == ReadRejection.NODE_UNAVAILABLE || localTargetOmission
+                ) {
                     reconcileLocked(accessibility.status())
                     if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
                     // A proven held timed-out slot is a diagnostic fault even if

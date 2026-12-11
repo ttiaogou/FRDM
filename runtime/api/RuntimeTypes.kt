@@ -43,7 +43,19 @@ data class PageSnapshot(
     /** Revision at the most recent delivery check for this returned observation.
      * Null means unrecorded; neither equality nor topology alone grants current-use authority. */
     val windowRevisionAtDeliveryCheck: Long? = windowRevisionAfterCapture
-)
+) {
+    /** Only the observed content-revision interval of this detached sample.
+     * False means a recorded revision differs; null means insufficient revision
+     * evidence. True is not atomic sampling, local coverage, current page identity,
+     * transaction ownership, or permission to write. */
+    val sampledRevisionsUnchanged: Boolean?
+        get() = when {
+            windowRevisionAfterCapture?.let { it != windowRevision } == true ||
+                windowRevisionAtDeliveryCheck?.let { it != windowRevision } == true -> false
+            windowRevisionAfterCapture == null || windowRevisionAtDeliveryCheck == null -> null
+            else -> true
+        }
+}
 
 /** A transaction owns its page interpretation, not the runtime's operation slot. */
 interface RuntimeTransaction {

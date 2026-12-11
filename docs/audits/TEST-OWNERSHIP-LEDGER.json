@@ -279,7 +279,8 @@
         "runIndicatorUsesExistingForegroundProofWithoutBusinessAdmission",
         "capturePreservesRejectedQueryDetailsAtEveryReadBoundary",
         "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges",
-        "timedOutSlotFaultRequiresMatchingExistingPageAuthority"
+        "timedOutSlotFaultRequiresMatchingExistingPageAuthority",
+        "stableLocalTargetOmissionDoesNotWithdrawAcceptedPageOrGrantPartialAuthority"
       ]
     },
     {
