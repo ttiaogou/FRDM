@@ -40,7 +40,8 @@ class HomePage(
     private val onOpenMenu: (() -> Unit)? = null,
     private val onOpenPersonalization: (() -> Unit)? = null,
     private val onOpenExport: (() -> Unit)? = null,
-    private val onUiEvent: (String, Boolean, String) -> Unit
+    private val onUiEvent: (String, Boolean, String) -> Unit,
+    private val onStartCalibration: () -> Boolean
 ) : LinearLayout(context) {
     private enum class Field(
         val title: String,
@@ -473,7 +474,7 @@ class HomePage(
             accessibility.setTarget(AccessibilityTarget(target))
         }
         if (calibration) {
-            if (!(context.applicationContext as FreedomApplication).startHorizontalCalibration()) return
+            if (!onStartCalibration()) return
         } else {
             runtime.start()
         }
