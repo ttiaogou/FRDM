@@ -357,11 +357,7 @@ class SettingsMenu(
                     LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = context.dp(if (destination == null) 12 else 8) }
                 )
             }
-            addView(title, FrameLayout.LayoutParams(-1, -1).apply { marginEnd = context.dp(44) })
-            val close = label(context, "×", 30f, UiColors.background, gravity = Gravity.CENTER)
-            addView(close, FrameLayout.LayoutParams(context.dp(42), context.dp(42), Gravity.END or Gravity.CENTER_VERTICAL))
-            close.contentDescription = "关闭配置菜单"
-            close.setOnClickListener { this@SettingsMenu.close() }
+            addView(title, FrameLayout.LayoutParams(-1, -1))
             setPadding(context.dp(22), 0, context.dp(18), 0)
         }
 
