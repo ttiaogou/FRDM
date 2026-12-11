@@ -523,6 +523,170 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun handoffAdmissionExceptionReportsFaultWithoutChangingOtherMatches() {
+        val source = RuntimePageObservationTest.Source()
+        source.rootId = "first-page"
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            val first = Business("first") { it.nodes.viewId == "first-page" }
+            val failing = object : Transaction("failing"), RuntimeBusiness {
+                override val automatic = false
+                override fun execute(lease: OperationLease): Long? = null
+                override fun admissionRejection(page: PageSnapshot): String? {
+                    if (page.nodes.viewId != "second-page") return "BUSINESS_REJECTED"
+                    calls.incrementAndGet()
+                    error("Unexpected admission callback failure")
+                }
+            }
+            val second = Business("second") { it.nodes.viewId == "second-page" }
+            runtime.register(first)
+            runtime.register(failing)
+            runtime.register(second)
+            runtime.start()
+            await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+            source.rootId = "unknown-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+            assertTrue(runtime.isCurrent(root))
+            assertFalse(facts.any { it.kind == RuntimeFactKind.CALLBACK_FAILED })
+            source.rootId = "second-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
+            val fault = facts.single { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
+                it.reason == "ADMISSION_CALLBACK_FAILED" }
+            assertEquals(1, calls.get())
+            assertTrue(fault.faultConfirmed)
+            assertNotNull(fault.faultContext)
+            assertNull(fault.taskId)
+            assertNull(fault.transactionId)
+            assertNull(fault.businessId)
+            assertFalse(runtime.isCurrent(root))
+            assertTrue(runtime.isRunning())
+            assertEquals("MAIN_PAGE_CHANGED", facts.single {
+                it.kind == RuntimeFactKind.OWNERSHIP_RELEASED
+            }.reason)
+            // Removing the throwing candidate lets the unchanged admission path grant the destination.
+            assertTrue(runtime.unregister(failing.id))
+            await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
+            val deadline = System.nanoTime() + 5_000_000_000L
+            var next: Admission
+            do {
+                next = runtime.requestAdmission(second.id)
+                if (next !is Admission.Granted) Thread.sleep(10)
+            } while (next !is Admission.Granted && System.nanoTime() < deadline)
+            assertTrue(next is Admission.Granted)
+        }
+    }
+
+    @Test fun handoffRoundExceptionReportsFaultButNullAndDeferredAreNormal() {
+        for (throwing in listOf(false, true)) {
+            for (normal in if (throwing) listOf(null) else listOf(null, RuntimeRoundOutcome.DEFERRED)) {
+                val source = RuntimePageObservationTest.Source()
+                source.rootId = "first-page"
+                val facts = CopyOnWriteArrayList<RuntimeFact>()
+                PublicRuntimeImpl(source).use { runtime ->
+                    runtime.installObservationSink { facts += it }
+                    val first = object : Transaction("first"), RuntimeBusiness {
+                        override val automatic = false
+                        override fun execute(lease: OperationLease): Long? = null
+                        override fun admissionRejection(page: PageSnapshot): String? =
+                            if (page.nodes.viewId == "first-page") null else "BUSINESS_REJECTED"
+                        override fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? {
+                            if (throwing) error("Unexpected round callback failure")
+                            return normal
+                        }
+                    }
+                    val second = Business("second") { it.nodes.viewId == "second-page" }
+                    runtime.register(first)
+                    runtime.register(second)
+                    runtime.start()
+                    await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+                    val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+                    source.rootId = "second-page"
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    source.event()
+                    await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
+                    val release = facts.single { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                        it.reason == "MAIN_PAGE_CHANGED" }
+                    assertEquals(normal, release.roundOutcome)
+                    val failures = facts.filter { it.kind == RuntimeFactKind.CALLBACK_FAILED }
+                    assertEquals(if (throwing) 1 else 0, failures.size)
+                    if (throwing) {
+                        val fault = failures.single()
+                        assertEquals("ROUND_OUTCOME_CALLBACK_FAILED", fault.reason)
+                        assertTrue(fault.faultConfirmed)
+                        assertNotNull(fault.faultContext)
+                        assertEquals(root.rootTaskId, fault.taskId)
+                        assertEquals(root.businessId, fault.businessId)
+                        assertTrue(facts.indexOf(fault) < facts.indexOf(release))
+                    }
+                    assertFalse(runtime.isCurrent(root))
+                    val next = (runtime.requestAdmission(second.id) as Admission.Granted).lease
+                    assertTrue(runtime.isCurrent(next))
+                }
+            }
+        }
+    }
+
+    @Test fun actionChannelReleaseExceptionIsReportedAfterPhysicalDrainWithoutRetry() {
+        val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        var listener: GestureListener? = null
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                    listener = callback
+                    return true
+                }
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = object : Transaction("root"), RuntimeBusiness {
+                override val automatic = false
+                override fun execute(lease: OperationLease): Long? = null
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun onActionChannelReleased(actionId: String) {
+                    calls.incrementAndGet()
+                    error("Unexpected release consumer failure")
+                }
+            }
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("drain-fault", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            val initial = business.version()
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, initial, request))
+            val callback = checkNotNull(listener)
+            callback.onResult(GestureResult(request.id, GestureStatus.UNKNOWN, "test_unknown"))
+            assertFalse(runtime.release(root))
+            assertEquals(0, calls.get())
+            callback.onDrained(request.id)
+            callback.onDrained(request.id)
+            assertEquals(1, calls.get())
+            val fault = facts.single { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
+                it.reason == "ACTION_CHANNEL_RELEASE_CONSUMER" }
+            val drained = facts.single { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED }
+            assertTrue(fault.faultConfirmed)
+            assertNotNull(fault.faultContext)
+            assertEquals(drained.actionId, fault.actionId)
+            assertEquals(drained.transactionId, fault.transactionId)
+            assertEquals(root.rootTaskId, fault.taskId)
+            assertTrue(facts.indexOf(drained) < facts.indexOf(fault))
+            assertEquals(GestureStatus.UNKNOWN, business.receipts.single().result.status)
+            assertTrue(runtime.isCurrent(root))
+            assertTrue(runtime.release(root))
+        }
+    }
+
     @Test fun closingNavigationRetainsOnlyDeclaredContinuationAndCompletesOnFreshDestination() {
         val source = RuntimePageObservationTest.Source()
         source.rootId = "first-page"

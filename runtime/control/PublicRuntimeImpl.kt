@@ -992,12 +992,26 @@ class PublicRuntimeImpl(
                 businesses[current.businessId]?.takeIf { children.isEmpty() && (pendingAction == null && !editorInFlight) && returning == null && closingNavigation == null })
         }
         val matched = alternatives.filter { business ->
-            runCatching { business.admissionRejection(evidence) }.let {
+            runCatching { business.admissionRejection(evidence) }.onFailure {
+                synchronized(lock) {
+                    factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                        "ADMISSION_CALLBACK_FAILED", evidence = evidence, owner = null, taskId = null,
+                        missing = true, faultConfirmed = true)
+                }
+            }.let {
                 it.isSuccess && (it.getOrNull() == null || it.getOrNull() == "ADMISSION_IDLE")
             }
         }
         if (matched.isEmpty()) return
-        val reported = reporter?.let { runCatching { it.roundOutcomeOnHandoff(owner, evidence) }.getOrNull() }
+        val reported = reporter?.let {
+            runCatching { it.roundOutcomeOnHandoff(owner, evidence) }.onFailure {
+                synchronized(lock) {
+                    factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                        "ROUND_OUTCOME_CALLBACK_FAILED", evidence = evidence, owner = owner,
+                        missing = true, faultConfirmed = true)
+                }
+            }.getOrNull()
+        }
         synchronized(lock) {
             if (!currentRun(evidence.generation)) return
             val status = accessibility.status()
@@ -1819,6 +1833,12 @@ class PublicRuntimeImpl(
         }
         if (deliver && isCurrent(action.authorization))
             runCatching { action.transaction.onActionChannelReleased(id) }
+                .onFailure {
+                    synchronized(lock) {
+                        actionFactLocked(action, RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                            "ACTION_CHANNEL_RELEASE_CONSUMER", missing = true, faultConfirmed = true)
+                    }
+                }
     }
 
     override fun close() {
