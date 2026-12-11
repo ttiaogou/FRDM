@@ -27,7 +27,7 @@ internal fun interface AiTransport {
         settings: StoredSettings,
         payload: JSONObject,
         current: () -> Boolean,
-        observe: (String, Map<String, String>) -> Unit
+        observe: ((String, Map<String, String>) -> Unit)?
     ): WireResult
 }
 
@@ -38,12 +38,12 @@ internal class AiHttp(
         settings: StoredSettings,
         payload: JSONObject,
         current: () -> Boolean,
-        observe: (String, Map<String, String>) -> Unit
+        observe: ((String, Map<String, String>) -> Unit)?
     ): WireResult {
-        val started = System.nanoTime()
+        val started = if (observe != null) System.nanoTime() else 0L
         fun stage(code: String, fields: Map<String, String> = emptyMap()) {
             runCatching {
-                observe(code, fields + ("transportElapsedMs" to
+                observe?.invoke(code, fields + ("transportElapsedMs" to
                     ((System.nanoTime() - started).coerceAtLeast(0L) / 1_000_000L).toString()))
             }
         }
@@ -87,7 +87,7 @@ internal class AiHttp(
                         !it.contains(settings.key) &&
                         AiProtocol.redact(it) == it
                 } else null
-            stage("HTTP_RESPONSE_HEADERS_RECEIVED", buildMap {
+            if (observe != null) stage("HTTP_RESPONSE_HEADERS_RECEIVED", buildMap {
                 put("httpStatus", status.toString())
                 providerId?.let { put("providerRequestId", it) }
             })

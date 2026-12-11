@@ -268,6 +268,7 @@ class PublicRuntimeImpl(
     ) {
         if (!reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
+            if (observationSink == null) return
             val issuer = when (authorization) {
                 is OperationLease -> authorization.factIssuer
                 is ChildAuthorization -> authorization.factIssuer
@@ -298,6 +299,7 @@ class PublicRuntimeImpl(
         if (kind != RuntimeFactKind.WAIT_STARTED && kind != RuntimeFactKind.WAIT_ENDED) return
         if (waitId.isBlank() || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
+            if (observationSink == null) return
             val issuer = when (authorization) {
                 is OperationLease -> authorization.factIssuer
                 is ChildAuthorization -> authorization.factIssuer

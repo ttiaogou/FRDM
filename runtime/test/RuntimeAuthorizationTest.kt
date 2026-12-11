@@ -823,6 +823,13 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.isCurrent(second))
             assertFalse(runtime.isCurrent(second.copy()))
             await { nested.pages.isNotEmpty() }
+            // Reporting is optional and cannot change the real leaf or parent result.
+            runtime.reportPageFact(second, "PAGE_MATCH_UNCONFIRMED", false)
+            runtime.reportPageFact(second.copy(), "PAGE_MATCH_UNCONFIRMED", true)
+            runtime.reportWaitFact(second, "nested-wait", RuntimeFactKind.WAIT_STARTED, "WAIT_STARTED")
+            runtime.reportWaitFact(second, "nested-wait", RuntimeFactKind.WAIT_ENDED, "WAIT_ENDED")
+            assertTrue(runtime.isCurrent(second))
+            assertFalse(runtime.isCurrent(first))
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
             assertFalse(runtime.completeChild(first, nested.version(), success))
             val previousChild = child.version()
