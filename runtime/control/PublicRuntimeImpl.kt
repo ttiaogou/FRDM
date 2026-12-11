@@ -1217,6 +1217,7 @@ class PublicRuntimeImpl(
         }
 
         var evaluatedLeaf: OperationAuthorization? = null
+        var evaluatedChild: ChildFrame? = null
         var includesOwner = false
         val (owner, alternatives, reporter) = synchronized(lock) {
             candidateFailureLocked(preserveContent = true)?.let { return it }
@@ -1227,7 +1228,11 @@ class PublicRuntimeImpl(
             }
             evaluatedLeaf = currentAuthorizationLocked()
             // A partial root candidate needs a positive entrance proof. An
-            // active child does not re-prove its parent's main admission.
+            // active child supplies its own existing page proof, never its
+            // parent's main admission.
+            evaluatedChild = children.lastOrNull()?.takeIf {
+                partial != null && evaluatedLeaf === it.authorization
+            }
             includesOwner = partial != null && children.isEmpty()
             Triple(current, businesses.values.filter { includesOwner || it.id != current?.businessId },
                 current?.let { businesses[it.businessId] }?.takeIf {
@@ -1241,7 +1246,12 @@ class PublicRuntimeImpl(
         val matched = evaluated.filter { (_, result) ->
             result.isSuccess && (result.getOrNull() == null || result.getOrNull() == "ADMISSION_IDLE")
         }.map { it.first }
-        val callbackFailed = evaluated.any { it.second.isFailure }
+        val childProof = evaluatedChild?.let { child ->
+            runCatching { child.transaction.confirmsScopedPage(evidence) }
+        }
+        val childMatched = childProof?.getOrNull() == true
+        val callbackFailed = evaluated.any { it.second.isFailure } || childProof?.isFailure == true
+        val conflict = matched.size > 1 || childMatched && matched.isNotEmpty()
         val unresolved = evaluated.any {
             it.second.getOrNull() == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
         }
@@ -1263,19 +1273,20 @@ class PublicRuntimeImpl(
 
         val report = synchronized(lock) {
             ownershipFailureLocked(
-                preserveContent = !callbackFailed && !unresolved && matched.size <= 1
+                preserveContent = !callbackFailed && !unresolved && !conflict
             )?.let { return it }
-            // No positive entrance proof: preserve the sampled fact, not a
-            // usable page. In particular a partial child page is not admitted
-            // through the parent's entrance or a guessed competing route.
-            if (partial != null && matched.isEmpty() && !callbackFailed) return partial
-            if (callbackFailed || unresolved || matched.size > 1) {
+            // Without positive root or leaf proof this remains a sampled
+            // fact. Neither a missing proof nor a child match excludes an
+            // unresolved competing main entrance.
+            if (partial != null && matched.isEmpty() && !childMatched && !callbackFailed) return partial
+            if (callbackFailed || unresolved || conflict) {
                 // A failed or inconclusive competing judgment is not exclusion.
                 // Neither the old owner nor a destination may act on this candidate.
                 page = null
                 val stage = when {
+                    childProof?.isFailure == true -> "CHILD_PAGE_PROOF_CALLBACK_FAILED"
                     callbackFailed -> "HANDOFF_ADMISSION_CALLBACK_FAILED"
-                    matched.size > 1 -> "HANDOFF_ADMISSION_CONFLICT"
+                    conflict -> "HANDOFF_ADMISSION_CONFLICT"
                     else -> "HANDOFF_ADMISSION_EVIDENCE_UNKNOWN"
                 }
                 if (callbackFailed) {

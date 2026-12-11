@@ -737,6 +737,103 @@ class DynamicReadingTest {
         check(PersonalFeed.read(unknownInside) == null)
     }
 
+    @Test fun actualDynamicChildUsesCurrentPartialSourceThroughRuntime() {
+        val original = profileSnapshot("动态18", true)
+        val field = NodeSnapshot.FieldRead.COMPLETE
+        val omitted = ScreenBounds(0, 200, 720, 260)
+        fun sample(node: NodeSnapshot, index: Int): NodeSnapshot {
+            val children = node.children.mapIndexed { i, child -> sample(child, i) }.toMutableList()
+            if (index == -1) children += NodeSnapshot("android.widget.EditText", null, null, null,
+                omitted, true, false, emptyList(), true, editable = true,
+                originalChildCount = 1, indexInParent = children.size,
+                classNameRead = field, viewIdRead = field,
+                textRead = NodeSnapshot.FieldRead.SUPPRESSED,
+                contentDescriptionRead = NodeSnapshot.FieldRead.SUPPRESSED,
+                childGaps = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE)))
+            val protected = node.editable || node.password
+            val textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field
+            return NodeSnapshot(node.className, node.viewId, node.text.takeUnless { protected },
+                node.contentDescription.takeUnless { protected }, node.bounds, node.visibleToUser,
+                node.clickable, children, children.any { it.truncated },
+                editable = node.editable, enabled = node.enabled, password = node.password,
+                longClickable = node.longClickable, scrollable = node.scrollable, selected = node.selected,
+                canScrollForward = node.canScrollForward, canScrollBackward = node.canScrollBackward,
+                focusable = node.focusable, hasClickAction = node.hasClickAction,
+                originalChildCount = children.size, indexInParent = index,
+                classNameRead = field, viewIdRead = field,
+                textRead = textRead, contentDescriptionRead = textRead)
+        }
+        val partialRoot = sample(original.nodes, -1)
+        val source = object : com.freedom.accessibility.api.AccessibilityClient {
+            @Volatile var state = com.freedom.accessibility.api.AccessibilityStatus(
+                com.freedom.accessibility.api.AccessibilityAuthorization.GRANTED, true, true, 0,
+                com.freedom.accessibility.api.AccessibilityTarget(original.window.packageName), 1, 1, true, 1)
+            @Volatile var partial = false
+            override fun status() = state
+            override fun subscribe(observer: com.freedom.accessibility.api.AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+                AccessibilityReadResult.Success(AutoCloseable {})
+            override fun eventStats(): AccessibilityReadResult<com.freedom.accessibility.api.EventDeliveryStats> = error("not used")
+            override fun activeWindow() = AccessibilityReadResult.Success(original.window)
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean,
+                                      purpose: com.freedom.accessibility.api.CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                if (partial) AccessibilityReadResult.Partial(partialRoot, ReadRejection.NODE_UNAVAILABLE,
+                    queryStage = "TREE_TRAVERSAL") else AccessibilityReadResult.Success(original.nodes)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds) =
+                AccessibilityReadResult.Success(Unit)
+        }
+        com.freedom.runtime.control.PublicRuntimeImpl(source).use { runtime ->
+            val admitted = java.util.concurrent.atomic.AtomicReference<OperationLease?>()
+            val requests = mutableListOf<GestureIntentRequest>()
+            val host = object : com.freedom.gesture.api.GestureApi {
+                override fun coordinates() = GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                override fun submit(request: GestureIntentRequest, listener: com.freedom.gesture.api.GestureListener): Boolean {
+                    val target = (request.intent as GestureIntent.Tap).targetBounds
+                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { true }) return false
+                    requests += request
+                    listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                    listener.onDrained(request.id)
+                    return true
+                }
+                override fun cancel(id: String) = false
+                override fun close() = Unit
+            }
+            runtime.bindGestureHost(1, host)
+            val parent = object : com.freedom.runtime.api.RuntimeBusiness {
+                override val id = "parent"
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.partialReason == null && PersonalFeed.matches(page)) null
+                    else com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+                override fun execute(lease: OperationLease): Long? {
+                    admitted.compareAndSet(null, lease)
+                    return 60_000L
+                }
+            }
+            check(runtime.register(parent))
+            runtime.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
+            val root = checkNotNull(admitted.get())
+            val initial = checkNotNull(runtime.currentPage(root))
+            var consumed: PageSnapshot? = null
+            val child = DynamicReadingTransaction(runtime, DynamicText(), PersonalFeed::matches,
+                { page ->
+                    consumed = page
+                    PersonalFeed.read(page)?.regions
+                }, random = Random(1))
+            val auth = checkNotNull(runtime.authorizeChild(root, initial.version, child) { _, _ -> })
+            source.partial = true
+            source.state = source.state.copy(windowRevision = 2)
+            check(child.execute(auth) == 250L)
+            val observed = checkNotNull(consumed)
+            check(observed.partialReason == ReadRejection.NODE_UNAVAILABLE)
+            check(observed.nodes === partialRoot)
+            check(requests.size == 1)
+            check(!runtime.isCurrent(root))
+            check(runtime.isCurrent(auth))
+        }
+    }
+
     private inner class PersonalHarness(firstAction: ListReadingAction) {
         private val seed = (0..1000).first {
             ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(it)).actions.firstOrNull()?.action == firstAction

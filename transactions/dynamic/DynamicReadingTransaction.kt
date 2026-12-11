@@ -67,7 +67,7 @@ internal class DynamicReadingTransaction(
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     private var owner: ChildAuthorization? = null
-    private var entered: ReadingKind? = null
+    @Volatile private var entered: ReadingKind? = null
     private var phase: ReadingKind? = null
     private var started = 0L
     private var deadline = 0L
@@ -87,6 +87,15 @@ internal class DynamicReadingTransaction(
         nav.receipt(receipt)
     }
 
+    override fun confirmsScopedPage(page: PageSnapshot): Boolean {
+        val source = sourceMatches(page)
+        val observed = DynamicReadingPage.read(page)
+        val destination = owns(observed) ||
+            (entered == null && pending?.kind == Kind.ENTRY &&
+                observed != null && observed.kind != ReadingKind.IMAGE_COMMENTS)
+        return source != destination
+    }
+
     private fun active(auth: ChildAuthorization) =
         !Thread.currentThread().isInterrupted && auth.owner == id &&
             runtime.isCurrent(auth)
@@ -102,8 +111,11 @@ internal class DynamicReadingTransaction(
         val firstInvocation = owner == null
         owner = auth
         val page = ((if (firstInvocation) runtime.currentPage(auth) else null)
-            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value)
-            ?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
+            ?: when (val read = runtime.refreshPage()) {
+                is AccessibilityReadResult.Success -> read.value
+                is AccessibilityReadResult.Partial -> read.value
+                is AccessibilityReadResult.Rejected -> null
+            })?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         pending?.let { p ->

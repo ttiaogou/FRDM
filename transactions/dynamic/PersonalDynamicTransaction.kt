@@ -111,6 +111,9 @@ internal class PersonalDynamicTransaction(
 
     override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
 
+    override fun confirmsScopedPage(page: PageSnapshot): Boolean =
+        origin(page) != (entry.submitted && sourceMatches(page))
+
     private fun sourceMatches(page: PageSnapshot): Boolean =
         page.window.windowId == windowId && PersonalFeed.matches(page)
 
@@ -170,8 +173,11 @@ internal class PersonalDynamicTransaction(
         // The independent entry confirmation already supplied this invocation's page.
         // Later list observations and post-action/child-result checks remain independent.
         val page = confirmedEntry?.takeIf { runtime.isPageCurrent(auth, it) }
-            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
-                ?.takeIf { runtime.isPageCurrent(auth, it) }
+            ?: when (val read = runtime.refreshPage()) {
+                is AccessibilityReadResult.Success -> read.value
+                is AccessibilityReadResult.Partial -> read.value
+                is AccessibilityReadResult.Rejected -> null
+            }?.takeIf { runtime.isPageCurrent(auth, it) }
         if (page == null || !sourceMatches(page)) {
             time.pause(clock())
             if (page != null && origin(page)) {

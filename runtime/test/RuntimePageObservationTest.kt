@@ -1088,6 +1088,105 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun partialChildPageUsesLeafProofAndRejectsUnresolvedCompetingEntrance() {
+        val source = Source()
+        val sampled = java.util.concurrent.atomic.AtomicReference<NodeSnapshot?>()
+        val field = NodeSnapshot.FieldRead.COMPLETE
+        fun tree(id: String, unknown: Boolean = false): NodeSnapshot {
+            val irrelevant = NodeSnapshot("TextView", "other", "prefix", null, source.window.bounds,
+                true, false, emptyList(), true, originalChildCount = 0, indexInParent = 0,
+                classNameRead = field, viewIdRead = if (unknown) NodeSnapshot.FieldRead.UNKNOWN else field,
+                textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
+            return NodeSnapshot("root", id, null, null, source.window.bounds, true, false,
+                listOf(irrelevant), true, originalChildCount = 1, classNameRead = field,
+                viewIdRead = field, textRead = field, contentDescriptionRead = field)
+        }
+        val gateway = object : AccessibilityClient by source {
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                sampled.get()?.let { AccessibilityReadResult.Partial(it, ReadRejection.BUDGET_FIELD,
+                    queryStage = "TREE_TRAVERSAL") }
+                    ?: source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val parentPages = CopyOnWriteArrayList<PageSnapshot>()
+            val parent = object : RuntimeBusiness {
+                override val id = "parent"
+                override val automatic = false
+                override fun execute(lease: OperationLease): Long? = null
+                override fun onPage(snapshot: PageSnapshot) { parentPages += snapshot }
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.partialReason == null) {
+                        if (page.nodes.viewId == "root-id") null else "BUSINESS_REJECTED"
+                    } else when (page.nodes.viewIdPresence("root-id")) {
+                        true -> null
+                        false -> "BUSINESS_REJECTED"
+                        null -> RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+                    }
+            }
+            val competitor = object : RuntimeBusiness {
+                override val id = "competitor"
+                override val automatic = false
+                override fun execute(lease: OperationLease): Long? = null
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.partialReason == null) "BUSINESS_REJECTED"
+                    else when (page.nodes.viewIdPresence("foreign")) {
+                        true -> null
+                        false -> "BUSINESS_REJECTED"
+                        null -> RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+                    }
+            }
+            runtime.register(parent)
+            runtime.register(competitor)
+            runtime.start()
+            await { parentPages.isNotEmpty() }
+            val root = (runtime.requestAdmission(parent.id) as Admission.Granted).lease
+            val initial = checkNotNull(runtime.currentPage(root))
+            val child = object : RuntimeTransaction {
+                override val id = "child"
+                override fun confirmsScopedPage(page: PageSnapshot): Boolean =
+                    page.nodes.viewIdPresence("child-page") == true
+            }
+            val leaf = checkNotNull(runtime.authorizeChild(root, initial.version, child) { _, _ -> })
+            fun refresh(id: String, unknown: Boolean = false): PageSnapshot {
+                sampled.set(tree(id, unknown))
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                val read = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+                assertEquals(ReadRejection.BUDGET_FIELD, read.reason)
+                return read.value
+            }
+            val confirmed = refresh("child-page")
+            assertSame(confirmed, runtime.currentPage(leaf))
+            assertTrue(runtime.isPageCurrent(leaf, confirmed))
+            assertFalse(runtime.isPageCurrent(leaf, confirmed.copy()))
+            assertFalse(runtime.isCurrent(root))
+            assertNull(runtime.currentPage(root))
+
+            val unresolved = refresh("child-page", unknown = true)
+            assertFalse(runtime.isPageCurrent(leaf, unresolved))
+            assertNull(runtime.currentPage(leaf))
+            assertTrue(runtime.isCurrent(leaf))
+            assertNull(runtime.authorizeChild(leaf, unresolved.version, object : RuntimeTransaction {
+                override val id = "unknown"
+            }) { _, _ -> })
+
+            val unrelated = refresh("unrelated")
+            assertFalse(runtime.isPageCurrent(leaf, unrelated))
+            assertNull(runtime.currentPage(leaf))
+            assertTrue(runtime.isCurrent(leaf))
+            val again = refresh("child-page")
+            assertTrue(runtime.isPageCurrent(leaf, again))
+
+            // A positively proven competing main page still follows the
+            // existing handoff. The old child must never use its evidence.
+            val foreign = refresh("foreign")
+            assertFalse(runtime.isCurrent(leaf))
+            assertFalse(runtime.isPageCurrent(leaf, foreign))
+            val other = (runtime.requestAdmission(competitor.id) as Admission.Granted).lease
+            assertSame(foreign, runtime.currentPage(other))
+        }
+    }
+
     @Test fun stableLocalTargetOmissionDoesNotWithdrawAcceptedPageOrGrantPartialAuthority() {
         val source = Source()
         val partialRead = java.util.concurrent.atomic.AtomicBoolean(false)

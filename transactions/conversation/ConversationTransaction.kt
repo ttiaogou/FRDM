@@ -156,8 +156,8 @@ internal class ConversationTransactionImpl(
     private val entry = ActionStep()
     private val back = ActionStep()
     private var authorization: ChildAuthorization? = null
-    private var originalAnchors: Set<String>? = null
-    private var chatWindow: Int? = null
+    @Volatile private var originalAnchors: Set<String>? = null
+    @Volatile private var chatWindow: Int? = null
     private var profile: ProfileTransaction? = null
     private var profileAuth: ChildAuthorization? = null
     private var contactId: String? = selected.matchedContactId
@@ -165,6 +165,10 @@ internal class ConversationTransactionImpl(
     private var messageAuth: ChildAuthorization? = null
     private var messageResult: MessageResult? = null
     private var final: ConversationResult? = null
+
+    override fun confirmsScopedPage(page: PageSnapshot): Boolean =
+        selected.sourceMatches(page) !=
+            (entry.submitted && sameChat(page) != null)
 
     private fun sameChat(page: PageSnapshot): ChatSurface? {
         val surface = chatSurface(page) ?: return null

@@ -64,6 +64,12 @@ interface RuntimeTransaction {
     /** Explicit opt-in to necessary text on the user-authorized target; never logged here. */
     val needsPageText: Boolean get() = false
 
+    /** Positive scoped page evidence for the already authorized leaf, never
+     * main admission or action permission. Called outside the authority lock;
+     * reuse the transaction's read-only source/destination predicates. A false
+     * result means unconfirmed, not that a competing page has been excluded. */
+    fun confirmsScopedPage(page: PageSnapshot): Boolean = false
+
     fun onPageUnavailable(reason: ReadRejection) = Unit
 
     fun onPage(snapshot: PageSnapshot) = Unit

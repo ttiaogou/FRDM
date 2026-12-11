@@ -426,7 +426,7 @@ internal class Navigation(
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean
     ): PageSnapshot? = returnToComponent(auth, step, sourceMatches, destination) { page ->
-        PageTree.read(page)?.let { backControl(it, source) }
+        PageTree.read(page, requireText = false)?.let { backControl(it, source) }
     }
 
     fun returnToComponent(
@@ -457,7 +457,7 @@ internal class Navigation(
             if (completedWithoutReturn)
                 runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", faultConfirmed = true)
         }
-        if (PageTree.read(page) == null) {
+        if (PageTree.read(page, requireText = false) == null) {
             runtime.reportPageFact(auth, "RETURN_TREE_UNAVAILABLE", faultConfirmed = false)
             return null
         }

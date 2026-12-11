@@ -281,7 +281,8 @@
         "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges",
         "timedOutSlotFaultRequiresMatchingExistingPageAuthority",
         "stableLocalTargetOmissionDoesNotWithdrawAcceptedPageOrGrantPartialAuthority",
-        "partialEntranceUsesActualRequiredIdCoverageWithoutPromotingUnknown"
+        "partialEntranceUsesActualRequiredIdCoverageWithoutPromotingUnknown",
+        "partialChildPageUsesLeafProofAndRejectsUnresolvedCompetingEntrance"
       ]
     },
     {
@@ -729,6 +730,7 @@
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
         "personalListSeparatesFilteredIdentityFromRawGeometryCoverage",
+        "actualDynamicChildUsesCurrentPartialSourceThroughRuntime",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
         "confirmedPersonalListExpiresWithoutLocalListGeometry",
         "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",

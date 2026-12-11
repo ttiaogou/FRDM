@@ -1,6 +1,7 @@
 package com.freedom.transactions.profile
 
 import android.os.Looper
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
@@ -16,8 +17,8 @@ internal class ProfileSurface(
     val pager: Entry?
 )
 
-internal fun profileShell(page: PageSnapshot): ProfileSurface? {
-    val tree = PageTree.read(page) ?: return null
+internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? {
+    val tree = PageTree.read(page, requireText) ?: return null
     val v = tree.visible
     if (v.any { it.id in setOf("home_page_layout", "bg_click_intercept_view", "knock_web_mk_container") }) return null
     val bar = v.any { it.id == "appbar_layout" && it.kind == "LinearLayout" }
@@ -31,15 +32,17 @@ internal fun profileShell(page: PageSnapshot): ProfileSurface? {
     return ProfileSurface(tree, pager)
 }
 
-internal fun profileSurface(page: PageSnapshot): ProfileSurface? {
-    val surface = profileShell(page) ?: return null
-    if (surface.tree.visible.any { e ->
-            e.id == "tv_tab_title" && e.label().startsWith("动态") &&
-                (e.node.selected || e.parents.any {
-                    it.className?.substringAfterLast('.')?.endsWith("Tab") == true && it.selected
-                })
-        }
-    ) return null
+internal fun profileSurface(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? {
+    val surface = profileShell(page, requireText) ?: return null
+    val selectedTitles = surface.tree.visible.filter { e ->
+        e.id == "tv_tab_title" && (e.node.selected || e.parents.any {
+            it.className?.substringAfterLast('.')?.endsWith("Tab") == true && it.selected
+        })
+    }
+    if (page.partialReason != null && selectedTitles.any {
+            it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE
+        }) return null
+    if (selectedTitles.any { it.label().startsWith("动态") }) return null
     return surface
 }
 
@@ -236,11 +239,16 @@ internal class ProfileTransaction(
     private val back = ActionStep()
     private var authorization: ChildAuthorization? = null
     private var readout: ProfileResult? = null
-    private var profileWindow: Int? = null
+    @Volatile private var profileWindow: Int? = null
     private var dynamic: PersonalDynamicTransaction? = null
     private var dynamicAuth: ChildAuthorization? = null
     @Volatile private var dynamicResult: ChildResult? = null
     private var dynamicDone = false
+
+    override fun confirmsScopedPage(page: PageSnapshot): Boolean =
+        origin(page) != (entry.submitted &&
+            (profileWindow == null || page.window.windowId == profileWindow) &&
+            profileSurface(page, requireText = false) != null)
 
     override fun advance(auth: ChildAuthorization) {
         execute(auth)
@@ -349,7 +357,7 @@ internal class ProfileTransaction(
                 runCatching { runtime.reportPageFact(auth, "PROFILE_ID_" + result.outcome.name, faultConfirmed = false) }
             val returned = nav.returnTo(
                 auth, ReturnSource.PROFILE, back,
-                { it.window.windowId == profileWindow && profileSurface(it) != null }, origin
+                { it.window.windowId == profileWindow && profileSurface(it, requireText = false) != null }, origin
             )
                 ?: return result
             val ok = runtime.completeChild(auth, returned.version, result.completion())
