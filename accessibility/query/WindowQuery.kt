@@ -310,7 +310,7 @@ internal class WindowQuery(
         val faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE
         if (faultEvidence != (windowId == null))
             return AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ADMISSION.name)
-        val budget = ReadBudget.fullTree()
+        val budget = if (faultEvidence) ReadBudget.fullTree() else ReadBudget.fullTree(maxNanos = null)
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
             val window = prefix.firstOrNull { if (faultEvidence) it.isActive else it.id == windowId }
@@ -329,6 +329,11 @@ internal class WindowQuery(
                 if (!matchesTargetNode(pkg, root.windowId, targetPackage, expected.windowId))
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ROOT_IDENTITY.name)
                 onWindowSelected?.invoke(expected)
+                // Root lookup can block. A business read must still be live before
+                // starting traversal; the enclosing admission owns its time limit.
+                if (!faultEvidence && !isCurrent())
+                    return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                        queryStage = QueryStage.TREE_TRAVERSAL.name)
                 if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason), queryStage = QueryStage.TREE_TRAVERSAL.name)
                 captureNodeTree(root, targetPackage, expected.windowId, includeText, budget, isCurrent)
             } finally {

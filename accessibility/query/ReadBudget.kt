@@ -115,15 +115,17 @@ internal class QueryAdmission(
 internal class ReadBudget(
     private val maxNodes: Int = 1000,
     private val maxDepth: Int = 32,
-    private val maxNanos: Long = 50_000_000L,
+    private val maxNanos: Long? = 50_000_000L,
     private val clock: () -> Long = System::nanoTime,
     private val detailed: Boolean = false
 ) {
     init {
-        require(maxNodes > 0 && maxDepth > 0 && maxNanos > 0)
+        require(maxNodes > 0 && maxDepth > 0 && (maxNanos == null || maxNanos > 0))
     }
 
-    private val start = clock()
+    // Business whole-tree reads already have an enclosing admission deadline.
+    // Only a reader without that deadline starts its own traversal clock.
+    private val start = if (maxNanos != null) clock() else 0L
     private var attempts = 0
     var reason: ReadRejection? = null
         private set
@@ -146,7 +148,7 @@ internal class ReadBudget(
     }
 
     fun timeAvailable(): Boolean {
-        if (clock() - start < maxNanos) return true
+        if (maxNanos == null || clock() - start < maxNanos) return true
         exceed(ReadRejection.BUDGET_TIME)
         return false
     }
@@ -173,10 +175,12 @@ internal class ReadBudget(
     companion object {
         private const val MAX_FIELD_CHARS = 4096
 
-        // Whole-tree reads have a distinct bounded budget; lightweight window and editor
-        // queries keep their existing limits. A completed traversal returns immediately.
-        fun fullTree(clock: () -> Long = System::nanoTime) =
-            ReadBudget(maxNodes = 5000, maxDepth = 64, maxNanos = 1_500_000_000L,
-                clock = clock, detailed = true)
+        // Fault trees retain their own time budget. Business trees consume the
+        // enclosing query deadline instead of starting a later, unreachable timer.
+        fun fullTree(
+            maxNanos: Long? = 1_500_000_000L,
+            clock: () -> Long = System::nanoTime
+        ) = ReadBudget(maxNodes = 5000, maxDepth = 64, maxNanos = maxNanos,
+            clock = clock, detailed = true)
     }
 }

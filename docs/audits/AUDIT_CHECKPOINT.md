@@ -1,5 +1,12 @@
 # Main 检查点
 
+## T01 续候选｜业务整树期限唯一所有者（CI_PENDING）
+
+- 基线 1ccc1d058ea1945e974f80f6e64260447f92cbbc，CI48701781366 success；Main 9cbd4a7253547206e96163883e71f718ac72a6f5。业务整树原内部1500ms从查询线程进入WindowQuery后才开始，与更早启动的QueryAdmission同值期限重叠；正常业务调用无法在外期限已到之后再交付内期限耗尽结果。原处退役业务整树第二计时，直接消费既有QueryAdmission期限及取消守卫，ReadBudget只保留原结构/字段限额；根对象获取后在遍历前核对原守卫，子节点前后及末次真实窗口复核、服务作用域、实际排空、动作与编辑器、安全门禁均不变。故障树仍使用原独立1500ms内部预算，轻量50ms及调用者1500ms、共享4500ms不调数值，无新增线程、缓存、补偿、恢复或模块依赖。
+- A04在原AccessibilityQueryTest增加业务整树唯一时钟与结构部分结果交付、外期限拒绝的确定性回归，原故障树/预算/并发/中断/迟到断言不动；同步唯一测试台账，实际源码18项与登记18项逐名核对一致。职责表同步期限所有权语义。Q01–Q11：删除无独立有效窗口的重复计时、仍在accessibility原责任位置、局部结果和安全拒绝不扩大、不改变状态所有权/依赖/物理排空、不加预留；本候选待CI，不称内外超期部分交付已彻底解决。
+- 技术边界：保留1500ms硬等待及禁止迟到交付时，无法保证耗尽整个期限的部分树还能完成窗口/授权复核并及时返回；保证该类证据交付需裁决预算与交付契约，不能擅增时间裕量、缓存或放宽实际复核。4500ms共享采集仍需界定同步业务交接及回调是否属于结果交付合同；既有automaticInputReadbackSharesScheduledCaptureAfterEditorResize要求共享页且分发完成，不通过提前释放结果、取消共享、无界等待改变现有契约。具体时间参数及真实平台耗时/阻塞待真机；其他T项不施工，设备NOT_RUN，CI_PENDING，不核销。
+
+
 ## T01 首候选 CI 修复｜测试归属登记（CI_PENDING）
 
 - 基线 86834930361e1868ad9c7cbe91b6f7de787c219e，CI48700852586 failure；原始job149699775416 日志：Gradle BUILD SUCCESSFUL，随后 Require actual registered test results / verify.py --gradle-results 报 BLOCKED: Unregistered executed case: com.freedom.accessibility.AccessibilityQueryTest.completedPartialResultIsNotReclassifiedWhenCallerResumesAfterDeadline。架构检查、app/OCR APK构建通过，APK发布因门禁失败跳过。原测试报告artifact16482076473。

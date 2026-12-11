@@ -71,6 +71,36 @@ class AccessibilityQueryTest {
         assertEquals(ReadRejection.BUDGET_EXCEEDED, lightweight.reason)
     }
 
+    @Test fun businessTreeUsesEnclosingDeadlineAndRetainsStructuralBudget() {
+        val admission = QueryAdmission(clock = { 0L })
+        val result = admission.run(operation = QueryOperation.NODE_SNAPSHOT) { current ->
+            val budget = ReadBudget.fullTree(maxNanos = null, clock = {
+                error("Business tree must not start or consult a second clock")
+            })
+            repeat(5000) { assertTrue(budget.visit(0)) }
+            assertFalse(budget.visit(0))
+            assertEquals(ReadRejection.BUDGET_NODES, budget.reason)
+            assertTrue(current())
+            budget.result(5000)
+        }
+        assertEquals(AccessibilityReadResult.Partial(5000, ReadRejection.BUDGET_NODES), result)
+
+        // A business tree without its own clock is still subject to the admission
+        // deadline. Use the existing injected monotonic clock, not a longer wait.
+        val now = java.util.concurrent.atomic.AtomicLong(0)
+        val bounded = QueryAdmission(clock = now::get)
+        val expired = bounded.run(operation = QueryOperation.NODE_SNAPSHOT) { current ->
+            val budget = ReadBudget.fullTree(maxNanos = null)
+            assertTrue(current())
+            assertTrue(budget.visit(0))
+            now.set(1_500_000_000L)
+            assertFalse(current())
+            budget.result(1)
+        }
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
+            queryStage = "WAIT_DEADLINE"), expired)
+    }
+
     @Test fun missingNodeAndNormalEmptyValueRemainDistinct() {
         val budget = ReadBudget(clock = { 0L })
         assertEquals(AccessibilityReadResult.Success(emptyList<Int>()), budget.result(emptyList<Int>()))

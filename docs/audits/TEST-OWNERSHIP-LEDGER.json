@@ -213,6 +213,7 @@
         "captureRetainsPurposeSpecificTargetRevisionContract",
         "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization",
         "singleWindowReadRequiresUnchangedTargetAndActualRoot",
+        "businessTreeUsesEnclosingDeadlineAndRetainsStructuralBudget",
         "completedPartialResultIsNotReclassifiedWhenCallerResumesAfterDeadline",
         "deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult",
         "blockedObservationDoesNotOccupyActionQueryLaneAndActionLaneStaysExclusive",
