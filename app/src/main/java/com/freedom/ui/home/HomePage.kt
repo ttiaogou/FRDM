@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Toast
+import android.widget.TextView
 import com.freedom.FreedomApplication
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.business.receivedgreetings.GreetingSetting
@@ -61,6 +62,8 @@ class HomePage(
     private val greetingConfiguration = GreetingConfiguration(context)
     private var greetingSettings = greetingConfiguration.read()
     private var roundCard = false
+    private val valueLabels = mutableMapOf<Field, TextView>()
+    private lateinit var targetLabel: TextView
     private val pageInset = context.dp(20)
     private val trailingWidth = context.dp(64)
     private val metricInset = context.dp(6)
@@ -87,7 +90,7 @@ class HomePage(
     init {
         orientation = VERTICAL
         setBackgroundColor(context.color(UiColors.background))
-        build()
+        buildContent()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -119,8 +122,17 @@ class HomePage(
         return super.dispatchTouchEvent(event) || edgeTracking
     }
 
-    private fun build() {
-        removeAllViews()
+    private fun refreshValues() {
+        valueLabels.forEach { (field, label) ->
+            val value = valueText(field)
+            if (label.text.toString() != value) {
+                label.text = value
+                label.contentDescription = "${field.title} $value${if (field.age) " 岁" else ""}"
+            }
+        }
+    }
+
+    private fun buildContent() {
         addView(header(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(68)))
 
         val scroll = ScrollView(context).apply {
@@ -175,7 +187,8 @@ class HomePage(
         vertical(context).apply {
             addView(label(context, "选择目标应用", 11f, UiColors.muted), LayoutParams(-1, context.dp(22)))
             val row = horizontal(context).apply {
-                addView(label(context, targetName, 26f, UiColors.forest, true), LayoutParams(0, context.dp(54), 1f))
+                targetLabel = label(context, targetName, 26f, UiColors.forest, true)
+                addView(targetLabel, LayoutParams(0, context.dp(54), 1f))
                 addView(
                     homeChevron(down = true),
                     LayoutParams(trailingWidth, context.dp(54))
@@ -225,6 +238,7 @@ class HomePage(
             )
             val value = label(context, valueText(field), 20f, UiColors.forest, true, Gravity.CENTER)
             value.contentDescription = "${field.title} ${valueText(field)}"
+            valueLabels[field] = value
             value.background = context.roundedBackground(context.color(UiColors.surface), 9f)
             addView(value, LayoutParams(trailingWidth, context.dp(40)))
             setOnClickListener { editValue(field) }
@@ -384,6 +398,7 @@ class HomePage(
             addView(label(context, field.title, 13f, UiColors.panelMuted), LayoutParams(0, context.dp(40), 1f))
             val number = label(context, valueText(field), 34f, UiColors.lime, false, Gravity.END)
             number.contentDescription = "${field.title} ${valueText(field)}"
+            valueLabels[field] = number
             addView(number, LayoutParams(context.dp(54), context.dp(40)))
             setOnClickListener { editValue(field) }
             isClickable = true
@@ -421,6 +436,7 @@ class HomePage(
         val value = label(context, valueText(field), 15f, android.R.color.white, true, Gravity.CENTER)
         value.background = context.roundedBackground(context.color(UiColors.ageInput), 8f, context.color(UiColors.ageStroke))
         value.contentDescription = "${field.title} ${valueText(field)} 岁"
+        valueLabels[field] = value
         addView(value, LayoutParams(context.dp(52), context.dp(34)))
         value.setOnClickListener { editValue(field) }
     }
@@ -485,7 +501,7 @@ class HomePage(
                 row.setOnClickListener {
                     if (item == "陌陌") {
                         accessibility.setTarget(AccessibilityTarget(defaultTarget))
-                        build()
+                        targetLabel.text = targetName
                         windowDialog?.dismiss()
                     } else {
                         windowDialog?.dismiss()
@@ -521,7 +537,7 @@ class HomePage(
             } else {
                 accessibility.setTarget(AccessibilityTarget(candidate))
                 windowDialog?.dismiss()
-                build()
+                targetLabel.text = targetName
                 Toast.makeText(context, "已设置本次进程的监控目标，没有启动应用", Toast.LENGTH_SHORT).show()
             }
         })
@@ -585,7 +601,7 @@ class HomePage(
                         values[field] = number ?: 0
                     }
                     windowDialog?.dismiss()
-                    build()
+                    refreshValues()
                     Toast.makeText(context, if (setting != null) "配置已更新" else "仅更新本页预览，没有保存配置", Toast.LENGTH_SHORT).show()
                 }
             }),

@@ -58,10 +58,12 @@ class OcrPreviewScreens(
     @Volatile private var disposed = false
     private var managerGeneration = 0L
     private var managerScanGeneration: Long? = null
+    private var pendingManagerRefresh: Boolean? = null
 
     @Volatile private var testGeneration = 0L
     private var managerStatus: TextView? = null
     private var pluginRows: LinearLayout? = null
+    private val displayedPlugins = mutableMapOf<String, PluginRow>()
     private var testStatus: TextView? = null
     private var selectedImageStatus: TextView? = null
     private var selectImageButton: TextView? = null
@@ -84,6 +86,8 @@ class OcrPreviewScreens(
     private var pluginActionsDialog: Dialog? = null
     private var pluginActionStatus: TextView? = null
 
+    private data class PluginRow(val container: LinearLayout, val title: TextView, val detail: TextView)
+
     private data class ManagerSnapshot(
         val report: OcrPluginDiscoveryReport,
         val catalog: List<OcrPluginCatalogEntry>,
@@ -94,6 +98,10 @@ class OcrPreviewScreens(
 
     private fun refreshManager(loadCatalog: Boolean) {
         if (disposed || managerView?.isAttachedToWindow != true) return
+        if (managerScanGeneration != null) {
+            pendingManagerRefresh = loadCatalog || pendingManagerRefresh == true
+            return
+        }
         val token = ++managerGeneration
         managerScanGeneration = token
         val cached = managerSnapshot
@@ -126,6 +134,10 @@ class OcrPreviewScreens(
                 if (!isManagerCurrent(token)) return@post
                 managerSnapshot = snapshot
                 renderManager(snapshot)
+                pendingManagerRefresh?.let { pending ->
+                    pendingManagerRefresh = null
+                    refreshManager(pending)
+                }
             }
         }
     }
@@ -136,7 +148,12 @@ class OcrPreviewScreens(
 
     private fun renderManager(snapshot: ManagerSnapshot) {
         val rows = pluginRows ?: return
-        rows.removeAllViews()
+        val visiblePackages = mutableSetOf<String>()
+        fun addPluginRow(title: String, detail: String, packageName: String) {
+            if (visiblePackages.add(packageName)) {
+                updatePluginRow(rows, title, detail, packageName, visiblePackages.size - 1)
+            }
+        }
         val report = snapshot.report
         val status = report.diagnosticMessage()
         val notes = buildList {
@@ -183,38 +200,51 @@ class OcrPreviewScreens(
                 )
             }
         }
+        (displayedPlugins.keys - visiblePackages).forEach { packageName ->
+            displayedPlugins.remove(packageName)?.let { rows.removeView(it.container) }
+        }
     }
 
-    private fun addPluginRow(
+    private fun updatePluginRow(
+        rows: LinearLayout,
         title: String,
         detail: String,
-        packageName: String
+        packageName: String,
+        index: Int
     ) {
-        val rows = pluginRows ?: return
-        val row = horizontal(context).apply {
-            setPadding(context.dp(2), context.dp(8), context.dp(2), context.dp(8))
-            val text = vertical(context)
-            text.addView(
-                label(context, title.take(96), 14f, UiColors.background, true),
-                LinearLayout.LayoutParams(-1, context.dp(26))
-            )
-            text.addView(
-                label(context, detail.take(240), 11f, UiColors.panelMuted),
-                LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
-            )
-            addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(
-                label(context, "›", 25f, UiColors.panelMuted, gravity = Gravity.CENTER),
-                LinearLayout.LayoutParams(context.dp(28), context.dp(42))
-            )
-            setOnClickListener {
-                selectedPackage = packageName
-                showPluginActions()
+        val item = displayedPlugins.getOrPut(packageName) {
+            val titleView = label(context, "", 14f, UiColors.background, true)
+            val detailView = label(context, "", 11f, UiColors.panelMuted)
+            val row = horizontal(context).apply {
+                setPadding(context.dp(2), context.dp(8), context.dp(2), context.dp(8))
+                val text = vertical(context)
+                text.addView(titleView, LinearLayout.LayoutParams(-1, context.dp(26)))
+                text.addView(detailView, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(
+                    label(context, "›", 25f, UiColors.panelMuted, gravity = Gravity.CENTER),
+                    LinearLayout.LayoutParams(context.dp(28), context.dp(42))
+                )
+                setOnClickListener {
+                    selectedPackage = packageName
+                    showPluginActions()
+                }
+                isClickable = true
             }
-            isClickable = true
+            val container = vertical(context).apply {
+                addView(row, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
+            }
+            PluginRow(container, titleView, detailView)
         }
-        rows.addView(row, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-        rows.addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
+        val titleText = title.take(96)
+        val detailText = detail.take(240)
+        if (item.title.text.toString() != titleText) item.title.text = titleText
+        if (item.detail.text.toString() != detailText) item.detail.text = detailText
+        if (rows.indexOfChild(item.container) != index) {
+            rows.removeView(item.container)
+            rows.addView(item.container, index, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     fun managerContent(): View {
@@ -247,6 +277,7 @@ class OcrPreviewScreens(
             addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(10) })
             managerStatus = label(context, "正在读取本机插件状态…", 12f, UiColors.panelMuted)
             addView(managerStatus, LinearLayout.LayoutParams(-1, context.dp(42)))
+            displayedPlugins.clear()
             pluginRows = vertical(context)
             addView(pluginRows, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
@@ -819,6 +850,8 @@ class OcrPreviewScreens(
         if (disposed) return
         disposed = true
         managerGeneration++
+        pendingManagerRefresh = null
+        displayedPlugins.clear()
         closeTest(openManager = false)
         pluginActionsDialog?.setOnCancelListener(null)
         pluginActionsDialog?.dismiss()

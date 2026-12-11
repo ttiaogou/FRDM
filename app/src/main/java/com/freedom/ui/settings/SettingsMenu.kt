@@ -93,7 +93,7 @@ class SettingsMenu(
         private set
     private val accessibility = AccessibilityAccess.controls(context)
     private val accessibilityToggle = menuSwitch(context, false)
-    private val aiStatus = label(context, "", 11f, UiColors.panelMuted)
+    private val aiStatus = label(context, "正在读取配置…", 11f, UiColors.panelMuted)
     private val main = Handler(Looper.getMainLooper())
     private var aiRead: Thread? = null
     private var aiRefreshPending = false
@@ -288,7 +288,6 @@ class SettingsMenu(
 
     fun refreshAiStatus() {
         if (isClosing || !isAttachedToWindow) return
-        aiStatus.text = ""
         if (aiRead != null) {
             aiRefreshPending = true
             return
