@@ -122,7 +122,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
             if (scope.target == null || granted) {
                 if (connection.configured(this, scope.connectionGeneration, scope.configurationGeneration, since))
-                    report(AccessibilityDiagnosticKind.CONFIGURATION_APPLIED, stats = dispatcher.stats())
+                    report(AccessibilityDiagnosticKind.CONFIGURATION_APPLIED, stats = dispatcher::stats)
             }
         } catch (_: RuntimeException) {
             // Configuration remains pending rather than reporting successful initialization.
@@ -170,7 +170,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             invalidationOnly, revision
         )
         dispatcher.dispatch(normalized) { connection.isCurrent(scope, authorization(this)) }?.let {
-            report(AccessibilityDiagnosticKind.EVENT_OVERFLOW, stats = it)
+            report(AccessibilityDiagnosticKind.EVENT_OVERFLOW, stats = { it })
         }
     }
 
@@ -201,27 +201,27 @@ class FreedomAccessibilityService : AccessibilityService() {
             gestureHost = null
             val stats = dispatcher.stats()
             dispatcher.close()
-            diagnostics.emit(
+            diagnostics.emit {
                 AccessibilityDiagnostic(
                     AccessibilityDiagnosticKind.DISCONNECTED,
                     ending.connectionGeneration, ending.configurationGeneration, eventStats = stats
                 )
-            )
+            }
         }
     }
 
     private fun report(
         kind: AccessibilityDiagnosticKind,
         reason: ReadRejection? = null,
-        stats: EventDeliveryStats? = null
+        stats: (() -> EventDeliveryStats)? = null
     ) {
-        val scope = connection.snapshot()
-        diagnostics.emit(
+        diagnostics.emit {
+            val scope = connection.snapshot()
             AccessibilityDiagnostic(
                 kind, scope.connectionGeneration, scope.configurationGeneration,
-                reason = reason, eventStats = stats
+                reason = reason, eventStats = stats?.invoke()
             )
-        )
+        }
     }
 
     private class Client(
@@ -293,7 +293,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             // submitting a duplicate ordinary query diagnostic before evidence handoff.
             if (screenshotRequest || purpose == CapturePurpose.FAULT_EVIDENCE) return result
             when (result) {
-                is AccessibilityReadResult.Rejected -> diagnostics.emit(
+                is AccessibilityReadResult.Rejected -> diagnostics.emit {
                     AccessibilityDiagnostic(
                         AccessibilityDiagnosticKind.QUERY_REJECTED, scope.connectionGeneration,
                         scope.configurationGeneration, reason = result.reason,
@@ -302,8 +302,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                             result.queryStage ?: (if (result.reason == ReadRejection.BUSY) QueryStage.ADMISSION else QueryStage.QUERY).name
                         }
                     )
-                )
-                is AccessibilityReadResult.Partial -> diagnostics.emit(
+                }
+                is AccessibilityReadResult.Partial -> diagnostics.emit {
                     AccessibilityDiagnostic(
                         AccessibilityDiagnosticKind.QUERY_PARTIAL, scope.connectionGeneration,
                         scope.configurationGeneration, reason = result.reason,
@@ -312,7 +312,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                             (if (it == QueryOperation.NODE_SNAPSHOT) QueryStage.TREE_TRAVERSAL else QueryStage.QUERY).name
                         }
                     )
-                )
+                }
                 is AccessibilityReadResult.Success -> Unit
             }
             return result

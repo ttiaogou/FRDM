@@ -185,16 +185,16 @@ class FreedomApplication : Application() {
             Observation.forProcess(File(filesDir, "observation"))
         } catch (_: Exception) {
             null
-        }
-        // Only the process host knows observation. The runtime remains removable/portable.
-        observation?.installSceneSource(nodeReader = { _, _ ->
+        } ?: return
+        // Only the process host knows observation. Do not install empty report consumers.
+        observation.installSceneSource(nodeReader = { _, _ ->
             platform.readFaultNodes().toObservationScene()
         }) { _, at ->
             platform.readFaultScreenshot(AccessibilityFaultContext(occurredAtNanos = at))
                 .toObservationScene(null)
         }
         runtimeImpl.installObservationSink { fact ->
-            val source = observation ?: return@installObservationSink
+            val source = observation
             val occurredAt = System.nanoTime()
             val attributes = mutableMapOf<String, String>()
             fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
@@ -257,7 +257,7 @@ class FreedomApplication : Application() {
             }, runtimeHandoff = true)
         }
         AccessibilityAccess.installDiagnosticSink { fact ->
-            val source = observation ?: return@installDiagnosticSink
+            val source = observation
             val attributes = mutableMapOf(
                 "configuration_generation" to fact.configurationGeneration.toString(),
                 "count" to fact.count.toString()
