@@ -72,7 +72,7 @@ class TextInputTest {
         assertEquals(List(parts.size) { 500L }, waits)
         assertEquals(e.writes.mapIndexed { index, value -> value.length to index + 1 }, confirmed)
         assertEquals(e.content.length, r.confirmedUtf16Length)
-        assertFalse(r.lastWriteUnverified); assertFalse(r.faultConfirmed); assertEquals(parts.size + 1, e.reads)
+        assertFalse(r.lastWriteUnverified); assertFalse(r.faultConfirmed); assertEquals(parts.size * 2, e.reads)
     }
     @Test fun oneGraphemeStillWaitsAndReads() {
         val e = Editor(); var waits = 0
@@ -172,7 +172,7 @@ class TextInputTest {
         status(InputStatus.COMPLETE, r)
         assertEquals("你好朋友", e.content)
         assertEquals(e.writes.size, r.attemptedSegments)
-        assertEquals(e.writes.size + 1, e.reads)
+        assertEquals(e.writes.size * 2, e.reads)
         assertEquals(e.writes.mapIndexed { index, text -> text.length to (index + 1) }, confirmed)
         assertEquals(e.content.length, r.confirmedUtf16Length)
         assertFalse(r.lastWriteUnverified)

@@ -258,8 +258,7 @@ interface PageEvidence {
     fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean
 }
 
-/** Fresh bounded observation and current authorization. Concurrent explicit refreshes
- * may share the same in-flight observation; sequential explicit refreshes still read afresh. */
+/** Fresh bounded observation and current authorization. */
 interface PageAccess : PageEvidence {
     fun refreshPage(): AccessibilityReadResult<PageSnapshot>
     fun isCurrent(authorization: OperationAuthorization): Boolean

@@ -273,32 +273,26 @@ class AccessibilityQueryTest {
         assertEquals(null, editorActualText(false, "字".repeat(2001)))
     }
 
-    @Test fun deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult() {
-        val admission = QueryAdmission(waitMillis = 150)
+    @Test fun experimentalDirectQueryReturnsActualResultAfterFormerDeadline() {
+        val admission = QueryAdmission()
         val entered = CountDownLatch(1)
         val drain = CountDownLatch(1)
-        val physicalEnded = CountDownLatch(1)
-        val lateAllowed = AtomicReference<Boolean>()
         val result = AtomicReference<AccessibilityReadResult<Int>>()
+        val actualThread = AtomicReference<Thread>()
         val caller = Thread {
-            result.set(admission.run { current ->
+            result.set(admission.run {
+                actualThread.set(Thread.currentThread())
                 entered.countDown()
-                try {
-                    check(drain.await(5, TimeUnit.SECONDS))
-                    lateAllowed.set(current())
-                    AccessibilityReadResult.Success(1)
-                } finally {
-                    physicalEnded.countDown()
-                }
+                check(drain.await(6, TimeUnit.SECONDS))
+                AccessibilityReadResult.Success(1)
             })
         }.apply { isDaemon = true; start() }
         try {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
-            caller.join(2000)
-            assertFalse("Caller must return while the platform call is still blocked", caller.isAlive)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
-                result.get())
-            assertEquals(1L, physicalEnded.count)
+            caller.join(1800)
+            assertTrue(caller.isAlive)
+            assertSame(caller, actualThread.get())
+            assertNull(result.get())
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                 admission.run<Int> { error("No second physical query") })
             assertEquals(AccessibilityReadResult.Success(2),
@@ -307,55 +301,47 @@ class AccessibilityQueryTest {
             drain.countDown()
             caller.join(3000)
         }
-        assertTrue(physicalEnded.await(3, TimeUnit.SECONDS))
-        assertEquals(false, lateAllowed.get())
-        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        var fresh: AccessibilityReadResult<Int>
-        do {
-            fresh = admission.run { AccessibilityReadResult.Success(3) }
-            if (fresh is AccessibilityReadResult.Rejected) Thread.sleep(10)
-        } while (fresh is AccessibilityReadResult.Rejected && fresh.reason == ReadRejection.BUSY && System.nanoTime() < end)
-        assertEquals(AccessibilityReadResult.Success(3), fresh)
+        assertFalse(caller.isAlive)
+        assertEquals(AccessibilityReadResult.Success(1), result.get())
+        assertEquals(AccessibilityReadResult.Success(3),
+            admission.run { AccessibilityReadResult.Success(3) })
     }
 
-    @Test fun interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot() {
-        val admission = QueryAdmission(waitMillis = 5000)
+    @Test fun experimentalDirectQueryInterruptionReleasesSlotOnlyAfterUnwind() {
+        val admission = QueryAdmission()
         val entered = CountDownLatch(1)
         val drain = CountDownLatch(1)
-        val ended = CountDownLatch(1)
-        val lateAllowed = AtomicReference<Boolean>()
         val interrupted = AtomicReference<Boolean>()
-        val result = AtomicReference<AccessibilityReadResult<Int>>()
         val caller = Thread {
-            result.set(admission.run { current ->
-                entered.countDown()
-                try {
-                    check(drain.await(5, TimeUnit.SECONDS))
-                    lateAllowed.set(current())
-                    AccessibilityReadResult.Success(1)
-                } finally {
-                    ended.countDown()
+            try {
+                admission.run {
+                    entered.countDown()
+                    try {
+                        check(drain.await(6, TimeUnit.SECONDS))
+                        AccessibilityReadResult.Success(1)
+                    } catch (cancelled: InterruptedException) {
+                        // The original direct invocation owns the slot through cleanup.
+                        drain.await(6, TimeUnit.SECONDS)
+                        throw cancelled
+                    }
                 }
-            })
-            interrupted.set(Thread.currentThread().isInterrupted)
+            } catch (_: InterruptedException) {
+                interrupted.set(true)
+            }
         }.apply { isDaemon = true; start() }
         try {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             caller.interrupt()
-            caller.join(2000)
-            assertFalse(caller.isAlive)
-            assertEquals(true, interrupted.get())
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = "WAIT_INTERRUPTED"),
-                result.get())
-            assertEquals(1L, ended.count)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                 admission.run<Int> { error("No second physical query") })
         } finally {
             drain.countDown()
             caller.join(3000)
         }
-        assertTrue(ended.await(3, TimeUnit.SECONDS))
-        assertEquals(false, lateAllowed.get())
+        assertFalse(caller.isAlive)
+        assertEquals(true, interrupted.get())
+        assertEquals(AccessibilityReadResult.Success(3),
+            admission.run { AccessibilityReadResult.Success(3) })
     }
 
 }

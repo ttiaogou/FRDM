@@ -430,37 +430,40 @@ internal class WindowQuery(
                         !isCurrent()
                     )
                         return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
-                    // Complete potentially blocking node refresh and ancestry checks before
-                    // the final runtime admission. Revalidate the platform scope at dispatch.
-                    if (!isCurrent() ||
-                        !node.refresh() ||
-                        !valid() ||
-                        !safeAncestors() ||
-                        !budget.timeAvailable() ||
-                        !isCurrent()
-                    ) return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
-                    val actual = editorActualText(
-                        node.isShowingHintText,
-                        if (node.isShowingHintText) null else node.text
-                    ) ?: return@withWindows reject(EditorOutcome.Reason.UNAVAILABLE)
-                    return@withWindows when (operation) {
-                        EditorOperation.Read -> guard.execute {
-                            if (isCurrent()) EditorOutcome.Text(actual)
-                            else reject(EditorOutcome.Reason.TARGET_LOST)
-                        }
-                        is EditorOperation.Replace -> if (actual != operation.expected) {
-                            reject(EditorOutcome.Reason.CONTENT_CONFLICT)
-                        } else {
-                            val arguments = Bundle().apply {
-                                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, operation.replacement)
-                            }
-                            guard.execute {
-                                if (!isCurrent()) reject(EditorOutcome.Reason.TARGET_LOST)
-                                else try {
-                                    if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
-                                        EditorOutcome.Accepted else EditorOutcome.Unknown
-                                } catch (_: RuntimeException) {
-                                    EditorOutcome.Unknown
+                    // Final refresh, exact compare, and platform action execute inside runtime's authority lock.
+                    guard.execute {
+                        if (!isCurrent() ||
+                            !node.refresh() ||
+                            !valid() ||
+                            !safeAncestors() ||
+                            !budget.timeAvailable() ||
+                            !isCurrent()
+                        )
+                            reject(EditorOutcome.Reason.TARGET_LOST)
+                        else {
+                            val actual = editorActualText(
+                                node.isShowingHintText,
+                                if (node.isShowingHintText) null else node.text
+                            )
+                            if (actual == null)
+                                reject(EditorOutcome.Reason.UNAVAILABLE)
+                            else when (operation) {
+                                EditorOperation.Read -> EditorOutcome.Text(actual)
+                                is EditorOperation.Replace -> when {
+                                    actual != operation.expected -> reject(EditorOutcome.Reason.CONTENT_CONFLICT)
+                                    !isCurrent() -> reject(EditorOutcome.Reason.TARGET_LOST)
+                                    else -> {
+                                        val arguments = Bundle().apply {
+                                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, operation.replacement)
+                                        }
+                                        // False or an exception is not proof that the remote view is unchanged.
+                                        try {
+                                            if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
+                                                EditorOutcome.Accepted else EditorOutcome.Unknown
+                                        } catch (_: RuntimeException) {
+                                            EditorOutcome.Unknown
+                                        }
+                                    }
                                 }
                             }
                         }

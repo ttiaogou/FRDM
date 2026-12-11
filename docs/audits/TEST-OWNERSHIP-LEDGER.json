@@ -213,8 +213,8 @@
         "captureRetainsPurposeSpecificTargetRevisionContract",
         "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization",
         "singleWindowReadRequiresUnchangedTargetAndActualRoot",
-        "deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult",
-        "interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot"
+        "experimentalDirectQueryReturnsActualResultAfterFormerDeadline",
+        "experimentalDirectQueryInterruptionReleasesSlotOnlyAfterUnwind"
       ]
     },
     {

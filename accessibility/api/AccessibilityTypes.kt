@@ -161,7 +161,7 @@ sealed interface AccessibilityReadResult<out T> {
 
 /** Fixed diagnostic codes, never business admission or permission. */
 internal enum class QueryOperation { ACTIVE_WINDOW, NODE_SNAPSHOT, ACTION_WINDOW, EDITOR }
-internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY, WAIT_DEADLINE, WAIT_INTERRUPTED }
+internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY }
 
 /** Read-only fault evidence is distinct from the existing business image contract. */
 enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
@@ -225,8 +225,8 @@ sealed interface EditorOutcome {
     enum class Reason { TARGET_LOST, CONTENT_CONFLICT, NOT_WRITTEN, CANCELLED, BUSY, UNAVAILABLE }
 }
 
-/** Only the runtime supplies final admission to its existing operation channel.
- * The admitted platform call runs outside the state lock; the slot is held until it returns. */
+/** Only the runtime may supply the final authority guard. It executes the operation
+ * synchronously while holding the existing current-operation lock. */
 fun interface EditorDispatchGuard {
     fun execute(operation: () -> EditorOutcome): EditorOutcome
 }
