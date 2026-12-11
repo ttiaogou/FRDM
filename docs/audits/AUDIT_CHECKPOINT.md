@@ -1,5 +1,13 @@
 # Main 检查点
 
+## S02｜页面当前性与动作预约分离（候选 / CI_PENDING）
+
+- Main 5e50058895187de3402cc553ba4262ae266146c0；候选基线 3466c7c960482f5425fa2417808349351df12208 CI48690306441 success。用户要求先施工非技术争议部分，D17目标重确认、D22期限及其他未闭合技术问题延期，不扩大范围。
+- D01/D02/D06/D13/D20：currentPageStatus 原将任何 pendingAction（即使尚未调用平台）视为页面不可用。仅预约并非页面变化，现有 PendingAction 记录实际平台派发尝试，实际未决调用（包括派发被拒绝而结果未知）与编辑器操作仍禁止声明页面当前。截图及坐标获取使用原通道门禁；submit、authorizeChild、completeChild、editor、refreshPage 保护不变。末次窗口复核正向不匹配直接撤销旧页，区别查询失败及内容事件。保留全局版本的当前写入证明，未改变页面解析及业务规则。
+- Q01 删除预约等同失效的根因；Q02 证据与执行状态各归原所有者；Q03 预约不扩大为只读事实不可用；Q04 退役该不必要前置，实际未决及原操作门禁保留；Q05 无新依赖/公共能力；Q06 原PendingAction新增唯一真实派发尝试事实，不建平行状态；Q07 保留实际派发未知、撤权、局部失败和真实窗口变化处置；Q08 本子项有正反回归，S02未闭合的技术部分延期；Q09 复用原证据和物理通道；Q10 无预留机制；Q11 直接区分预约与真实派发，不加重试、缓存、线程或补偿。
+- A03 reservedActionDoesNotWithdrawPageFactButActualDispatchAndWriteChannelRemainProtected：预约仍可查询真实原页、禁止伪造证据/旧授权、截图/坐标/再次动作/子授权/刷新仍按原条件拒绝，派发后不可将原页当当前，回执后恢复新样本。A04 finalWindowMismatchWithdrawsEarlierObservationEvenWithoutContentEvent：真实窗口不匹配无须等事件即可撤销旧页，原租约保持。未执行真机，CI_PENDING，不核销，不合入Main。
+
+
 ## D01–D30｜公共运行层集中候选（S01–S03实际施工，S04–S05未闭合 / CI_PENDING）
 
 - 授权施工分支 work/run-page-evidence-20261210，基线 1fa1d80601dca6d3beae72b27867cc7438d1c17b CI48682501772 success；Main 5e50058895187de3402cc553ba4262ae266146c0。用户批准 D01–D30、Q01–Q11，锁定本次治理范围。禁止改动规范、业务流程、节律、手势算法及观测系统实现。

@@ -784,6 +784,32 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun finalWindowMismatchWithdrawsEarlierObservationEvenWithoutContentEvent() {
+        val source = Source()
+        val countdown = AtomicInteger()
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                val result = source.activeWindow()
+                if (countdown.decrementAndGet() == 0 && result is AccessibilityReadResult.Success)
+                    return AccessibilityReadResult.Success(result.value.copy(windowId = result.value.windowId + 1))
+                return result
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            countdown.set(2)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.refreshPage())
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertNull(runtime.currentPage(lease))
+            assertTrue(runtime.isCurrent(lease))
+        }
+    }
+
     @Test fun localRefreshBudgetDoesNotWithdrawCurrentEvidence() {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->

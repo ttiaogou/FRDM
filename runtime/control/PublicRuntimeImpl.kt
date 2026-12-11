@@ -80,6 +80,9 @@ class PublicRuntimeImpl(
         var cancelRequested = false
         var reported = false
         var unknown = false
+        // Distinguish a reservation from an actual platform call, including a refused
+        // call whose physical result is not yet known.
+        var dispatchAttempted = false
         // Only recorded after the first actual platform dispatch is accepted.
         var dispatchTopologyRevision: Long? = null
     }
@@ -972,11 +975,17 @@ class PublicRuntimeImpl(
                 // Preserve the source failure; only positive mismatch or scope loss is stale.
                 when (afterWindow) {
                     is AccessibilityReadResult.Rejected -> return@synchronized afterWindow
-                    is AccessibilityReadResult.Partial -> return@synchronized AccessibilityReadResult.Rejected(
-                        if (afterWindow.value == window) afterWindow.reason else ReadRejection.STALE
-                    )
-                    is AccessibilityReadResult.Success -> if (afterWindow.value != window)
+                    is AccessibilityReadResult.Partial -> {
+                        if (afterWindow.value != window) {
+                            page = null
+                            return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                        }
+                        return@synchronized AccessibilityReadResult.Rejected(afterWindow.reason)
+                    }
+                    is AccessibilityReadResult.Success -> if (afterWindow.value != window) {
+                        page = null
                         return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    }
                 }
                 // A content signal during or after node sampling changes the current-use
                 // proof, not the existence of the detached read. Preserve its original
@@ -1407,10 +1416,13 @@ class PublicRuntimeImpl(
                 if (rejection != null) {
                     denied(reservation, rejection)
                     false
-                } else dispatch().also { accepted ->
-                    if (accepted && segmentIndex == 0) {
-                        reservation.dispatchTopologyRevision = checkedTopology
-                        actionFactLocked(reservation, RuntimeFactKind.ACTION_DISPATCHED)
+                } else {
+                    reservation.dispatchAttempted = true
+                    dispatch().also { accepted ->
+                        if (accepted && segmentIndex == 0) {
+                            reservation.dispatchTopologyRevision = checkedTopology
+                            actionFactLocked(reservation, RuntimeFactKind.ACTION_DISPATCHED)
+                        }
                     }
                 }
             }
@@ -1550,7 +1562,21 @@ class PublicRuntimeImpl(
     ): AccessibilityStatus? = synchronized(lock) {
         val now = accessibility.status()
         reconcileLocked(now)
-        now.takeIf { ownsLocked(authorization) && (pendingAction == null && !editorInFlight) && freshEvidenceLocked(evidence, now) }
+        // Reserving a command is not a page mutation. Actual unresolved platform
+        // calls may change the page before an event arrives; do not claim freshness then.
+        now.takeIf {
+            ownsLocked(authorization) && freshEvidenceLocked(evidence, now) &&
+                !editorInFlight && pendingAction?.dispatchAttempted != true && pendingAction?.unknown != true
+        }
+    }
+
+    // Capture and coordinate acquisition still obey their original operation-channel
+    // boundary. That boundary is not part of the ordinary current-page fact.
+    private fun availablePageStatus(
+        authorization: OperationAuthorization,
+        evidence: PageSnapshot
+    ): AccessibilityStatus? = synchronized(lock) {
+        currentPageStatus(authorization, evidence)?.takeIf { pendingAction == null }
     }
 
     override fun isPageCurrent(
@@ -1582,13 +1608,13 @@ class PublicRuntimeImpl(
             }
             return failure
         }
-        val status = currentPageStatus(authorization, evidence)
+        val status = availablePageStatus(authorization, evidence)
             ?: return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
                 captureStage = CaptureStage.READ_ADMISSION), null)
         val result = accessibility.captureWindow(evidence.window, status, region) {
-            isPageCurrent(authorization, evidence)
+            availablePageStatus(authorization, evidence) != null
         }
-        if (result is AccessibilityReadResult.Success && !isPageCurrent(authorization, evidence)) {
+        if (result is AccessibilityReadResult.Success && availablePageStatus(authorization, evidence) == null) {
             result.value.close()
             return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
                 captureStage = CaptureStage.POST_CAPTURE), evidence)
@@ -1602,12 +1628,12 @@ class PublicRuntimeImpl(
         evidence: PageSnapshot
     ): GestureCoordinateContext? {
         val host = synchronized(lock) {
-            if (!isPageCurrent(authorization, evidence)) return null
+            if (availablePageStatus(authorization, evidence) == null) return null
             gestureHost?.takeIf { it.connection == evidence.connectionGeneration }
         } ?: return null
         val coordinates = runCatching { host.api.coordinates() }.getOrNull() ?: return null
         return synchronized(lock) {
-            coordinates.takeIf { gestureHost === host && isPageCurrent(authorization, evidence) }
+            coordinates.takeIf { gestureHost === host && availablePageStatus(authorization, evidence) != null }
         }
     }
 

@@ -865,6 +865,53 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun reservedActionDoesNotWithdrawPageFactButActualDispatchAndWriteChannelRemainProtected() {
+        val source = RuntimePageObservationTest.Source()
+        val coordinates = GestureCoordinateContext(0, 100, 100, 1f, 0)
+        var listener: GestureListener? = null
+        val engine = object : GestureApi {
+            override fun coordinates() = coordinates
+            override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                listener = callback
+                return true
+            }
+            override fun cancel(id: String) = true
+            override fun close() = Unit
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.bindGestureHost(source.state.connectionGeneration, engine)
+            val business = Business("reserved-page")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val page = business.pages.last()
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("reserved-page-action", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(coordinates))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(lease, page.version, request))
+            assertTrue(runtime.isPageCurrent(lease, page))
+            assertSame(page, runtime.currentPage(lease))
+            assertFalse(runtime.isPageCurrent(lease.copy(), page))
+            assertFalse(runtime.isPageCurrent(lease, page.copy()))
+            assertNull(runtime.gestureCoordinates(lease, page))
+            assertEquals(ActionResult.Rejected(ActionResult.Reason.ACTION_PENDING),
+                runtime.submitAction(lease, page.version, request.copy(id = "second")))
+            assertNull(runtime.authorizeChild(lease, page.version, Transaction("child")) { _, _ -> })
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION),
+                runtime.capturePage(lease, page, ScreenBounds(10, 10, 30, 30)))
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.refreshPage())
+            val guard = runtime.gestureGuard(source.state.connectionGeneration)
+            assertTrue(guard.dispatchIfAllowed(request, rect, 0) { true })
+            assertFalse(runtime.isPageCurrent(lease, page))
+            assertNull(runtime.currentPage(lease))
+            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            listener!!.onDrained(request.id)
+            await { business.version() > page.version }
+            assertTrue(runtime.isPageCurrent(lease, business.pages.last()))
+        }
+    }
+
     @Test fun continuousDispatchDefersPageReadsUntilResult() {
         val source = RuntimePageObservationTest.Source()
         var listener: GestureListener? = null

@@ -253,7 +253,9 @@ interface RuntimeControl {
     fun isRunning(): Boolean
 }
 
-/** Current evidence only, not permission to act on an unconfirmed page. */
+/** Current evidence for the authorized consumer, not action-channel availability.
+ * A reservation alone does not change page facts; an unresolved physical mutation
+ * still prevents a claim of current evidence. Actual operations check their own channel. */
 interface PageEvidence {
     fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean
 }
