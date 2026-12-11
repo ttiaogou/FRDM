@@ -18,9 +18,16 @@ class GestureStandaloneTest {
         GestureExecutionContext(metrics.toGestureCoordinateContext())
     )
 
-    private class Visual(private val available: Boolean) : GestureVisualizationPort {
+    private class Visual(
+        private val available: Boolean,
+        private val outcome: (() -> GestureVisualizationResult)? = null
+    ) : GestureVisualizationPort {
         var shown: GestureCommand? = null
-        override fun show(command: GestureCommand): Boolean { shown = command; return available }
+        override fun show(command: GestureCommand): GestureVisualizationResult {
+            shown = command
+            return outcome?.invoke() ?: if (available) GestureVisualizationResult.SHOWN
+                else GestureVisualizationResult.UNAVAILABLE
+        }
         override fun onCompleted(command: GestureCommand) = Unit
         override fun onCancelled(command: GestureCommand) = Unit
         override fun onRejected(command: GestureCommand, reason: String) = Unit
@@ -28,10 +35,10 @@ class GestureStandaloneTest {
         override fun clear() = Unit
     }
 
-    private fun invoke(visible: Boolean, authorized: Boolean, stale: Boolean = false):
-        Pair<GestureResult, Int> {
+    private fun invoke(visible: Boolean, authorized: Boolean, stale: Boolean = false,
+                       outcome: (() -> GestureVisualizationResult)? = null): Pair<GestureResult, Int> {
         val calls = AtomicInteger()
-        val visual = Visual(visible)
+        val visual = Visual(visible, outcome)
         val port = object : GestureExecutionPort {
             override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
                 commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
@@ -84,7 +91,71 @@ class GestureStandaloneTest {
     @Test fun noVisualizationMeansNoPhysicalDispatch() {
         val (result, count) = invoke(false, true)
         assertEquals(GestureStatus.NOT_DISPATCHED, result.status)
+        assertEquals("visualization_unavailable", result.reason)
+        assertFalse(result.faultConfirmed)
         assertEquals(0, count)
+    }
+
+    @Test fun visualizationFailureAndTimeoutAreNotDispatchedFaults() {
+        val cases = listOf(
+            GestureVisualizationResult.TIMEOUT to "visualization_timeout",
+            GestureVisualizationResult.FAILED to "visualization_failed",
+            GestureVisualizationResult.CANCELLED to "visualization_cancelled"
+        )
+        for ((outcome, reason) in cases) {
+            val (result, count) = invoke(true, true) { outcome }
+            assertEquals(GestureStatus.NOT_DISPATCHED, result.status)
+            assertEquals(reason, result.reason)
+            assertEquals(outcome != GestureVisualizationResult.CANCELLED, result.faultConfirmed)
+            assertEquals(0, count)
+        }
+        val (exception, count) = invoke(true, true) { error("Unexpected visualization exception") }
+        assertEquals(GestureStatus.NOT_DISPATCHED, exception.status)
+        assertEquals("visualization_failed", exception.reason)
+        assertTrue(exception.faultConfirmed)
+        assertEquals(0, count)
+    }
+
+    @Test fun cancelledVisualizationDoesNotConfirmFaultOrDispatch() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+        val drains = java.util.concurrent.LinkedBlockingQueue<String>()
+        val calls = AtomicInteger()
+        val visual = Visual(true) {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            GestureVisualizationResult.TIMEOUT
+        }
+        val port = object : GestureExecutionPort {
+            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
+                commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
+                calls.incrementAndGet()
+                return GestureSubmission.DEFERRED_NOT_READY
+            }
+        }
+        val engine = GestureEngine({ metrics }, port, visual,
+            GestureRequestGuard { _, _, _, action -> action() },
+            DefaultGesturePolicySettingsProvider, Random(3))
+        try {
+            assertTrue(engine.submit(request(), object : GestureListener {
+                override fun onResult(result: GestureResult) { results.add(result) }
+                override fun onDrained(id: String) { drains.add(id) }
+            }))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(engine.cancel("tap"))
+            release.countDown()
+            val result = checkNotNull(results.poll(5, TimeUnit.SECONDS))
+            assertEquals(GestureStatus.NOT_DISPATCHED, result.status)
+            assertEquals("cancelled_before_dispatch", result.reason)
+            assertFalse(result.faultConfirmed)
+            assertEquals("tap", drains.poll(5, TimeUnit.SECONDS))
+            assertEquals(0, calls.get())
+            assertTrue(results.isEmpty())
+        } finally {
+            release.countDown()
+            engine.close()
+        }
     }
 
     @Test fun externalDenialMeansNoPhysicalDispatch() {

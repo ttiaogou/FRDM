@@ -24,6 +24,8 @@
       "cases": [
         "publicCallCompletesWithSameVisualAndPhysicalCommand",
         "noVisualizationMeansNoPhysicalDispatch",
+        "visualizationFailureAndTimeoutAreNotDispatchedFaults",
+        "cancelledVisualizationDoesNotConfirmFaultOrDispatch",
         "externalDenialMeansNoPhysicalDispatch",
         "staleCoordinatesAreRejected",
         "horizontalGeometryIsRepeatableAndBounded",

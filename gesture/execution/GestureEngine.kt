@@ -76,8 +76,22 @@ internal class GestureEngine(
             return
         }
         entry.command = command
-        if (!current(entry) || !runCatching { visualizer.show(command) }.getOrDefault(false)) {
-            finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_or_visualization_unavailable")
+        if (!current(entry)) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
+            return
+        }
+        val visualization = runCatching { visualizer.show(command) }.getOrDefault(GestureVisualizationResult.FAILED)
+        if (visualization != GestureVisualizationResult.SHOWN) {
+            val reason = when (visualization) {
+                GestureVisualizationResult.CANCELLED -> "visualization_cancelled"
+                GestureVisualizationResult.UNAVAILABLE -> "visualization_unavailable"
+                GestureVisualizationResult.TIMEOUT -> "visualization_timeout"
+                GestureVisualizationResult.FAILED -> "visualization_failed"
+                GestureVisualizationResult.SHOWN -> error("Shown visualization is not a rejection")
+            }
+            finish(entry, GestureStatus.NOT_DISPATCHED, reason,
+                faultConfirmed = visualization == GestureVisualizationResult.TIMEOUT ||
+                    visualization == GestureVisualizationResult.FAILED)
             return
         }
         synchronized(lock) {
@@ -202,14 +216,18 @@ internal class GestureEngine(
     private fun finish(
         entry: Entry,
         status: GestureStatus,
-        reason: String
+        reason: String,
+        faultConfirmed: Boolean = false
     ) {
-        val notify = synchronized(lock) {
+        val (notify, confirmed, actualReason) = synchronized(lock) {
             if (active !== entry) return
             entry.scheduled?.cancel(false)
             entry.timeout?.cancel(false)
             active = null
-            (!entry.settled).also { entry.settled = true }
+            val firstResult = !entry.settled
+            entry.settled = true
+            Triple(firstResult, faultConfirmed && !entry.cancelled,
+                if (faultConfirmed && entry.cancelled) "cancelled_before_dispatch" else reason)
         }
         if (notify) {
             entry.command?.let { command ->
@@ -217,12 +235,12 @@ internal class GestureEngine(
                     when (status) {
                         GestureStatus.COMPLETED -> visualizer.onCompleted(command)
                         GestureStatus.CANCELLED -> visualizer.onCancelled(command)
-                        GestureStatus.NOT_DISPATCHED -> visualizer.onRejected(command, reason)
-                        else -> visualizer.onFailed(command, reason)
+                        GestureStatus.NOT_DISPATCHED -> visualizer.onRejected(command, actualReason)
+                        else -> visualizer.onFailed(command, actualReason)
                     }
                 }
             }
-            notify(entry, status, reason)
+            notify(entry, status, actualReason, faultConfirmed = confirmed)
         }
         drained(entry)
         pump()
