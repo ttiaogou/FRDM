@@ -338,20 +338,27 @@ class FreedomAccessibilityService : AccessibilityService() {
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
                 val revision = revisionSource.get()
                 val contentRevision = service.windowRevision.get()
-                val current = {
-                    withinDeadline() && connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
+                val scopeCurrent = {
+                    connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
                         (purpose == CapturePurpose.FAULT_EVIDENCE ||
                             connection.snapshot().interruptCount == scope.interruptCount &&
                                 revisionSource.get() == revision)
                 }
-                if (!current() || authorization(context) != AccessibilityAuthorization.GRANTED)
+                // Waiting cancellation limits further platform work (including editor
+                // dispatch); it is not evidence of a changed platform scope.
+                val current = { withinDeadline() && scopeCurrent() }
+                if (!withinDeadline())
+                    return@run reject(ReadRejection.BUDGET_TIME, QueryStage.WAIT_DEADLINE)
+                if (!scopeCurrent() || authorization(context) != AccessibilityAuthorization.GRANTED)
                     return@run reject(ReadRejection.STALE, QueryStage.PRE_READ_SCOPE)
                 val result = try {
                     block(WindowQuery(service, target.packageName, current))
                 } catch (_: RuntimeException) {
                     reject(ReadRejection.PLATFORM_ERROR, QueryStage.PLATFORM_CALL)
                 }
-                if (current() && authorization(context) == AccessibilityAuthorization.GRANTED && current()) {
+                if (!withinDeadline())
+                    return@run reject(ReadRejection.BUDGET_TIME, QueryStage.WAIT_DEADLINE)
+                if (scopeCurrent() && authorization(context) == AccessibilityAuthorization.GRANTED && scopeCurrent()) {
                     if (topologyOnly && queryOperation == QueryOperation.NODE_SNAPSHOT &&
                         purpose == CapturePurpose.BUSINESS && service.windowRevision.get() != contentRevision
                     ) when (result) {

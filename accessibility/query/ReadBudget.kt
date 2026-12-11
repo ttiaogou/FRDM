@@ -17,7 +17,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * action/editor queries have independent single-in-flight physical lifetimes.
  * Business screenshots, fault screenshots and fault trees retain their own slots.
  * A caller deadline never releases an unfinished physical query or permits a retry queue. */
-internal class QueryAdmission(private val waitMillis: Long = 1500L) {
+internal class QueryAdmission(
+    private val waitMillis: Long = 1500L,
+    private val clock: () -> Long = System::nanoTime
+) {
     private class QueryLane(name: String) {
         val occupied = AtomicBoolean(false)
         // One queue cell only permits handoff after the previous physical call completed.
@@ -65,16 +68,22 @@ internal class QueryAdmission(private val waitMillis: Long = 1500L) {
                 slot.set(false)
             }
         }
-        val start = System.nanoTime()
+        val start = clock()
         val limit = TimeUnit.MILLISECONDS.toNanos(waitMillis)
         val abandoned = AtomicBoolean(false)
-        fun remaining() = limit - (System.nanoTime() - start)
+        fun remaining() = limit - (clock() - start)
         fun current() = !abandoned.get() && remaining() > 0L
         fun expired() = AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
             queryStage = QueryStage.WAIT_DEADLINE.name)
         val task = FutureTask<AccessibilityReadResult<T>> {
             try {
-                if (current()) block(::current) else expired()
+                if (!current()) expired()
+                else {
+                    val result = block(::current)
+                    // Certify completion at the producer, not when the waiting caller
+                    // later gets CPU time. Truly late work still cannot be delivered.
+                    if (current()) result else expired()
+                }
             } finally {
                 // Only this physical invocation can release the process-wide slot.
                 slot.set(false)
@@ -87,8 +96,7 @@ internal class QueryAdmission(private val waitMillis: Long = 1500L) {
             throw failure
         }
         return try {
-            val result = task.get(remaining().coerceAtLeast(0L), TimeUnit.NANOSECONDS)
-            if (current()) result else expired()
+            task.get(remaining().coerceAtLeast(0L), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
             expired()
         } catch (_: InterruptedException) {

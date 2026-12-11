@@ -222,8 +222,7 @@ internal class WindowQuery(
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             for (other in if (checkObstructions) list else emptyList()) {
                 if (!budget.timeAvailable())
-                    return@withWindows AccessibilityReadResult.Rejected(
-                        if (faultEvidence) checkNotNull(budget.reason) else ReadRejection.STALE)
+                    return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason))
                 if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val otherStamp = stamp(other)
                 if (otherStamp.layer <= current.layer || !intersects(otherStamp.bounds, area)) continue
@@ -364,9 +363,19 @@ internal class WindowQuery(
             )
         )
             return reject(EditorOutcome.Reason.NOT_WRITTEN)
-        if (validateActionWindow(window, target.bounds) !is AccessibilityReadResult.Success)
-            return reject(EditorOutcome.Reason.TARGET_LOST)
+        when (val validation = validateActionWindow(window, target.bounds)) {
+            is AccessibilityReadResult.Success -> Unit
+            is AccessibilityReadResult.Partial -> return reject(EditorOutcome.Reason.UNAVAILABLE)
+            is AccessibilityReadResult.Rejected -> return reject(
+                if (validation.reason == ReadRejection.BUDGET_EXCEEDED ||
+                    validation.reason == ReadRejection.BUDGET_TIME
+                ) EditorOutcome.Reason.UNAVAILABLE else EditorOutcome.Reason.TARGET_LOST
+            )
+        }
         val budget = ReadBudget()
+        fun targetOrBudgetFailure() = reject(
+            if (budget.reason != null) EditorOutcome.Reason.UNAVAILABLE else EditorOutcome.Reason.TARGET_LOST
+        )
         return withWindows { windows ->
             if (windows.size > MAX_WINDOWS) return@withWindows reject(EditorOutcome.Reason.UNAVAILABLE)
             val before = windows.map(::stamp)
@@ -382,7 +391,7 @@ internal class WindowQuery(
                 val matches = root.findAccessibilityNodeInfosByViewId(target.viewId)
                 try {
                     if (matches.size != 1 || !budget.timeAvailable() || !isCurrent())
-                        return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+                        return@withWindows targetOrBudgetFailure()
                     val node = matches.single()
 
                     fun valid(): Boolean {
@@ -429,7 +438,7 @@ internal class WindowQuery(
                         !budget.timeAvailable() ||
                         !isCurrent()
                     )
-                        return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+                        return@withWindows targetOrBudgetFailure()
                     // Complete potentially blocking node refresh and ancestry checks before
                     // the final runtime admission. Revalidate the platform scope at dispatch.
                     if (!isCurrent() ||
@@ -438,7 +447,7 @@ internal class WindowQuery(
                         !safeAncestors() ||
                         !budget.timeAvailable() ||
                         !isCurrent()
-                    ) return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+                    ) return@withWindows targetOrBudgetFailure()
                     val actual = editorActualText(
                         node.isShowingHintText,
                         if (node.isShowingHintText) null else node.text

@@ -273,6 +273,19 @@ class AccessibilityQueryTest {
         assertEquals(null, editorActualText(false, "字".repeat(2001)))
     }
 
+    @Test fun completedPartialResultIsNotReclassifiedWhenCallerResumesAfterDeadline() {
+        val caller = Thread.currentThread()
+        var callerClockReads = 0
+        val admission = QueryAdmission(clock = {
+            // The producer finishes within its budget. Model the caller being
+            // descheduled after waiting and resuming at the deadline.
+            if (Thread.currentThread() === caller && ++callerClockReads > 2)
+                1_500_000_000L else 0L
+        })
+        val partial = AccessibilityReadResult.Partial("prefix", ReadRejection.BUDGET_NODES)
+        assertEquals(partial, admission.run(operation = QueryOperation.NODE_SNAPSHOT) { partial })
+    }
+
     @Test fun deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult() {
         val admission = QueryAdmission(waitMillis = 150)
         val entered = CountDownLatch(1)
