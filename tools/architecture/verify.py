@@ -623,7 +623,14 @@ def accessibility(root):
     assert len(re.findall(r"\bcaptureWindow\s*\(", fault_reader)) == 1 and "captureWindow(null, started, null, purpose" in fault_reader, "Fault screenshot must select the current target inside the single capture request"
     query = code_without_comments((root / ACC_QUERY).read_text(encoding="utf-8"))
     capture = query.split("fun captureWindow(", 1)[1].split("fun nodeSnapshot(", 1)[0]
-    assert capture.count("activeWindow(recheck = false)") == 1 and capture.count("captureScreenshot(") == 1, "Fault target selection and shared platform capture must be a single operation"
+    assert capture.count("withWindows {") == 1 and capture.count("readFaultTarget(list, budget, allowInactive = Build.VERSION.SDK_INT >= 34") == 1 and capture.count("captureScreenshot(") == 1, "Fault screenshot selection must be single-read and restrict non-active capture to window-isolated platforms"
+    nodes = query.split("fun nodeSnapshot(", 1)[1].split("fun accessEditor(", 1)[0]
+    assert nodes.count("withWindows {") == 1 and nodes.count("readFaultTarget(list, budget, allowInactive = true") == 1, "Fault tree selection must stay within its independent single read"
+    selector = query.split("private fun readFaultTarget(", 1)[1].split("fun captureWindow(", 1)[0]
+    assert selector.count("selectFaultTarget(") == 1 and selector.count("window.root") == 1 and "root.windowId != expected.windowId" in selector and "pkg != targetPackage" in selector, "Both fault lanes must prove the actual root and reuse the selected root"
+    assert "ReadRejection.AMBIGUOUS_WINDOW" in query and "windows.size > MAX_WINDOWS" in query and "budget.timeAvailable()" in query, "Fault window selection must reject ambiguity and respect existing bounds"
+    assert "prefix.firstOrNull { it.isActive }" in query.split("fun activeWindow(", 1)[1].split("fun validateActionWindow(", 1)[0], "Business active window selection must remain unchanged"
+    assert "activeWindow(recheck" not in query, "Retired fault bypass of business active-window recheck"
     assert "validateBefore = !faultEvidence" in capture and "checkObstructions = false" in capture, "Fresh target proof replaces redundant pre-check; action obstruction guard is not a screenshot gate"
     assert query.count("captureNodeTree(") == 1, "Duplicate node traversal entry"
     budget = code_without_comments((root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8"))
