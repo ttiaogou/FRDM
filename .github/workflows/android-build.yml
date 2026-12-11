@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci/ui-run-control-interaction-20261211]
   workflow_dispatch:
 
 permissions:
