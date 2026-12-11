@@ -26,6 +26,9 @@ import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
 import com.freedom.ui.components.showUiDialog
+import com.freedom.ui.components.runButtonBackground
+import com.freedom.ui.components.renderRunIndicator
+import com.freedom.runtime.api.RunIndicator
 import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
@@ -72,11 +75,10 @@ class HomePage(
     private var runControl: ImageView? = null
 
     fun refreshRunState() {
-        val running = runtime.isRunning()
-        runControl?.apply {
-            setImageResource(if (running) R.drawable.ic_run_stop else R.drawable.ic_run_start)
-            contentDescription = if (running) "停止任务" else "开始任务"
-        }
+        // Freedom's own home is not the monitored application's foreground.
+        runControl?.renderRunIndicator(
+            if (runtime.runIndicator() == RunIndicator.STOPPED) RunIndicator.STOPPED else RunIndicator.WAITING
+        )
     }
     private var edgeTracking = false
     private var edgeDownX = 0f
@@ -427,7 +429,7 @@ class HomePage(
         horizontal(context).apply {
             setPadding(pageInset, context.dp(8), pageInset, context.dp(8))
             val control = ImageView(context).apply {
-                background = context.roundedBackground(context.color(UiColors.darkPanel), 28f)
+                background = runButtonBackground(context, 28f)
                 scaleType = ImageView.ScaleType.CENTER
                 setOnClickListener {
                     if (runtime.isRunning()) {
@@ -449,7 +451,6 @@ class HomePage(
         val launch = context.packageManager.getLaunchIntentForPackage(target)
         if (launch == null) {
             onUiEvent("target.launch", false, "TARGET_LAUNCH_ENTRY_UNAVAILABLE")
-            Toast.makeText(context, "目标应用未安装或没有可用启动入口", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -462,12 +463,10 @@ class HomePage(
         } catch (_: ActivityNotFoundException) {
             runtime.stop()
             onUiEvent("target.launch", false, "TARGET_ACTIVITY_UNAVAILABLE")
-            Toast.makeText(context, "目标应用无法启动", Toast.LENGTH_SHORT).show()
             return
         } catch (_: SecurityException) {
             runtime.stop()
             onUiEvent("target.launch", false, "TARGET_LAUNCH_DENIED")
-            Toast.makeText(context, "系统不允许启动目标应用", Toast.LENGTH_SHORT).show()
             return
         }
         // Android accepted the request; actual arrival and admission are not yet proved.

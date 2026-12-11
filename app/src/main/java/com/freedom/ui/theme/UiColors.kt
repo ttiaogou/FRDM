@@ -28,6 +28,8 @@ object UiColors {
     val floatingExportEnd = R.color.freedom_floating_export_end
     val floatingSurfaceEnd = R.color.freedom_floating_surface_end
     val floatingOutline = R.color.freedom_floating_outline
+    val runWaiting = R.color.freedom_run_waiting
+    val runPressed = R.color.freedom_run_pressed
 }
 
 fun Context.color(resource: Int): Int = getColor(resource)

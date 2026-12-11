@@ -21,5 +21,6 @@
     <color name="freedom_floating_export_end">#7DAE25</color>
     <color name="freedom_floating_surface_end">#EEEFE5</color>
     <color name="freedom_floating_outline">#B9DF3B</color>
-    <color name="freedom_run_stop">#F05252</color>
+    <color name="freedom_run_waiting">#F4C84C</color>
+    <color name="freedom_run_pressed">#35443A</color>
 </resources>

@@ -3,6 +3,11 @@ package com.freedom.ui.components
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
+import android.content.res.ColorStateList
+import android.graphics.drawable.StateListDrawable
+import android.widget.ImageView
+import com.freedom.runtime.api.RunIndicator
+import com.freedom.ui.theme.roundedBackground
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -90,3 +95,22 @@ fun gradientBackground(
         android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
         intArrayOf(context.color(startColor), context.color(endColor))
     ).apply { cornerRadius = context.dp(radiusDp).toFloat() }
+
+
+/** One shared visual contract for both user run controls. */
+internal fun runButtonBackground(context: Context, radius: Float) = StateListDrawable().apply {
+    addState(intArrayOf(android.R.attr.state_pressed),
+        context.roundedBackground(context.color(UiColors.runPressed), radius))
+    addState(intArrayOf(), context.roundedBackground(context.color(UiColors.darkPanel), radius))
+}
+
+internal fun ImageView.renderRunIndicator(indicator: RunIndicator) {
+    setImageResource(if (indicator == RunIndicator.STOPPED) R.drawable.ic_run_start else R.drawable.ic_run_stop)
+    imageTintList = ColorStateList.valueOf(context.color(
+        if (indicator == RunIndicator.WAITING) UiColors.runWaiting else UiColors.lime))
+    contentDescription = when (indicator) {
+        RunIndicator.STOPPED -> "全局运行已停止"
+        RunIndicator.WAITING -> "已开启，等待运行条件"
+        RunIndicator.READY -> "已开启，目标应用在前台"
+    }
+}
