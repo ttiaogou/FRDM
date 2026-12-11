@@ -142,7 +142,7 @@ class SettingsMenu(
         )
         body.addView(line(context, UiColors.panelDivider))
         body.addView(
-            actionRow(context, "自动采样路径偏移频率", label(context, "未采样说明使用保守估算", 11f, UiColors.panelMuted), "采样  ›") {
+            actionRow(context, "自动采样路径偏移频率", label(context, "自动采样暂未接入", 11f, UiColors.panelMuted), "预览  ›") {
                 openDestination(MenuDestination.CALIBRATION)
             }
         )
@@ -157,9 +157,9 @@ class SettingsMenu(
         body.addView(line(context, UiColors.panelDivider))
         body.addView(accessibilityPermissionRow(context))
         body.addView(line(context, UiColors.panelDivider))
-        body.addView(permissionRow(context, "忽略电池优化"))
+        body.addView(statusRow(context, "忽略电池优化", "暂未接入"))
         body.addView(line(context, UiColors.panelDivider))
-        body.addView(permissionRow(context, "通知发布"))
+        body.addView(statusRow(context, "通知发布", "暂未接入"))
         scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         primary.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -478,23 +478,6 @@ class SettingsMenu(
             contentDescription = "无障碍服务，打开系统设置"
             setOnClickListener { openSettings() }
         }
-
-    private fun permissionRow(
-        context: Context,
-        title: String
-    ) = horizontal(context).apply {
-        minimumHeight = context.dp(58)
-        addView(label(context, title, 14f, UiColors.background), LinearLayout.LayoutParams(0, -1, 1f))
-        addView(
-            menuSwitch(context, false).apply {
-                contentDescription = "$title：状态未接入，开关仅为界面示意"
-            }
-        )
-        contentDescription = "$title：系统状态未接入"
-        setOnClickListener {
-            Toast.makeText(context, "权限开关仅为界面示意，未读取或申请系统权限", Toast.LENGTH_SHORT).show()
-        }
-    }
 
     private fun statusRow(
         context: Context,

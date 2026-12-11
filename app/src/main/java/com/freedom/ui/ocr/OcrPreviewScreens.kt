@@ -268,7 +268,7 @@ class OcrPreviewScreens(
                     LinearLayout.LayoutParams(-1, context.dp(26))
                 )
                 addView(
-                    label(context, "样本数量未接入；本阶段只预览列表页面。", 11f, UiColors.panelMuted),
+                    label(context, "样本核验暂未接入 · 查看只读预览", 11f, UiColors.panelMuted),
                     LinearLayout.LayoutParams(-1, context.dp(28))
                 )
                 addView(
@@ -325,7 +325,7 @@ class OcrPreviewScreens(
             LinearLayout.LayoutParams(-1, context.dp(42))
         )
         root.addView(
-            label(context, "数量未接入；下方合成示例仅用于预览详情布局。", 11f, UiColors.muted),
+            label(context, "暂未接入真实样本；下方仅为只读预览。", 11f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(30))
         )
         val sample = vertical(context).apply {
@@ -340,7 +340,7 @@ class OcrPreviewScreens(
                 LinearLayout.LayoutParams(-1, context.dp(24))
             )
             addView(
-                label(context, "状态：待核验（示意）", 11f, UiColors.muted),
+                label(context, "状态：合成示例", 11f, UiColors.muted),
                 LinearLayout.LayoutParams(-1, context.dp(22))
             )
             setOnClickListener {
@@ -350,20 +350,6 @@ class OcrPreviewScreens(
             isClickable = true
         }
         root.addView(sample)
-        root.addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(
-            horizontal(context).apply {
-                addView(
-                    filledAction(context, "全部删除", pale = false) { showDeletePreview() },
-                    LinearLayout.LayoutParams(0, context.dp(48), 1f)
-                )
-                addView(
-                    filledAction(context, "关闭", pale = false) { reviewDialog?.dismiss() },
-                    LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) }
-                )
-            },
-            LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(10) }
-        )
         val review = showUiDialog(context, root, 0.92f)
         reviewDialog = review
         review.setOnDismissListener { if (reviewDialog === review) reviewDialog = null }
@@ -392,31 +378,9 @@ class OcrPreviewScreens(
             label(context, "置信度：示意值\n检测行数：示意值\n原图、裁剪图和标注图未接入。", 12f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(72))
         )
-        val correction = android.widget.EditText(context).apply {
-            hint = "纠错文本（仅页面预览）"
-            textSize = 14f
-            setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
-            background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
-        }
-        root.addView(correction, LinearLayout.LayoutParams(-1, context.dp(72)))
         root.addView(
-            horizontal(context).apply {
-                addView(
-                    filledAction(context, "保存更正", pale = true) {
-                        Toast.makeText(context, "本阶段不会保存 OCR 更正", Toast.LENGTH_SHORT).show()
-                    },
-                    LinearLayout.LayoutParams(0, context.dp(48), 1f)
-                )
-                addView(
-                    filledAction(context, "删除样本", pale = false) { showDeletePreview() },
-                    LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) }
-                )
-                addView(
-                    filledAction(context, "关闭", pale = false) { detailDialog?.dismiss() },
-                    LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) }
-                )
-            },
-            LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(10) }
+            label(context, "更正与删除功能暂未接入", 12f, UiColors.secondary),
+            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
         val detail = showUiDialog(context, root, 0.92f)
         detailDialog = detail
@@ -797,35 +761,6 @@ class OcrPreviewScreens(
             pluginActionStatus?.text = "已打开 Android 卸载确认界面；返回后将重新扫描。"
         } catch (failure: Exception) {
             pluginActionStatus?.text = failure.message ?: failure.javaClass.simpleName
-        }
-    }
-
-    private fun showDeletePreview() {
-        confirmationDialog?.dismiss()
-        val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
-        root.addView(label(context, "删除 OCR 样本", 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(48)))
-        root.addView(
-            label(context, "合成样本仅用于界面预览，不会删除文件或数据。", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(42))
-        )
-        root.addView(
-            horizontal(context).apply {
-                gravity = Gravity.END
-                addView(filledAction(context, "取消", pale = false) { confirmationDialog?.dismiss() })
-                addView(
-                    filledAction(context, "确认", pale = true) {
-                        confirmationDialog?.dismiss()
-                        Toast.makeText(context, "没有执行删除操作", Toast.LENGTH_SHORT).show()
-                    },
-                    LinearLayout.LayoutParams(-2, context.dp(48)).apply { marginStart = context.dp(8) }
-                )
-            },
-            LinearLayout.LayoutParams(-1, context.dp(48))
-        )
-        val confirmation = showUiDialog(context, root)
-        confirmationDialog = confirmation
-        confirmation.setOnDismissListener {
-            if (confirmationDialog === confirmation) confirmationDialog = null
         }
     }
 

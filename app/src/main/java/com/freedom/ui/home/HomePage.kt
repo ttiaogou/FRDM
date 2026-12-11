@@ -49,10 +49,8 @@ class HomePage(
         val title: String,
         val helper: String,
         val age: Boolean = false,
-        val greeting: GreetingSetting? = null
+        val greeting: GreetingSetting
     ) {
-        MESSAGE("消息拦截", "回复消息满足后执行 / 0 不开启；留空按 0 保存"),
-        IMAGE("图片预回复", "回复消息满足后发送图片 / 0 不开启；留空按 0 保存"),
         ACTIVE("活跃时间", "输入分钟；输入 0 表示不限；留空按 0 保存", greeting = GreetingSetting.ACTIVE),
         DISTANCE("最大距离", "输入km；输入 0 表示不限；留空按 0 保存", greeting = GreetingSetting.DISTANCE),
         MIN_AGE("最低年龄", "输入岁；输入 0 表示不限；留空按 0 保存", true, GreetingSetting.MIN_AGE),
@@ -60,7 +58,6 @@ class HomePage(
         ROUND_LIMIT("单轮招呼回复人数", "输入人数；0 表示处理全部符合条件的未读；留空按 0 保存", greeting = GreetingSetting.ROUND_LIMIT)
     }
 
-    private val values = Field.entries.filter { it.greeting == null }.associateWith { 0 }.toMutableMap()
     private val greetingConfiguration = GreetingConfiguration(context)
     private var greetingSettings = greetingConfiguration.read()
     private var roundCard = false
@@ -71,8 +68,7 @@ class HomePage(
     private val trailingWidth = context.dp(64)
     private val metricInset = context.dp(6)
 
-    private fun valueText(field: Field): String = field.greeting?.let { greetingSettings?.get(it)?.toString() ?: "—" }
-        ?: values.getValue(field).toString()
+    private fun valueText(field: Field): String = greetingSettings?.get(field.greeting)?.toString() ?: "—"
     private val accessibility = AccessibilityAccess.controls(context)
     private val defaultTarget = "com.immomo.momo"
     private val selectedPackage get() = accessibility.status().target?.packageName ?: defaultTarget
@@ -149,9 +145,9 @@ class HomePage(
         scroll.addView(body, FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
         body.addView(targetSection())
         body.addView(personalizationRow(), marginParams(context.dp(2), context.dp(18), 0, 0))
-        body.addView(numericRow(Field.MESSAGE), marginParams(0, context.dp(4), 0, 0))
+        body.addView(unavailableRow("消息拦截"), marginParams(0, context.dp(4), 0, 0))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
-        body.addView(numericRow(Field.IMAGE))
+        body.addView(unavailableRow("图片预回复"))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
         body.addView(Space(context), LayoutParams(1, 0, 1f))
         body.addView(filterCard(), marginParams(0, context.dp(12), 0, 0))
@@ -238,20 +234,14 @@ class HomePage(
             }, FrameLayout.LayoutParams(context.dp(24), context.dp(24), Gravity.CENTER))
         }
 
-    private fun numericRow(field: Field): View =
+    private fun unavailableRow(title: String): View =
         horizontal(context).apply {
             minimumHeight = context.dp(54)
+            addView(label(context, title, 14f, UiColors.forest, true), LayoutParams(0, -2, 1f))
             addView(
-                label(context, field.title, 14f, UiColors.forest, true),
-                LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+                label(context, "暂未接入", 12f, UiColors.secondary, gravity = Gravity.END),
+                LayoutParams(-2, -2)
             )
-            val value = label(context, valueText(field), 20f, UiColors.forest, true, Gravity.CENTER).apply { fitNumericText(20) }
-            value.contentDescription = "${field.title} ${valueText(field)}"
-            valueLabels[field] = value
-            value.background = context.roundedBackground(context.color(UiColors.surface), 9f)
-            addView(value, LayoutParams(trailingWidth, context.dp(40)))
-            setOnClickListener { editValue(field) }
-            isClickable = true
         }
 
     private fun filterCard(): View =
@@ -581,16 +571,6 @@ class HomePage(
             label(context, field.helper, 12f, UiColors.muted),
             marginParams(0, context.dp(8), 0, context.dp(6))
         )
-        if (field == Field.IMAGE) {
-            content.addView(label(context, "发送图片", 13f, UiColors.forest, true), LayoutParams(-1, context.dp(34)))
-            val import = label(context, "导入图片（已导入 0 张）", 13f, UiColors.secondary, true, Gravity.CENTER)
-            import.background = context.roundedBackground(context.color(UiColors.divider), 4f)
-            import.minHeight = context.dp(40)
-            content.addView(import, LayoutParams(-1, context.dp(40)))
-            import.setOnClickListener {
-                Toast.makeText(context, "本阶段仅展示图片池，不会打开文件选择器", Toast.LENGTH_SHORT).show()
-            }
-        }
         val error = label(context, "", 12f, UiColors.error).apply { minHeight = context.dp(28) }
         content.addView(error, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
         content.addView(
@@ -605,19 +585,14 @@ class HomePage(
                 if (message != null) {
                     error.text = message
                 } else {
-                    val setting = field.greeting
-                    if (setting != null) {
-                        if (!greetingConfiguration.save(setting, number ?: 0)) {
-                            error.text = "配置不可读取或保存失败"
-                            return@dialogActions
-                        }
-                        greetingSettings = greetingConfiguration.read()
-                    } else {
-                        values[field] = number ?: 0
+                    if (!greetingConfiguration.save(field.greeting, number ?: 0)) {
+                        error.text = "配置不可读取或保存失败"
+                        return@dialogActions
                     }
+                    greetingSettings = greetingConfiguration.read()
                     windowDialog?.dismiss()
                     refreshValues()
-                    Toast.makeText(context, if (setting != null) "配置已更新" else "仅更新本页预览，没有保存配置", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "配置已更新", Toast.LENGTH_SHORT).show()
                 }
             }),
             LayoutParams(-1, context.dp(48))
