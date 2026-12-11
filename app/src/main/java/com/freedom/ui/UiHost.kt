@@ -20,6 +20,7 @@ class UiHost(
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onOcrImagePicker: () -> Boolean,
+    private val onStartCalibration: () -> Boolean,
 ) : FrameLayout(context) {
     private lateinit var homePage: HomePage
     private var ocrScreens: OcrPreviewScreens? = null
@@ -31,7 +32,8 @@ class UiHost(
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
             onOpenExport = { showExport() },
-            onUiEvent = onUiEvent
+            onUiEvent = onUiEvent,
+            onStartCalibration = onStartCalibration
         )
         display(homePage)
     }
