@@ -175,6 +175,7 @@ class DynamicReadingTest {
         var pendingEntry = false
         var entryReceipt = GestureStatus.COMPLETED
         var foreignPage = false
+        var windowBounds = window
         var outcome: ChildResult? = null
         var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
         val faults = mutableListOf<String>()
@@ -197,7 +198,7 @@ class DynamicReadingTest {
                     val raw = fixture(scene)
                     val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
                         window, true, false, emptyList(), false)
-                        else if (scene == "feed") raw else modifyDetail(raw), ++sequence, now)
+                        else if (scene == "feed") raw else modifyDetail(raw), ++sequence, now, bounds = windowBounds)
                     evidence = page
                     AccessibilityReadResult.Success(page)
                 }
@@ -336,6 +337,60 @@ class DynamicReadingTest {
         check(swipes.map { it.direction }.toSet().size == 2)
         check(h.requests.count { it.intent is GestureIntent.Tap } == 1)
         check(h.calibrationFacts.count { it.contains("_TO") } == 100 && h.captureCalls == 0)
+    }
+
+    @Test fun scopedCalibrationNonDispatchSurvivesBrowserExpansionAndKeepsBand() {
+        val h = DetailHarness("image-rich")
+        h.manualCalibrationScene("feed")
+        h.advance()
+        h.manualCalibrationScene("image-rich")
+        h.windowBounds = ScreenBounds(0, 0, 530, 1179)
+        h.swipeStatus = GestureStatus.NOT_DISPATCHED
+        h.advance()
+        val first = h.requests.single()
+        check((first.intent as GestureIntent.HorizontalPagingSwipe).calibrationBand == 0)
+        h.windowBounds = window
+        h.now += 1_000L
+        h.advance()
+        check(h.active && h.outcome == null && h.requests.size == 1)
+        check(h.calibrationFacts.any { it == "CAL_B0_INVALID_NOT_DISPATCHED_V0_S0_I1" })
+        h.rejectSwipe = true
+        h.now += 1_000L
+        h.advance()
+        check(h.active && h.outcome == null && h.requests.size == 2)
+        check(h.calibrationFacts.any { it == "CAL_B0_INVALID_NOT_AVAILABLE_V0_S0_I2" })
+        h.rejectSwipe = false
+        h.swipeStatus = GestureStatus.COMPLETED
+        h.now += 1_000L
+        h.advance()
+        val fresh = h.requests.last()
+        check(fresh.id != first.id)
+        val freshIntent = fresh.intent as GestureIntent.HorizontalPagingSwipe
+        check(freshIntent.calibrationBand == 0)
+        check(freshIntent.viewport.right == 720)
+        repeat(3) { h.now += 1_000L; h.advance() }
+        check(h.active && h.outcome == null)
+        check(h.calibrationFacts.any { it.contains("_V1_S0_I2") })
+        check(h.captureCalls == 0)
+    }
+
+    @Test fun scopedCalibrationInvalidAttemptsAreBoundedWithoutConsumingValidSamples() {
+        val h = DetailHarness("image-rich")
+        h.manualCalibrationScene("feed")
+        h.advance()
+        h.manualCalibrationScene("image-rich")
+        h.swipeStatus = GestureStatus.NOT_DISPATCHED
+        repeat(60) {
+            if (h.outcome == null) {
+                h.now += 1_000L
+                h.advance()
+            }
+        }
+        val result = checkNotNull(h.outcome)
+        check(result.status == ChildResult.Status.FAILED && !result.returnedToParent)
+        check(result.reason == "CAL_INCOMPLETE_B0_0_0_20_B1_0_0_0_B2_0_0_0_B3_0_0_0_B4_0_0_0")
+        check(h.requests.size == 20)
+        check(h.requests.all { (it.intent as GestureIntent.HorizontalPagingSwipe).calibrationBand == 0 })
     }
 
     @Test fun scopedCalibrationCancelledActionIsInvalidAndNeverReplayed() {
