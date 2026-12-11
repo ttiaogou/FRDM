@@ -152,28 +152,26 @@ class RuntimeObservationContractTest {
         val root = Files.createTempDirectory("runtime-observation-admission").toFile()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val blockOnce = AtomicBoolean(true)
-        val producerName = "observation-admission-test-producer"
-        // Use the existing clock seam in the real pipeline. Unlike the wall-clock
-        // regression, the baseline elapsed-time sampling occurs inside event admission.
-        val clockType = Class.forName("com.freedom.observation.logging.ObservationPipeline\$Clock")
-        val clock = Proxy.newProxyInstance(clockType.classLoader, arrayOf(clockType)) { _, method, _ ->
-            when (method.name) {
-                "wallTimeMillis" -> 1_700_000_000_000L
-                "elapsedTimeNanos" -> {
-                    if (Thread.currentThread().name == producerName && blockOnce.compareAndSet(true, false)) {
+        val bytes = ByteArray(1024 * 1024) { 7 }
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        val contents = mapOf("sample" to bytes)
+        val entryReads = AtomicLong(0)
+        // The first traversal is the original source validation. The second is
+        // the actual defensive payload copy, previously under the event monitor.
+        // Keep the map's contents and all source identities unchanged.
+        val controlledContents = object : Map<String, ByteArray> by contents {
+            override val entries: Set<Map.Entry<String, ByteArray>>
+                get() {
+                    if (entryReads.incrementAndGet() == 2L) {
                         entered.countDown()
                         check(release.await(15, TimeUnit.SECONDS))
                     }
-                    System.nanoTime()
+                    return contents.entries
                 }
-                else -> error("Unexpected clock method: " + method.name)
-            }
         }
-        val observation = Observation::class.java.getDeclaredConstructor(
-            File::class.java, clockType, Int::class.javaPrimitiveType!!,
-            Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!
-        ).apply { isAccessible = true }.newInstance(root, clock, 512, 128, true)
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
         val pipeline = Observation::class.java.getDeclaredField("pipeline")
             .apply { isAccessible = true }.get(observation)
         val bounds = ScreenBounds(0, 0, 100, 100)
@@ -207,8 +205,12 @@ class RuntimeObservationContractTest {
         val producer = Thread({
             firstReceipt.set(observation.submit(ObservationRecord(
                 ObservationLevel.INFO, "app.lifecycle", "started", ObservationResult.SUCCESS,
-                nonSensitiveContentConfirmed = true)))
-        }, producerName)
+                nonSensitiveContentConfirmed = true,
+                attachments = listOf(ObservationAttachment("sample", "sample.bin",
+                    "application/octet-stream", bytes.size.toLong(), hash,
+                    AttachmentAvailability.AVAILABLE)),
+                attachmentContents = controlledContents)))
+        }, "observation-admission-test-producer")
         val restartEntered = CountDownLatch(1)
         val restarted = CountDownLatch(1)
         val restartGeneration = AtomicLong(-1)
@@ -228,7 +230,7 @@ class RuntimeObservationContractTest {
         try {
             val firstGeneration = runtime.start().value
             producer.start()
-            assertTrue("Ordinary event must reach actual elapsed-time sampling",
+            assertTrue("Ordinary event must reach actual attachment-copy preparation",
                 entered.await(5, TimeUnit.SECONDS))
             restart.start()
             assertTrue("Stop/restart caller must begin", restartEntered.await(5, TimeUnit.SECONDS))
