@@ -278,16 +278,35 @@ internal object ObservationCodec {
     // JSON can escape each UTF-16 code unit as six ASCII bytes. This upper
     // bound uses the same fields as the encoder, so an ordinary accepted event
     // can defer serialization without weakening the exact 16 KiB admission limit.
-    internal fun encodedSizeBound(event: ObservationEvent): Long = jsonSizeBound(eventFields(event))
+    internal fun encodedSizeBound(event: ObservationEvent): Long =
+        jsonSize(eventFields(event), true) { 2L + 6L * it.length }
 
-    private fun jsonSizeBound(value: Any?): Long = when (value) {
+    // Prepare producer-owned strings before the admission monitor. Use the same
+    // Gson scalar encoding as the actual event, including escapes and UTF-8.
+    // This local map never survives admission and is not a second event cache.
+    internal fun prepareAdmissionTextSizes(event: ObservationEvent): Map<String, Long> {
+        val sizes = HashMap<String, Long>()
+        jsonSize(eventFields(event), false) { sizes.getOrPut(it) { encodedTextSize(it) } }
+        return sizes
+    }
+
+    // The final event has its actual sequence, time, repeat and generated fields.
+    // Only bounded generated scalars can be absent from the prepared source map.
+    internal fun exactEncodedSize(event: ObservationEvent, textSizes: Map<String, Long>): Long =
+        jsonSize(eventFields(event), false) { textSizes[it] ?: encodedTextSize(it) }
+
+    private fun encodedTextSize(value: String): Long =
+        encodeJson(value).toByteArray(StandardCharsets.UTF_8).size.toLong()
+
+    private fun jsonSize(value: Any?, conservative: Boolean, textSize: (String) -> Long): Long = when (value) {
         null -> 4L
-        is String -> 2L + 6L * value.length
+        is String -> textSize(value)
         is Number, is Boolean -> value.toString().length.toLong()
         is Map<*, *> -> 2L + value.entries.sumOf { (key, item) ->
-            jsonSizeBound(key) + jsonSizeBound(item) + 2L
-        }
-        is List<*> -> 2L + value.sumOf { jsonSizeBound(it) + 1L }
+            jsonSize(key, conservative, textSize) + jsonSize(item, conservative, textSize) + 2L
+        } - if (!conservative && value.isNotEmpty()) 1L else 0L
+        is List<*> -> 2L + value.sumOf { jsonSize(it, conservative, textSize) + 1L } -
+            if (!conservative && value.isNotEmpty()) 1L else 0L
         else -> error("Unsupported observation JSON field")
     }
 

@@ -1,6 +1,6 @@
 # Main 检查点
 
-## C3-01｜方案 A：真实载荷准备失败基线（CI_PENDING / C3-01 BLOCKED / 设备 NOT_RUN）
+## C3-01｜方案 A：原位收敛接纳加工（候选 CI_PENDING / C3-01 待验 / 设备 NOT_RUN）
 
 - 用户授权独立分支 `obs/semantic-isolation-20261211`，基线 `375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c`、原 CI 48702361443 success；不操作 main 或 PP-DEV。任务书 C1–C6、16迁移/13退役裁决不变。无本地 Android 构建环境，沿用远端原 CI。
 - 本次先建立失败基线：`RuntimeObservationContractTest.runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation` 通过原生产 Observation 构造及真实 Clock 接缝在独立普通事件 elapsedTimeNanos 采样暂停，执行真实 PublicRuntimeImpl.stop/start，释放后先核实原代次 STOPPED/新 STARTED/普通事件均 Accepted，再断言停启在释放前已经返回；不改原测试、不新增生产钩子。现有 Pipeline.admit 的 elapsedTimeNanos 位于事件锁内，预期该独立边界断言在未修复基线失败；CI 未取得前不得写为已复现。原 wallTime/Incident 保护继续。此探针不等于 C3-01 整体完成、真实设备故障复现或所有锁已解决。
@@ -9,6 +9,8 @@
 - 仍未解决的实际冲突：若直接把 elapsedTimeNanos 移出原事件锁，独立源采样可能与接纳顺序反转；同一重复记录的 firstElapsedNanos 与最后 elapsedTimeNanos 可能违反现有解码合同（ObservationCodec.kt:377），不能改写时间、改变重复接纳容量或删测试来掩盖。原同步接纳精确编码、等待锁及全部已登记源端锁仍待治理。本候选只缩减真实消费者共享临界区，不宣称新增失败探针已修复或 C3-01 验收通过。候选 CI 仍预期保留该已证实阻塞；先核实原保护及无新增失败，不向依赖该契约的正式施工推进。
 - 上一候选 `5af895c026d039989d189906bc68eafcf84ea668` CI 48757998856 failure：仅原停启隔离断言 RuntimeObservationContractTest.kt:252 失败，架构及双APK构建通过，未见新增回归。用户选择 A：保留必要的短原子接纳、原回执/序号/容量/重复/时间及安全合同；不再要求人为阻塞必要原子时钟仍能返回。完整JSON编码、真实载荷复制及独立耗时加工移出共享锁。原红基线及原测试历史固定保留，不把生产时钟等同于真实耗时。
 - 依据用户批准调整同一B05测试接缝：使用真实二进制附件及原Map读取，在源校验后第二次entries遍历暂停实际载荷复制准备；其余真实运行停启、旧/新代次、三个Accepted及释放前返回断言不变。保留原 Incident/wallTime 用例和所有既有安全断言，不新增用例或生产钩子。当前只改测试夹具，生产仍为上一候选，预期真实复制在锁内阻塞；须核实本次实际红基线，未运行不得宣称复现。随后按A施工，不等待该分支以外的改动。
+- 真实附件复制探针固定提交 `811e71b1eb6c3c27100fb33dd9dee774d6fb4d0b`（实际CI结果另核）。本候选保留同一测试源码、全部原回归与原登记数量。C3-01 A生产候选：ObservationPipeline 原验证及合法等待事实消费先行，独立源载荷copy、UUID生成、事件基础字段准备移出事件锁；原共享payloadBytes、真实容量/优先级/拒收、重复合并、终态保留、顺序及实际单调采样在原原子段内保留。ObservationCodec 复用唯一eventFields、Gson标量编码和同一JSON长度遍历，源字符串实际UTF-8编码长度在锁外以一次提交的局部Map准备，最终实际生成字段（受限的ID、时间、序号、等待、周期、重复、载荷状态等）按同一结构计算精确长度；不生产完整JSON行、不持久化尺寸Map、不增加容量/队列/线程/补偿。原16KiB边界及即时INVALID_INPUT不变，原writer仍负责实际JSON及最终Incident关联尺寸校验。B05既有deferredEncodingPreservesExactEventSizeAdmission保留原全部断言，追加固定/生成字段、Unicode、重复/指标/附件等与实际编码字节逐一对照。
+- UNKNOWN_EVENT 等待上下文在既有waitLock消费源事实时同时固定，取真实当时叶身份、等待成员及单调时间，不再持事件锁套入waitLock；日志拒收不回滚真实等待生命周期。此处从原较晚接纳时间改为源端观察时刻，避免晚来的无关结束覆盖原事件上下文；保留原WAIT及UNKNOWN回归，需继续增加并发因果、满队列生命周期及精确临界值验证。事件本身单调时间仍在原接纳序号原子段采样，不伪造、不重排。原必要短waitLock及事件原子段并非wait-free。复制提前后单次仍受原源输入6MiB限制，待接纳的瞬时并发拷贝峰值及生产者自身同步成本尚需实测；不增加队列或长期预算。C3-01未核销，C3-02源端运行锁及其他责任源同步治理未开始，不能宣称完整生产非阻塞。
 - 临时分支只增加原 CI 的自身 push 触发，原测试、构建、签名门禁不变；正式交付不得带入临时触发配置。下一步核实 CI 的实际失败边界，按任务书原位尝试剥离共享接纳临界区非必要加工，保持原容量、序号、等待、隐私和拒绝合同。未通过等效验证不进入 C1–C6 正式交付，不核销 MAIN-OBS-001。
 
 ## OBS-07｜公共运行层与事务故障确认治理（候选 CI_PASS / 设备 NOT_RUN / Main 未授权）

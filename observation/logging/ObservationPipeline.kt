@@ -188,9 +188,21 @@ internal class ObservationPipeline(
             }
             // Consume valid source lifecycle facts independently of log admission.
             // No disk or business calls under waitLock.
-            val waitMetric = synchronized(waitLock) {
+            val (waitMetric, unknownContext) = synchronized(waitLock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
-                observeWaitFactLocked(record)
+                val metric = observeWaitFactLocked(record)
+                val context = if (record.eventType == "UNKNOWN_EVENT" && record.attributes.size <= 9 &&
+                    record.correlation.leafIdentity() == leaf) {
+                    val group = record.correlation.actionId?.let(waits::get) ?: waits.values.singleOrNull()
+                    val watch = group?.values?.minByOrNull { it.startedAt }
+                    if (watch != null) mapOf(
+                        "observed_object" to watch.objectCode,
+                        "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
+                            (clock.elapsedTimeNanos() - watch.startedAt).coerceAtLeast(0L)).toString()
+                    ) else if (waits.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
+                    else emptyMap()
+                } else emptyMap()
+                metric to context
             }
             // Wall time is source evidence, not event-order authority. Sample it before
             // taking the event monitor; a delayed clock read cannot hold other producers.
@@ -199,11 +211,29 @@ internal class ObservationPipeline(
             // event writer, not this producer, owns Incident identity calculation.
             val detached = record.copy(attributes = record.attributes.toMap(),
                 exception = record.exception?.copy(frames = record.exception.frames.toList()),
-                attachments = record.attachments.toList())
+                attachments = record.attachments.toList(),
+                attachmentContents = record.attachmentContents.mapValues { it.value.copyOf() })
+            val originalContentSize = detached.attachmentContents.values.sumOf { it.size.toLong() }
+            val nodePlaceholder = if (nodeEvidence != null) listOf(ObservationAttachment(
+                "node-tree", "node-tree.json", "application/json", 0,
+                availability = AttachmentAvailability.NOT_AVAILABLE,
+                missingReason = "PENDING_NODE_ENCODING"
+            )) else emptyList()
+            val baseEvent = ObservationEvent(
+                ObservationCodec.SCHEMA_VERSION, UUID.randomUUID().toString(), sessionId, 0,
+                wallTime, 0, detached.level, detached.component, detached.eventType,
+                detached.result, detached.reason, detached.message, detached.correlation,
+                detached.stage, detached.attributes, detached.exception, null, detached.metric ?: waitMetric,
+                detached.attachments.map { item ->
+                    if (item.attachmentId in detached.attachmentContents)
+                        item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PENDING_PERSISTENCE")
+                    else item
+                } + nodePlaceholder, nature = detached.nature
+            )
+            val textSizes = ObservationCodec.prepareAdmissionTextSizes(baseEvent)
             var admitted: Pending? = null
             val receipt = synchronized(lock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
-                val originalContentSize = detached.attachmentContents.values.sumOf { it.size.toLong() }
                 // A captured part exceeding the remaining shared payload budget
                 // must still report its actual loss if an event position exists.
                 val record = if (authorizedFaultEvidence &&
@@ -216,7 +246,7 @@ internal class ObservationPipeline(
                             else item
                         }, attachmentContents = emptyMap())
                 } else detached
-                val contentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
+                val contentSize = if (record === detached) originalContentSize else 0L
                 val fatal = record.faultClass == com.freedom.observation.event.ObservationFailureClass.CRASH &&
                     record.component == "app.uncaught" && record.eventType == "thread.uncaught"
                 val nature = record.nature
@@ -253,7 +283,7 @@ internal class ObservationPipeline(
                         (it.event.repeat?.count ?: 1) < 1_000_000
                 }
                 val nextSequence = sequence + 1
-                val eventId = previous?.event?.eventId ?: UUID.randomUUID().toString()
+                val eventId = previous?.event?.eventId ?: baseEvent.eventId
                 if (nodeEvidence == null && ((previous == null && (queue.size >= eventCapacity + (if (fatal) 1 else 0) ||
                     (!highPriority && normalQueued >= normalCapacity))) ||
                     payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES)
@@ -263,26 +293,11 @@ internal class ObservationPipeline(
                     return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
                 }
                 val now = clock.elapsedTimeNanos()
-                val unknownContext = if (record.eventType == "UNKNOWN_EVENT" && record.attributes.size <= 9)
-                    synchronized(waitLock) {
-                        if (correlation.leafIdentity() != leaf) emptyMap()
-                        else {
-                            val group = correlation.actionId?.let(waits::get) ?: waits.values.singleOrNull()
-                            val watch = group?.values?.minByOrNull { it.startedAt }
-                            if (watch != null) mapOf(
-                                "observed_object" to watch.objectCode,
-                                "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
-                                    (now - watch.startedAt).coerceAtLeast(0L)).toString()
-                            ) else if (waits.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
-                            else emptyMap()
-                        }
-                    } else emptyMap()
-                val event = ObservationEvent(
-                    ObservationCodec.SCHEMA_VERSION, eventId, sessionId, nextSequence,
-                    wallTime, (now - sessionStartNanos).coerceAtLeast(0), record.level, record.component,
-                    record.eventType, record.result, record.reason, record.message,
-                    record.correlation, record.stage,
-                    (
+                val event = baseEvent.copy(
+                    eventId = eventId, sequence = nextSequence,
+                    elapsedTimeNanos = (now - sessionStartNanos).coerceAtLeast(0),
+                    level = record.level, result = record.result,
+                    attributes = (
                         record.attributes + (
                             record.cycle?.let {
                                 mapOf(
@@ -292,31 +307,18 @@ internal class ObservationPipeline(
                             } ?: emptyMap()
                         ) + unknownContext
                     ).toSortedMap(),
-                    record.exception?.copy(frames = record.exception.frames.toList()),
-                    null, record.metric ?: waitMetric,
-                    record.attachments.map { a ->
-                        if (a.attachmentId in
-                            record.attachmentContents
-                        ) a
-                            .copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PENDING_PERSISTENCE") else a
-                    } + if (nodeEvidence != null) listOf(ObservationAttachment(
-                        "node-tree", "node-tree.json", "application/json", 0,
-                        availability = AttachmentAvailability.NOT_AVAILABLE,
-                        missingReason = "PENDING_NODE_ENCODING"
-                    )) else emptyList(),
-                    previous?.event?.let { last ->
+                    attachments = if (record === detached) baseEvent.attachments else record.attachments + nodePlaceholder,
+                    repeat = previous?.event?.let { last ->
                         val repeat = last.repeat
                         ObservationRepeat((repeat?.count ?: 1) + 1, repeat?.firstSequence ?: last.sequence,
                             repeat?.firstWallTimeMillis ?: last.wallTimeMillis,
                             repeat?.firstElapsedNanos ?: last.elapsedTimeNanos)
                     }, nature = nature
                 )
-                // Keep exact admission for large or heavily escaped records.
-                // Ordinary events proven within the limit are encoded only by
-                // their existing writer, not by the source holding runtime authority.
-                val encoded = if (ObservationCodec.encodedSizeBound(event) > ObservationCodec.MAX_EVENT_BYTES)
-                    ObservationCodec.encodeLine(event) else null
-                if (encoded != null && encoded.size - 1 > ObservationCodec.MAX_EVENT_BYTES) {
+                // Admission still rejects the exact final byte size immediately.
+                // The original writer owns serialization; no full JSON or payload
+                // copy is performed while holding the shared event monitor.
+                if (ObservationCodec.exactEncodedSize(event, textSizes) > ObservationCodec.MAX_EVENT_BYTES) {
                     return rejectInvalid(record, ObservationRejectReason.INVALID_INPUT)
                 }
                 if (nodeEvidence != null) {
@@ -340,7 +342,7 @@ internal class ObservationPipeline(
                 val association = if (previous != null && previous.resolved == null) previous.association
                     else CompletableFuture<ObservationSubmission.Association>()
                 val pending = Pending(
-                    event, normal, record.attachmentContents.mapValues { it.value.copyOf() }, encoded,
+                    event, normal, record.attachmentContents, null,
                     repeatRecord?.takeIf {
                         record.faultClass == null || (tail != null && tail.record == record &&
                             tail.event.sequence == sequence)

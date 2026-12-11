@@ -2570,6 +2570,25 @@ class ObservationTest {
             val first = observation.recent().single()
             assertTrue(ObservationCodec.encodedSizeBound(first) <= ObservationCodec.MAX_EVENT_BYTES)
             assertTrue(ObservationCodec.encodeLine(first).size - 1 <= ObservationCodec.encodedSizeBound(first))
+            val prepared = ObservationCodec.prepareAdmissionTextSizes(first)
+            // Actual queue-owned values may differ from the prepared template.
+            // Compare the exact admission byte count with the existing encoder,
+            // including generated fields, numeric width, repeat and UTF-8 escapes.
+            val varied = first.copy(
+                sequence = 123456789L, wallTimeMillis = 1700000000000L, elapsedTimeNanos = 987654321L,
+                message = "中文😀 \\\\ \\\" \\u2028\\u2029",
+                attributes = mapOf("obs_cycle_kind" to "cycle", "observed_elapsed_ms" to "123456"),
+                repeat = com.freedom.observation.event.ObservationRepeat(2, 123456788L, 1699999999999L, 123L),
+                metric = ObservationMetric("observed_operation_duration", 1.25, "ms"),
+                attachments = listOf(ObservationAttachment("sample", "sample.bin", "application/octet-stream", 1,
+                    availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PENDING_PERSISTENCE"))
+            )
+            for (event in listOf(first, varied)) {
+                assertEquals((ObservationCodec.encodeLine(event).size - 1).toLong(),
+                    ObservationCodec.exactEncodedSize(event, prepared))
+                assertEquals((ObservationCodec.encodeLine(event).size - 1).toLong(),
+                    ObservationCodec.exactEncodedSize(event, ObservationCodec.prepareAdmissionTextSizes(event)))
+            }
             // A loose size proof must not reject a valid record. It still receives
             // the exact original JSON size check when the upper bound is too large.
             val ascii = record("a".repeat(2048)).copy(
@@ -2578,10 +2597,15 @@ class ObservationTest {
             val second = observation.recent().last()
             assertTrue(ObservationCodec.encodedSizeBound(second) > ObservationCodec.MAX_EVENT_BYTES)
             assertTrue(ObservationCodec.encodeLine(second).size - 1 <= ObservationCodec.MAX_EVENT_BYTES)
+            assertEquals((ObservationCodec.encodeLine(second).size - 1).toLong(),
+                ObservationCodec.exactEncodedSize(second, ObservationCodec.prepareAdmissionTextSizes(second)))
             // Escaping can exceed the byte limit even when each source field
             // is individually within its permitted character count.
             val escaped = ascii.copy(message = "\u2028".repeat(2048),
                 attributes = (0 until 16).associate { "field_$it" to "\u2028".repeat(128) })
+            val escapedEvent = second.copy(message = escaped.message, attributes = escaped.attributes)
+            assertEquals((ObservationCodec.encodeLine(escapedEvent).size - 1).toLong(),
+                ObservationCodec.exactEncodedSize(escapedEvent, ObservationCodec.prepareAdmissionTextSizes(escapedEvent)))
             assertEquals(ObservationRejectReason.INVALID_INPUT,
                 (observation.submit(escaped) as ObservationSubmission.Rejected).reason)
             assertEquals(listOf(1L, 2L), observation.recent().map { it.sequence })
