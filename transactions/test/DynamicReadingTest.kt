@@ -181,6 +181,8 @@ class DynamicReadingTest {
         val confirmedFaults = mutableListOf<String>()
         val requests = mutableListOf<GestureIntentRequest>()
         var swipeStatus = GestureStatus.COMPLETED
+        var calibrationSwipe: ((GestureIntent.HorizontalPagingSwipe) -> Unit)? = null
+        val calibrationFacts = mutableListOf<String>()
         var rejectSwipe = false
         var invalidateDuringCapture = false
         var captureCalls = 0
@@ -225,13 +227,17 @@ class DynamicReadingTest {
                         ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
                     } else {
                         val status = if (swipe) swipeStatus else entryReceipt
+                        if (intent is GestureIntent.HorizontalPagingSwipe && intent.calibrationBand != null)
+                            calibrationSwipe?.invoke(intent)
                         child.onActionResult(RuntimeActionReceipt(auth, args[1] as Long, GestureResult(request.id, status)))
                         ActionResult.Submitted(request.id)
                     }
                 }
                 "completeChild" -> {
-                    check(args[0] === auth && args[1] == evidence?.version && scene == "feed")
-                    outcome = args[2] as ChildResult
+                    val result = args[2] as ChildResult
+                    check(args[0] === auth && args[1] == evidence?.version &&
+                        (scene == "feed" || auth.scopedRun && !result.returnedToParent && result.status == ChildResult.Status.FAILED))
+                    outcome = result
                     active = false
                     true
                 }
@@ -240,7 +246,10 @@ class DynamicReadingTest {
                     if (args[2] == true) confirmedFaults += args[1] as String
                     Unit
                 }
-                "reportWaitFact" -> Unit
+                "reportWaitFact" -> {
+                    if (auth.scopedRun) calibrationFacts += args[3] as String
+                    Unit
+                }
                 else -> error("Unexpected detail runtime call")
             }
         } as PublicRuntime
@@ -286,7 +295,7 @@ class DynamicReadingTest {
 
     @Test fun scopedManualCalibrationNeverRunsNormalEntryReadingOrComments() {
         val h = DetailHarness("image-rich", captureDelay = 100L)
-        for (scene in listOf("feed", "video", "image-rich", "feed", "image-rich", "image-comments")) {
+        for (scene in listOf("feed", "video", "image-rich", "feed", "image-comments", "image-rich")) {
             h.manualCalibrationScene(scene)
             check(h.advance() == 500L)
             check(h.requests.isEmpty() && h.captureCalls == 0 && h.outcome == null)
@@ -294,6 +303,55 @@ class DynamicReadingTest {
         h.active = false
         check(h.advance() == null)
         check(h.requests.isEmpty())
+    }
+
+    @Test fun scopedCalibrationCountsValidNoProgressAndCompletesFiveBands() {
+        val h = DetailHarness("image-rich")
+        h.manualCalibrationScene("feed")
+        h.advance()
+        h.manualCalibrationScene("image-rich")
+        var image = 2
+        var count = 0
+        h.modifyDetail = { node -> node.transform {
+            if (it.viewId?.endsWith("/include_feed_tv_index") == true) it.copyNode(text = "$image/4") else it
+        } }
+        h.calibrationSwipe = { intent ->
+            val direction = if (intent.direction == HorizontalPagingDirection.LEFT) 1 else -1
+            check(image + direction in 1..4)
+            count++
+            if (count % 5 != 0) image += direction
+        }
+        repeat(600) {
+            if (h.outcome == null) {
+                h.now += 1_000L
+                h.advance()
+            }
+        }
+        val result = checkNotNull(h.outcome)
+        check(result.status == ChildResult.Status.COMPLETED && result.returnedToParent)
+        check(result.reason == "CAL_DONE_B0_20_16_0_B1_20_16_0_B2_20_16_0_B3_20_16_0_B4_20_16_0")
+        val swipes = h.requests.mapNotNull { it.intent as? GestureIntent.HorizontalPagingSwipe }
+        check(swipes.size == 100 && count == 100)
+        check(swipes.groupingBy { it.calibrationBand }.eachCount() == (0..4).associateWith { 20 })
+        check(swipes.map { it.direction }.toSet().size == 2)
+        check(h.requests.count { it.intent is GestureIntent.Tap } == 1)
+        check(h.calibrationFacts.count { it.contains("_TO") } == 100 && h.captureCalls == 0)
+    }
+
+    @Test fun scopedCalibrationCancelledActionIsInvalidAndNeverReplayed() {
+        val h = DetailHarness("image-rich")
+        h.manualCalibrationScene("feed")
+        h.advance()
+        h.manualCalibrationScene("image-rich")
+        h.swipeStatus = GestureStatus.CANCELLED
+        h.advance()
+        h.now += 1_000L
+        h.advance()
+        val result = checkNotNull(h.outcome)
+        check(result.status == ChildResult.Status.FAILED && !result.returnedToParent)
+        check(result.reason == "CAL_INCOMPLETE_B0_0_0_1_B1_0_0_0_B2_0_0_0_B3_0_0_0_B4_0_0_0")
+        check(h.requests.size == 1)
+        check(h.calibrationFacts.any { it.contains("INVALID_CANCELLED") })
     }
 
     @Test fun videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe() {
