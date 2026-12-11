@@ -668,14 +668,12 @@ class OcrManager private constructor(
                         var detectFailure: Throwable? = null
                         val binderCallStartedAt = SystemClock.elapsedRealtime()
                         emitFact(origin, "OCR_CLIENT_BINDER_CALL_START", requestId, attempt, "BINDER_IN_FLIGHT")
-                        val diagnosticChannel = runCatching {
+                        val diagnosticChannel = if (diagnosticSink == null) null else runCatching {
                             val supported = plugin.descriptor.info.capabilities
                                 ?.getBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE) == true
-                            if (diagnosticSink != null) {
-                                OcrPluginDiagnosticChannel.open(supported, binderCallStartedAt) { event ->
-                                    publishDiagnostic(event.forRequest(requestId, attempt, origin.first, origin.second))
-                                }
-                            } else null
+                            OcrPluginDiagnosticChannel.open(supported, binderCallStartedAt) { event ->
+                                publishDiagnostic(event.forRequest(requestId, attempt, origin.first, origin.second))
+                            }
                         }.getOrNull()
                         val result = try {
                             requireCurrentRead()
@@ -693,21 +691,19 @@ class OcrManager private constructor(
                                     "OCR_CLIENT_BINDER_CALL_SUCCESS", requestId, attempt, "BINDER_IN_FLIGHT",
                                     result = "SUCCESS", elapsedMs = SystemClock.elapsedRealtime() - binderCallStartedAt
                                 )
-                                val extras = it.firstOrNull()?.extras
-                                // Optional diagnostics must never turn a successful recognition into a failure.
-                                runCatching {
+                                // Result extras and the pipe carry independent transport evidence.
+                                // Without a sink (or a result extras carrier), there is nothing to report here.
+                                if (diagnosticSink != null) runCatching {
+                                    val extras = it.firstOrNull()?.extras ?: return@runCatching
                                     val metrics = OcrPerformanceDiagnostics.fields(
                                         { key ->
                                             runCatching {
-                                                extras
-                                                    ?.takeIf { bundle ->
-                                                        bundle.containsKey(key)
-                                                    }?.getLong(key)
+                                                extras.takeIf { bundle -> bundle.containsKey(key) }?.getLong(key)
                                             }.getOrNull()
                                         },
-                                        { key -> runCatching { extras?.getString(key) }.getOrNull() },
-                                    ) + ("metricsCarrier" to if (extras == null) "UNAVAILABLE" else "RESULT_EXTRAS")
-                                    if (extras != null) emitFact(origin,
+                                        { key -> runCatching { extras.getString(key) }.getOrNull() },
+                                    ) + ("metricsCarrier" to "RESULT_EXTRAS")
+                                    emitFact(origin,
                                         "OCR_CLIENT_PLUGIN_TIMINGS", requestId, attempt, "REQUEST_PERFORMANCE",
                                         performanceFields = metrics
                                     )
@@ -1000,12 +996,7 @@ class OcrManager private constructor(
             val report = host.discoverInstalledWithDiagnostics(
                 onDiagnostic = { message ->
                     // Management owns a temporary probe, not the live recognition state machine.
-                    publishDiagnostic(
-                        ocrDiagnosticEventFromMessage(
-                            message,
-                            originalRequestId = requestId, correlationId = origin.first, trustedHostCallback = true
-                        )
-                    )
+                    emitDiagnostic(origin, message, requestId)
                 },
             )
             emitFact(origin, 
@@ -1307,6 +1298,7 @@ class OcrManager private constructor(
         faultConfirmed: Boolean = false,
         waitLimitMs: Long? = null,
     ) {
+        if (diagnosticSink == null) return
         publishDiagnostic(
             OcrDiagnosticEvent(
                 code, requestId, attempt, phase, result,
@@ -1323,6 +1315,7 @@ class OcrManager private constructor(
         message: String,
         originalRequestId: String? = null
     ) {
+        if (diagnosticSink == null) return
         val event = ocrDiagnosticEventFromMessage(message, originalRequestId = originalRequestId, trustedHostCallback = true)
         // Existing bounded host diagnostic callbacks retain their own request identity.
         publishDiagnostic(event.copy(correlationId = origin?.first, diagnosticScope = origin?.second))
