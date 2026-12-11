@@ -22,7 +22,10 @@ internal data class ReadingSurface(
     val images: Int? = null,
     val commentCount: Int? = null,
     val likes: Int? = null,
-    val progress: List<Pair<ScreenBounds, Int>> = emptyList()
+    val progress: List<Pair<ScreenBounds, Int>> = emptyList(),
+    // The structural identity and close control may be proven even when
+    // the reading plan, progress or image position cannot be consumed.
+    val readingEvidenceComplete: Boolean = true
 )
 
 private fun NodeSnapshot.walk(): Sequence<NodeSnapshot> = sequence {
@@ -104,7 +107,6 @@ internal object DynamicReadingPage {
             val countNode = named("include_feed_tv_comment")
             val likeNode = named("include_feed_tv_like")
             val bodyNode = named("include_feed_text")
-            if (listOfNotNull(indexNode, countNode, likeNode, bodyNode).any { !textKnown(it) }) return null
             val match = imageIndex.matchEntire(indexNode?.label().orEmpty())
             val current = match?.groupValues?.get(1)?.toIntOrNull()
             val total = match?.groupValues?.get(2)?.toIntOrNull()
@@ -117,9 +119,16 @@ internal object DynamicReadingPage {
             // The comment container also exists while collapsed. Its displayed
             // panel state, unlike image identity, is a geometric UI-state fact.
             val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visible() && it.bounds.intersect(w) != null }
+            if (listOfNotNull(indexNode, countNode, likeNode, bodyNode).any { !textKnown(it) }) {
+                return ReadingSurface(
+                    if (overlay == null) ReadingKind.IMAGE else ReadingKind.IMAGE_COMMENTS,
+                    close, null, readingEvidenceComplete = false
+                )
+            }
             if (overlay != null) {
                 val list = overlay.walk().singleOrNull { it.id("list_view_feed_comment") && it.kind("RecyclerView") }
-                if (list?.walk()?.any { !textKnown(it) } == true) return null
+                if (list?.walk()?.any { !textKnown(it) } == true)
+                    return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, null, readingEvidenceComplete = false)
                 val input = overlay.walk().singleOrNull { it.id("feed_comment_input_layout") && it.visible() }
                 val readingRegion = safeViewport(list?.takeIf { it.visible() }?.bounds?.intersect(w)?.intersect(overlay.bounds),
                     listOfNotNull(input?.bounds))
@@ -183,7 +192,9 @@ internal object DynamicReadingPage {
             .filter { it.visible() && (it.clickable || it.longClickable || it.editable || it.hasClickAction == true) }.map { it.bounds }
         // End markers, post counts, text and progress consume this list.
         // The surrounding header's unrelated text is not part of that proof.
-        if (list.walk().any { !textKnown(it) }) return null
+        if (list.walk().any { !textKnown(it) })
+            return ReadingSurface(ReadingKind.ORDINARY, header.children.first().safe(w), null,
+                readingEvidenceComplete = false)
         val relevant = list.walk().filter { it.visible() }.toList()
         val terminal = relevant.firstOrNull { it.label() in setOf("没有更多评论了", "暂无评论", "相似动态") }
         val limit = terminal?.bounds?.top ?: list.bounds.bottom

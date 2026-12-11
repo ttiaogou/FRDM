@@ -298,15 +298,18 @@ internal class ProfileTransaction(
                     // Only the reserved avatar action plus two fresh exclusive page observations
                     // may establish arrival. An unknown receipt alone neither proves nor denies it.
                     val current = nav.settledTransition(auth, origin) {
-                        profileSurface(it) != null && (profileWindow == null || it.window.windowId == profileWindow)
+                        profileSurface(it, requireText = false) != null &&
+                            (profileWindow == null || it.window.windowId == profileWindow)
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     if (origin(current)) {
                         if (entry.status == GestureStatus.COMPLETED)
                             runtime.reportPageFact(auth, "PROFILE_ENTRY_NO_PROGRESS", faultConfirmed = true)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
-                        val surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                         profileWindow = current.window.windowId
+                        // Arrival is proved independently; the ID search still
+                        // requires all of its potential visible label candidates.
+                        val surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                         var found = profileId(surface)
                         if (found.value == null && !found.conflict && !scroll.submitted) {
                             val viewport = profileViewport(surface)

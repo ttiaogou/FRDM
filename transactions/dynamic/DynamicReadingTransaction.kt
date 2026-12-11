@@ -154,7 +154,9 @@ internal class DynamicReadingTransaction(
                     } else {
                         val surface = observed?.takeIf(::owns)
                             ?: return pageUnconfirmed(auth, "DYNAMIC_READING_PHASE_CHANGED")
-                        if (surface.kind != phase || (p.kind == Kind.HORIZONTAL && surface.position == null)) {
+                        if (!surface.readingEvidenceComplete || surface.kind != phase ||
+                            (p.kind == Kind.HORIZONTAL && surface.position == null)
+                        ) {
                             // Missing local progress evidence is not a failed page identity.
                             if (clock() < deadline) return 250L
                             pending = null
@@ -195,7 +197,7 @@ internal class DynamicReadingTransaction(
                 Kind.COMMENTS -> when {
                     observed?.kind == ReadingKind.IMAGE_COMMENTS -> {
                         pending = null
-                        if (status != GestureStatus.NOT_DISPATCHED &&
+                        if (observed.readingEvidenceComplete && status != GestureStatus.NOT_DISPATCHED &&
                             (observed.position == null || p.before?.position == null || observed.position == p.before.position)
                         ) {
                             phase = null
@@ -253,6 +255,16 @@ internal class DynamicReadingTransaction(
         }
         val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed(auth, "DYNAMIC_DETAIL_UNCONFIRMED")
         if (surface.kind == ReadingKind.VIDEO) {
+            returnRequested = true
+            return finish(auth)
+        }
+        if (!surface.readingEvidenceComplete) {
+            // Before preparation, missing content cannot create a reading plan.
+            // Once the existing interval is running, its expiry is independent
+            // of content completeness. The verified close still needs a live page.
+            if (phase == null) return pageUnconfirmed(auth, "DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
+            val remaining = deadline - clock()
+            if (remaining > 0) return minOf(250L, remaining)
             returnRequested = true
             return finish(auth)
         }

@@ -145,11 +145,11 @@ internal class PersonalDynamicTransaction(
         if (plan == null) {
             if (!entry.submitted) {
                 var page = nav.readExistingOrFresh(auth, origin) ?: return
-                var tab = profileShell(page)?.let(::personalDynamicTab)
+                var tab = profileShell(page, requireText = false)?.let(::personalDynamicTab)
                 if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
                     // Recheck the actual parent using the existing navigation confirmation.
                     page = nav.confirmed(auth, page, origin) ?: return
-                    tab = profileShell(page)?.let(::personalDynamicTab)
+                    tab = profileShell(page, requireText = false)?.let(::personalDynamicTab)
                 }
                 if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
                     failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"

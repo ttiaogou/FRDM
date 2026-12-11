@@ -68,7 +68,9 @@ internal class ChatSurface(
                 it.directionEvidence == DirectionEvidence.SAME_ROOT_AVATAR &&
                 it.avatarBounds != null
         } ?: return null
-        val tree = PageTree.read(page) ?: return null
+        // The message parser above has already proved the incoming row and
+        // its same-root direction. This remaining search consumes geometry.
+        val tree = PageTree.read(page, requireText = false) ?: return null
         return tree.visible
             .singleOrNull { e ->
                 e.id == "message_iv_userphoto" &&

@@ -567,7 +567,8 @@ class PublicTransactionTest {
                 children = listOf(body))
             val content = node("message_content_layout", "RelativeLayout", ScreenBounds(0, 100, 400, 180),
                 children = listOf(payload))
-            val incoming = node("message_iv_avatar_container", "RelativeLayout", ScreenBounds(10, 110, 70, 170))
+            val incoming = node("message_iv_avatar_container", "RelativeLayout", ScreenBounds(10, 110, 70, 170),
+                children = listOf(node("message_iv_userphoto", "ImageView", ScreenBounds(12, 112, 68, 168), click = true)))
             val message = node("message_root", "RelativeLayout", ScreenBounds(0, 100, 400, 180),
                 children = listOf(content, incoming))
             val list = node("message_chat_recycler_view", "RecyclerView", ScreenBounds(0, 80, 400, 680),
@@ -602,6 +603,37 @@ class PublicTransactionTest {
         // Neither a different title nor a different window proves a write.
         assertTrue(surface.matchesMessageTarget("目标", 1))
         val original = checkNotNull(chatSurface(chat(false)))
+        assertEquals(ScreenBounds(12, 112, 68, 168), original.peerAvatar())
+        fun partialChat(omitBody: Boolean): PageSnapshot {
+            val full = chat(false)
+            fun sampled(n: NodeSnapshot, index: Int): NodeSnapshot {
+                val children = n.children.mapIndexed { i, child -> sampled(child, i) }.toMutableList()
+                val field = NodeSnapshot.FieldRead.COMPLETE
+                if (index == -1) children += NodeSnapshot("android.widget.TextView", "$MOMO:id/other",
+                    "prefix", null, screen, true, false, emptyList(), true,
+                    originalChildCount = 0, indexInParent = children.size,
+                    classNameRead = field, viewIdRead = field, textRead = NodeSnapshot.FieldRead.TRUNCATED,
+                    contentDescriptionRead = field)
+                val omitted = omitBody && n.viewId == "$MOMO:id/message_tv_layouttextview"
+                val protected = n.editable || n.password
+                return NodeSnapshot(n.className, n.viewId, n.text.takeUnless { protected },
+                    n.contentDescription.takeUnless { protected }, n.bounds, n.visibleToUser, n.clickable,
+                    children, omitted || children.any { it.truncated }, editable = n.editable,
+                    enabled = n.enabled, password = n.password, scrollable = n.scrollable,
+                    canScrollForward = n.canScrollForward, canScrollBackward = n.canScrollBackward,
+                    originalChildCount = children.size, indexInParent = index,
+                    classNameRead = field, viewIdRead = field,
+                    textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED
+                        else if (omitted) NodeSnapshot.FieldRead.TRUNCATED else field,
+                    contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
+            }
+            return full.copy(nodes = sampled(full.nodes, -1), partialReason = ReadRejection.BUDGET_FIELD,
+                windowRevisionAfterCapture = full.windowRevision, windowRevisionAtDeliveryCheck = full.windowRevision)
+        }
+        val partial = partialChat(false)
+        assertEquals(original.peerAvatar(), checkNotNull(chatSurface(partial)).peerAvatar())
+        assertNull(checkNotNull(chatSurface(partialChat(true))).peerAvatar())
+        assertNull(chatSurface(partial.copy(windowRevisionAtDeliveryCheck = 2L)))
         val changed = checkNotNull(chatSurface(chat(false, text = "新消息")))
         assertTrue(original.anchors.isNotEmpty())
         assertTrue(changed.anchors.isNotEmpty())

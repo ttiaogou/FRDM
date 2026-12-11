@@ -191,7 +191,12 @@ class DynamicReadingTest {
         val image = checkNotNull(DynamicReadingPage.read(sampled("image-rich", null)))
         check(image.position?.current == 8 && image.position?.total == 9)
         check(image.commentCount == 129 && image.commentControl != null)
-        check(DynamicReadingPage.read(sampled("image-rich", "include_feed_tv_index")) == null)
+        val missingIndex = sampled("image-rich", "include_feed_tv_index")
+        val limited = checkNotNull(DynamicReadingPage.read(missingIndex))
+        check(limited.kind == ReadingKind.IMAGE && limited.close == image.close)
+        check(!limited.readingEvidenceComplete && limited.position == null && limited.viewport == null &&
+            limited.commentControl == null && limited.body.isEmpty() && limited.comments.isEmpty() &&
+            limited.progress.isEmpty())
         check(DynamicReadingPage.read(sampled("video", null, unknownStructure = true)) == null)
         check(DynamicReadingPage.read(video.copy(windowRevisionAtDeliveryCheck = 2L)) == null)
 
@@ -204,6 +209,27 @@ class DynamicReadingTest {
         h.advance()
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(h.requests.size == 2 && h.requests.all { it.intent is GestureIntent.Tap })
+
+        // Missing index is not a missing page. Before content preparation it
+        // cannot start a plan, and after preparation it cannot veto expiry/return.
+        val imageVisit = DetailHarness("image-rich")
+        imageVisit.modifyDetail = { missingIndex.nodes }
+        imageVisit.partialDetail = true
+        imageVisit.advance()
+        check(imageVisit.child.confirmsScopedPage(missingIndex))
+        imageVisit.advance()
+        check(imageVisit.outcome == null && imageVisit.requests.size == 1)
+        check("DYNAMIC_READING_EVIDENCE_UNAVAILABLE" in imageVisit.faults)
+        check(imageVisit.confirmedFaults.isEmpty())
+        imageVisit.modifyDetail = { it }
+        imageVisit.partialDetail = false
+        imageVisit.advance()
+        imageVisit.now += 20_000
+        imageVisit.modifyDetail = { missingIndex.nodes }
+        imageVisit.partialDetail = true
+        imageVisit.advance()
+        check(imageVisit.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(imageVisit.requests.size == 2 && imageVisit.requests.all { it.intent is GestureIntent.Tap })
     }
 
     private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
