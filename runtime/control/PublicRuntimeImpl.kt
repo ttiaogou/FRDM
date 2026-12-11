@@ -1116,17 +1116,33 @@ class PublicRuntimeImpl(
         evidence: PageSnapshot,
         sampled: AccessibilityStatus,
         epoch: Long
-    ): AccessibilityReadResult.Rejected? {
-        fun candidateCurrentLocked(): Boolean {
-            if (!currentRun(evidence.generation)) return false
+    ): AccessibilityReadResult<PageSnapshot>? {
+        fun candidateFailureLocked(preserveContent: Boolean = false): AccessibilityReadResult<PageSnapshot>? {
+            if (!currentRun(evidence.generation)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val now = accessibility.status()
             reconcileLocked(now)
-            return evidenceEpoch == epoch && now == sampled &&
-                now.rejection() == null && !editorInFlight && pendingAction?.reported != false
+            if (evidenceEpoch != epoch || now.rejection() != null ||
+                editorInFlight || pendingAction?.reported == false
+            ) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            if (now == sampled) return null
+            // A completed read is still a sampled fact when only its content
+            // revision advanced. It is not a confirmed destination or a usable page.
+            if (preserveContent && now.windowRevision > sampled.windowRevision &&
+                now.copy(windowRevision = sampled.windowRevision) == sampled
+            ) {
+                return AccessibilityReadResult.Partial(
+                    evidence.copy(
+                        partialReason = ReadRejection.STALE,
+                        windowRevisionAtDeliveryCheck = now.windowRevision
+                    ),
+                    ReadRejection.STALE
+                )
+            }
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
         }
 
         val (owner, alternatives, reporter) = synchronized(lock) {
-            if (!candidateCurrentLocked()) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            candidateFailureLocked(preserveContent = true)?.let { return it }
             val current = lease
             if (current == null || businesses.size < 2) {
                 installCompletePageLocked(evidence)
@@ -1149,10 +1165,13 @@ class PublicRuntimeImpl(
             it.second.getOrNull() == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
         }
 
-        fun ownershipCurrentLocked(): Boolean =
-            candidateCurrentLocked() && lease === owner &&
-                alternatives.size == businesses.size - 1 &&
-                alternatives.all { businesses[it.id] === it }
+        fun ownershipFailureLocked(preserveContent: Boolean = false): AccessibilityReadResult<PageSnapshot>? {
+            val failure = candidateFailureLocked(preserveContent)
+            if (lease !== owner || alternatives.size != businesses.size - 1 ||
+                alternatives.any { businesses[it.id] !== it }
+            ) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return failure
+        }
 
         fun reportEligibleLocked(): Boolean =
             reporter != null && businesses[owner.businessId] === reporter &&
@@ -1160,7 +1179,9 @@ class PublicRuntimeImpl(
                 !editorInFlight && returning == null && closingNavigation == null
 
         val report = synchronized(lock) {
-            if (!ownershipCurrentLocked()) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            ownershipFailureLocked(
+                preserveContent = !callbackFailed && !unresolved && matched.size <= 1
+            )?.let { return it }
             if (callbackFailed || unresolved || matched.size > 1) {
                 // A failed or inconclusive competing judgment is not exclusion.
                 // Neither the old owner nor a destination may act on this candidate.
@@ -1214,14 +1235,14 @@ class PublicRuntimeImpl(
             runCatching {
                 checkNotNull(reporter).roundOutcomeOnHandoff(owner, evidence) {
                     synchronized(lock) {
-                        ownershipCurrentLocked() && reportEligibleLocked() && page == null
+                        ownershipFailureLocked() == null && reportEligibleLocked() && page == null
                     }
                 }
             }.getOrNull()
         } else null
 
         return synchronized(lock) {
-            if (!ownershipCurrentLocked()) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            ownershipFailureLocked()?.let { return@synchronized it }
             val outcome = reported.takeIf { reportEligibleLocked() }
             clearOwnershipLocked("MAIN_PAGE_CHANGED", outcome, evidence)
             installCompletePageLocked(evidence)
