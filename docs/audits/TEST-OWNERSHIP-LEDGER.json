@@ -191,6 +191,7 @@
         "sourceMessageSemanticsKeepFrameEvidenceAndTransactionOutcomeSeparate",
         "sourceRuntimeSemanticsPreserveDeferralUnknownAndExplicitFault",
         "runtimeArchiveLabelsFollowOnlyAuthorityFacts",
+        "runtimeSourceWaitAndCycleLabelsPreserveAuthorityAndMissingFacts",
         "sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults",
         "exactAdmissionPreservesByteLimitIncludingOneByteOver",
         "delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff",

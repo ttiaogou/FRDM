@@ -1,11 +1,19 @@
 # Main 检查点
 
-## C3-02｜公共运行层解耦第一子步：D03归档标签退役候选（CI_PENDING / 设备 NOT_RUN）
+## C3-02｜第二子步 M13/M14/M15 等待、手势与闭环语义迁移（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 专项分支 obs/semantic-isolation-20261211，基线 15c0fc0ab5470db8121a8a70dd7d2647505a6692，D03实际CI48786182945 completed/success，架构、全模块登记回归、真实编译边界、双APK构建及配对发布通过，CodeQL skipped，Gradle557/Python49。D03源码退役与自动化核销，不移除MAIN-OBS-001。Main仍42a6b3c7，所有阶段后统一整合。已实读AGENTS及00/01/02/03/04/05/06/07/11/12/13/14/15、架构治理、业务回归保护、V1.0第6节、治理四件套/台账。
+- M13：宿主原ACTION_REQUESTED/DISPATCHED/RECEIPT_WAIT_STARTED/RESULT、WAIT_STARTED/ENDED、ENGINE_REJECTED的阶段/对象/原因/真实期限属性及原action/request+leaf条件物理删除，归现有ObservationRecord.fromRuntime。仅传原waitObject/waitLimitMs、真实kind/outcome/reason及原correlation；不新增期限、计时、超时或恢复状态；原输入及其他源等待语义不改。
+- M14：宿主原仅请求/提交记录intent及真实bounds/duration，实际gestureStatus/reason、generatedStart/End与有两端才计算dx规则完整迁入fromRuntime，宿主仅传原始类型转换（既有ObservationFaultBounds，不新增DTO）。原符号名称、坐标顺序、浮点差值、缺一端不算位移、实际结果不重复意图均保留。M15：原businessId/root task+kind/outcome/roundOutcome判断phase及child_result_status字段迁入fromRuntime；正常PAGE_SNAPSHOT无cycle，准入成功START、拒绝STEP、真实release COMPLETE/DEFERRED/ABORT及原result解释不变，不推断业务完成。旧cycle参数及App 4个相关import删除，无兼容重载；原D03映射及既有序列、容量、隐私/codec/incident/store不改。其他平台scope、遮挡、未知原事件和采集时间字段仍由宿主传原有属性，留后续M05/M06最小交接核查，不能宣称宿主完全薄化。
+- B05现有ObservationTest新增 runtimeSourceWaitAndCycleLabelsPreserveAuthorityAndMissingFacts 走实际submit验证原身份、全部等待阶段/无期限、真实终态、缺失身份不伪造等待、闭环phase/result及缺一端不算位移；原 scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget 改实际fromRuntime构造并新增原字段逐项相等、原cycle/事件预算/物理等待耗时/codec/遮挡断言全部保留；原C1持久化导出与D03实际组合使用原真实businessId/roundOutcome等价接入，无旧cycle重载。Gradle557→558/Python49；无新增文件/入口/线程/队列/状态/重试或补偿，运行层生产代码本批未改。
+- 未完成：M05/M06原PublicRuntimeImpl.factLocked权威锁内同步事实签发及最小接纳边界实证（本批语义仍同步计算，绝不冒称解耦），D04原evidenceMissing及missing参数链和961有效断言继续保留；C3-03/04、C4—C6、Main整合、最终删除反证与真机。无本地完整Android构建，继续授权远端CI。下一恢复点先核实本次CI，再进入C3-02剩余M05/M06与D04条件裁决。
+
+## C3-02｜公共运行层解耦第一子步：D03归档标签退役（CI48786182945 PASS / 设备 NOT_RUN）
 
 - 专项分支 obs/semantic-isolation-20261211，基线 0bc3c5f666d99873503571e165046f4d0ff0e235，C2-03 CI48784177729 completed/success，Main仍42a6b3c7，全部批次后统一整合。已实读AGENTS及00/01/02/03/04/11/12/13/14/15、架构治理与业务回归保护、V1.0第6节、治理四件套/台账。C3-01真实载荷/关联组合前置已通过，不重复施工。
 - 真实同步链审计：PublicRuntimeImpl.factLocked在原权威锁内同步构造RuntimeFact并调用sink→FreedomApplication.fromRuntime/submit；调用点涉及stopLocked/clearOwnershipLocked、start、执行开始/结束、unknownEvent、子授权/消费、动作预约/派发/回执/排空、页面/editor等；STOPPED事实在running=false及租约撤权前、OWNERSHIP_RELEASED在清除前、CHILD_RESULT_CONSUMED在实际消费后且子栈弹出前、ACTION_RESULT在真实reported/unknown赋值后但释放及调度前。不能机械尾移，否则原身份/实际因果、取证时刻与原物理排空不变量可能改变。C3-01只证明下游关联及无关载荷准备不阻塞实际停启，不能证明同源锁内所有加工无等待。本批先独立完成D03实际代码退役，再分步迁移M13/M14/M15、原位最小交接和真实阻塞验证，整体C3-02仍PENDING。
 - D03：RuntimeTypes.RuntimeFact删除两个观测专属字段faultSeries/faultBoundary（35→33字段），PublicRuntimeImpl.factLocked原两组字符串生成及FreedomApplication两处转发物理删除；原实际权威kind/outcome/faultConfirmed、根叶身份、scope、pageSnapshot、原context及所有调用点/锁/物理执行不变。既有ObservationRecord.fromRuntime按原kind、明确faultConfirmed等价生成PAGE_SUPPLY/SERIES_RECOVERED、TRANSACTION_ENDED、ACTION_ENDED、RUN_ENDED；未证实PAGE_UNAVAILABLE、CHILD_RESULT_REJECTED、ACTION_RESULT、STARTED不补写这些标签。原Incident及存储消费者、历史字段协议不改，不新增载体/入口/线程/队列/重试/补偿。默认分支代码搜索定位5个引用文件并核对专项固定SHA实际文件、构造唯一PublicRuntimeImpl；删除后对应五文件无旧字段名；最终全编译仍待CI。
-- 测试：原RuntimeAuthorizationTest平台错误、真实恢复与预算断言保留，原归档字符串断言等效迁至真实RuntimeObservationContractTest的生产fromRuntime接线，实际故障PAGE_SUPPLY、下一代PAGE_AVAILABLE/SERIES_RECOVERED及原STOPPED/RUN_ENDED、原关联阻塞期间新代实际执行及原接受断言保留；原B05新增runtimeArchiveLabelsFollowOnlyAuthorityFacts覆盖全部标签与负向场景，走实际submit和真实事件、源身份及原平台字段。Gradle556→557/Python49不变，无新文件。D03源码退役候选，实际CI通过后核销该子项；D04 evidenceMissing及上游missing及RuntimeAuthorizationTest:961原缺失断言暂完整保留，尚未取得等效删除反证，不用UNKNOWN替代。
+- 测试：原RuntimeAuthorizationTest平台错误、真实恢复与预算断言保留，原归档字符串断言等效迁至真实RuntimeObservationContractTest的生产fromRuntime接线，实际故障PAGE_SUPPLY、下一代PAGE_AVAILABLE/SERIES_RECOVERED及原STOPPED/RUN_ENDED、原关联阻塞期间新代实际执行及原接受断言保留；原B05新增runtimeArchiveLabelsFollowOnlyAuthorityFacts覆盖全部标签与负向场景，走实际submit和真实事件、源身份及原平台字段。Gradle556→557/Python49不变，无新文件。D03源码退役及CI48786182945实际通过，该子项核销；D04 evidenceMissing及上游missing及RuntimeAuthorizationTest:961原缺失断言暂完整保留，尚未取得等效删除反证，不用UNKNOWN替代。
 - 未完成：M13/M14/M15宿主等待/手势/闭环等属性加工、M05/M06运行权威锁及最小交接实证、D04条件裁决、C3-03/04、C4—C6及Main整合、设备验证。本批仅D03，不冒称同步解耦完成；当前没有完整本地Android构建，继续授权远端全量CI。下一恢复点先核实本次CI，再完成C3-02剩余实际迁移与源权威交接专项。
 
 ## C2-03｜M04统一现场取证专项验收、D01旧策略核销（自动化 PASS / 设备 NOT_RUN）

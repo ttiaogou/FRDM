@@ -81,7 +81,7 @@ class RuntimeObservationContractTest {
                     fact.kind.name, fact.outcome.name, fact.reason,
                     ObservationCorrelation(runId = "run-${fact.generation}",
                         generation = fact.generation, taskId = fact.taskId, transactionId = fact.transactionId),
-                    emptyMap(), null, fact.faultConfirmed, fact.gestureStatus?.name)
+                    emptyMap(), fact.faultConfirmed, fact.gestureStatus?.name)
                 mapped.add(record)
                 receipts.add(fact to observation.submit(record))
             }

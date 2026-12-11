@@ -36,11 +36,8 @@ import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
-import com.freedom.observation.event.ObservationCycle
-import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeFactKind
-import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationFailureClass
@@ -51,7 +48,6 @@ import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.runtime.api.RuntimeControl
-import com.freedom.runtime.api.RuntimeFactOutcome
 import com.freedom.runtime.control.PublicRuntimeImpl
 import com.freedom.gesture.api.AndroidGestureSystem
 import java.io.File
@@ -208,64 +204,6 @@ class FreedomApplication : Application() {
             fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
-            // Intent belongs to the request (or a submission rejected before reservation).
-            // Later facts share the original action ID; do not repeat intent at the expense of
-            // the actual result, wait lifecycle, or obstruction evidence.
-            if (fact.kind == RuntimeFactKind.ACTION_REQUESTED ||
-                fact.kind == RuntimeFactKind.ACTION_SUBMISSION) {
-                fact.gestureKind?.let { attributes["gesture_kind"] = it }
-                fact.gestureDirection?.let { attributes["gesture_direction"] = it }
-                fact.gestureBounds?.let { attributes["requested_gesture_bounds"] = with(it) { "$left,$top,$right,$bottom" } }
-                fact.gestureDurationMs?.let { attributes["requested_gesture_duration_ms"] = it.toString() }
-            }
-            fact.gestureStatus?.let { attributes["gesture_status"] = it.name }
-            fact.gestureReason?.let { attributes["gesture_reason"] = it }
-            fact.generatedGestureStart?.let { attributes["generated_gesture_start_px"] = "${it.first},${it.second}" }
-            fact.generatedGestureEnd?.let { attributes["generated_gesture_end_px"] = "${it.first},${it.second}" }
-            val generatedStart = fact.generatedGestureStart
-            val generatedEnd = fact.generatedGestureEnd
-            if (generatedStart != null && generatedEnd != null) {
-                attributes["generated_gesture_dx_px"] = (generatedEnd.first - generatedStart.first).toString()
-            }
-            fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
-            // These are actual reservation, dispatch and result facts from the
-            // action owner, not a second timer or an interpretation of business progress.
-            if ((fact.actionId != null || fact.waitRequestId != null) && fact.transactionId != null) {
-                when (fact.kind) {
-                    RuntimeFactKind.ACTION_REQUESTED -> {
-                        attributes["wait_phase"] = "STARTED"
-                        attributes["wait_object"] = "GESTURE_RESULT"
-                        attributes["wait_reason"] = "ACTION_RESERVED"
-                    }
-                    RuntimeFactKind.ACTION_DISPATCHED -> {
-                        attributes["wait_phase"] = "CHANGED"
-                        attributes["wait_stage"] = "PLATFORM_DISPATCHED"
-                    }
-                    RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED -> {
-                        attributes["wait_phase"] = "CHANGED"
-                        attributes["wait_stage"] = "PLATFORM_CALLBACK_WAIT"
-                    }
-                    RuntimeFactKind.WAIT_STARTED -> {
-                        attributes["wait_phase"] = "STARTED"
-                        fact.waitObject?.let { attributes["wait_object"] = it }
-                        fact.reason?.let { attributes["wait_reason"] = it }
-                    }
-                    RuntimeFactKind.WAIT_ENDED -> {
-                        attributes["wait_phase"] = "ENDED"
-                        fact.reason?.let { attributes["wait_end_reason"] = it }
-                    }
-                    RuntimeFactKind.ACTION_RESULT -> {
-                        attributes["wait_phase"] = "ENDED"
-                        attributes["wait_end_reason"] = fact.reason?.takeIf { it.isNotBlank() } ?: fact.outcome.name
-                    }
-                    RuntimeFactKind.ACTION_SUBMISSION -> if (fact.reason == "ENGINE_REJECTED") {
-                        attributes["wait_phase"] = "ENDED"
-                        attributes["wait_end_reason"] = "ENGINE_REJECTED"
-                    }
-                    else -> Unit
-                }
-                fact.waitLimitMs?.let { attributes["wait_limit_ms"] = it.toString() }
-            }
             fact.obstruction?.let { blocked ->
                 attributes["blocked_window_id"] = blocked.windowId.toString()
                 attributes["blocked_window_type"] = blocked.windowType.toString()
@@ -288,18 +226,6 @@ class FreedomApplication : Application() {
                 // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
                 attributes["captured_elapsed_ms"] = "ms${snapshot.capturedAtMillis}"
             }
-            val cycle = if (fact.kind != RuntimeFactKind.PAGE_SNAPSHOT && fact.businessId != null && fact.taskId != null) {
-                val phase = when (fact.kind) {
-                    RuntimeFactKind.ADMISSION -> if (fact.outcome == RuntimeFactOutcome.SUCCESS) ObservationCyclePhase.START else ObservationCyclePhase.STEP
-                    RuntimeFactKind.OWNERSHIP_RELEASED -> when (fact.roundOutcome) {
-                        RuntimeRoundOutcome.COMPLETE -> ObservationCyclePhase.COMPLETE
-                        RuntimeRoundOutcome.DEFERRED -> ObservationCyclePhase.DEFERRED
-                        null -> ObservationCyclePhase.ABORT
-                    }
-                    else -> ObservationCyclePhase.STEP
-                }
-                ObservationCycle(requireNotNull(fact.businessId), requireNotNull(fact.taskId), phase)
-            } else null
             val record = ObservationRecord.fromRuntime(
                 kind = fact.kind.name, outcome = fact.outcome.name, reason = fact.reason,
                 correlation = ObservationCorrelation(
@@ -310,8 +236,15 @@ class FreedomApplication : Application() {
                     pageIdentity = fact.pageVersion?.let { "page-" + it },
                     windowIdentity = fact.windowId?.let { "window-" + it }
                 ),
-                attributes = attributes, cycle = cycle,
-                faultConfirmed = fact.faultConfirmed, gestureStatus = fact.gestureStatus?.name
+                attributes = attributes,
+                faultConfirmed = fact.faultConfirmed, gestureStatus = fact.gestureStatus?.name,
+                businessId = fact.businessId, roundOutcome = fact.roundOutcome?.name,
+                childResultStatus = fact.childResultStatus?.name,
+                waitObject = fact.waitObject, waitLimitMs = fact.waitLimitMs,
+                gestureKind = fact.gestureKind, gestureDirection = fact.gestureDirection,
+                gestureBounds = fact.gestureBounds?.toObservationBounds(),
+                gestureDurationMs = fact.gestureDurationMs, gestureReason = fact.gestureReason,
+                generatedGestureStart = fact.generatedGestureStart, generatedGestureEnd = fact.generatedGestureEnd
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) {
