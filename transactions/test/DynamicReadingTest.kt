@@ -333,6 +333,26 @@ class DynamicReadingTest {
         }
     }
 
+    @Test fun commentEntryDifferentFirstImageCannotConfirmOriginalImageNoProgress() {
+        val h = DetailHarness("image-rich")
+        h.commentArrives = false
+        h.advance()
+        h.advance()
+        h.now += 60_000L
+        h.advance()
+        check(h.requests.size == 2 && h.outcome == null)
+        h.modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.endsWith("/include_feed_tv_index") == true) node.copyNode(text = "1/9") else node
+        } }
+        h.advance()
+        check(h.requests.size == 2 && h.confirmedFaults.isEmpty())
+        h.modifyDetail = { it }
+        h.now += 600L
+        h.advance()
+        check(h.requests.size == 3 && h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.confirmedFaults.isEmpty())
+    }
+
     @Test fun commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex() {
         val h = DetailHarness("image-rich")
         h.advance()

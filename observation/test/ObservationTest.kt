@@ -4067,6 +4067,95 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun obs07DeclaredFaultReasonsUseExistingIncidentSceneAndExportContract() {
+        // These are detached source-contract fixtures, not synthetic production faults.
+        // Producer tests exercise the corresponding runtime/transaction feedback.
+        val cases = listOf(
+            "PAGE_UNAVAILABLE" to "PLATFORM_ERROR",
+            "PAGE_UNAVAILABLE" to "QUERY_SLOT_BLOCKED_AFTER_DEADLINE",
+            "ACTION_GUARD_DENIED" to "FIRST_QUERY_SLOT_BLOCKED_AFTER_DEADLINE",
+            "PAGE_FAULT" to "EDITOR_QUERY_SLOT_BLOCKED_AFTER_DEADLINE",
+            "ACTION_RESULT" to "visualization_timeout",
+            "ACTION_RESULT" to "visualization_failed",
+            "CALLBACK_FAILED" to "ADMISSION_CALLBACK_FAILED",
+            "CALLBACK_FAILED" to "ROUND_OUTCOME_CALLBACK_FAILED",
+            "CALLBACK_FAILED" to "ACTION_CHANNEL_RELEASE_CONSUMER",
+            "PAGE_FAULT" to "PROFILE_ENTRY_NO_PROGRESS",
+            "PAGE_FAULT" to "RETURN_NO_PROGRESS",
+            "PAGE_FAULT" to "SCROLL_NO_PROGRESS",
+            "PAGE_FAULT" to "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS"
+        )
+        for ((kind, reason) in cases) {
+            val dir = Files.createTempDirectory("obs07-scene-contract").toFile()
+            val observation = Observation(dir, FakeClock())
+            try {
+                val nodes = AtomicLong()
+                val screenshots = AtomicLong()
+                observation.installSceneSource(nodeReader = { _, _ ->
+                    nodes.incrementAndGet()
+                    ObservationFaultScene(nodeReason = "BUSY")
+                }) { _, _ ->
+                    error("The original fault supplies the screenshot reader")
+                }
+                val owner = ObservationCorrelation(runId = "run-1", generation = 1,
+                    taskId = "task-1", transactionId = "leaf-1",
+                    actionId = "action-1".takeIf { kind in setOf("ACTION_RESULT", "ACTION_GUARD_DENIED") })
+                val ordinary = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "PAGE_UNAVAILABLE",
+                    ObservationResult.UNKNOWN, reason = "BUSY", correlation = owner,
+                    nonSensitiveContentConfirmed = true)
+                val busy = observation.submit(ordinary) as ObservationSubmission.Accepted
+                assertNull(busy.association.get(5, TimeUnit.SECONDS).incidentId)
+                assertEquals(0L, nodes.get())
+                assertEquals(0L, screenshots.get())
+                val actual = observation.submit(ordinary.copy(eventType = kind, reason = reason,
+                    result = ObservationResult.FAILURE, faultClass = ObservationFailureClass.UNKNOWN),
+                    ObservationFaultRequest(System.nanoTime()) {
+                        screenshots.incrementAndGet()
+                        ObservationFaultScene(screenshotReason = "PLATFORM_ERROR")
+                    }) as ObservationSubmission.Accepted
+                val incident = requireNotNull(actual.association.get(5, TimeUnit.SECONDS).incidentId)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                fun scenes() = observation.recent().filter {
+                    it.eventType == "PAGE_FAULT_SCENE" && it.correlation.parentEventId == actual.eventId
+                }
+                while (scenes().size < 2 && System.nanoTime() < deadline) Thread.sleep(10)
+                val parts = scenes()
+                assertEquals(reason, 2, parts.size)
+                assertEquals(1L, nodes.get())
+                assertEquals(1L, screenshots.get())
+                assertTrue(parts.all { it.incident?.incidentId == incident })
+                assertEquals("BUSY", parts.single { it.attributes["scene_part"] == "NODES" }
+                    .attachments.single { it.attachmentId == "node-tree" }.missingReason)
+                assertEquals("PLATFORM_ERROR", parts.single { it.attributes["scene_part"] == "SCREENSHOT" }
+                    .attachments.single { it.attachmentId == "screenshot" }.missingReason)
+                // Drain the actual producer and reopen the existing store for verified export.
+                observation.close()
+                assertTrue(observation.awaitTermination())
+                Observation(dir, FakeClock()).use { reader ->
+                    val done = CountDownLatch(1)
+                    val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+                    reader.export { exported.set(it); done.countDown() }
+                    assertTrue(done.await(5, TimeUnit.SECONDS))
+                    assertEquals(ObservationExportStatus.SUCCESS, exported.get().status)
+                    ZipFile(requireNotNull(exported.get().file)).use { zip ->
+                        val events = archiveLines(zip).map(ObservationCodec::decode)
+                        val fault = events.single { it.eventId == actual.eventId }
+                        assertEquals(reason, fault.reason)
+                        assertEquals(ObservationNature.FAULT, fault.nature)
+                        assertEquals(incident, fault.incident?.incidentId)
+                        assertEquals(2, events.count { it.eventType == "PAGE_FAULT_SCENE" &&
+                            it.correlation.parentEventId == actual.eventId && it.incident?.incidentId == incident })
+                        assertTrue(events.any { it.eventId == busy.eventId && it.incident == null })
+                    }
+                }
+            } finally {
+                observation.close()
+                observation.awaitTermination()
+                dir.deleteRecursively()
+            }
+        }
+    }
+
     @Test fun guardCauseAndUndispatchedResultAggregateWithinExactFaultScope() {
         val root = Files.createTempDirectory("obs-guard-scope").toFile()
         Observation(root, FakeClock(), startWorker = false).use { observation ->
