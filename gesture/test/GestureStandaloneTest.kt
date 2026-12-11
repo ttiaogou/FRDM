@@ -204,6 +204,40 @@ class GestureStandaloneTest {
         })
     }
 
+    @Test fun horizontalCalibrationSamplesStayInsideSelectedDistanceBand() {
+        val groups = listOf(.75f to .80f, .80f to .85f, .85f to .90f, .90f to .95f, .95f to .98f)
+        for (width in listOf(527f, 887f)) {
+            for (direction in HorizontalDirection.entries) {
+                val config = HorizontalSwipeConfig(direction, 96f, 96f + width, 100f, 1700f, 800f)
+                for ((low, high) in groups) {
+                    val band = config.copy(minSwipeDistance = width * low, maxSwipeDistance = width * high)
+                    val distances = mutableListOf<Float>()
+                    repeat(128) { seed ->
+                        val stroke = requireNotNull(HorizontalSwipePolicy.createSwipe(band, Random(seed)))
+                        val start = (stroke.commands.first() as GesturePathCommand.MoveTo).point
+                        val end = (stroke.commands.last() as GesturePathCommand.CubicTo).end
+                        val distance = if (direction == HorizontalDirection.LEFT_TO_RIGHT) end.x - start.x
+                            else start.x - end.x
+                        assertTrue(distance in band.minSwipeDistance..requireNotNull(band.maxSwipeDistance))
+                        assertTrue(stroke.commands.all { command ->
+                            val points = when (command) {
+                                is GesturePathCommand.MoveTo -> listOf(command.point)
+                                is GesturePathCommand.LineTo -> listOf(command.point)
+                                is GesturePathCommand.CubicTo -> listOf(command.control1, command.control2, command.end)
+                            }
+                            points.all { it.x in band.minX..band.maxX && it.y in band.minY..band.maxY }
+                        })
+                        distances += distance
+                    }
+                    assertTrue(distances.max() > distances.min())
+                }
+                assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = 1f), Random(0)))
+                assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = width + 1f), Random(0)))
+                assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = Float.NaN), Random(0)))
+            }
+        }
+    }
+
     @Test fun horizontalPagingCompilerReservesEdgesAndSamplesMiddleBand() {
         val viewport = ScreenRect(0, 100, 1080, 1700)
         val coordinates = GestureExecutionContext(metrics.toGestureCoordinateContext())
