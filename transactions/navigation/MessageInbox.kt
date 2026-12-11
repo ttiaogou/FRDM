@@ -2,7 +2,6 @@ package com.freedom.transactions.navigation
 
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
-import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
 
@@ -46,9 +45,7 @@ fun messageInboxWorkspace(
     // or other-layout gaps cannot establish uniqueness or exclude greetings.
     val partial = page.partialReason != null
     if (partial && (page.sampledRevisionsUnchanged != true ||
-            page.partialReason !in setOf(ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_NODES,
-                ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD, ReadRejection.BUDGET_TIME,
-                ReadRejection.NODE_UNAVAILABLE, ReadRejection.NOT_TARGET))
+            page.partialReason?.isLocalTreeLimitation() != true)
     ) return reject("INBOX_PARTIAL_TREE")
     val entries = ArrayList<Pair<NodeSnapshot, List<NodeSnapshot>>>()
     var excludedOmission = false

@@ -199,6 +199,64 @@ class PublicTransactionTest {
         assertNull(messageInboxWorkspace(partial(listOf(pager, bottom, excluded, greeting))))
     }
 
+    @Test fun pageTreePreservesOnlyProvenExcludedDescendantOmissions() {
+        fun sampled(id: String, kind: String, index: Int, children: List<NodeSnapshot> = emptyList(),
+                    count: Int = children.size, truncated: Boolean = false, editable: Boolean = false,
+                    password: Boolean = false, gaps: List<NodeSnapshot.ChildGap> = emptyList(),
+                    text: String? = null, bounds: ScreenBounds = screen, click: Boolean = false,
+                    idRead: NodeSnapshot.FieldRead = NodeSnapshot.FieldRead.COMPLETE): NodeSnapshot =
+            NodeSnapshot("android.widget.$kind", "$MOMO:id/$id", text, null, bounds, true, click,
+                children, truncated, editable = editable, enabled = true, password = password,
+                originalChildCount = count, indexInParent = index,
+                classNameRead = NodeSnapshot.FieldRead.COMPLETE, viewIdRead = idRead,
+                textRead = if (editable || password) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE,
+                contentDescriptionRead = if (editable || password) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE,
+                childGaps = gaps)
+        val bar = sampled("appbar_layout", "LinearLayout", 0)
+        val tabs = sampled("tabs", "HorizontalScrollView", 1)
+        val back = sampled("iv_back", "ImageView", 2, bounds = ScreenBounds(10, 10, 50, 60), click = true)
+        val identity = sampled("tv_user_id", "TextView", 3, text = "12345678")
+        val gap = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE))
+        val editor = sampled("editor", "EditText", 4, count = 1, truncated = true, editable = true, gaps = gap)
+        fun partial(excluded: NodeSnapshot, extra: List<NodeSnapshot> = emptyList()) =
+            page(sampled("root", "FrameLayout", -1, listOf(bar, tabs, back, identity, excluded) + extra,
+                truncated = true)).copy(partialReason = ReadRejection.NODE_UNAVAILABLE,
+                    windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
+
+        val snapshot = partial(editor)
+        val surface = checkNotNull(profileSurface(snapshot))
+        assertEquals(back.bounds, backControl(surface.tree, ReturnSource.PROFILE))
+        assertEquals("12345678", profileId(surface).value)
+        val editorEntry = surface.tree.entries.single { it.node === editor }
+        assertFalse(surface.tree.usable(editorEntry))
+        val protected = sampled("password", "EditText", 4, count = 1, truncated = true, password = true, gaps = gap)
+        val protectedTree = checkNotNull(PageTree.read(partial(protected)))
+        assertFalse(protectedTree.entries.any { it.node === protected })
+
+        val ordinary = sampled("other", "FrameLayout", 4, count = 1, truncated = true, gaps = gap)
+        assertNull(PageTree.read(partial(ordinary)))
+        val unknownGap = sampled("editor", "EditText", 4, count = 1, truncated = true, editable = true)
+        assertNull(PageTree.read(partial(unknownGap)))
+        val unknownId = sampled("editor", "EditText", 4, count = 1, truncated = true, editable = true,
+            gaps = gap, idRead = NodeSnapshot.FieldRead.UNKNOWN)
+        assertNull(PageTree.read(partial(unknownId)))
+        val staleGap = sampled("editor", "EditText", 4, count = 1, truncated = true, editable = true,
+            gaps = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.STALE)))
+        assertNull(PageTree.read(partial(staleGap)))
+        assertNull(PageTree.read(snapshot.copy(windowRevisionAtDeliveryCheck = 2L)))
+        assertNull(PageTree.read(snapshot.copy(windowRevisionAfterCapture = null, windowRevisionAtDeliveryCheck = null)))
+        assertNull(PageTree.read(snapshot.copy(partialReason = ReadRejection.STALE)))
+
+        val duplicate = sampled("iv_back", "ImageView", 5, bounds = back.bounds, click = true)
+        assertNull(backControl(checkNotNull(PageTree.read(partial(editor, listOf(duplicate)))), ReturnSource.PROFILE))
+        val conflictingId = sampled("tv_user_id", "TextView", 5, text = "87654321")
+        val conflict = profileId(checkNotNull(profileSurface(partial(editor, listOf(conflictingId)))))
+        assertTrue(conflict.conflict)
+        assertNull(conflict.value)
+        val foreign = sampled("knock_web_mk_container", "FrameLayout", 5)
+        assertNull(profileSurface(partial(editor, listOf(foreign))))
+    }
+
     @Test fun onlyExplicitNotDispatchedReopensAnActionStep() {
         val step = ActionStep()
         step.reserve()

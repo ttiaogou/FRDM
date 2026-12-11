@@ -630,7 +630,8 @@
         "profileEntryUsesOwnedListAvatarWithoutConversationMessages",
         "completedReturnWithoutProgressReportsFaultAndRetainsRecovery",
         "inboxWorkspaceIgnoresOnlyProvenExcludedBranchOmissions",
-        "navigationReadPreservesLastActualFailureWithoutPromotingPartial"
+        "navigationReadPreservesLastActualFailureWithoutPromotingPartial",
+        "pageTreePreservesOnlyProvenExcludedDescendantOmissions"
       ]
     },
     {

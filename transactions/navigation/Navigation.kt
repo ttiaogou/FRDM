@@ -14,6 +14,14 @@ import kotlin.random.Random
 /** Detached current-page tree, never a live platform node. */
 internal const val MOMO = "com.immomo.momo"
 
+internal fun ReadRejection.isLocalTreeLimitation() = when (this) {
+    ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_NODES,
+    ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD,
+    ReadRejection.BUDGET_TIME, ReadRejection.NODE_UNAVAILABLE,
+    ReadRejection.NOT_TARGET -> true
+    else -> false
+}
+
 internal fun ScreenBounds.valid() = left < right && top < bottom
 
 internal fun ScreenBounds.contains(other: ScreenBounds) =
@@ -64,26 +72,51 @@ internal class PageTree private constructor(
         fun read(page: PageSnapshot): PageTree? {
             if (page.window.packageName != MOMO ||
                 !page.window.isActive ||
-                page.partialReason != null ||
                 !page.window.bounds.valid()
             ) return null
+            val partial = page.partialReason != null
+            if (partial && (page.sampledRevisionsUnchanged != true ||
+                    page.partialReason?.isLocalTreeLimitation() != true)
+            ) return null
             val entries = ArrayList<Entry>()
-            var complete = true
+            var excludedOmission = false
 
-            fun visit(
-                n: NodeSnapshot,
-                parents: List<NodeSnapshot>
-            ) {
-                if (n.truncated) {
-                    complete = false;
-                    return
+            fun visit(n: NodeSnapshot, parents: List<NodeSnapshot>): Boolean {
+                if (!partial && n.truncated) return false
+                if (partial) {
+                    // Profile identity also inspects raw siblings. The excluded
+                    // root's class and ID must therefore still be known.
+                    if (n.classNameRead != NodeSnapshot.FieldRead.COMPLETE ||
+                        n.viewIdRead != NodeSnapshot.FieldRead.COMPLETE
+                    ) return false
+                    if (n.password || n.editable) {
+                        // Only the descendants already excluded by this parser
+                        // may be missing. Do not infer exclusion for an unknown slot.
+                        if (n.text != null || n.contentDescription != null ||
+                            n.textRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.SUPPRESSED) ||
+                            n.contentDescriptionRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.SUPPRESSED)
+                        ) return false
+                        if (n.truncated) {
+                            if (n.directChildrenComplete != false || n.childGaps.isEmpty() ||
+                                n.childGaps.any { !it.reason.isLocalTreeLimitation() }
+                            ) return false
+                            excludedOmission = true
+                        } else if (n.directChildrenComplete != true || n.childGaps.isNotEmpty()) return false
+                        if (!n.password) entries += Entry(n, parents)
+                        return true
+                    }
+                    if (n.directChildrenComplete != true || n.childGaps.isNotEmpty() ||
+                        n.textRead != NodeSnapshot.FieldRead.COMPLETE ||
+                        n.contentDescriptionRead != NodeSnapshot.FieldRead.COMPLETE
+                    ) return false
                 }
-                if (n.password || parents.any { it.password || it.editable }) return
+                if (n.password || parents.any { it.password || it.editable }) return true
                 entries += Entry(n, parents)
-                n.children.forEach { visit(it, parents + n) }
+                return n.children.all { visit(it, parents + n) }
             }
-            visit(page.nodes, emptyList())
-            return if (complete) PageTree(page, entries) else null
+            if (!visit(page.nodes, emptyList()) || partial && !excludedOmission) return null
+            // A detached structural proof is not a current page or write grant.
+            return PageTree(page, entries)
         }
     }
 }
