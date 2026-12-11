@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, verify/input-01-revert-20261211]
   workflow_dispatch:
 
 permissions:
