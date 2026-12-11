@@ -29,6 +29,7 @@
         "horizontalGeometryIsRepeatableAndBounded",
         "horizontalCalibrationSamplesStayInsideSelectedDistanceBand",
         "horizontalPagingCompilerReservesEdgesAndSamplesMiddleBand",
+        "horizontalCalibrationCompilerKeepsBandAndExistingSafety",
         "deviceCalibrationProducesBoundedNumericResult",
         "tapUsesOnlyTheInwardIntersectionAndRejectsUnsafeStroke",
         "verticalSwipeKeepsDirectionAndContinuousPointer",
