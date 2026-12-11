@@ -315,12 +315,10 @@ class OcrPreviewScreens(
     }
 
     private fun showReview() {
+        if (disposed) return
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14)) }
         root.addView(
-            header("OCR 人工核验") {
-                reviewDialog?.dismiss();
-                refreshManager(loadCatalog = true)
-            },
+            header("OCR 人工核验") { reviewDialog?.dismiss() },
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
         root.addView(line(context))
@@ -348,7 +346,7 @@ class OcrPreviewScreens(
                 LinearLayout.LayoutParams(-1, context.dp(22))
             )
             setOnClickListener {
-                reviewDialog?.dismiss();
+                reviewDialog?.hide()
                 showDetail()
             }
             isClickable = true
@@ -362,25 +360,21 @@ class OcrPreviewScreens(
                     LinearLayout.LayoutParams(0, context.dp(44), 1f)
                 )
                 addView(
-                    actionButton("关闭", pale = false) {
-                        reviewDialog?.dismiss();
-                        refreshManager(loadCatalog = true)
-                    },
+                    actionButton("关闭", pale = false) { reviewDialog?.dismiss() },
                     LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
                 )
             },
             LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
         )
-        reviewDialog = showUiDialog(context, root, 0.92f)
+        val review = showUiDialog(context, root, 0.92f)
+        reviewDialog = review
+        review.setOnDismissListener { if (reviewDialog === review) reviewDialog = null }
     }
 
     private fun showDetail() {
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14)) }
         root.addView(
-            header("OCR 样本详情") {
-                detailDialog?.dismiss();
-                showReview()
-            },
+            header("OCR 样本详情") { detailDialog?.dismiss() },
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
         root.addView(line(context))
@@ -420,16 +414,20 @@ class OcrPreviewScreens(
                     LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
                 )
                 addView(
-                    actionButton("关闭", pale = false) {
-                        detailDialog?.dismiss();
-                        showReview()
-                    },
+                    actionButton("关闭", pale = false) { detailDialog?.dismiss() },
                     LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
                 )
             },
             LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
         )
-        detailDialog = showUiDialog(context, root, 0.92f)
+        val detail = showUiDialog(context, root, 0.92f)
+        detailDialog = detail
+        detail.setOnDismissListener {
+            if (detailDialog === detail) {
+                detailDialog = null
+                if (!disposed && !activity.isFinishing && !activity.isDestroyed) reviewDialog?.show()
+            }
+        }
     }
 
     private fun showTest() {
@@ -653,10 +651,10 @@ class OcrPreviewScreens(
 
     private fun showPluginActions() {
         if (disposed) return
-        closePluginActions(showManager = false)
+        closePluginActions()
         val packageName = selectedPackage ?: MAIN_PLUGIN_PACKAGE
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(12)) }
-        root.addView(header("OCR 插件操作") { closePluginActions(showManager = true) }, LinearLayout.LayoutParams(-1, context.dp(48)))
+        root.addView(header("OCR 插件操作") { closePluginActions() }, LinearLayout.LayoutParams(-1, context.dp(48)))
         val title = label(context, packageName, 14f, UiColors.forest, true)
         val status = label(context, "", 12f, UiColors.muted)
         pluginActionStatus = status
@@ -681,7 +679,7 @@ class OcrPreviewScreens(
             LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) }
         )
         root.addView(
-            actionButton("关闭", pale = false) { closePluginActions(showManager = false) },
+            actionButton("关闭", pale = false) { closePluginActions() },
             LinearLayout.LayoutParams(-1, context.dp(44))
         )
 
@@ -714,7 +712,7 @@ class OcrPreviewScreens(
         }
         renderPluginActionFields?.invoke(managerSnapshot)
         pluginActionsDialog = showUiDialog(context, root, 0.92f)
-        pluginActionsDialog?.setOnCancelListener { closePluginActions(showManager = false) }
+        pluginActionsDialog?.setOnCancelListener { closePluginActions() }
     }
 
     private fun confirmPluginAction(
@@ -742,11 +740,14 @@ class OcrPreviewScreens(
             },
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
-        confirmationDialog = showUiDialog(context, root)
-        confirmationDialog?.setOnDismissListener { confirmationDialog = null }
+        val confirmation = showUiDialog(context, root)
+        confirmationDialog = confirmation
+        confirmation.setOnDismissListener {
+            if (confirmationDialog === confirmation) confirmationDialog = null
+        }
     }
 
-    private fun closePluginActions(showManager: Boolean) {
+    private fun closePluginActions() {
         confirmationDialog?.dismiss()
         confirmationDialog = null
         pluginActionsDialog?.setOnCancelListener(null)
@@ -754,7 +755,6 @@ class OcrPreviewScreens(
         pluginActionsDialog = null
         pluginActionStatus = null
         renderPluginActionFields = null
-        if (showManager && !disposed) refreshManager(loadCatalog = true)
     }
 
     private fun startPluginInstall(packageName: String) {
@@ -821,8 +821,11 @@ class OcrPreviewScreens(
             },
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
-        confirmationDialog = showUiDialog(context, root)
-        confirmationDialog?.setOnDismissListener { confirmationDialog = null }
+        val confirmation = showUiDialog(context, root)
+        confirmationDialog = confirmation
+        confirmation.setOnDismissListener {
+            if (confirmationDialog === confirmation) confirmationDialog = null
+        }
     }
 
     fun onHostResumed() {
@@ -842,7 +845,7 @@ class OcrPreviewScreens(
         pendingManagerRefresh = null
         displayedPlugins.clear()
         closeTest(openManager = false)
-        closePluginActions(showManager = false)
+        closePluginActions()
         reviewDialog?.dismiss()
         detailDialog?.dismiss()
         managerView = null
