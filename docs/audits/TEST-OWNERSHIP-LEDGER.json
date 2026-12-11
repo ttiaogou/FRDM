@@ -736,6 +736,8 @@
         "scopedManualCalibrationNeverRunsNormalEntryReadingOrComments",
         "scopedCalibrationCountsValidNoProgressAndCompletesFiveBands",
         "scopedCalibrationCancelledActionIsInvalidAndNeverReplayed",
+        "scopedCalibrationNonDispatchSurvivesBrowserExpansionAndKeepsBand",
+        "scopedCalibrationInvalidAttemptsAreBoundedWithoutConsumingValidSamples",
         "changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail",
         "completedEntryWithoutArrivalPreservesActualFailureReason",
         "settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears",
