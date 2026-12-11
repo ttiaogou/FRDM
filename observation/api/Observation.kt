@@ -243,9 +243,9 @@ class Observation internal constructor(
 
     /** Source time is an immutable fact, not an instruction to capture.
      * An explicit source screenshot context, when present, retains its own original time.
-     * runtimeHandoff is for the host's immutable, bounded runtime, storage and OCR fact projections.
+     * runtimeHandoff selects the existing minimal handoff for the host's immutable, bounded fact projections.
      * It reserves the original queue/slot immediately; the original writer validates
-     * the record and exact encoded size before publishing it. Other sources retain
+     * the record and exact encoded size before publishing it. General submissions retain
      * the existing immediate validation and rejection contract. */
     fun submit(
         record: ObservationRecord,

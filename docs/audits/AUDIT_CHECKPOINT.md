@@ -1,5 +1,15 @@
 # Main 检查点
 
+## 生产执行与观测加工同步耦合｜统一接纳候选（CI_PENDING，未核销）
+
+- 仓库 ttiaogou/FRDM、授权分支 obs/semantic-isolation-20261211、固定HEAD d75762f688d87fa3a0e7496e84a1ceca821f1951、Main 42a6b3c7；生产基线58c153f CI48811708162通过，文档提交无生产差异。实读AGENTS及00/01/02/03/04/09/10/11/12/13/14/15、治理及业务保护规范。以独立技术问题施工，C3/4/5仅映射。
+- 已定位接线核实：AccessibilityDiagnostics.emit→FreedomAccessibilityService连接/配置/中断/断连及Client.read/captureRejected真实返回→App；AI generate snapshot/validity在repository锁外报告、同步HTTP阶段及真实结果；InputExecution busy占用跨started/segment回读报告，TextInput真实返回后报告；MessageTransaction.frame/reconcileLatest实际返回及isPageCurrent、真实结果后handoff；MainActivity/UiHost/HomePage/SettingsMenu/FloatingWindowService原真实UI回调→App；与已验证Runtime/Storage/OCR汇聚唯一submit。宿主直接调用不消费观测回执，不新增控制条件；真实锁/顺序、权威、业务期限及回执保留，不称已证实死锁。
+- 同一原接纳机制在宿主全源实际接线选择runtimeHandoff=true，原Codec统一限定已知投影、固定OCR code/生命周期消息、UI真实有界说明、原OCR/AI非负有限ms metric、原有界字段/身份/等待/cycle、无观测自有附件/终态；普通submit仍即时完整校验，原worker做精确校验/编码/关联，原接受位置和最终拒绝契约保留。无新队列、线程、入口、超时、补偿；不改真实生产执行。字段分组、事实固定和现场发起保留在原同步边界，不能等下游关联。保留runtimeHandoff既有参数名避免无关API改名。
+- 同链必要M10/M11：将OCR专属结果/级别/性质、原身份/等待、性能字段拆分与分组代码从FreedomApplication迁入既有ObservationRecord.fromOcr，App只解包实际OcrDiagnosticEvent标量及原字段集合，旧ocrObservationRecord生产函数删除、原复数函数仅薄适配，测试单记录helper复用实际适配；无生产逆向依赖/协议变动。此为职责迁移，分组仍在接纳前执行，未声称全部加工已离开源锁。
+- B05新增allHostFactProjectionsShareDeferredValidationWithoutChangingGeneralSubmission：真实writer暂停首个无障碍投影完整校验，同源提交返回且AI/input/message/UI/lifecycle/floating均可接纳、序号、未验证不发布、普通即时与延期拒绝等价、真实结果/身份/属性/metric、输入等待终态。既有运行/存储/OCR组合及原断言保留，Gradle565→566/Python49。该测试是投影→真实观测链反证，尚不是所有实际业务生产者/Android调用栈的独立阻塞测试。
+- 未闭合：实际无障碍/AI/输入/消息/UI独立失败边界、MessageTransactionTest afterDraft/FRAME_MESSAGES_REUSED 与GreetingListTest release/报告夹具等效迁移、全源容量/等待/取证/真实归档综合复核、OCR原分组同步工作量边界核实、D07/08/10及第二步32+6/间接链其余范围、C5双APK桥与C6脚本反证及三方整合。旧退役脚本仍待C6适配B05/B07及新的薄适配/测试导入，不当作已执行。下一恢复点查本提交真实CI并完成实际生产源/夹具及剩余观测加工反证；不核销独立问题或MAIN-OBS-001，设备NOT_RUN，无本地Android构建，不操作Main/PP-DEV或另两专项。
+
+
 ## 观测专项｜按独立技术问题与完整调用链组织剩余工程（用户已批准调整施工组织）
 
 - 授权仓库 ttiaogou/FRDM、分支 obs/semantic-isolation-20261211，固定验收基线 58c153fe5b26748daea48088562a69358cd98f73，Main 42a6b3c7；CI48811708162 completed/success，架构、全量登记回归/真实编译边界、双APK及配对发布通过，CodeQL skipped；Gradle565/Python49，设备NOT_RUN。原V1.0《FRDM-观测语义职责剥离-正式施工任务书》已重新实读全文，16项M、13项D、外部耦合、31个原测试文件清册及七项自检全部有效；用户本次批准调整原2.2、13、14节的固定C批次施工组织方式，不修改AGENTS/规范、冻结业务、安全、协议或扩大专项范围。本次只更新原治理记录，不改生产、测试、脚本、其他分支。

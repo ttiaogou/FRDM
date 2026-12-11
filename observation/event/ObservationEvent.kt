@@ -190,6 +190,119 @@ data class ObservationRecord(
             }
         }
 
+        /** Project the original OCR host facts without importing OCR or looking up a live owner. */
+        fun fromOcr(
+            code: String,
+            requestId: String?,
+            attempt: Int?,
+            phase: String?,
+            sourceResult: String,
+            failureKind: String?,
+            elapsedMs: Long?,
+            correlationId: String?,
+            sourceLevel: String,
+            receivedRecords: Int?,
+            droppedRecords: Int?,
+            previousState: String?,
+            stateSequence: Long?,
+            pluginRequestOffsetMs: Long?,
+            hostFacts: Map<String, String>,
+            diagnosticScope: String?,
+            faultConfirmed: Boolean,
+            waitLimitMs: Long?,
+            performanceFields: Map<String, String>,
+        ): List<ObservationRecord> {
+            val result = when (sourceResult) {
+                "SUCCESS", "EMPTY", "EMPTY_RESULT" -> ObservationResult.SUCCESS
+                "CANCELLED", "INVALIDATED", "REQUEST_CANCELLED", "REQUEST_INVALIDATED" -> ObservationResult.CANCELLED
+                "FAILURE", "FAILED", "TIMEOUT" -> ObservationResult.FAILURE
+                "PLUGIN_END" -> if (droppedRecords == 0) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
+                else -> if (failureKind != null) ObservationResult.FAILURE else ObservationResult.UNKNOWN
+            }
+            val level = if (diagnosticScope != null && (code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
+                code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && result != ObservationResult.SUCCESS)) ObservationLevel.ERROR
+            else when (sourceLevel) {
+                "ERROR" -> ObservationLevel.ERROR
+                "WARN" -> ObservationLevel.WARN
+                "DEBUG" -> ObservationLevel.DEBUG
+                else -> ObservationLevel.INFO
+            }
+            val attributes = buildMap {
+                put("ocr_result", sourceResult)
+                attempt?.let { put("attempt", it.toString()) }
+                phase?.let { put("phase", it) }
+                failureKind?.let { put("failure_kind", it) }
+                elapsedMs?.let { put("elapsed_ms", it.toString()) }
+                receivedRecords?.let { put("diagnostic_records_received", it.toString()) }
+                droppedRecords?.let { put("diagnostic_records_dropped", it.toString()) }
+                previousState?.let { put("previous_state", it) }
+                stateSequence?.let { put("state_sequence", it.toString()) }
+                pluginRequestOffsetMs?.let { put("plugin_request_offset_ms", it.toString()) }
+                putAll(hostFacts)
+            }
+            // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
+            val parts = correlationId?.split('-')
+            val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
+                ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
+            val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
+            val record = ObservationRecord(
+                level = level,
+                component = "ocr.host",
+                eventType = code,
+                result = result,
+                reason = failureKind,
+                message = code,
+                correlation = ObservationCorrelation(
+                    requestId = requestId, traceId = correlationId,
+                    generation = generation?.takeIf { page != null }, runId = generation?.takeIf { page != null }?.let { "run-$it" },
+                    pageIdentity = page?.let { "page-$it" }
+                ),
+                stage = phase,
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
+                nonFaultNature = when {
+                    code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
+                        code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (droppedRecords ?: 0) > 0 -> ObservationNature.ANOMALY
+                    code == "OCR_CLIENT_REQUEST_FINISHED" && failureKind in setOf(
+                        "BIND_REJECTED",
+                        "OCR_CLEANUP_FAILED",
+                        "OCR_WATCHDOG_FAILED"
+                    ) -> ObservationNature.ANOMALY
+                    else -> null
+                },
+                metric = elapsedMs?.takeIf { it >= 0L }
+                    ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
+                attributes = attributes,
+                nonSensitiveContentConfirmed = true,
+            ).inRound(diagnosticScope)
+            // UI/management calls have no transaction. Keep the actual budget without
+            // attributing it to an unrelated live business.
+            val withWait = if (record.correlation.transactionId == null || requestId == null) {
+                if (waitLimitMs != null)
+                    record.copy(attributes = record.attributes + ("host_request_budget_ms" to waitLimitMs.toString()))
+                else record
+            } else {
+                val wait = when (code) {
+                    "OCR_CLIENT_REQUEST_STARTED" -> mapOf(
+                        "wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
+                        "wait_reason" to "REQUEST_RECEIVED")
+                    "OCR_CLIENT_REQUEST_BUDGET" -> mapOf(
+                        "wait_phase" to "CHANGED", "wait_stage" to "HOST_BUDGET_ARMED",
+                        "wait_limit_ms" to requireNotNull(waitLimitMs).toString())
+                    "OCR_CLIENT_REQUEST_FINISHED" -> mapOf(
+                        "wait_phase" to "ENDED", "wait_end_reason" to (failureKind ?: sourceResult))
+                    else -> emptyMap()
+                }
+                record.copy(attributes = record.attributes + wait)
+            }
+            val fields = performanceFields.flatMap { (label, value) ->
+                val key = diagnosticKey(label)
+                val parts = value.chunked(112)
+                if (parts.size <= 1) listOf(key to value)
+                else parts.mapIndexed { index, part -> "${key}_part_${index + 1}" to part }
+            }
+            return groupedObservationFields(withWait, fields)
+        }
+
         /** The input owner reports only counts and its real verification result, never editor text. */
         fun fromInput(
             scope: String,

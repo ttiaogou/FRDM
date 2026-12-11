@@ -221,21 +221,37 @@ internal object ObservationCodec {
      * lifecycle are needed during a runtime authority transition. Free-text privacy,
      * the complete schema and precise bytes are checked by the existing writer. */
     internal fun validateRuntimeHandoff(record: ObservationRecord): ObservationRejectReason? {
-        val storage = record.component == "conversation.storage"
-        val ocr = record.component == "ocr.host"
-        // The host projects OCR codes as the message and only its reported duration
-        // as a metric. No general message or metric payload enters the deferred path.
-        if (ocr && (record.message != record.eventType ||
-                record.metric?.let { it.name != "ocr_reported_duration" || it.unit != "ms" ||
-                    !it.value.isFinite() || it.value < 0 } == true))
-            return ObservationRejectReason.INVALID_INPUT
-        if (storage && (record.attributes.isNotEmpty() || record.cycle != null ||
+        // Only known host fact projections use deferred full validation.
+        // General records, evidence payloads and observer-owned terminal records
+        // still use the original immediate contract.
+        val metricName = when (record.component) {
+            "ocr.host" -> "ocr_reported_duration"
+            "ai.generation" -> "ai_attempt_duration"
+            "runtime.foundation", "conversation.storage", "accessibility.foundation",
+            "input.execution", "message.transaction", "app.lifecycle", "app.ui", "app.floating" -> null
+            else -> return ObservationRejectReason.INVALID_INPUT
+        }
+        if (record.metric?.let { metric ->
+                metric.name != metricName || metric.unit != "ms" ||
+                    !metric.value.isFinite() || metric.value < 0
+            } == true) return ObservationRejectReason.INVALID_INPUT
+        val validMessage = when (record.component) {
+            "ocr.host" -> record.message == record.eventType
+            "app.lifecycle" -> record.message == "Main host lifecycle: ${record.eventType}"
+            // UI details are bounded by validateSourceIdentity.
+            "app.ui" -> true
+            else -> record.message.isEmpty()
+        }
+        if (!validMessage) return ObservationRejectReason.INVALID_INPUT
+        if (record.component == "conversation.storage" &&
+            (record.attributes.isNotEmpty() || record.cycle != null ||
                 record.correlation != ObservationCorrelation(taskId = record.correlation.taskId,
                     actionId = record.correlation.actionId)))
             return ObservationRejectReason.INVALID_INPUT
-        if ((!storage && !ocr && record.component != "runtime.foundation") ||
-            (!ocr && (record.message.isNotEmpty() || record.metric != null)) ||
-            record.exception != null || record.incident != null ||
+        if (record.component != "runtime.foundation" && record.cycle?.phase?.let {
+                it != ObservationCyclePhase.STEP
+            } == true) return ObservationRejectReason.INVALID_INPUT
+        if (record.exception != null || record.incident != null ||
             record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
             record.incidentEndId != null || record.incidentEndReason != null ||
             record.correlation.parentEventId != null ||
@@ -244,7 +260,7 @@ internal object ObservationCodec {
             (record.eventType == "UNKNOWN_EVENT" && (record.nature != ObservationNature.UNKNOWN ||
                 record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
         ) return ObservationRejectReason.INVALID_INPUT
-        if (!record.nonSensitiveContentConfirmed && record.attributes.isNotEmpty())
+        if (!record.nonSensitiveContentConfirmed && (record.attributes.isNotEmpty() || record.message.isNotEmpty()))
             return ObservationRejectReason.SENSITIVE_INPUT
         val limit = if (record.cycle == null) MAX_ATTRIBUTES else MAX_ATTRIBUTES - 5
         if (record.attributes.size > limit || record.attributes.keys.any { it.length > 48 } ||

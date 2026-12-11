@@ -11,7 +11,6 @@ import com.freedom.ocr.OcrPluginFailureKind
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.OcrLifecycleState
 import com.freedom.ocr.api.OcrPluginContract
-import com.freedom.ocrObservationRecord
 import com.freedom.ocrObservationRecords
 import com.freedom.ocr.api.OcrPerformanceDiagnostics
 import java.nio.file.Files
@@ -474,6 +473,9 @@ class OcrPreviewScreensContractTest {
             root.deleteRecursively()
         }
     }
+
+    private fun ocrObservationRecord(event: OcrDiagnosticEvent) =
+        ocrObservationRecords(event).first()
 
     /** Test-only isolation: execute the real observation implementation without creating
      * or closing the production process singleton. No new production construction API. */

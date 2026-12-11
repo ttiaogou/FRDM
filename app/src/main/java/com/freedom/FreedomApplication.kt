@@ -38,12 +38,7 @@ import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeFactKind
-import com.freedom.observation.event.ObservationLevel
-import com.freedom.observation.event.ObservationNature
-import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.ObservationMetric
-import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrDiagnosticEvent
@@ -61,7 +56,7 @@ class FreedomApplication : Application() {
     ) {
         runCatching {
             Observation.forProcess(File(filesDir, "observation"))?.submit(
-                ObservationRecord.fromFloating(event, success, reason)
+                ObservationRecord.fromFloating(event, success, reason), runtimeHandoff = true
             )
         }
     }
@@ -102,7 +97,7 @@ class FreedomApplication : Application() {
                 faultConfirmed = fact.faultConfirmed
             ).inRound(fact.diagnosticScope)
             if (observation != null) ObservationRecord.groupedObservationFields(record, fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
-                .forEach { observation.submit(it) }
+                .forEach { observation.submit(it, runtimeHandoff = true) }
         }
     }
 
@@ -124,12 +119,14 @@ class FreedomApplication : Application() {
         TextInput(runtimeImpl,
             onStarted = { scope, requestId, expectedLength ->
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
-                    ObservationRecord.fromInput(scope, requestId, expectedLength, 0, 0, false, started = true)
+                    ObservationRecord.fromInput(scope, requestId, expectedLength, 0, 0, false, started = true),
+                    runtimeHandoff = true
                 )
             },
             onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
-                    ObservationRecord.fromInput(scope, requestId, expectedLength, confirmedLength, attempted, false)
+                    ObservationRecord.fromInput(scope, requestId, expectedLength, confirmedLength, attempted, false),
+                    runtimeHandoff = true
                 )
             },
             onResult = { scope, requestId, expectedLength, result ->
@@ -137,7 +134,7 @@ class FreedomApplication : Application() {
                 val record = ObservationRecord.fromInput(scope, requestId, expectedLength, result.confirmedUtf16Length,
                     result.attemptedSegments, result.lastWriteUnverified, result.status.name, result.faultConfirmed)
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
-                    record, occurredAtNanos = occurredAt
+                    record, occurredAtNanos = occurredAt, runtimeHandoff = true
                 )
             })
     }
@@ -156,7 +153,7 @@ class FreedomApplication : Application() {
                     ),
                     framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
                     receiptSample = fact.receiptSample, rowIndex = fact.rowIndex
-                ).inRound(fact.diagnosticScope)
+                ).inRound(fact.diagnosticScope), runtimeHandoff = true
             )
         }
 
@@ -283,7 +280,7 @@ class FreedomApplication : Application() {
                     kind = fact.kind.name, reason = fact.reason?.name,
                     correlation = ObservationCorrelation(generation = fact.connectionGeneration),
                     attributes = attributes, faultConfirmed = fact.faultConfirmed
-                )
+                ), runtimeHandoff = true
             )
         }
     }
@@ -379,102 +376,25 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
     }
 }
 
-internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord {
-    val result = when (event.result) {
-        "SUCCESS", "EMPTY", "EMPTY_RESULT" -> ObservationResult.SUCCESS
-        "CANCELLED", "INVALIDATED", "REQUEST_CANCELLED", "REQUEST_INVALIDATED" -> ObservationResult.CANCELLED
-        "FAILURE", "FAILED", "TIMEOUT" -> ObservationResult.FAILURE
-        "PLUGIN_END" -> if (event.droppedRecords == 0) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
-        else -> if (event.failureKind != null) ObservationResult.FAILURE else ObservationResult.UNKNOWN
-    }
-    val level = if (event.diagnosticScope != null && (event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
-        event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && result != ObservationResult.SUCCESS)) ObservationLevel.ERROR
-    else when (event.level) {
-        "ERROR" -> ObservationLevel.ERROR
-        "WARN" -> ObservationLevel.WARN
-        "DEBUG" -> ObservationLevel.DEBUG
-        else -> ObservationLevel.INFO
-    }
-    val attributes = buildMap {
-        put("ocr_result", event.result)
-        event.attempt?.let { put("attempt", it.toString()) }
-        event.phase?.let { put("phase", it) }
-        event.failureKind?.let { put("failure_kind", it.name) }
-        event.elapsedMs?.let { put("elapsed_ms", it.toString()) }
-        event.receivedRecords?.let { put("diagnostic_records_received", it.toString()) }
-        event.droppedRecords?.let { put("diagnostic_records_dropped", it.toString()) }
-        event.previousState?.let { put("previous_state", it.name) }
-        event.stateSequence?.let { put("state_sequence", it.toString()) }
-        event.pluginRequestOffsetMs?.let { put("plugin_request_offset_ms", it.toString()) }
-        putAll(event.hostFacts)
-    }
-    // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
-    val parts = event.correlationId?.split('-')
-    val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
-        ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
-    val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
-    val record = ObservationRecord(
-        level = level,
-        component = "ocr.host",
-        eventType = event.code,
-        result = result,
-        reason = event.failureKind?.name,
-        message = event.code,
-        correlation = ObservationCorrelation(
-            requestId = event.requestId, traceId = event.correlationId,
-            generation = generation?.takeIf { page != null }, runId = generation?.takeIf { page != null }?.let { "run-$it" },
-            pageIdentity = page?.let { "page-$it" }
-        ),
-        stage = event.phase,
-        faultClass = ObservationFailureClass.UNKNOWN.takeIf { event.faultConfirmed },
-        nonFaultNature = when {
-            event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
-                event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (event.droppedRecords ?: 0) > 0 -> ObservationNature.ANOMALY
-            event.code == "OCR_CLIENT_REQUEST_FINISHED" && event.failureKind in setOf(
-                com.freedom.ocr.OcrPluginFailureKind.BIND_REJECTED,
-                com.freedom.ocr.OcrPluginFailureKind.OCR_CLEANUP_FAILED,
-                com.freedom.ocr.OcrPluginFailureKind.OCR_WATCHDOG_FAILED
-            ) -> ObservationNature.ANOMALY
-            else -> null
-        },
-        metric = event.elapsedMs?.takeIf { it >= 0L }
-            ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
-        attributes = attributes,
-        nonSensitiveContentConfirmed = true,
-    ).inRound(event.diagnosticScope)
-    // UI/management calls have no transaction. Keep the actual budget without
-    // attributing it to an unrelated live business.
-    if (record.correlation.transactionId == null || event.requestId == null) {
-        return if (event.waitLimitMs != null)
-            record.copy(attributes = record.attributes + ("host_request_budget_ms" to event.waitLimitMs.toString()))
-        else record
-    }
-    val wait = when (event.code) {
-        "OCR_CLIENT_REQUEST_STARTED" -> mapOf(
-            "wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
-            "wait_reason" to "REQUEST_RECEIVED")
-        "OCR_CLIENT_REQUEST_BUDGET" -> mapOf(
-            "wait_phase" to "CHANGED", "wait_stage" to "HOST_BUDGET_ARMED",
-            "wait_limit_ms" to requireNotNull(event.waitLimitMs).toString())
-        "OCR_CLIENT_REQUEST_FINISHED" -> mapOf(
-            "wait_phase" to "ENDED", "wait_end_reason" to (event.failureKind?.name ?: event.result))
-        else -> emptyMap()
-    }
-    return record.copy(attributes = record.attributes + wait)
-}
-
-/**
- * Respect the existing Observation contract (16 attributes, 128 characters per value).
- * Keep all fixed performance fields, split only oversized series, and retain the original
- * request/attempt identity in every group. No second storage or export path is introduced.
- */
-internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> {
-    val record = ocrObservationRecord(event)
-    val fields = event.performanceFields.flatMap { (label, value) ->
-        val key = ObservationRecord.diagnosticKey(label)
-        val parts = value.chunked(112)
-        if (parts.size <= 1) listOf(key to value)
-        else parts.mapIndexed { index, part -> "${key}_part_${index + 1}" to part }
-    }
-    return ObservationRecord.groupedObservationFields(record, fields)
-}
+internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> =
+    ObservationRecord.fromOcr(
+        code = event.code,
+        requestId = event.requestId,
+        attempt = event.attempt,
+        phase = event.phase,
+        sourceResult = event.result,
+        failureKind = event.failureKind?.name,
+        elapsedMs = event.elapsedMs,
+        correlationId = event.correlationId,
+        sourceLevel = event.level,
+        receivedRecords = event.receivedRecords,
+        droppedRecords = event.droppedRecords,
+        previousState = event.previousState?.name,
+        stateSequence = event.stateSequence,
+        pluginRequestOffsetMs = event.pluginRequestOffsetMs,
+        hostFacts = event.hostFacts,
+        diagnosticScope = event.diagnosticScope,
+        faultConfirmed = event.faultConfirmed,
+        waitLimitMs = event.waitLimitMs,
+        performanceFields = event.performanceFields,
+    )

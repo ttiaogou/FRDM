@@ -178,6 +178,7 @@
         "queuePressureMarksOnlyExplicitlyRejectedRootAndCannotCertifyMissingStart",
         "persistedCycleLossCannotReplacePriorSampleEvenWithCleanAdmission",
         "bothBusyCaptureLanesReportOnOriginalTriggerWithoutSecondAdmission",
+        "allHostFactProjectionsShareDeferredValidationWithoutChangingGeneralSubmission",
         "runtimeHandoffRetainsOriginalCapacityAndWaitLifecycleDuringValidation",
         "runtimeHandoffPreservesIndependentSceneAfterDeferredTriggerRejection",
         "runtimeHandoffRejectsUnvalidatedNodeBeforeEncoding",

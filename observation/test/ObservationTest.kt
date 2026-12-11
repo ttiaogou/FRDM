@@ -1748,6 +1748,92 @@ class ObservationTest {
     }
 
     /** Regression target: a source's stop fact must not wait for another event's admission work. */
+
+    @Test fun allHostFactProjectionsShareDeferredValidationWithoutChangingGeneralSubmission() {
+        val dir = Files.createTempDirectory("obs-all-host-handoff").toFile()
+        val observation = Observation(dir, FakeClock())
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val once = java.util.concurrent.atomic.AtomicBoolean(true)
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val root = "a".repeat(64)
+        val leaf = "b".repeat(64)
+        val scope = "private-messages/7/$root/$leaf"
+        val owner = ObservationCorrelation(runId = "run-7", generation = 7, taskId = root, transactionId = leaf)
+        val access = ObservationRecord.fromAccessibility("QUERY_REJECTED", "PLATFORM_ERROR",
+            ObservationCorrelation(generation = 1), mapOf("configuration_generation" to "2", "count" to "1"), false)
+        val ai = ObservationRecord.fromAi("REPLY", "OPENAI", 1, "17",
+            ObservationCorrelation(taskId = "ai-task", actionId = "ai-request"), false).inRound(scope)
+        val inputStart = ObservationRecord.fromInput(scope, "input-test", 6, 0, 0, false, started = true)
+        val inputProgress = ObservationRecord.fromInput(scope, "input-test", 6, 3, 1, false)
+        val inputEnd = ObservationRecord.fromInput(scope, "input-test", 6, 6, 2, false, "COMPLETE")
+        val message = ObservationRecord.fromMessage(null, "FRAME_READY", owner.copy(pageIdentity = "page-24"),
+            "BEFORE_INPUT", 1, null, 2).inRound(scope)
+        val ui = ObservationRecord.fromUi("export.path", false, "No destination selected", cancelled = true)
+        val lifecycle = ObservationRecord.fromLifecycle("started")
+        val floating = ObservationRecord.fromFloating("permission.denied", false, "OVERLAY_PERMISSION_REQUIRED")
+        val facts = listOf(access, ai, inputStart, inputProgress, inputEnd, message, ui, lifecycle, floating)
+        try {
+            val admission = observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS",
+                null, owner, emptyMap(), false, null, businessId = "private-messages"), runtimeHandoff = true)
+                as ObservationSubmission.Accepted
+            assertNull(admission.association.get(5, TimeUnit.SECONDS).rejection)
+            val first = access.copy(attributes = object : Map<String, String> by access.attributes {
+                override val entries: Set<Map.Entry<String, String>>
+                    get() {
+                        if (Thread.currentThread().stackTrace.any {
+                                it.className.endsWith(".ObservationCodec") && it.methodName == "validate"
+                            } && once.compareAndSet(true, false)) {
+                            entered.countDown()
+                            check(release.await(30, TimeUnit.SECONDS))
+                        }
+                        return access.attributes.entries
+                    }
+            })
+            val initial = executor.submit<ObservationSubmission> {
+                observation.submit(first, runtimeHandoff = true)
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val blocked = initial.get(5, TimeUnit.SECONDS) as ObservationSubmission.Accepted
+            val remaining = executor.submit<List<ObservationSubmission.Accepted>> {
+                facts.drop(1).map { observation.submit(it, runtimeHandoff = true) as ObservationSubmission.Accepted }
+            }.get(5, TimeUnit.SECONDS)
+            val receipts = listOf(blocked) + remaining
+            assertTrue(receipts.zipWithNext().all { it.first.sequence < it.second.sequence })
+            assertTrue(receipts.none { it.association.isDone })
+            assertTrue(observation.recent().none { event -> receipts.any { it.eventId == event.eventId } })
+            val sensitive = ai.copy(attributes = ai.attributes + ("message_body" to "synthetic-private-value"))
+            val immediate = observation.submit(sensitive) as ObservationSubmission.Rejected
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT, immediate.reason)
+            val deferred = observation.submit(sensitive, runtimeHandoff = true) as ObservationSubmission.Accepted
+            release.countDown()
+            receipts.forEach { assertNull(it.association.get(5, TimeUnit.SECONDS).rejection) }
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                deferred.association.get(5, TimeUnit.SECONDS).rejection)
+            val persisted = observation.recent()
+            receipts.zip(facts).forEach { (receipt, fact) ->
+                val actual = persisted.single { it.eventId == receipt.eventId }
+                assertEquals(fact.component, actual.component)
+                assertEquals(fact.eventType, actual.eventType)
+                assertEquals(fact.correlation, actual.correlation)
+                assertEquals(fact.result, actual.result)
+                assertEquals(fact.message, actual.message)
+                assertEquals(fact.nature, actual.nature)
+                assertTrue(actual.attributes.entries.containsAll(fact.attributes.entries))
+                if (fact.metric != null) assertEquals(fact.metric, actual.metric)
+            }
+            assertTrue(persisted.none { it.eventId == deferred.eventId })
+            val end = persisted.single { it.eventId == receipts[4].eventId }
+            assertEquals("observed_operation_duration", end.metric?.name)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun runtimeHandoffRetainsOriginalCapacityAndWaitLifecycleDuringValidation() {
         val root = Files.createTempDirectory("obs-runtime-handoff").toFile()
         val pipeline = ObservationPipeline(root, FakeClock(), 2, 1, true)
