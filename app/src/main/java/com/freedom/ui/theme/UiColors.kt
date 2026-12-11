@@ -22,6 +22,7 @@ object UiColors {
     val darkPanel = R.color.freedom_dark_panel
     val panelMuted = R.color.freedom_panel_muted
     val panelDivider = R.color.freedom_panel_divider
+    val panelSwitchTrackOn = R.color.freedom_panel_switch_track_on
     val panelError = R.color.freedom_panel_error
     val ageInput = R.color.freedom_age_input
     val ageStroke = R.color.freedom_age_stroke

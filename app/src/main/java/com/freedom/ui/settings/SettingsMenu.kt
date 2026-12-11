@@ -414,11 +414,11 @@ class SettingsMenu(
         showText = false
         thumbTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(context.color(UiColors.darkPanel), Color.WHITE)
+            intArrayOf(context.color(UiColors.lime), Color.WHITE)
         )
         trackTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(context.color(UiColors.lime), context.color(UiColors.ageStroke))
+            intArrayOf(context.color(UiColors.panelSwitchTrackOn), context.color(UiColors.ageStroke))
         )
         if (onChanged != null) setOnCheckedChangeListener { _, value -> onChanged(value) }
         else {

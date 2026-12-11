@@ -15,6 +15,7 @@
     <color name="freedom_dark_panel">#202A24</color>
     <color name="freedom_panel_muted">#B7C0B5</color>
     <color name="freedom_panel_divider">#465149</color>
+    <color name="freedom_panel_switch_track_on">#527B46</color>
     <color name="freedom_panel_error">#FFB4A6</color>
     <color name="freedom_age_input">#2D3931</color>
     <color name="freedom_age_stroke">#68736A</color>
