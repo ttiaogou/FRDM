@@ -539,6 +539,57 @@ class DynamicFeedTest {
     }
 
     /** Real root and detail implementations, with a controlled runtime and actual fixture transitions. */
+    @Test fun scopedCalibrationAuthorizesOnlyFromFeedWithoutAutomaticListActions() {
+        val feed = snapshot(fixture("feed"))
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", feed.generation, "test-lease")
+        OperationLease::class.java.getDeclaredField("scopedRun").apply { isAccessible = true }.setBoolean(lease, true)
+        var page = snapshot(fixture("video"))
+        var auth: ChildAuthorization? = null
+        var grants = 0
+        var invocations = 0
+        val detail = object : com.freedom.transactions.dynamic.DynamicDetailTransaction {
+            override val id = "test-detail"
+            override val needsPageText = true
+            override fun execute(auth: ChildAuthorization): Long? {
+                check(auth.scopedRun)
+                invocations++
+                return 500L
+            }
+        }
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> args[0] === lease && auth == null
+                "currentPage" -> page.takeIf { args[0] === lease && auth == null }
+                "isPageCurrent" -> args[0] === lease && args[1] === page && auth == null
+                "authorizeChild" -> {
+                    check(args[0] === lease && args[1] == page.version && DynamicFeed.matches(page))
+                    check(args[2] === detail && auth == null)
+                    grants++
+                    ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
+                        RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
+                        .newInstance(lease.token, detail.id, lease.generation, lease.businessId, "child-test", lease.rootTaskId)
+                        .also {
+                            ChildAuthorization::class.java.getDeclaredField("scopedRun").apply { isAccessible = true }.setBoolean(it, true)
+                            auth = it
+                        }
+                }
+                else -> error("Unexpected calibration root call: ${method.name}")
+            }
+        } as PublicRuntime
+        val business = DynamicBrowsingBusiness(runtime) { source, locate ->
+            check(source(feed) && locate(feed)?.isEmpty() == true)
+            detail
+        }
+        check(business.execute(lease) == null && grants == 0)
+        page = feed
+        check(business.execute(lease) == 500L)
+        check(grants == 1 && invocations == 1)
+        check(business.execute(lease) == 500L)
+        check(grants == 1 && invocations == 2)
+    }
+
     @Test fun rootAuthorizesVideoChildReturnsAndCompletesRound() {
         val feed = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
         val first = snapshot(feed)
