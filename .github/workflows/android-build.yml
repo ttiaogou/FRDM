@@ -1,4 +1,4 @@
-name: T14 integrated full migration evidence (isolated)
+name: T14 complete isolated engineering acceptance
 on:
   push:
     branches: [audit/obs-t14-integrated-20261212]
@@ -7,53 +7,195 @@ permissions:
   contents: read
   actions: read
 jobs:
-  baseline:
+  t14:
+    name: T14 physical deletion, regression and paired APK verification
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Retrieve fixed historical T14 evidence
+      - name: Retrieve exact preceding migration evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p "$RUNNER_TEMP/historical-t14" "$RUNNER_TEMP/obs-baseline"
-          gh run download 48939061377 --name observation-strict-ui-retirement-48939061377 --dir "$RUNNER_TEMP/historical-t14"
-      - name: Migrate all historical deletion paths against current actual sources
-        shell: bash
+          mkdir -p "$RUNNER_TEMP/t14-input" "$RUNNER_TEMP/t14-evidence"
+          gh run download 48979594763 --name observation-strict-ui-retirement-48979594763 --dir "$RUNNER_TEMP/t14-input"
+      - name: Materialize the fixed local retirement tree and verify every byte
+        id: prepared
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/obs-baseline"
-          git rev-parse HEAD | tee "$RUNNER_TEMP/obs-baseline/source-head.txt"
-          python3 -u - <<'PY' 2>&1 | tee "$RUNNER_TEMP/obs-baseline/retirement.log"
-          import importlib.util
-          import os
-          import subprocess
-          import tempfile
+          export T14_BASE=1124868a4d0a99aa08168b34ebb623f18539864d
+          export T14_TREE=e9c56a778990b5f1504465072fa89fa1236b0e2d
+          export T14_WORK="$RUNNER_TEMP/t14-work"
+          export T14_DELTA="$GITHUB_WORKSPACE/docs/tasks/active/observation-system/t14-integrated-final-delta.json"
+          export T14_INPUT="$RUNNER_TEMP/t14-input"
+          export T14_EVIDENCE="$RUNNER_TEMP/t14-evidence"
+          test "$(cat "$T14_INPUT/source-head.txt")" = "$T14_BASE"
+          echo "85e57fadc93608b5e37e907785bc659f1546bd2192ac414e276b0eb0de52be39  $T14_INPUT/actual-deletion-full.patch" | sha256sum -c -
+          echo "cacc16711b0a6cbaea0e0d4a42cabb9f80da8c26d8d7fb5fccdd344a81957511  $T14_DELTA" | sha256sum -c -
+          git merge-base --is-ancestor e78da355b31326489178350cd2040ebb2b84cbe4 "$T14_BASE"
+          git worktree add --detach "$T14_WORK" "$T14_BASE"
+          cd "$T14_WORK"
+          test "$(git rev-parse HEAD)" = "$T14_BASE"
+          git apply --index "$T14_INPUT/actual-deletion-full.patch"
+          python3 - <<'PY'
+          import hashlib, json, os
           from pathlib import Path
-          root = Path.cwd()
-          out = Path(os.environ["RUNNER_TEMP"]) / "obs-baseline"
-          spec = importlib.util.spec_from_file_location("retirement", root / "docs/tasks/active/observation-system/verify-retirement.py")
-          module = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(module)
-          with tempfile.TemporaryDirectory(prefix="t14-integrated-migration-") as tmp:
-              scratch = Path(tmp) / "worktree"
-              subprocess.run(["git", "worktree", "add", "--detach", str(scratch), "HEAD"], cwd=root, check=True)
-              try:
-                  module.prepare_integrated_retirement(scratch, Path(os.environ["RUNNER_TEMP"]) / "historical-t14", out)
-              finally:
-                  (out / "actual-deletion-diff.txt").write_bytes(subprocess.check_output(["git", "diff", "--name-status", "HEAD"], cwd=scratch))
-                  (out / "actual-deletion-full.patch").write_bytes(subprocess.check_output(["git", "diff", "HEAD"], cwd=scratch))
-                  subprocess.run(["git", "worktree", "remove", "--force", str(scratch)], cwd=root, check=True)
+          delta = json.loads(Path(os.environ["T14_DELTA"]).read_text(encoding="utf-8"))
+          assert len(delta) == 27
+          for name, (before, after, edits) in delta.items():
+              path = Path(name)
+              assert not path.is_absolute() and ".." not in path.parts
+              source = path.read_bytes()
+              assert hashlib.sha256(source).hexdigest() == before, (name, "input hash mismatch")
+              if after is None:
+                  assert not edits
+                  path.unlink()
+              else:
+                  previous_end = 0
+                  for start, end, value in edits:
+                      assert previous_end <= start <= end <= len(source), name
+                      previous_end = end
+                  for start, end, value in reversed(edits):
+                      source = source[:start] + value.encode("utf-8") + source[end:]
+                  assert hashlib.sha256(source).hexdigest() == after, (name, "output hash mismatch")
+                  path.write_bytes(source)
+              print("Verified fixed local delta:", name)
           PY
-      - name: Upload isolated baseline evidence (not an APK delivery)
+          git add -u
+          git diff --cached --check
+          test "$(git write-tree)" = "$T14_TREE"
+          test ! -e observation
+          git diff --cached --name-status > "$T14_EVIDENCE/deletion-paths.txt"
+          git diff --cached --binary > "$T14_EVIDENCE/actual-complete-retirement.patch"
+          printf 'workflow_head=%s\nbase=%s\nretired_tree=%s\n' "$GITHUB_SHA" "$T14_BASE" "$T14_TREE" | tee "$T14_EVIDENCE/source-evidence.txt"
+          echo "T14_WORK=$T14_WORK" >> "$GITHUB_ENV"
+          echo "T14_EVIDENCE=$T14_EVIDENCE" >> "$GITHUB_ENV"
+      - name: Run all architecture tests and production residual gate
+        id: static
+        working-directory: ${{ runner.temp }}/t14-work
+        run: |
+          python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v 2>&1 | tee "$T14_EVIDENCE/architecture-tests.log"
+          python3 tools/architecture/verify.py | tee "$T14_EVIDENCE/architecture-gate.log"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Restore fixed PaddleOCR source and model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/freedom-ocr
+          key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
+          restore-keys: |
+            ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
+      - name: Validate app task graph without observation or OCR plugin preparation
+        working-directory: ${{ runner.temp }}/t14-work
+        run: |
+          gradle --no-daemon :app:assembleDebug --dry-run --console=plain | tee "$T14_EVIDENCE/app-task-graph.txt"
+          if grep -E 'preparePaddleOcrSdk|prepareBundledOcrModels|:ocr-plugin:|:observation:' "$T14_EVIDENCE/app-task-graph.txt"; then
+            exit 1
+          fi
+      - name: Compile and run every registered module test and build both isolated APKs
+        id: gradle
+        working-directory: ${{ runner.temp }}/t14-work
+        run: |
+          gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:assembleDebug :ocr-plugin:assembleDebug 2>&1 | tee "$T14_EVIDENCE/gradle.log"
+      - name: Require all 505 registered Gradle results (no missing, skipped or failing cases)
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}/t14-work
+        run: |
+          python3 tools/architecture/verify.py --gradle-results | tee "$T14_EVIDENCE/gradle-evidence.log"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("docs/audits/TEST-OWNERSHIP-LEDGER.json").read_text())
+          count = sum(len(s["cases"]) for e in data["gradle"] for s in e.get("suites", [e]))
+          assert count == 505 and len(data["gradle"]) == 27
+          print("All 505 registered Gradle cases validated")
+          PY
+      - name: Verify actual compiler rejects forbidden cross-module accesses
+        if: ${{ !cancelled() && steps.gradle.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}/t14-work
+        run: python3 tools/architecture/verify.py --compile-boundary-probe 2>&1 | tee "$T14_EVIDENCE/compiler-boundary.log"
+      - name: Verify both APKs, signatures, manifest and DEX residuals
+        if: ${{ !cancelled() && steps.gradle.outcome != 'skipped' && steps.prepared.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}/t14-work
+        run: |
+          app=app/build/outputs/apk/debug/app-debug.apk
+          plugin=ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
+          test -s "$app" && test -s "$plugin"
+          python3 tools/architecture/verify.py --apk "$app" | tee "$T14_EVIDENCE/apk-manifest.log"
+          signer="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+          for role in app plugin; do
+            apk="${!role}"
+            "$signer" verify --verbose --print-certs "$apk" > "$T14_EVIDENCE/$role-signature.txt"
+          done
+          app_cert="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$T14_EVIDENCE/app-signature.txt")"
+          plugin_cert="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$T14_EVIDENCE/plugin-signature.txt")"
+          [[ "$app_cert" =~ ^[0-9a-fA-F]{64}$ && "$app_cert" == "$plugin_cert" ]]
+          sha256sum "$app" "$plugin" | tee "$T14_EVIDENCE/apk-sha256.txt"
+          python3 - <<'PY' | tee "$T14_EVIDENCE/apk-residual.log"
+          from pathlib import Path
+          import re, zipfile
+          retired = (b"Lcom/freedom/observation/", b"ObservationRecord", b"ObservationPipeline",
+                     b"ObservationStore", b"ObservationExporter", b"OcrPluginDiagnosticChannel",
+                     b"OcrPluginDiagnosticWire", b"OcrPerformanceDiagnostics", b"OcrPluginDiagnosticRelay",
+                     b"OcrSlowCallObservation", b"RuntimeRoundOutcome", b"GestureSegmentFact",
+                     b"readFaultNodes", b"readFaultScreenshot", b"reportWaitFact", b"onReceiptWaitStarted")
+          for path in (Path("app/build/outputs/apk/debug/app-debug.apk"),
+                       Path("ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk")):
+              with zipfile.ZipFile(path) as archive:
+                  names = archive.namelist()
+                  assert not any("ic_floating_export" in n or n.startswith("observation/") for n in names)
+                  dex = [n for n in names if re.fullmatch(r"classes\d*\.dex", n)]
+                  assert dex
+                  for name in dex:
+                      data = archive.read(name)
+                      for token in retired:
+                          assert token not in data, (path.name, name, token)
+                  print(path.name, len(dex), "DEX files: retired archive symbols absent")
+          PY
+          aapt="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt"
+          "$aapt" dump resources "$app" > "$T14_EVIDENCE/app-resources.txt"
+          if grep -E 'ic_floating_export|observation_export' "$T14_EVIDENCE/app-resources.txt"; then
+            exit 1
+          fi
+          test "$(git write-tree)" = e9c56a778990b5f1504465072fa89fa1236b0e2d
+          git diff --exit-code
+      - name: Record full automated acceptance (not device or main delivery)
+        run: |
+          printf 'T14_AUTOMATED_ENGINEERING_PASS\nDevice evidence: NOT_RUN\nIsolated tree only; do not merge or release these APKs.\n' | tee "$T14_EVIDENCE/verdict.txt"
+      - name: Upload isolated T14 evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: observation-strict-ui-retirement-${{ github.run_id }}
-          path: ${{ runner.temp }}/obs-baseline/
-          if-no-files-found: warn
+          name: t14-final-engineering-evidence-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/t14-evidence/
+            ${{ runner.temp }}/t14-work/**/build/test-results/**
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload verified isolated APK pair (NOT production delivery)
+        uses: actions/upload-artifact@v4
+        with:
+          name: t14-isolated-apks-NOT-PRODUCTION-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/t14-work/app/build/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/t14-work/ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
+          if-no-files-found: error
           retention-days: 14
