@@ -298,13 +298,19 @@ class MessageTransactionTest {
         verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, partialFields = true)
     }
 
+    @Test fun fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer() {
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true,
+            reportFacts = false, fixedMode = true)
+    }
+
     private fun verifyOriginalDraftRecovery(
         includeHistory: Boolean,
         generateFirst: Boolean = false,
         deferGenerated: Boolean = false,
         partialFields: Boolean = false,
         reportFacts: Boolean = true,
-        reportUi: Boolean = false
+        reportUi: Boolean = false,
+        fixedMode: Boolean = false
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -326,7 +332,7 @@ class MessageTransactionTest {
         fun restart(): ConversationData {
             val clock: () -> Long = System::currentTimeMillis
             val observe: (DataFact) -> Unit = { dataFacts += it }
-            return constructor.newInstance(storage, clock, observe) as ConversationData
+            return constructor.newInstance(storage, clock, if (fixedMode) null else observe) as ConversationData
         }
         val scope = ConversationScope("momo", "peer")
         fun message(y: Int, text: String, incoming: Boolean): NodeSnapshot {
@@ -368,7 +374,7 @@ class MessageTransactionTest {
                 baseline(incoming), continuationProjection(admitted.rows))
             first.failBeforeDispatch(scope, "original", checkNotNull(claimed.claimId))
         }
-        val visit = first.bindVisit(first.rememberVisit(VisitCheckpoint("parent", scope.platform,
+        val recoveryVisit = if (fixedMode) null else first.bindVisit(first.rememberVisit(VisitCheckpoint("parent", scope.platform,
             if (generateFirst) "original" else "visit",
             messageHash("peer"), messageHash("row"), 1)), scope.contactId)
 
@@ -503,7 +509,7 @@ class MessageTransactionTest {
                         projection: String?
                     ): ReplyTask {
                         val result = data.prepare(scope, taskId, claimId, segments, baseline, projection)
-                        if (generateFirst) {
+                        if (generateFirst && !fixedMode) {
                             preparedThisInvocation = true
                             assertEquals(TaskState.EXECUTING, result.state)
                             assertEquals(result.segments, checkNotNull(data.task(scope, taskId)).segments)
@@ -531,10 +537,10 @@ class MessageTransactionTest {
                     }
                 }
                 transaction = MessageTransactionImpl(actions, runtime,
-                    TextInput(if (partialFields) runtime else editorRuntime),
+                    TextInput(if (partialFields || fixedMode) runtime else editorRuntime),
                     AiReplyGenerator { request ->
                         modelCalls++
-                        check(generateFirst && modelCalls == 1) { "saved draft must not regenerate" }
+                        check(generateFirst && !fixedMode && modelCalls == 1) { "fixed or saved draft must not generate" }
                         assertTrue(request.isCurrent())
                         assertEquals(listOf("来信"), request.messages.map { it.text })
                         val ctor = AiResult.Decision::class.java.declaredConstructors.single { it.parameterCount == 6 }
@@ -550,10 +556,56 @@ class MessageTransactionTest {
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
                     consumed += result to checkNotNull(transaction.resultFor(owner))
                 })
+                val mode = if (fixedMode) MessageMode.Fixed("回") else MessageMode.Generated(1, includeHistory)
                 return auth to (worker.invoke(transaction, auth,
-                    MessageRequest(taskId, MessageMode.Generated(1, includeHistory), resumeOnly)) as MessageResult)
+                    MessageRequest(taskId, mode, resumeOnly)) as MessageResult)
             }
 
+            if (fixedMode) {
+                val data = restart()
+                val (auth, result) = invoke(data, "fixed-send", false)
+                assertEquals(MessageOutcome.SENT, result.outcome)
+                assertEquals(1, result.confirmedSegments)
+                assertTrue(result.returnedToParent)
+                assertFalse(runtime.isCurrent(auth))
+                assertTrue(runtime.isCurrent(parent))
+                assertEquals(ChildResult.Status.COMPLETED, consumed.single().first.status)
+                assertEquals(MessageOutcome.SENT, consumed.single().second.outcome)
+                assertEquals(listOf("回"), writes)
+                assertEquals(1, sends)
+                assertEquals(0, modelCalls)
+                assertTrue(actualEditorCalls > 0)
+                assertEquals(TaskState.COMPLETED, data.task(scope, "fixed-send")!!.state)
+                assertEquals(TaskState.COMPLETED, restart().task(scope, "fixed-send")!!.state)
+
+                val editorCallsBeforeRefusal = actualEditorCalls
+                source.display(chat(false, sent = true))
+                val (refusedAuth, refused) = invoke(data, "fixed-no-composer", false)
+                assertEquals(MessageOutcome.RETRYABLE, refused.outcome)
+                assertEquals("COMPOSER_UNAVAILABLE", refused.reason)
+                assertEquals(0, refused.confirmedSegments)
+                assertTrue(refused.returnedToParent)
+                assertFalse(runtime.isCurrent(refusedAuth))
+                assertTrue(runtime.isCurrent(parent))
+                assertEquals(2, consumed.size)
+                assertEquals(ChildResult.Status.FAILED, consumed.last().first.status)
+                assertEquals(MessageOutcome.RETRYABLE, consumed.last().second.outcome)
+                assertEquals(refused.reason, consumed.last().second.reason)
+                assertEquals(listOf("回"), writes)
+                assertEquals(1, sends)
+                assertEquals(0, modelCalls)
+                assertEquals(editorCallsBeforeRefusal, actualEditorCalls)
+                assertNull(data.task(scope, "fixed-no-composer"))
+                val restored = restart()
+                assertNull(restored.task(scope, "fixed-no-composer"))
+                assertEquals(TaskState.COMPLETED, restored.task(scope, "fixed-send")!!.state)
+                assertTrue(facts.isEmpty())
+                assertTrue(visualFacts.isEmpty())
+                assertTrue(dataFacts.isEmpty())
+                return
+            }
+
+            val visit = checkNotNull(recoveryVisit)
             if (generateFirst && !deferGenerated) {
                 val data = restart()
                 val (_, completed) = invoke(data, visit.taskId, false)

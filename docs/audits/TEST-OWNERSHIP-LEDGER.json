@@ -673,7 +673,8 @@
         "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview",
         "directionUncertaintyCutsOffOnlyUnprovenPrefix",
         "composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel",
-        "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt"
+        "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt",
+        "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer"
       ]
     },
     {

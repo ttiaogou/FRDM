@@ -1,6 +1,13 @@
 # Main 检查点
 
-## 当前专项｜混合测试独立行为保护：物理槽与嵌套归还（PARTIAL，CI_PENDING）
+## 当前专项｜混合测试独立行为保护：固定正文与无输入框拒绝（PARTIAL，CI_PENDING）
+
+- 固定基线91e277e975b6e3637df2274d259bab3538475fe1，CI48961815429 必要作业全部success、CodeQL skipped；前一CI48960936272因OCR测试缺少JUnit assertSame导入失败，仅补导入后通过。授权分支 integration/five-candidates-20261211，Main及源分支不操作。已读AGENTS、0/9/10/15分片及两治理规则。
+- 原宿主actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation的实际Fixed正文、真实直接父归还、持久完成、无composer不建任务/不发送属于独立保护；原MessageTransactionTest既有Generated及历史草稿恢复覆盖不等效。原executeWorker先建立实际frame并在新Fixed入队之前检查MomoComposer；不修改该生产合同。
+- A03原MessageTransactionTest新增fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer，复用实际runtime、原worker、MessageParser、ConversationData及原夹具，Fixed模式不建visit、不安装message UI/归档或data回调，使用实际runtime editor入口与模拟平台边界。验证正向一次写入/发送、真实双次采样后的确认段数、直接父回执、子撤权及父保持、完成状态重启可见；负向真实无composer返回RETRYABLE/COMPOSER_UNAVAILABLE、直接父FAILED、无新增任务（含重启）、无新增editor访问/写/发送、原完成保持；AI及OCR不得被调用。既有原混合测试及全部断言不删，观察专属FRAME_READY/序列/阻塞验证仍留原测试。
+- 十一项自检：仅现有测试和治理登记；复用实际责任源、原夹具、唯一数据所有者、原授权与副作用链；不新增生产逻辑、依赖、门禁、补偿或预留机制。未本地完整编译，候选CI_PENDING，真机NOT_RUN。仍待真实查询/输入组合、其余13宿主和9 OCR UI逐断言、deadline及动态辅助OCR、完整严格T14探针整合与总闭合，不核销。
+
+## 最近验收｜混合测试独立行为保护：物理槽与嵌套归还（PARTIAL，CI_PASS 48961815429）
 
 - 固定整合基线36c767279ee0e58324efb1cb36f3f951b55ac73f，CI48959788225 SUCCESS 已核实。授权 integration/five-candidates-20261211；源ui/run-attention-color-20261212及Main不操作。阅读AGENTS、第0/2/4/11/12/13/14/15分片、两治理规则；原混合宿主runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation（整合基线L911起）、runtime原授权/回执/排空实现、手势真实adapter/engine、OCR物理槽和独立源事实分流及原固定T14删除树映射逐组核对。
 - A03新增RuntimeAuthorizationTest.nestedReturnWaitsForUnknownActionPhysicalDrainWithoutArchive：使用实际PublicRuntimeImpl及原Source/Business/Transaction夹具、不安装任何归档或分段消费者；根→直接子→嵌套叶取得权威，实际提交及guard派发，回执前及UNKNOWN后双层completeChild与根release阻断，真实UNKNOWN携原叶身份、页面版本、原因、faultConfirmed；原物理槽排空前无父结果、不得重派发；真实drain后只归还直接父、再归还根，原顺序及结果不变，迟到COMPLETED及重复drain不覆写旧回执/不触发新父回调。原宿主观测阻塞、证据关联及序列断言保持，旧删除树仅分散用例映射的组合缺口现有独立用例候选补强。
