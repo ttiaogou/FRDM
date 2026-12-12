@@ -514,12 +514,14 @@ data class ObservationRecord(
                     gestureDurationMs?.let { put("requested_gesture_duration_ms", it.toString()) }
                 }
                 gestureStatus?.let { put("gesture_status", it) }
-                gestureReason?.let { put("gesture_reason", it) }
+                // ACTION_RESULT already carries its authoritative reason at the event root.
+                // Keep a distinct physical reason when supplied; never repeat an identical value.
+                gestureReason?.takeUnless { kind == "ACTION_RESULT" && it == reason }
+                    ?.let { put("gesture_reason", it) }
                 generatedGestureStart?.let { put("generated_gesture_start_px", "${it.first},${it.second}") }
                 generatedGestureEnd?.let { put("generated_gesture_end_px", "${it.first},${it.second}") }
-                if (generatedGestureStart != null && generatedGestureEnd != null) {
-                    put("generated_gesture_dx_px", (generatedGestureEnd.first - generatedGestureStart.first).toString())
-                }
+                // Horizontal displacement is exactly derivable from these two endpoints.
+                // Do not spend another source attribute on the same geometry.
                 childResultStatus?.let { put("child_result_status", it) }
                 // The source owns reservation, dispatch, callback and result facts.
                 // These labels never create another deadline or infer business progress.

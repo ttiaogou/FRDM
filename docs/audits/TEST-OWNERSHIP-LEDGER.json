@@ -213,6 +213,7 @@
         "sourceRuntimeSemanticsPreserveDeferralUnknownAndExplicitFault",
         "runtimeArchiveLabelsFollowOnlyAuthorityFacts",
         "runtimeSourceWaitAndCycleLabelsPreserveAuthorityAndMissingFacts",
+        "runtimeActionResultFitsOriginalCapacityWithoutRedundantFacts",
         "sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults",
         "exactAdmissionPreservesByteLimitIncludingOneByteOver",
         "delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff",
@@ -892,6 +893,7 @@
       "suite": "com.freedom.RuntimeObservationContractTest",
       "cases": [
         "hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary",
+        "hostActionResultAdmissionPreservesStatusDistinctCauseAndEndpoints",
         "producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity",
         "hostPreservesReadFailureAndLocalNodeEvidence",
         "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation",
