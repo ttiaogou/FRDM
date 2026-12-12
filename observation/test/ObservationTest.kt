@@ -1984,6 +1984,56 @@ class ObservationTest {
         }
     }
 
+    @Test fun runtimeAdmissionReturnsImmediatelyOnExistingLockContentionAndCountsLoss() {
+        val root = Files.createTempDirectory("obs-runtime-contention").toFile()
+        val pipeline = ObservationPipeline(root, FakeClock(), 2, 1, true)
+        val owner = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "leaf-1")
+        val fact = ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null, owner, emptyMap(),
+            ObservationNature.NORMAL, null, businessId = "private-messages")
+        fun assertLockContention(fieldName: String) {
+            val field = ObservationPipeline::class.java.getDeclaredField(fieldName).apply { isAccessible = true }
+            val admissionLock = field.get(pipeline) as java.util.concurrent.locks.ReentrantLock
+            val held = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val holder = Thread {
+                admissionLock.lock()
+                try {
+                    held.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                } finally {
+                    admissionLock.unlock()
+                }
+            }.apply { start() }
+            try {
+                assertTrue(held.await(1, TimeUnit.SECONDS))
+                val completed = CountDownLatch(1)
+                val result = AtomicReference<ObservationSubmission>()
+                Thread {
+                    try {
+                        result.set(pipeline.submit(fact, runtimeHandoff = true,
+                            nonBlockingRuntimeAdmission = true))
+                    } finally {
+                        completed.countDown()
+                    }
+                }.apply { start() }
+                assertTrue("runtime source handoff waited on $fieldName", completed.await(1, TimeUnit.SECONDS))
+                assertEquals(ObservationRejectReason.QUEUE_FULL,
+                    (result.get() as ObservationSubmission.Rejected).reason)
+            } finally {
+                release.countDown()
+                holder.join(1_000)
+            }
+        }
+        try {
+            assertLockContention("waitLock")
+            assertLockContention("lock")
+            assertEquals(2L, pipeline.stats().queueDrops)
+        } finally {
+            pipeline.close()
+        }
+    }
+
     @Test fun runtimeHandoffPreservesIndependentSceneAfterDeferredTriggerRejection() {
         val root = Files.createTempDirectory("obs-runtime-rejected-scene").toFile()
         val observation = Observation(root, FakeClock())

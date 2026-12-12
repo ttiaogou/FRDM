@@ -194,6 +194,7 @@
         "priorSnapshotSelectionPreservesExactMaskAndSeparateHistoricalEvidence",
         "allHostFactProjectionsShareDeferredValidationWithoutChangingGeneralSubmission",
         "runtimeHandoffRetainsOriginalCapacityAndWaitLifecycleDuringValidation",
+        "runtimeAdmissionReturnsImmediatelyOnExistingLockContentionAndCountsLoss",
         "runtimeHandoffPreservesIndependentSceneAfterDeferredTriggerRejection",
         "runtimeHandoffRejectsUnvalidatedNodeBeforeEncoding",
         "sourceSemanticsSurvivePersistenceRestartAndUnifiedExport",
