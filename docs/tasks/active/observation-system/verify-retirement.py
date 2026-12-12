@@ -299,6 +299,185 @@ def retire_ui(root):
     print("OBS strict UI deletion: removed export resource, archive callbacks and lifecycle reporting", flush=True)
 
 
+
+def retire_fault_nodes(root):
+    """Remove the independent fault-tree lane, retaining the exact normal read contract."""
+    api = "accessibility/api/AccessibilityTypes.kt"
+    replace_span(root, api, "    /** Business reads specify a window.", "    /** Bounded action-lane evidence.",
+                 """    /** Bounded normal read for the requested window. */
+    fun nodeSnapshot(
+        windowId: Int,
+        includeText: Boolean = false,
+        onWindowSelected: ((WindowSnapshot) -> Unit)? = null
+    ): AccessibilityReadResult<NodeSnapshot>
+
+""")
+    replace_span(root, api, "/** Independent current tree evidence.", "/** Capture the actual current configured target")
+
+    query = "accessibility/query/WindowQuery.kt"
+    replace_span(root, query, "    fun nodeSnapshot(", "    /** Only the explicitly selected editor",
+                 """    fun nodeSnapshot(
+        windowId: Int,
+        includeText: Boolean,
+        onWindowSelected: ((WindowSnapshot) -> Unit)?
+    ): AccessibilityReadResult<NodeSnapshot> {
+        val budget = ReadBudget.fullTree(maxNanos = null)
+        return withWindows { list ->
+            val prefix = list.take(MAX_WINDOWS)
+            val window = prefix.firstOrNull { it.id == windowId }
+                ?: return@withWindows AccessibilityReadResult.Rejected(
+                    if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW,
+                    queryStage = QueryStage.WINDOW_SELECTION.name
+                )
+            if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                queryStage = QueryStage.PRE_READ_SCOPE.name)
+            val expected = snapshot(stamp(window))
+            val root = window.root ?: return@withWindows AccessibilityReadResult.Rejected(
+                ReadRejection.NODE_UNAVAILABLE, queryStage = QueryStage.ROOT_IDENTITY.name)
+            val value = try {
+                val pkg = root.packageName?.toString()
+                if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(
+                    ReadRejection.WINDOW_PACKAGE_UNKNOWN, queryStage = QueryStage.ROOT_IDENTITY.name)
+                if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(
+                    ReadRejection.NOT_TARGET, queryStage = QueryStage.ROOT_IDENTITY.name)
+                if (!matchesTargetNode(pkg, root.windowId, targetPackage, expected.windowId))
+                    return@withWindows AccessibilityReadResult.Rejected(
+                        ReadRejection.STALE, queryStage = QueryStage.ROOT_IDENTITY.name)
+                onWindowSelected?.invoke(expected)
+                if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(
+                    ReadRejection.STALE, queryStage = QueryStage.TREE_TRAVERSAL.name)
+                budget.visit(0)?.let {
+                    return@withWindows AccessibilityReadResult.Rejected(it, queryStage = QueryStage.TREE_TRAVERSAL.name)
+                }
+                captureNodeTree(root, targetPackage, expected.windowId, includeText, budget, isCurrent)
+            } finally {
+                root.recycle()
+            }
+            if (!verifyReadWindow(expected))
+                return@withWindows AccessibilityReadResult.Rejected(
+                    ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK.name)
+            budget.result(value, if (budget.reason != null) QueryStage.TREE_TRAVERSAL else QueryStage.QUERY)
+        }
+    }
+
+""")
+    admission = "accessibility/query/ReadBudget.kt"
+    edit(root, admission, " * Business screenshots, fault screenshots and fault trees retain their own slots.\n",
+         " * Business screenshots and fault screenshots retain their own slots.\n")
+    edit(root, admission, "    private val faultNodes = AtomicBoolean(false)\n", "")
+    edit(root, admission,
+         "        // Fault reads already run on the independent bounded evidence workers.\n"
+         "        // Never send them through the business deadline worker.\n"
+         "        val lane = if (!screenshotRequest && purpose == CapturePurpose.BUSINESS) {",
+         "        val lane = if (!screenshotRequest) {")
+    edit(root, admission, "            !screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes\n", "")
+
+    service = "accessibility/service/FreedomAccessibilityService.kt"
+    edit(root, service,
+         "            // Fault tree failures are reported with the actual scene part; avoid\n"
+         "            // submitting a duplicate ordinary query diagnostic before evidence handoff.\n"
+         "            if (screenshotRequest || purpose == CapturePurpose.FAULT_EVIDENCE) return result",
+         "            if (screenshotRequest) return result")
+    edit(root, service,
+         "query.nodeSnapshot(expected.windowId, includeText, CapturePurpose.BUSINESS)",
+         "query.nodeSnapshot(expected.windowId, includeText)")
+    replace_span(root, service, "        override fun nodeSnapshot(", "        override fun captureWindow(",
+                 """        override fun nodeSnapshot(
+            windowId: Int,
+            includeText: Boolean,
+            onWindowSelected: ((WindowSnapshot) -> Unit)?
+        ): AccessibilityReadResult<NodeSnapshot> =
+            read(topologyOnly = true, queryOperation = QueryOperation.NODE_SNAPSHOT) {
+                it.nodeSnapshot(windowId, includeText, onWindowSelected)
+            }
+
+""")
+    # Only the dedicated fault-node case leaves the detached tree. The mixed
+    # tests below keep their business and screenshot assertions unchanged.
+    page_test = "runtime/test/RuntimePageObservationTest.kt"
+    case = "activeFaultTreeUsesLiveTargetWithoutBusinessWindowOrNodeCache"
+    replace_span(root, page_test, "    @Test fun " + case + "(", "    @Test fun failedReadInvalidatesOldPageAndRecoversFromEvent(")
+    edit(root, page_test,
+         """            if (purpose == CapturePurpose.FAULT_EVIDENCE) {
+                assertNull(windowId)
+                if (state.authorization != AccessibilityAuthorization.GRANTED)
+                    return AccessibilityReadResult.Rejected(ReadRejection.NOT_AUTHORIZED)
+                failure?.let { return AccessibilityReadResult.Rejected(it) }
+                onWindowSelected?.invoke(window)
+            } else assertEquals(window.windowId, windowId)""",
+         "            assertEquals(window.windowId, windowId)\n            onWindowSelected?.invoke(window)")
+    edit(root, page_test, "if (purpose == CapturePurpose.BUSINESS && partialRead.get())", "if (partialRead.get())")
+
+    # Inspect all retained Kotlin implementations and calls, changing only the
+    # removed parameter in the node API (not the still-retained screenshot API).
+    for name in verify.tracked_paths(root):
+        f = root / name
+        if f.suffix != ".kt" or not f.is_file():
+            continue
+        source = f.read_text(encoding="utf-8")
+        updated = re.sub(r"(override fun nodeSnapshot\(\s*windowId:\s*)Int\?(\s*,\s*includeText:\s*Boolean\s*,)\s*(?:purpose:\s*(?:com\.freedom\.accessibility\.api\.)?CapturePurpose\s*,)", r"\g<1>Int\2", source)
+        updated = re.sub(r"(nodeSnapshot\([^()\n]*?includeText\s*,)\s*(?:(?:com\.freedom\.accessibility\.api\.)?CapturePurpose\.BUSINESS|purpose)\s*,\s*(?=onWindowSelected|null)", r"\1 ", updated)
+        if updated != source:
+            f.write_text(updated, encoding="utf-8")
+            print("Fault node API consumer migrated:", name, flush=True)
+
+    query_test = "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt"
+    replace_span(root, query_test,
+                 "                            assertEquals(AccessibilityReadResult.Success(12),",
+                 "                            AccessibilityReadResult.Success(4)")
+    edit(root, query_test,
+         '        assertTrue(runCatching {\n'
+         '            admission.run<Int>(purpose = CapturePurpose.FAULT_EVIDENCE) { error("fault tree failure") }\n'
+         '        }.isFailure)\n'
+         '        assertEquals(AccessibilityReadResult.Success(13),\n'
+         '            admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(13) })\n', "")
+    edit(root, query_test,
+         "            assertEquals(AccessibilityReadResult.Success(4),\n"
+         "                admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(4) })\n", "")
+
+    ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    data = json.loads(ledger.read_text(encoding="utf-8"))
+    entry = next(e for e in data["gradle"] if e["path"] == page_test)
+    assert entry["cases"].count(case) == 1
+    entry["cases"].remove(case)
+    ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # The detached tree's former fault-node existence checks become negative
+    # retirement checks, while all normal-read and screenshot gates remain.
+    gate = "tools/architecture/verify.py"
+    edit(root, gate, ', "AccessibilityFaultNodes"}', "}")
+    replace_span(root, gate, "    node_signature = re.search(", "    screenshot_entry =",
+                 """    node_signature = re.search(r"\\bfun\\s+nodeSnapshot\\s*\\(([^)]*)\\)", api, re.S)
+    assert node_signature and "windowId: Int," in node_signature.group(1) and "CapturePurpose" not in node_signature.group(1)
+    assert not re.search(r"\\b(?:AccessibilityFaultNodes|readFaultNodes)\\b", api)
+""")
+    edit(root, gate,
+         '    assert nodes.count("withWindows {") == 1 and nodes.count("readFaultTarget(list, budget, allowInactive = true") == 1, "Fault tree selection must stay within its independent single read"',
+         '    assert nodes.count("withWindows {") == 1 and "readFaultTarget(" not in nodes and "verifyReadWindow(expected)" in nodes and "matchesTargetNode(" in nodes, "Normal tree read must retain target and recheck proof without fault selection"')
+    edit(root, gate,
+         '    assert "!screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes" in budget, "Fault node read must not compete with business or screenshot admission"',
+         '    assert "faultNodes" not in budget and "val lane = if (!screenshotRequest)" in budget, "Retired fault node admission must be absent"')
+    edit(root, gate,
+         '    if (root / "observation").is_dir():\n        assert "platform.readFaultNodes()" in host, "Missing independent active fault node source"\n',
+         '    assert "readFaultNodes(" not in host\n')
+    boundary = "tools/architecture/test_module_boundaries.py"
+    edit(root, boundary, '        self.assertEqual(1, fault_tree.count("readFaultTarget(list, budget, allowInactive = true"))',
+         '        self.assertNotIn("readFaultTarget(", fault_tree)\n        self.assertIn("verifyReadWindow(expected)", fault_tree)\n        self.assertIn("matchesTargetNode(", fault_tree)')
+    replace_span(root, boundary,
+                 '        self.assertIn("!screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes", budget)',
+                 '        self.assertEqual(1, query.count("captureNodeTree("))',
+                 '        self.assertNotIn("faultNodes", budget)\n'
+                 '        self.assertNotIn("AccessibilityFaultNodes", api)\n'
+                 '        self.assertNotIn("readFaultNodes(", api)\n')
+    forbidden = re.compile(r"\b(?:AccessibilityFaultNodes|readFaultNodes|faultNodes)\b")
+    for name in verify.tracked_paths(root):
+        f = root / name
+        if f.suffix == ".kt" and f.is_file():
+            source = f.read_text(encoding="utf-8")
+            assert not forbidden.search(source), f"Fault node residue: {name}"
+    print("OBS strict fault node deletion: API, selected-target branch, independent slot and callers retired", flush=True)
+
+
 def retire(root):
     # Worktree only: remove the module and real composition/diagnostic call sites.
     # Keep every non-observation owner, UI lifecycle, permission and OCR entry.
@@ -523,6 +702,9 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     retire_ocr_observation_pipe(root)
+    retire_fault_nodes(root)
+    # Reload the ledger after removing only the dedicated fault-tree test.
+    data = json.loads(ledger.read_text(encoding="utf-8"))
 
     workflow = root / ".github/workflows/android-build.yml"
     source = workflow.read_text(encoding="utf-8")
