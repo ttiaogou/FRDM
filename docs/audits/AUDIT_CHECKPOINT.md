@@ -1,6 +1,13 @@
 # Main 检查点
 
-## 当前专项｜混合测试独立行为保护：固定正文与无输入框拒绝（PARTIAL，CI_PENDING）
+## 当前专项｜混合测试独立行为保护：查询与输入（PARTIAL，CI_PENDING）
+
+- 固定基线126a73ab4407dbd16e2b50e79295e40c4b2be925，CI48962793507 必要作业全部SUCCESS、CodeQL skipped；固定正文实际发送、父归还及无composer不建任务独立测试通过。授权 integration/five-candidates-20261211，Main及源分支不操作。阅读AGENTS、第0/2/3/9/11/12/14/15分片与两治理规则。
+- 原宿主actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked实际执行InputExecution及AccessibilityDiagnostics.captureRejected（不是实际Android节点遍历），原写入/读回/等待/结果保护在TextInputTest、查询槽与部分证据在AccessibilityQueryTest、实际公共运行查询/编辑器组合在RuntimePageObservationTest及已通过的MessageTransactionTest。仅补独立缺口：A03原confirmsEveryCumulativeWriteAndFinalText复用同一实际InputExecution在无开始/无进展消费者或进展回调失败后再次进入，以原完整文本只读验证成功、零新增写/等待、确切新增1次读、无未确认写；原首次分段保护不变。
+- A04原capturePreservesRejectedQueryDetailsAtEveryReadBoundary在实际runtime无归档及有归档两种接线执行原8组初始窗口、节点、末次窗口的拒绝场景，返回原原因/阶段/遮挡数据，原归档断言在原接线全部保留。原installedPartialEditorRetainsExactAuthorityAndRawCandidateCoverage增强同一原始树、字段COMPLETE/SUPPRESSED/TRUNCATED、真实缺失子项及其原因的独立断言；仍拒绝不明确的编辑器且不增加平台访问。现有faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard保护无归档实际截图结果、权限及无多余读取。归档投影、关联与writer阻塞仍留原宿主用例，不删。无Android实际遍历/截图/输入设备证据。
+- 十一项自检：仅原测试增强，原责任源及实际调用链不变；不增加生产代码、回调入口、前置、锁、依赖或补偿，无新增用例名称，测试登记不改。两治理原位更新，CI_PENDING，本地完整编译未执行，设备NOT_RUN。剩余其他宿主旧/新代次与父回执负向、AI真实生成取消、9 OCR UI、deadline及辅助OCR逐断言，完整严格T14与总闭合PENDING，不提前核销。
+
+## 最近验收｜混合测试独立行为保护：固定正文与无输入框拒绝（PARTIAL，CI_PASS 48962793507）
 
 - 固定基线91e277e975b6e3637df2274d259bab3538475fe1，CI48961815429 必要作业全部success、CodeQL skipped；前一CI48960936272因OCR测试缺少JUnit assertSame导入失败，仅补导入后通过。授权分支 integration/five-candidates-20261211，Main及源分支不操作。已读AGENTS、0/9/10/15分片及两治理规则。
 - 原宿主actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation的实际Fixed正文、真实直接父归还、持久完成、无composer不建任务/不发送属于独立保护；原MessageTransactionTest既有Generated及历史草稿恢复覆盖不等效。原executeWorker先建立实际frame并在新Fixed入队之前检查MomoComposer；不修改该生产合同。

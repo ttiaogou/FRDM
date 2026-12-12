@@ -122,7 +122,8 @@ class TextInputTest {
             val editor = Editor()
             val observed = mutableListOf<Pair<Int, Int>>()
             val delays = mutableListOf<Long>()
-            val withoutStart = input(editor, 500) { delays += it }.enter(
+            val execution = input(editor, 500) { delays += it }
+            val withoutStart = execution.enter(
                 "editor", "", "你好，朋友呀",
                 onStarted = null,
                 onSegmentConfirmed = if (withProgress) ({ length, attempt ->
@@ -134,6 +135,21 @@ class TextInputTest {
             assertEquals(e.writes, editor.writes)
             assertEquals(e.reads, editor.reads)
             assertEquals(waits, delays)
+            assertEquals(if (withProgress) confirmed else emptyList<Pair<Int, Int>>(), observed)
+
+            // The same execution owner must release its busy flag, even without
+            // a report consumer or after a failing optional progress callback.
+            val writesBefore = editor.writes.toList()
+            val readsBefore = editor.reads
+            val waitsBefore = delays.toList()
+            val again = execution.enter("editor", "你好，朋友呀", "你好，朋友呀")
+            status(InputStatus.COMPLETE, again)
+            assertEquals("你好，朋友呀".length, again.confirmedUtf16Length)
+            assertEquals(0, again.attemptedSegments)
+            assertFalse(again.lastWriteUnverified)
+            assertEquals(writesBefore, editor.writes)
+            assertEquals(readsBefore + 1, editor.reads)
+            assertEquals(waitsBefore, delays)
             assertEquals(if (withProgress) confirmed else emptyList<Pair<Int, Int>>(), observed)
         }
     }

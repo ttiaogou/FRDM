@@ -342,7 +342,7 @@ class RuntimePageObservationTest {
                     ScreenBounds(10, 10, 20, 20), WindowObstruction.Owner.OTHER, false, false, false),
                 queryStage = "WINDOW_SELECTION")
         )
-        for ((boundary, rejection) in cases) {
+        for ((boundary, rejection) in cases) for (archive in listOf(true, false)) {
             val source = Source()
             val caller = Thread.currentThread()
             var armed = false
@@ -364,7 +364,7 @@ class RuntimePageObservationTest {
             }
             PublicRuntimeImpl(gateway).use { runtime ->
                 val facts = CopyOnWriteArrayList<RuntimeFact>()
-                runtime.installRuntimeFactSink { facts += it }
+                if (archive) runtime.installRuntimeFactSink { facts += it }
                 val consumer = Consumer("reader")
                 runtime.register(consumer)
                 runtime.start()
@@ -374,13 +374,19 @@ class RuntimePageObservationTest {
                 val result = runtime.refreshPage()
                 armed = false
                 assertEquals(rejection, result)
+                assertTrue(result is AccessibilityReadResult.Rejected)
+                val returned = result as AccessibilityReadResult.Rejected
+                assertEquals(rejection.reason, returned.reason)
+                assertEquals(rejection.queryStage, returned.queryStage)
+                assertEquals(rejection.obstruction, returned.obstruction)
+                if (!archive) assertTrue(facts.isEmpty())
                 val failures = facts.filter { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
                     it.reason == rejection.reason.name }
                 // A local bounded failure does not invalidate the earlier still-current
                 // accepted page, and the original source rejection still reaches the caller.
                 val local = rejection.reason in setOf(ReadRejection.BUDGET_TIME, ReadRejection.BUSY)
-                assertEquals(if (local) 0 else 1, failures.size)
-                if (!local) {
+                assertEquals(if (local || !archive) 0 else 1, failures.size)
+                if (archive && !local) {
                     val fact = failures.single()
                     assertEquals(rejection.reason == ReadRejection.PLATFORM_ERROR, fact.faultConfirmed)
                     assertEquals(rejection.queryStage, fact.queryStage)
@@ -1275,6 +1281,15 @@ class RuntimePageObservationTest {
             await { pages.isNotEmpty() }
             val lease = (runtime.requestAdmission("editor-owner") as Admission.Granted).lease
             val accepted = checkNotNull(runtime.currentPage(lease))
+            assertSame(sampled.get(), accepted.nodes)
+            assertEquals(ReadRejection.BUDGET_FIELD, accepted.partialReason)
+            assertEquals("TREE_TRAVERSAL", accepted.queryStage)
+            val editorEvidence = accepted.nodes.children.first()
+            assertEquals(field, editorEvidence.classNameRead)
+            assertEquals(field, editorEvidence.viewIdRead)
+            assertEquals(NodeSnapshot.FieldRead.SUPPRESSED, editorEvidence.textRead)
+            assertEquals(NodeSnapshot.FieldRead.SUPPRESSED, editorEvidence.contentDescriptionRead)
+            assertEquals(NodeSnapshot.FieldRead.TRUNCATED, accepted.nodes.children[1].textRead)
             val firstRead = runtime.operateEditor(lease, accepted, editor, EditorOperation.Read)
             assertTrue("Expected editor text, got " + firstRead, firstRead is EditorOutcome.Text)
             assertEquals("draft", (firstRead as EditorOutcome.Text).value)
@@ -1291,8 +1306,13 @@ class RuntimePageObservationTest {
             }
             assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE),
                 runtime.operateEditor(lease, refresh(tree(unknown = true)), editor, EditorOperation.Read))
+            val missing = refresh(tree(missing = true))
+            assertSame(sampled.get(), missing.nodes)
+            assertEquals(listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE)),
+                missing.nodes.children[1].childGaps)
+            assertEquals(1, missing.nodes.children[1].originalChildCount)
             assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE),
-                runtime.operateEditor(lease, refresh(tree(missing = true)), editor, EditorOperation.Read))
+                runtime.operateEditor(lease, missing, editor, EditorOperation.Read))
             assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.TARGET_LOST),
                 runtime.operateEditor(lease, refresh(tree(duplicate = true)), editor, EditorOperation.Read))
             assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE),
