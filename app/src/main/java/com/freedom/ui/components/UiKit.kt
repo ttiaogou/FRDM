@@ -187,7 +187,7 @@ internal fun ImageView.renderRunVisual(visual: RunVisual) {
         RunVisual.DISCONNECTED -> UiColors.panelMuted
         RunVisual.CONNECTED -> UiColors.runWaiting
         RunVisual.NORMAL -> UiColors.lime
-        RunVisual.ATTENTION -> UiColors.panelError
+        RunVisual.ATTENTION -> UiColors.runAttention
     }))
     contentDescription = when (visual) {
         RunVisual.DISCONNECTED -> "无障碍服务未连接"
