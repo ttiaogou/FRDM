@@ -74,9 +74,14 @@ class GestureStandaloneTest {
                 val end = (spec.commands.last() as GesturePathCommand.LineTo).point
                 assertEquals(start.x to start.y, receipt.generatedStart)
                 assertEquals(end.x to end.y, receipt.generatedEnd)
+                val region = requireNotNull(visual.shown).validationRegion
+                assertEquals(region.right - region.left, requireNotNull(receipt.generatedRegionWidthPx), 0f)
+                assertEquals(spec.durationMs + spec.additionalStrokes.sumOf { it.durationMs }, receipt.generatedDurationMs)
             } else {
                 assertNull(receipt.generatedStart)
                 assertNull(receipt.generatedEnd)
+                assertNull(receipt.generatedRegionWidthPx)
+                assertNull(receipt.generatedDurationMs)
             }
             return receipt to calls.get()
         } finally { engine.close() }
@@ -327,6 +332,40 @@ class GestureStandaloneTest {
         })
     }
 
+    @Test fun horizontalCalibrationSamplesStayInsideSelectedDistanceBand() {
+        val groups = listOf(.75f to .80f, .80f to .85f, .85f to .90f, .90f to .95f, .95f to .98f)
+        for (width in listOf(527f, 887f)) {
+            for (direction in HorizontalDirection.entries) {
+                val config = HorizontalSwipeConfig(direction, 96f, 96f + width, 100f, 1700f, 800f)
+                for ((low, high) in groups) {
+                    val band = config.copy(minSwipeDistance = width * low, maxSwipeDistance = width * high)
+                    val distances = mutableListOf<Float>()
+                    repeat(128) { seed ->
+                        val stroke = requireNotNull(HorizontalSwipePolicy.createSwipe(band, Random(seed)))
+                        val start = (stroke.commands.first() as GesturePathCommand.MoveTo).point
+                        val end = (stroke.commands.last() as GesturePathCommand.CubicTo).end
+                        val distance = if (direction == HorizontalDirection.LEFT_TO_RIGHT) end.x - start.x
+                            else start.x - end.x
+                        assertTrue(distance in band.minSwipeDistance..requireNotNull(band.maxSwipeDistance))
+                        assertTrue(stroke.commands.all { command ->
+                            val points = when (command) {
+                                is GesturePathCommand.MoveTo -> listOf(command.point)
+                                is GesturePathCommand.LineTo -> listOf(command.point)
+                                is GesturePathCommand.CubicTo -> listOf(command.control1, command.control2, command.end)
+                            }
+                            points.all { it.x in band.minX..band.maxX && it.y in band.minY..band.maxY }
+                        })
+                        distances += distance
+                    }
+                    assertTrue(distances.max() > distances.min())
+                }
+                assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = 1f), Random(0)))
+                assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = width + 1f), Random(0)))
+                assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = Float.NaN), Random(0)))
+            }
+        }
+    }
+
     @Test fun horizontalPagingCompilerReservesEdgesAndSamplesMiddleBand() {
         val viewport = ScreenRect(0, 100, 1080, 1700)
         val coordinates = GestureExecutionContext(metrics.toGestureCoordinateContext())
@@ -361,6 +400,38 @@ class GestureStandaloneTest {
             is GestureCommandCompilationResult.Rejected)
         assertTrue(compile(ScreenRect(100, 500, 300, 1300), HorizontalPagingDirection.RIGHT, 3)
             is GestureCommandCompilationResult.Rejected)
+    }
+
+    @Test fun horizontalCalibrationCompilerKeepsBandAndExistingSafety() {
+        val viewport = ScreenRect(0, 100, 1080, 1700)
+        val coordinates = GestureExecutionContext(metrics.toGestureCoordinateContext())
+        val validator = GesturePolicyValidator { metrics }
+        val groups = listOf(.75f to .80f, .80f to .85f, .85f to .90f, .90f to .95f, .95f to .98f)
+        for ((band, limits) in groups.withIndex()) {
+            for (direction in HorizontalPagingDirection.entries) {
+                repeat(64) { seed ->
+                    val request = GestureIntentRequest("calibration", GestureIntent.HorizontalPagingSwipe(
+                        viewport, direction, band), coordinates)
+                    val validated = validator.validateRequest(request) as GestureRequestValidationResult.Accepted
+                    val decision = requireNotNull(GesturePolicyManager(DefaultGesturePolicySettingsProvider, Random(seed)).select(request))
+                    val result = GestureCommandCompiler({ metrics }, Random(seed)).compile(validated.request, decision)
+                    val command = (result as GestureCommandCompilationResult.Compiled).command
+                    val region = command.validationRegion
+                    assertEquals(96f, region.left, 0f)
+                    assertEquals(983f, region.right, 0f)
+                    val start = (command.gesture.commands.first() as GesturePathCommand.MoveTo).point
+                    val end = (command.gesture.additionalStrokes.last().commands.last() as GesturePathCommand.CubicTo).end
+                    val distance = if (direction == HorizontalPagingDirection.LEFT) start.x - end.x else end.x - start.x
+                    assertTrue(distance in (887f * limits.first)..(887f * limits.second))
+                    assertTrue(start.x in region.left..region.right && end.x in region.left..region.right)
+                }
+            }
+        }
+        for (invalid in listOf(-1, 5)) {
+            val request = GestureIntentRequest("invalid", GestureIntent.HorizontalPagingSwipe(
+                viewport, HorizontalPagingDirection.LEFT, invalid), coordinates)
+            assertFalse(validator.validateRequest(request) is GestureRequestValidationResult.Accepted)
+        }
     }
 
     @Test fun deviceCalibrationProducesBoundedNumericResult() {

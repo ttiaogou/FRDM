@@ -42,7 +42,8 @@ class HomePage(
     private val onOpenMenu: (() -> Unit)? = null,
     private val onOpenPersonalization: (() -> Unit)? = null,
     private val onOpenExport: (() -> Unit)? = null,
-    private val onUiEvent: (String, Boolean, String) -> Unit
+    private val onUiEvent: (String, Boolean, String) -> Unit,
+    private val onStartCalibration: () -> Boolean
 ) : LinearLayout(context) {
     private enum class Field(
         val title: String,
@@ -139,6 +140,17 @@ class HomePage(
         }
         scroll.addView(body, FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
         body.addView(targetSection())
+        body.addView(label(context, "横向翻页测试（专项版）", 16f, UiColors.forest, true, Gravity.CENTER).apply {
+            minHeight = context.dp(52)
+            setOnClickListener {
+                if (runtime.isRunning()) {
+                    Toast.makeText(context, "请先停止当前运行", Toast.LENGTH_SHORT).show()
+                } else {
+                    startSelectedTarget(calibration = true)
+                }
+                refreshConnectionState()
+            }
+        }, LayoutParams(-1, context.dp(52)))
         body.addView(personalizationRow(), marginParams(context.dp(2), context.dp(18), 0, 0))
         body.addView(unavailableRow("消息拦截"), marginParams(0, context.dp(4), 0, 0))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
@@ -451,8 +463,12 @@ class HomePage(
         }
 
     /** Explicit foreground user action only; target page admission stays in the runtime. */
-    private fun startSelectedTarget() {
+    private fun startSelectedTarget(calibration: Boolean = false) {
         val target = selectedPackage
+        if (calibration && target != defaultTarget) {
+            Toast.makeText(context, "横向翻页测试仅支持陌陌动态", Toast.LENGTH_SHORT).show()
+            return
+        }
         val launch = context.packageManager.getLaunchIntentForPackage(target)
         if (launch == null) {
             onUiEvent("target.launch", false, "TARGET_LAUNCH_ENTRY_UNAVAILABLE")
@@ -462,7 +478,11 @@ class HomePage(
         if (accessibility.status().target == null) {
             accessibility.setTarget(AccessibilityTarget(target))
         }
-        runtime.start()
+        if (calibration) {
+            if (!onStartCalibration()) return
+        } else {
+            runtime.start()
+        }
         try {
             context.startActivity(launch)
         } catch (_: ActivityNotFoundException) {

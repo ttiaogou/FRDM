@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, integration/five-candidates-20261211, ui/run-attention-color-20261212]
+    branches: [main, integration/five-candidates-20261211, ui/run-attention-color-20261212, test/horizontal-paging-calibration]
   workflow_dispatch:
 
 permissions:

@@ -28,6 +28,7 @@ class UiHost(
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onOcrImagePicker: () -> Boolean,
+    private val onStartCalibration: () -> Boolean,
     private val onSystemBarsDark: (Boolean) -> Unit,
 ) : FrameLayout(context) {
     private lateinit var homePage: HomePage
@@ -65,7 +66,8 @@ class UiHost(
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
             onOpenExport = onExport,
-            onUiEvent = onUiEvent
+            onUiEvent = onUiEvent,
+            onStartCalibration = onStartCalibration
         )
         addView(homePage, LayoutParams(-1, -1))
     }

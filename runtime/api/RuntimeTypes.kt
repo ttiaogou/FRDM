@@ -148,6 +148,9 @@ data class OperationLease internal constructor(
     override val token: String
 ) : OperationAuthorization {
     override val rootTaskId = requireNotNull(diagnosticId(token))
+    // Test-only metadata; actual authority remains the original issued lease.
+    var scopedRun: Boolean = false
+        internal set
     // A copied capability never inherits the original issued object's fact provenance.
     internal var factIssuer: Any? = null
 }
@@ -160,6 +163,8 @@ data class ChildAuthorization internal constructor(
     override val token: String,
     override val rootTaskId: String
 ) : OperationAuthorization {
+    var scopedRun: Boolean = false
+        internal set
     internal var factIssuer: Any? = null
 }
 
@@ -286,7 +291,10 @@ data class RuntimeFact(
     /** Actual read limitation stage and its runtime read boundary, not inferred causes. */
     val queryStage: String? = null,
     val pageReadBoundary: String? = null,
-    val gestureSegment: com.freedom.gesture.api.GestureSegmentFact? = null
+    val gestureSegment: com.freedom.gesture.api.GestureSegmentFact? = null,
+    val generatedGestureRegionWidthPx: Float? = null,
+    val generatedGestureDurationMs: Long? = null,
+    val gestureCalibrationBand: Int? = null
 ) {
     val faultConfirmed: Boolean get() = nature == RuntimeFactNature.FAULT
 }

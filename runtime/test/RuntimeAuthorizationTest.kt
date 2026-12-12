@@ -574,6 +574,82 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun scopedTestRunRestrictsAdmissionAndPreservesCompetingPageRevocation() {
+        val source = RuntimePageObservationTest.Source()
+        source.rootId = "other-page"
+        PublicRuntimeImpl(source).use { runtime ->
+            val selected = Business("selected") { it.nodes.viewId == "selected-page" }
+            val other = Business("other") { it.nodes.viewId == "other-page" }
+            val child = Transaction("child")
+            assertTrue(runtime.register(selected))
+            assertTrue(runtime.register(other))
+            assertNull(runtime.startScoped("missing"))
+            val generation = checkNotNull(runtime.startScoped(selected.id))
+            assertNull(runtime.startScoped(other.id))
+            assertEquals(generation, runtime.start())
+            await { other.pages.lastOrNull()?.nodes?.viewId == "other-page" }
+            assertTrue(runtime.requestAdmission(other.id) is Admission.Rejected)
+            assertTrue(runtime.requestAdmission(selected.id) is Admission.Rejected)
+            source.rootId = "selected-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            await { selected.pages.lastOrNull()?.nodes?.viewId == "selected-page" }
+            val lease = (runtime.requestAdmission(selected.id) as Admission.Granted).lease
+            assertTrue(lease.scopedRun)
+            val auth = checkNotNull(runtime.authorizeChild(lease, selected.version(), child) { _, _ -> })
+            assertTrue(auth.scopedRun)
+            assertTrue(runtime.isCurrent(auth))
+            source.rootId = "other-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            await { other.pages.lastOrNull()?.nodes?.viewId == "other-page" && !runtime.isCurrent(auth) }
+            assertFalse(runtime.isCurrent(lease))
+            assertTrue(runtime.requestAdmission(other.id) is Admission.Rejected)
+            runtime.stop()
+            val normal = runtime.start()
+            assertNotEquals(generation, normal)
+            await { other.pages.lastOrNull()?.generation == normal }
+            val normalLease = (runtime.requestAdmission(other.id) as Admission.Granted).lease
+            assertFalse(normalLease.scopedRun)
+        }
+    }
+
+    @Test fun scopedCompletionStopsOnceAndCannotReturnAcrossNewGeneration() {
+        val source = RuntimePageObservationTest.Source()
+        val finished = mutableListOf<Pair<RuntimeGeneration, Boolean>>()
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = Business("selected")
+            assertTrue(runtime.register(business))
+            val first = checkNotNull(runtime.startScoped(business.id) { generation, complete ->
+                assertFalse(runtime.isRunning())
+                finished += generation to complete
+            })
+            await { business.pages.lastOrNull()?.generation == first }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            assertTrue(runtime.release(lease, RuntimeRoundOutcome.COMPLETE))
+            assertEquals(listOf(first to true), finished)
+            assertFalse(runtime.isRunning())
+            assertFalse(runtime.isCurrent(lease))
+            assertTrue(runtime.canReturnFromScopedRun(first))
+            assertFalse(runtime.release(lease, RuntimeRoundOutcome.COMPLETE))
+            val second = checkNotNull(runtime.startScoped(business.id) { generation, complete ->
+                finished += generation to complete
+            })
+            assertFalse(runtime.canReturnFromScopedRun(first))
+            await { business.pages.lastOrNull()?.generation == second }
+            val next = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            assertTrue(runtime.release(next, RuntimeRoundOutcome.DEFERRED))
+            assertEquals(listOf(first to true, second to false), finished)
+            val third = checkNotNull(runtime.startScoped(business.id) { generation, complete ->
+                finished += generation to complete
+            })
+            runtime.stop()
+            assertEquals(listOf(first to true, second to false), finished)
+            assertFalse(runtime.isRunning())
+            assertNotEquals(second, third)
+        }
+    }
+
     @Test fun differentMainPageRevokesRootAndChildButUnknownPageDoesNot() {
         val source = RuntimePageObservationTest.Source()
         source.rootId = "first-page"

@@ -222,7 +222,7 @@ internal class GestureCommandCompiler(
                 val viewport = intersect(intent.viewport, systemGestureSafeBounds, pagingBounds) ?: return null
                 compileHorizontalPagingSwipe(
                     request.id, request.description, viewport, intent.direction,
-                    policyDecision, request.executionContext
+                    policyDecision, request.executionContext, intent.calibrationBand
                 )
             }
             is GestureIntent.CalibrationSwipe -> {
@@ -250,7 +250,8 @@ internal class GestureCommandCompiler(
         viewport: ScreenRect,
         direction: HorizontalPagingDirection,
         policyDecision: GesturePolicyDecision,
-        executionContext: com.freedom.core.accessibility.gesture.GestureExecutionContext
+        executionContext: com.freedom.core.accessibility.gesture.GestureExecutionContext,
+        calibrationBand: Int?
     ): GestureCommand? {
         val region = GestureGeometryPolicy.validationRegion(viewport) ?: return null
         val height = region.bottom - region.top
@@ -268,9 +269,20 @@ internal class GestureCommandCompiler(
         )
         // Image paging needs a substantial displacement across the safe viewport.
         // Preserve the independent policy's absolute minimum for narrow regions.
+        val width = region.right - region.left
+        val calibration = when (calibrationBand) {
+            null -> null
+            0 -> .75f to .80f
+            1 -> .80f to .85f
+            2 -> .85f to .90f
+            3 -> .90f to .95f
+            4 -> .95f to .98f
+            else -> return null
+        }
         val stroke = HorizontalSwipePolicy.createSwipe(
             config.copy(
-                minSwipeDistance = maxOf(config.minSwipeDistance, (region.right - region.left) * 0.80f)
+                minSwipeDistance = maxOf(config.minSwipeDistance, width * (calibration?.first ?: .80f)),
+                maxSwipeDistance = calibration?.let { width * it.second }
             ),
             random
         ) ?: return null

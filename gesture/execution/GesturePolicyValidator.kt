@@ -97,8 +97,11 @@ internal class GesturePolicyValidator(
                 !intent.angleDegrees.isCompatibleWith(intent.axis) -> "directional_swipe_axis_mismatch"
                 else -> null
             }
-            is GestureIntent.HorizontalPagingSwipe -> if (!validBounds(intent.viewport))
-                "image_paging_viewport_empty" else null
+            is GestureIntent.HorizontalPagingSwipe -> when {
+                !validBounds(intent.viewport) -> "image_paging_viewport_empty"
+                intent.calibrationBand?.let { it !in 0..4 } == true -> "image_paging_calibration_band_invalid"
+                else -> null
+            }
             is GestureIntent.CalibrationSwipe -> when {
                 !validDuration(intent.durationMs) -> "calibration_swipe_duration_out_of_range"
                 !validBounds(intent.region) -> "calibration_swipe_region_empty"

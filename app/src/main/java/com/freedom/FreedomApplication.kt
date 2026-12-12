@@ -88,6 +88,38 @@ class FreedomApplication : Application() {
     private lateinit var runtimeImpl: PublicRuntimeImpl
     internal val runtime: RuntimeControl get() = runtimeImpl
 
+    /** Temporary test entry, using the existing process-owned runtime and root admission. */
+    internal fun startHorizontalCalibration(): Boolean =
+        runtimeImpl.startScoped("dynamic-browsing") { finished, completed ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (runtimeImpl.canReturnFromScopedRun(finished)) {
+                    val intent = android.content.Intent(this, MainActivity::class.java).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        putExtra("horizontal_calibration_completed", completed)
+                    }
+                    // Android decides whether a background activity launch is allowed.
+                    // A submitted intent is not proof the activity actually resumed.
+                    try {
+                        startActivity(intent)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        reportCalibrationReturnFailure("CALIBRATION_HOST_UNAVAILABLE")
+                    } catch (_: SecurityException) {
+                        reportCalibrationReturnFailure("CALIBRATION_HOST_LAUNCH_DENIED")
+                    }
+                }
+            }
+        } != null
+
+    private fun reportCalibrationReturnFailure(reason: String) {
+        runCatching {
+            observationOwner?.submit(
+                ObservationRecord.fromUi("calibration.return", false, reason), runtimeHandoff = true
+            )
+        }
+    }
+
     private val floatingFeedback = FloatingRunFeedback()
 
     internal fun floatingPresentation() =
@@ -378,6 +410,9 @@ internal fun submitRuntimeObservation(source: Observation, fact: RuntimeFact,
     fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
     fact.pageReadBoundary?.let { attributes["page_read_boundary"] = it }
     fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
+    fact.gestureCalibrationBand?.let { attributes["calibration_band"] = it.toString() }
+    fact.generatedGestureRegionWidthPx?.let { attributes["generated_gesture_safe_width_px"] = it.toString() }
+    fact.generatedGestureDurationMs?.let { attributes["generated_gesture_duration_ms"] = it.toString() }
     fact.gestureSegment?.let { segment ->
         if (segment.pointerReleaseReason == null) {
             attributes["gesture_segment_index"] = segment.index.toString()

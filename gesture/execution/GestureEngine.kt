@@ -292,7 +292,9 @@ internal class GestureEngine(
         val command = entry.command
         runCatching {
             entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed,
-                generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd))
+                generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd,
+                generatedRegionWidthPx = command?.validationRegion?.let { it.right - it.left },
+                generatedDurationMs = command?.plannedDurationMs))
         }
     }
 

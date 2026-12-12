@@ -46,7 +46,9 @@ sealed interface GestureIntent {
     /** One image-page swipe; geometry and duration belong to the independent Runtime policy. */
     data class HorizontalPagingSwipe(
         val viewport: ScreenRect,
-        val direction: HorizontalPagingDirection
+        val direction: HorizontalPagingDirection,
+        // Temporary test branch only; null retains the normal production policy.
+        val calibrationBand: Int? = null
     ) : GestureIntent
 
     /** Explicit, user-requested gesture on a caller-provided calibration region. */

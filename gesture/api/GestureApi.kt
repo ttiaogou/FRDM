@@ -14,7 +14,11 @@ data class GestureResult(
     val faultConfirmed: Boolean = false,
     /** Endpoints of the generated command in physical pixels, not sampled touch coordinates. */
     val generatedStart: Pair<Float, Float>? = null,
-    val generatedEnd: Pair<Float, Float>? = null
+    val generatedEnd: Pair<Float, Float>? = null,
+    /** Width of the actual compiler validation region, not the caller viewport. */
+    val generatedRegionWidthPx: Float? = null,
+    /** Nominal generated command duration, not observed touch-event timing. */
+    val generatedDurationMs: Long? = null
 )
 
 /** Immutable timing facts from the physical adapter; null status means accepted dispatch.
