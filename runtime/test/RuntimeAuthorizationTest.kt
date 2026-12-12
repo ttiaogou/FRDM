@@ -1098,9 +1098,10 @@ class RuntimeAuthorizationTest {
         val calls = java.util.concurrent.atomic.AtomicInteger()
         val childAuth = java.util.concurrent.atomic.AtomicReference<ChildAuthorization>()
         val rootAuth = java.util.concurrent.atomic.AtomicReference<OperationLease>()
-        val callbackEntered = java.util.concurrent.CountDownLatch(1)
-        val finishCallback = java.util.concurrent.CountDownLatch(1)
-        val consumed = java.util.concurrent.atomic.AtomicReference<Boolean>()
+        val driverReady = CountDownLatch(1)
+        val finishDriver = CountDownLatch(1)
+        val callbackEntered = CountDownLatch(1)
+        val finishCallback = CountDownLatch(1)
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         val child = object : Transaction("returning-child") {
             override val needsPageText = true
@@ -1123,45 +1124,66 @@ class RuntimeAuthorizationTest {
                         val childPage = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                         assertEquals("label", childPage.nodes.text)
                         assertSame(childPage, runtime.currentPage(checkNotNull(childAuth.get())))
+                        // Establish the handoff while this first invocation still
+                        // owns the real driver slot. A child-authorization wakeup
+                        // must not be mistaken for a driver started during return.
+                        driverReady.countDown()
+                        check(finishDriver.await(5, TimeUnit.SECONDS))
                     }
                     return 30_000L
                 }
             }
             runtime.register(business)
             runtime.start()
-            await { childAuth.get() != null && child.pages.isNotEmpty() &&
-                facts.any { it.kind == RuntimeFactKind.EXECUTION_ENDED } }
-            val root = checkNotNull(rootAuth.get())
-            val authorization = checkNotNull(childAuth.get())
-            val returner = Thread {
-                consumed.set(runtime.completeChild(authorization, child.version(),
-                    ChildResult(ChildResult.Status.COMPLETED, true)))
-            }.apply { isDaemon = true; start() }
             try {
-                assertTrue(callbackEntered.await(3, java.util.concurrent.TimeUnit.SECONDS))
-                assertFalse(runtime.isCurrent(root))
+                assertTrue(driverReady.await(5, TimeUnit.SECONDS))
+                val root = checkNotNull(rootAuth.get())
+                val authorization = checkNotNull(childAuth.get())
+                assertTrue(runtime.isCurrent(authorization))
+                val completion = FutureTask {
+                    runtime.completeChild(authorization, child.version(),
+                        ChildResult(ChildResult.Status.COMPLETED, true))
+                }
+                val returner = Thread(completion).apply { isDaemon = true; start() }
+                try {
+                    // Reserve the handoff before the first driver can finish.
+                    // The gate must still prevent the parent callback from entering.
+                    await { !runtime.isCurrent(authorization) }
+                    assertEquals(1, calls.get())
+                    assertEquals(1L, callbackEntered.count)
+                    assertFalse(completion.isDone)
+                    finishDriver.countDown()
+                    assertTrue(callbackEntered.await(3, TimeUnit.SECONDS))
+                    assertEquals(1, facts.count { it.kind == RuntimeFactKind.EXECUTION_ENDED })
+                    assertFalse(runtime.isCurrent(root))
+                    assertFalse(runtime.isCurrent(authorization))
+                    // Result delivery suspends write authority, not the still-owned child's
+                    // declared observation demand. Observation may proceed independently.
+                    val sample = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                    assertEquals("label", sample.nodes.text)
+                    val reads = source.reads.get()
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    source.event(revision = source.state.windowRevision)
+                    await { source.reads.get() > reads }
+                    Thread.sleep(250)
+                    assertFalse(completion.isDone)
+                    assertEquals(1, calls.get())
+                    assertEquals(1, facts.count { it.kind == RuntimeFactKind.EXECUTION_STARTED })
+                } finally {
+                    finishDriver.countDown()
+                    finishCallback.countDown()
+                    returner.join(5000)
+                }
+                assertEquals(true, completion.get(5, TimeUnit.SECONDS))
+                assertTrue(runtime.isCurrent(root))
                 assertFalse(runtime.isCurrent(authorization))
-                // Result delivery suspends write authority, not the still-owned child's
-                // declared observation demand. Observation may proceed independently.
-                val sample = (runtime.refreshPage() as AccessibilityReadResult.Success).value
-                assertEquals("label", sample.nodes.text)
-                val reads = source.reads.get()
-                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-                source.event(revision = source.state.windowRevision)
-                await { source.reads.get() > reads }
-                Thread.sleep(250)
-                assertEquals(1, calls.get())
-                assertEquals(1, facts.count { it.kind == RuntimeFactKind.EXECUTION_STARTED })
+                await { calls.get() > 1 }
+                assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION &&
+                    it.outcome == RuntimeFactOutcome.SUCCESS })
             } finally {
+                finishDriver.countDown()
                 finishCallback.countDown()
-                returner.join(5000)
             }
-            assertEquals(true, consumed.get())
-            assertTrue(runtime.isCurrent(root))
-            assertFalse(runtime.isCurrent(authorization))
-            await { calls.get() > 1 }
-            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION &&
-                it.outcome == RuntimeFactOutcome.SUCCESS })
         }
     }
 

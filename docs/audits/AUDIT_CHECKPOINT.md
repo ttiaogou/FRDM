@@ -1,5 +1,7 @@
 # Main 检查点
 
+> 独立 Main CI 间歇失败复审（基线 f2f5fd2b9c9d1aeed56161960cfb308e4df9ca9a，分支 fix/runtime-handoff-ci-race-20261212）：49011204317成功；同SHA 49014208190失败，job150760366635原日志及artifact16633798186的JUnit XML确认 RuntimeAuthorizationTest.childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes 耗时0.38s、L1153 expected1/actual2；截图分支CI49013865247/49015490659通过不证明故障消失。原测试在首轮真实driver结束后异步创建交接线程，未同步交接预约前窗口；authorizeChild原有即时唤醒允许预约前下一轮合法执行。修复候选只调整原A03测试夹具：driverReady/finishDriver锁存器确保真实driver持槽至returning预约；在父callback入口前验证未进入、completion未完成、调用次数1；释放真实driver后原双无权、文本需求、事件独立读取、调用/启动次数1、父消费结果、原根恢复及唯一准入全部保留；增加首轮真实结束事实和未完成保护，FutureTask传播返回线程异常，finally释放两锁存器。生产代码、测试台账名称、断言预期、规范、工作流不变。旧失败不含实际第二轮时间线，测试竞态为已发现可证静态缺口，不宣称排除生产竞态；候选CI_PENDING，未本地运行，须多次同SHA完整/专项回归，若仍失败继续定位生产调度，不降低断言。未合入main，不带入截图专项。
+
 ## 当前专项｜五专项最终整合（整合CI通过，已授权合入main）
 
 - 五专项正式整合753f0165 CI49010348712 completed/SUCCESS：架构、全登记回归、双APK构建及发布检查通过，CodeQL按原配置skipped。67路径P25/M41/R1及70来源测试映射已闭合，F05-A/B、F03/F04/T14软件整合子项核销；用户2026-12-12授权合入main，明确不得带入临时配置工作流。恢复原main工作流144cb8d5同一blob（仅去除整合分支触发）；生产、正式测试、登记、架构检测器、退役工具及规范与已验收753f0165完全一致。main CI_PENDING；真机及高压等原独立未结事项保留，证据归档分支不合入。
