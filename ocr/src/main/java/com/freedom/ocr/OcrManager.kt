@@ -69,6 +69,45 @@ internal fun isNativeInferenceTimeoutSignal(failure: Exception): Boolean =
 internal fun isColdLoadTimeoutSignal(failure: Exception): Boolean =
     ocrPluginFailureKindFromSignal(failure) == OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT
 
+private fun Exception.asOcrPluginException(): OcrPluginException {
+    if (this is OcrPluginException) return this
+    if (this is DeadObjectException) return OcrPluginException(
+        "OCR 插件 Binder 对端进程已死亡：${message ?: javaClass.simpleName}",
+        this,
+        OcrPluginFailureKind.BINDER_DIED,
+    )
+    if (this is RemoteException) return OcrPluginException(
+        "OCR 插件远程调用结果未知：${message ?: javaClass.simpleName}",
+        this,
+        OcrPluginFailureKind.REMOTE_CALL_FAILED,
+    )
+    if (this is SecurityException) return OcrPluginException(
+        "OCR 插件调用权限被拒绝：${message ?: javaClass.simpleName}",
+        this,
+        OcrPluginFailureKind.PERMISSION_DENIED,
+    )
+    ocrPluginFailureKindFromSignal(this)?.let { kind ->
+        return OcrPluginException("OCR 插件返回稳定故障信号：$kind", this, kind)
+    }
+    if (this is IllegalArgumentException) return OcrPluginException(
+        "OCR 输入或传输参数不合法：${message ?: javaClass.simpleName}",
+        this,
+        OcrPluginFailureKind.OCR_INPUT_INVALID,
+    )
+    return OcrPluginException(
+        "OCR 插件调用结果未知：${message ?: javaClass.simpleName}",
+        this,
+        OcrPluginFailureKind.UNKNOWN,
+    )
+}
+
+/** Cancellation of a caller never changes an actual physical failure into a healthy reply. */
+internal fun ocrPhysicalFailureAfterCancellation(failure: Exception): OcrPluginFailureKind? =
+    if (failure is CancellationException || failure is InterruptedException) null
+    else failure.asOcrPluginException().failureKind.takeUnless {
+        it == OcrPluginFailureKind.REQUEST_CANCELLED || it == OcrPluginFailureKind.REQUEST_INVALIDATED
+    }
+
 /** Shared host-side input contract for recognition and the FD writer's final boundary check. */
 internal fun isOcrImageWithinBudget(
     width: Int,
@@ -986,6 +1025,7 @@ class OcrManager private constructor(
                             activeRequestGeneration != requestGeneration ||
                             activeRequestId != requestId ||
                             stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT ||
+                            SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs ||
                             !plugin.isProxyCurrent(callProxy) ||
                             !isActiveBinding(plugin, requestBindingEpoch)
                         ) {
@@ -1012,6 +1052,7 @@ class OcrManager private constructor(
                         }
                     }
                     if (!resultAccepted) {
+                        requireCurrentRead()
                         if (stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT) {
                             throw OcrPluginException("OCR 请求已超时；拒绝发布迟到结果", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
                         }
@@ -1053,26 +1094,41 @@ class OcrManager private constructor(
                             is OcrRequestCancelledException -> OcrPluginFailureKind.REQUEST_CANCELLED
                             else -> OcrPluginFailureKind.REQUEST_INVALIDATED
                         }
-                        requestOutcome = ocrDiagnosticOutcome(cancellationKind.name)
-                        requestFailureKind = cancellationKind
-                        if (stateMachine.current() != OcrLifecycleState.OCR_TIMEOUT) {
-                            // Cancellation is not a plugin failure; retain a healthy binding.
-                            if (activePlugin != null) {
-                                transition(origin, 
-                                    OcrLifecycleState.SERVICE_READY, requestId, attempt,
-                                    activePlugin?.descriptor?.packageName, "OCR_READ_INVALIDATED"
-                                )
+                        val physicalFailure = ocrPhysicalFailureAfterCancellation(caught)
+                        requestFailureKind = physicalFailure ?: cancellationKind
+                        requestOutcome = ocrDiagnosticOutcome((physicalFailure ?: cancellationKind).name)
+                        // The caller has left, but this worker still owns the serial physical slot.
+                        // A real late transport/engine failure must retire the old binding, not
+                        // advertise it as healthy. Never retry the cancelled input.
+                        val retired = synchronized(activeRequestLock) {
+                            if (activeRequestGeneration != requestGeneration || activeRequestId != requestId) {
+                                null // Explicit cancellation or close already retired this identity.
+                            } else if (physicalFailure != null) {
+                                val previous = synchronized(lock) { retireBindingLocked() }
+                                transition(origin, physicalFailure.toLifecycleState(), requestId, attempt,
+                                    previous?.descriptor?.packageName, "OCR_PHYSICAL_FAILURE_AFTER_CANCELLATION")
+                                previous
                             } else {
-                                transition(origin, OcrLifecycleState.IDLE, requestId, attempt, reason = "OCR_READ_INVALIDATED")
+                                if (stateMachine.current() != OcrLifecycleState.OCR_TIMEOUT) {
+                                    val plugin = activePlugin
+                                    transition(origin,
+                                        if (plugin == null) OcrLifecycleState.IDLE else OcrLifecycleState.SERVICE_READY,
+                                        requestId, attempt, plugin?.descriptor?.packageName, "OCR_READ_INVALIDATED")
+                                }
+                                null
                             }
                         }
-                        emitFact(origin, 
+                        runCatching { retired?.close() }
+                        emitFact(origin,
                             "OCR_CLIENT_READ_INVALIDATED", requestId, attempt,
-                            result = requestOutcome, failureKind = cancellationKind
+                            result = ocrDiagnosticOutcome(cancellationKind.name), failureKind = cancellationKind
                         )
                         throw failure
                     }
-                    val typed = if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) {
+                    // Keep an explicit native failure even if the independent caller budget
+                    // has elapsed. Its own wait result is already determined at the host boundary.
+                    val typed = if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs &&
+                        ocrPluginFailureKindFromSignal(failure) == null) {
                         OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
                     } else failure.asOcrPluginException()
                     lastFailure = typed
@@ -1535,38 +1591,6 @@ class OcrManager private constructor(
 
     private fun publishDiagnostic(event: OcrDiagnosticEvent) {
         runCatching { diagnosticSink?.invoke(event) }
-    }
-
-    private fun Exception.asOcrPluginException(): OcrPluginException {
-        if (this is OcrPluginException) return this
-        if (this is DeadObjectException) return OcrPluginException(
-            "OCR 插件 Binder 对端进程已死亡：${message ?: javaClass.simpleName}",
-            this,
-            OcrPluginFailureKind.BINDER_DIED,
-        )
-        if (this is RemoteException) return OcrPluginException(
-            "OCR 插件远程调用结果未知：${message ?: javaClass.simpleName}",
-            this,
-            OcrPluginFailureKind.REMOTE_CALL_FAILED,
-        )
-        if (this is SecurityException) return OcrPluginException(
-            "OCR 插件调用权限被拒绝：${message ?: javaClass.simpleName}",
-            this,
-            OcrPluginFailureKind.PERMISSION_DENIED,
-        )
-        ocrPluginFailureKindFromSignal(this)?.let { kind ->
-            return OcrPluginException("OCR 插件返回稳定故障信号：$kind", this, kind)
-        }
-        if (this is IllegalArgumentException) return OcrPluginException(
-            "OCR 输入或传输参数不合法：${message ?: javaClass.simpleName}",
-            this,
-            OcrPluginFailureKind.OCR_INPUT_INVALID,
-        )
-        return OcrPluginException(
-            "OCR 插件调用结果未知：${message ?: javaClass.simpleName}",
-            this,
-            OcrPluginFailureKind.UNKNOWN,
-        )
     }
 
     private fun toLineResult(result: OcrResult): OcrLineResult? {

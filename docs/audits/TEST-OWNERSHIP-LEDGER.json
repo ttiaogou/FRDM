@@ -532,6 +532,7 @@
         "callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest",
         "callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor",
         "alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed",
+        "cancelledWaitPreservesActualLateNativeAndTransportFailure",
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
         "managerConstructionIsRestrictedToItsExistingSharedFactory",
         "diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics",

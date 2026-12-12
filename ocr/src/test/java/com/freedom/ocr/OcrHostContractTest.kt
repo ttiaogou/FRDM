@@ -242,6 +242,43 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun cancelledWaitPreservesActualLateNativeAndTransportFailure() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val exit = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            check(exit.await(5, TimeUnit.SECONDS))
+            throw IllegalStateException(OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL)
+        }
+        val token = OcrRequestCancellation().apply { claim() }
+        val clock = { System.nanoTime() / 1_000_000L }
+        try {
+            token.cancel()
+            assertTrue(runCatching {
+                awaitOcrOperation(physical, token, clock() + 5_000L, clock)
+            }.exceptionOrNull() is OcrRequestCancelledException)
+            assertFalse(physical.isDone)
+            assertFalse(gate.acquire(0L))
+        } finally {
+            exit.countDown()
+        }
+        val late = runCatching { physical.get(5, TimeUnit.SECONDS) }.exceptionOrNull()
+        val failure = checkNotNull(late?.cause) as Exception
+        assertEquals(OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT, ocrPhysicalFailureAfterCancellation(failure))
+        assertTrue(checkNotNull(ocrPhysicalFailureAfterCancellation(failure)).isRetryable())
+        assertEquals(OcrPluginFailureKind.OCR_CLEANUP_FAILED, ocrPhysicalFailureAfterCancellation(
+            IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)))
+        assertEquals(OcrPluginFailureKind.OCR_WATCHDOG_FAILED, ocrPhysicalFailureAfterCancellation(
+            IllegalStateException(OcrPluginContract.WATCHDOG_FAILURE_SIGNAL)))
+        assertEquals(OcrPluginFailureKind.BINDER_DIED, ocrPhysicalFailureAfterCancellation(
+            OcrPluginException("dead", failureKind = OcrPluginFailureKind.BINDER_DIED)))
+        assertNull(ocrPhysicalFailureAfterCancellation(OcrRequestCancelledException()))
+        assertNull(ocrPhysicalFailureAfterCancellation(OcrRequestInvalidatedException()))
+        assertTrue(gate.acquire(0L))
+        gate.release()
+    }
+
+    @Test
     fun cancellationTokenCannotRetireAnotherCallerOrItsSuccessor() {
         val activeBusiness = OcrRequestCancellation().apply { claim() }
         val queuedUi = OcrRequestCancellation()
