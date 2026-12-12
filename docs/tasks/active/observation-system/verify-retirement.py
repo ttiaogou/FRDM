@@ -1782,7 +1782,15 @@ def print_mixed_host_regression_mapping(root):
         "actualActivityReportMethodsReturnWhileObservationWriterIsBlocked": {},
     }
     ledger = json.loads((root / "docs/audits/TEST-OWNERSHIP-LEDGER.json").read_text(encoding="utf-8"))
-    cases = {entry["path"]: set(entry["cases"]) for entry in ledger["gradle"]}
+    cases = {}
+    for entry in ledger["gradle"]:
+        assert ("cases" in entry) != ("suites" in entry), ("Invalid Gradle ledger entry", entry["path"])
+        if "cases" in entry:
+            registered = set(entry["cases"])
+        else:
+            registered = {case for suite in entry["suites"] for case in suite["cases"]}
+        assert entry["path"] not in cases, ("Duplicate Gradle ledger path", entry["path"])
+        cases[entry["path"]] = registered
     for old, targets in mapping.items():
         for file, names in targets.items():
             assert set(names) <= cases[file], (old, file, names)
