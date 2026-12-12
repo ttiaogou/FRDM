@@ -171,26 +171,28 @@ internal class GestureEngine(
                         }
                     }
 
-                    override fun onSegment(index: Int, elapsedMs: Long, completion: GestureCompletion?) {
-                        val spec = command.gesture
-                        val total = (listOf(spec.startDelayMs + spec.durationMs) +
-                            spec.additionalStrokes.map { it.startDelayMs + it.durationMs }).max()
-                        val segmentDuration = if (!spec.willContinue) total
-                            else if (index == 0) spec.durationMs
-                            else spec.additionalStrokes.getOrNull(index - 1)?.durationMs ?: return
-                        val endpoints = if (index == 0 && completion == null) generatedEndpoints(spec) else null
-                        val status = when (completion) {
-                            GestureCompletion.COMPLETED -> GestureStatus.COMPLETED
-                            GestureCompletion.CANCELLED -> GestureStatus.CANCELLED
-                            null -> null
+                    override val onSegment: ((Int, Long, GestureStatus?, String?) -> Unit)? =
+                        entry.listener.onSegmentFact?.let { observer ->
+                            { index, elapsedMs, status, releaseReason ->
+                                val spec = command.gesture
+                                val segmentDuration = if (releaseReason != null) 1L
+                                    else if (!spec.willContinue) command.plannedDurationMs
+                                    else if (index == 0) spec.durationMs
+                                    else spec.additionalStrokes.getOrNull(index - 1)?.durationMs
+                                if (segmentDuration != null) {
+                                    val firstDispatch = index == 0 && status == null && releaseReason == null
+                                    runCatching {
+                                        observer(entry.request.id, GestureSegmentFact(
+                                            index, elapsedMs, segmentDuration, command.plannedDurationMs, status,
+                                            command.generatedStart.takeIf { firstDispatch },
+                                            command.generatedEnd.takeIf { firstDispatch },
+                                            pointerReleaseReason = releaseReason
+                                        ))
+                                    }
+                                }
+                                Unit
+                            }
                         }
-                        runCatching {
-                            entry.listener.onSegmentFact(entry.request.id, GestureSegmentFact(
-                                index, elapsedMs, segmentDuration, total, status,
-                                endpoints?.first, endpoints?.second
-                            ))
-                        }
-                    }
                 },
                 command.id, guard
             ) {
@@ -205,11 +207,7 @@ internal class GestureEngine(
                 val limitMs = synchronized(lock) {
                     if (closed || active !== entry) null
                     else {
-                        val duration = (
-                            listOf(command.gesture.startDelayMs + command.gesture.durationMs) +
-                                command.gesture.additionalStrokes.map { it.startDelayMs + it.durationMs }
-                        ).max()
-                        val limit = duration + 3000L
+                        val limit = command.plannedDurationMs + 3000L
                         entry.timeout = worker.schedule(
                             { unknown(entry, "platform_callback_timeout") },
                             limit, TimeUnit.MILLISECONDS
@@ -291,23 +289,11 @@ internal class GestureEngine(
         reason: String,
         faultConfirmed: Boolean = false
     ) {
-        val endpoints = generatedEndpoints(entry.command?.gesture)
+        val command = entry.command
         runCatching {
             entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed,
-                generatedStart = endpoints.first, generatedEnd = endpoints.second))
+                generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd))
         }
-    }
-
-    private fun generatedEndpoints(spec: GestureSpec?): Pair<Pair<Float, Float>?, Pair<Float, Float>?> {
-        val start = (spec?.commands?.firstOrNull() as? GesturePathCommand.MoveTo)?.point
-        val last = (spec?.additionalStrokes?.lastOrNull()?.commands ?: spec?.commands)?.lastOrNull()
-        val end = when (last) {
-            is GesturePathCommand.MoveTo -> last.point
-            is GesturePathCommand.LineTo -> last.point
-            is GesturePathCommand.CubicTo -> last.end
-            null -> null
-        }
-        return start?.let { it.x to it.y } to end?.let { it.x to it.y }
     }
 
     override fun cancel(id: String): Boolean =

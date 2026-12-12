@@ -1,5 +1,7 @@
 package com.freedom.core.accessibility.api
 
+import com.freedom.gesture.api.GestureStatus
+
 internal data class DisplayMetricsSnapshot(
     val widthPixels: Int,
     val heightPixels: Int,
@@ -77,7 +79,9 @@ internal enum class GestureCompletion { COMPLETED, CANCELLED }
 internal fun interface GestureResultListener {
     fun onResult(result: GestureCompletion)
 
-    fun onSegment(index: Int, elapsedMs: Long, completion: GestureCompletion?) = Unit
+    /** Optional adapter evidence; a null status is actual platform acceptance.
+     * A non-null release reason distinguishes stationary cleanup from a spatial segment. */
+    val onSegment: ((Int, Long, GestureStatus?, String?) -> Unit)? get() = null
 }
 
 internal enum class GestureSubmission { ACCEPTED, DEFERRED_NOT_READY, REJECTED }

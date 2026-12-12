@@ -312,10 +312,7 @@ def retire(root):
     installer = "installRuntimeFactSink" if "installRuntimeFactSink" in source else "installObservationSink"
     replacement = (
         f"        runtimeImpl.{installer} {{ fact ->\n"
-        "            if (fact.kind !in setOf(RuntimeFactKind.ACTION_SEGMENT_DISPATCHED,\n"
-        "                    RuntimeFactKind.ACTION_SEGMENT_RESULT)) {\n"
-        "                publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))\n"
-        "            }\n"
+        "            publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))\n"
         "        }\n"
         "        AccessibilityAccess.installDiagnosticSink { fact ->\n"
         "            if (fact.kind == AccessibilityDiagnosticKind.CONNECTED ||\n"

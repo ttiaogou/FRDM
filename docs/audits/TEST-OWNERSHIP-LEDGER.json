@@ -32,6 +32,7 @@
         "tapUsesOnlyTheInwardIntersectionAndRejectsUnsafeStroke",
         "verticalSwipeKeepsDirectionAndContinuousPointer",
         "boundedWaitsRejectInvalidProfiles",
+        "retainedPointerReleaseEvidenceDoesNotReplaceCommandReceiptOrDrain",
         "queuedCancellationAndPlatformReceiptKeepExecutionSerial",
         "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain",
         "trajectoryBoundsIncludeControlPointsAndEveryStroke",
@@ -864,6 +865,7 @@
       "report": "app/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.RuntimeObservationContractTest",
       "cases": [
+        "hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary",
         "producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity",
         "hostPreservesReadFailureAndLocalNodeEvidence",
         "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation",

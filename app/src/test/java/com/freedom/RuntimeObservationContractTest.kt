@@ -38,6 +38,101 @@ import java.util.zip.ZipFile
 
 /** The app is the existing composition boundary; neither library depends on the other. */
 class RuntimeObservationContractTest {
+    @Test fun hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary() {
+        val root = Files.createTempDirectory("host-pointer-release").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            error("Release diagnostics must not query platform: " + method.name)
+        } as AccessibilityClient
+        val outcomes = listOf(
+            Triple("POINTER_RELEASE_ACCEPTED", null, RuntimeFactOutcome.SUCCESS),
+            Triple("POINTER_RELEASE_COMPLETED", GestureStatus.COMPLETED, RuntimeFactOutcome.SUCCESS),
+            Triple("POINTER_RELEASE_CANCELLED", GestureStatus.CANCELLED, RuntimeFactOutcome.CANCELLED),
+            Triple("POINTER_RELEASE_REFUSED", GestureStatus.NOT_DISPATCHED, RuntimeFactOutcome.FAILURE),
+            Triple("POINTER_RELEASE_PATH_UNAVAILABLE", GestureStatus.NOT_DISPATCHED, RuntimeFactOutcome.FAILURE),
+            Triple("POINTER_RELEASE_NOT_CONTINUABLE", GestureStatus.NOT_DISPATCHED, RuntimeFactOutcome.FAILURE),
+            Triple("POINTER_RELEASE_PREPARATION_FAILED", GestureStatus.NOT_DISPATCHED, RuntimeFactOutcome.FAILURE),
+            Triple("POINTER_RELEASE_DISPATCH_EXCEPTION", GestureStatus.UNKNOWN, RuntimeFactOutcome.UNKNOWN)
+        )
+        try {
+            // This is a source-projection fixture, not proof of real Android
+            // callback delivery. Runtime authorization is tested in its own module.
+            val receipts = outcomes.mapIndexed { index, (reason, status, outcome) ->
+                val segment = GestureSegmentFact(1, 210L + index, 1L, 520L, status,
+                    pointerReleaseReason = reason)
+                val fact = RuntimeFact(
+                    kind = if (status == null) RuntimeFactKind.ACTION_POINTER_RELEASE_DISPATCHED
+                        else RuntimeFactKind.ACTION_POINTER_RELEASE_RESULT,
+                    outcome = outcome, generation = 7L, reason = reason,
+                    taskId = "root-1", transactionId = "child-1", actionId = "action-$index",
+                    pageVersion = 8L, windowId = 3, connectionGeneration = 1L,
+                    configurationGeneration = 1L, windowRevision = 1L,
+                    gestureSegment = segment)
+                val receipt = submitRuntimeObservation(observation, fact, platform) as ObservationSubmission.Accepted
+                assertValidated(receipt)
+                receipt.eventId to fact
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            var lines: List<String>
+            do {
+                val done = CountDownLatch(1)
+                val result = AtomicReference<ObservationExportResult>()
+                val handle = observation.export { result.set(it); done.countDown() }
+                if (!done.await(5, TimeUnit.SECONDS)) {
+                    handle.close()
+                    error("Missing export")
+                }
+                assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
+                val file = checkNotNull(result.get().file)
+                try {
+                    lines = ZipFile(file).use { zip ->
+                        zip.entries().toList().filter { it.name.endsWith("/events.jsonl") }.flatMap { entry ->
+                            zip.getInputStream(entry).bufferedReader().readLines()
+                        }
+                    }
+                } finally {
+                    assertTrue(file.delete())
+                }
+                if (receipts.all { (id, _) -> lines.any { it.contains("\"eventId\":\"$id\"") } }) break
+                Thread.sleep(5)
+            } while (System.nanoTime() < deadline)
+            for ((id, fact) in receipts) {
+                val line = lines.single { it.contains("\"eventId\":\"$id\"") }
+                fun field(name: String, value: String) {
+                    assertTrue("Missing $name=$value", line.contains("\"$name\":\"$value\""))
+                }
+                field("eventType", fact.kind.name)
+                field("reason", checkNotNull(fact.reason))
+                field("actionId", checkNotNull(fact.actionId))
+                field("transactionId", "child-1")
+                field("nature", "NORMAL")
+                field("result", fact.outcome.name)
+                field("gesture_release_after_segment_index", "1")
+                field("gesture_release_planned_duration_ms", "1")
+                field("gesture_release_elapsed_ms", "ms" + fact.gestureSegment!!.elapsedMs)
+                field("gesture_plan_duration_ms", "520")
+                fact.gestureSegment!!.status?.let { field("gesture_release_status", it.name) }
+                assertFalse(line.contains("\"gesture_segment_index\""))
+                assertFalse(line.contains("\"fault_boundary\""))
+                assertFalse(line.contains("\"incident\":{"))
+                assertFalse(line.contains("\"generated_gesture_start_px\""))
+            }
+        } finally {
+            observation.close()
+            for (name in listOf("worker", "nodeWorker")) {
+                val worker = pipeline.javaClass.getDeclaredField(name).apply { isAccessible = true }
+                    .get(pipeline) as? Thread
+                worker?.join(5000)
+                assertFalse(worker?.isAlive == true)
+            }
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity() {
         val root = "a".repeat(64)
         val leaf = "b".repeat(64)
@@ -819,11 +914,12 @@ class RuntimeObservationContractTest {
             while (!condition() && System.nanoTime() < deadline) Thread.sleep(5)
             assertTrue("Expected actual runtime progress", condition())
         }
-        runtime.installRuntimeFactSink { fact ->
+        runtime.installRuntimeFactSink(segmentSink = { fact ->
+            records.add(fact to submitRuntimeObservation(observation, fact, platform))
+        }) { fact ->
             if (fact.kind in setOf(RuntimeFactKind.ADMISSION, RuntimeFactKind.CHILD_AUTHORIZED,
                     RuntimeFactKind.CHILD_RESULT_CONSUMED, RuntimeFactKind.ACTION_REQUESTED,
-                    RuntimeFactKind.ACTION_DISPATCHED, RuntimeFactKind.ACTION_SEGMENT_DISPATCHED,
-                    RuntimeFactKind.ACTION_SEGMENT_RESULT, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
+                    RuntimeFactKind.ACTION_DISPATCHED, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
                     RuntimeFactKind.ACTION_RESULT, RuntimeFactKind.ACTION_CHANNEL_RELEASED)) {
                 val attributes = buildMap {
                     fact.connectionGeneration?.let { put("connection_generation", it.toString()) }
@@ -930,7 +1026,7 @@ class RuntimeObservationContractTest {
             val guard = runtime.gestureGuard(status.connectionGeneration)
             assertTrue(guard.dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
             val callback = checkNotNull(listener.get())
-            callback.onSegmentFact(request.id, GestureSegmentFact(0, 5L, 100L, 100L, null,
+            checkNotNull(callback.onSegmentFact)(request.id, GestureSegmentFact(0, 5L, 100L, 100L, null,
                 10f to 10f, 20f to 20f))
             callback.onReceiptWaitStarted(request.id, 3100L)
             callback.onResult(GestureResult(request.id, GestureStatus.UNKNOWN,

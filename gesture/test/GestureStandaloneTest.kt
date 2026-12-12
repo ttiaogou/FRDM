@@ -453,8 +453,8 @@ class GestureStandaloneTest {
                 assertTrue(spec.additionalStrokes.isNotEmpty())
                 assertFalse(guard.dispatchIfAllowed(1) { error("continuation before first") })
                 assertTrue(guard.dispatchIfAllowed(0) { onPlatformDispatch(); true })
-                listener.onSegment(0, 100L, null)
-                listener.onSegment(0, 200L, GestureCompletion.COMPLETED)
+                checkNotNull(listener.onSegment)(0, 100L, null, null)
+                checkNotNull(listener.onSegment)(0, 200L, GestureStatus.COMPLETED, null)
                 assertFalse(guard.dispatchIfAllowed(0) { error("duplicate first") })
                 if (spec.additionalStrokes.size > 1)
                     assertFalse(guard.dispatchIfAllowed(2) { error("skipped segment") })
@@ -462,8 +462,8 @@ class GestureStandaloneTest {
                     assertTrue(spec.additionalStrokes[index].continuationOfPrevious)
                     // Simulated completion; real Android receipt still requires device proof.
                     assertTrue(guard.dispatchIfAllowed(index + 1) { true })
-                    listener.onSegment(index + 1, 300L + index * 200L, null)
-                    listener.onSegment(index + 1, 400L + index * 200L, GestureCompletion.COMPLETED)
+                    checkNotNull(listener.onSegment)(index + 1, 300L + index * 200L, null, null)
+                    checkNotNull(listener.onSegment)(index + 1, 400L + index * 200L, GestureStatus.COMPLETED, null)
                     assertFalse(guard.dispatchIfAllowed(index + 1) { error("duplicate segment") })
                 }
                 assertFalse(guard.dispatchIfAllowed(spec.additionalStrokes.size + 1) { error("past command end") })
@@ -484,7 +484,7 @@ class GestureStandaloneTest {
             ))
             assertTrue(engine.submit(swipe, object : GestureListener {
                 override fun onResult(result: GestureResult) { results.add(result); done.countDown() }
-                override fun onSegmentFact(id: String, fact: GestureSegmentFact) {
+                override val onSegmentFact: (String, GestureSegmentFact) -> Unit = { id, fact ->
                     assertEquals(swipe.id, id)
                     segmentFacts.add(fact)
                 }
@@ -528,6 +528,104 @@ class GestureStandaloneTest {
             GestureTimeDistributionProfile(enabled = false)))
     }
 
+    @Test fun retainedPointerReleaseEvidenceDoesNotReplaceCommandReceiptOrDrain() {
+        val listeners = java.util.concurrent.LinkedBlockingQueue<GestureResultListener>()
+        val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+        val drained = java.util.concurrent.LinkedBlockingQueue<String>()
+        val evidence = java.util.concurrent.LinkedBlockingQueue<GestureSegmentFact>()
+        val limits = java.util.concurrent.LinkedBlockingQueue<Long>()
+        val port = object : GestureExecutionPort {
+            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
+                commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
+                assertTrue(spec.willContinue)
+                assertTrue(guard.dispatchIfAllowed(0) { onPlatformDispatch(); true })
+                checkNotNull(listener.onSegment)(0, 5L, null, null)
+                checkNotNull(listener.onSegment)(0, 100L, GestureStatus.COMPLETED, null)
+                // A guard refusal is not another spatial platform dispatch.
+                assertFalse(guard.dispatchIfAllowed(1) { error("revoked continuation reached platform") })
+                listeners.add(listener)
+                return GestureSubmission.ACCEPTED
+            }
+        }
+        val engine = GestureEngine({ metrics }, port, Visual(true),
+            GestureRequestGuard { _, _, index, action -> index == 0 && action {} },
+            DefaultGesturePolicySettingsProvider, Random(7))
+        try {
+            val swipe = request("release-evidence").copy(intent = GestureIntent.VerticalSwipe(
+                ScreenRect(100, 100, 980, 1820), VerticalSwipeDirection.UP, 520))
+            val listener = object : GestureListener {
+                override fun onResult(result: GestureResult) { results.add(result) }
+                override fun onDrained(id: String) { drained.add(id) }
+                override fun onReceiptWaitStarted(id: String, limitMs: Long) { limits.add(limitMs) }
+                override val onSegmentFact: (String, GestureSegmentFact) -> Unit = { id, fact ->
+                    assertEquals(swipe.id, id)
+                    evidence.add(fact)
+                }
+            }
+            for (terminal in listOf(GestureStatus.COMPLETED, GestureStatus.CANCELLED)) {
+                assertTrue(engine.submit(swipe, listener))
+                val physical = listeners.poll(8, TimeUnit.SECONDS) ?: error("Missing physical listener")
+                val accepted = evidence.poll(8, TimeUnit.SECONDS) ?: error("Missing accepted segment")
+                assertEquals(GestureStatus.COMPLETED, evidence.poll(8, TimeUnit.SECONDS)?.status)
+                assertEquals(accepted.plannedDurationMs + 3000L, limits.poll(8, TimeUnit.SECONDS))
+                val report = checkNotNull(physical.onSegment)
+                report(0, 101L, null, "POINTER_RELEASE_ACCEPTED")
+                val release = evidence.poll(1, TimeUnit.SECONDS) ?: error("Missing release dispatch")
+                assertNull(release.status)
+                assertEquals("POINTER_RELEASE_ACCEPTED", release.pointerReleaseReason)
+                assertTrue(results.isEmpty())
+                assertTrue(drained.isEmpty())
+                report(0, 102L, terminal, "POINTER_RELEASE_${terminal.name}")
+                val result = evidence.poll(1, TimeUnit.SECONDS) ?: error("Missing release result")
+                assertEquals(terminal, result.status)
+                assertEquals("POINTER_RELEASE_${terminal.name}", result.pointerReleaseReason)
+                assertNull(result.generatedStart)
+                assertNull(result.generatedEnd)
+                assertTrue("Evidence alone cannot settle a command", results.isEmpty())
+                assertTrue(drained.isEmpty())
+                // Both actual release callback outcomes terminate the interrupted
+                // logical command as CANCELLED, not successful spatial movement.
+                physical.onResult(GestureCompletion.CANCELLED)
+                assertEquals(GestureStatus.CANCELLED, results.poll(8, TimeUnit.SECONDS)?.status)
+                assertEquals(swipe.id, drained.poll(8, TimeUnit.SECONDS))
+            }
+            assertTrue(engine.submit(swipe, listener))
+            val physical = listeners.poll(8, TimeUnit.SECONDS) ?: error("Missing physical listener")
+            val accepted = evidence.poll(8, TimeUnit.SECONDS) ?: error("Missing accepted segment")
+            val completed = evidence.poll(8, TimeUnit.SECONDS) ?: error("Missing segment receipt")
+            assertNull(accepted.status)
+            assertEquals(GestureStatus.COMPLETED, completed.status)
+            assertEquals(accepted.plannedDurationMs + 3000L, limits.poll(8, TimeUnit.SECONDS))
+            val report = checkNotNull(physical.onSegment)
+            // These are independent simulated platform outcomes; the adapter's
+            // actual dispatch/callback behavior still requires device evidence.
+            report(0, 101L, GestureStatus.NOT_DISPATCHED, "POINTER_RELEASE_REFUSED")
+            val refused = evidence.poll(1, TimeUnit.SECONDS) ?: error("Missing release refusal")
+            assertEquals("POINTER_RELEASE_REFUSED", refused.pointerReleaseReason)
+            assertEquals(GestureStatus.NOT_DISPATCHED, refused.status)
+            assertEquals(0, refused.index)
+            assertEquals(1L, refused.segmentDurationMs)
+            assertEquals(accepted.plannedDurationMs, refused.plannedDurationMs)
+            assertNull(refused.generatedStart)
+            assertNull(refused.generatedEnd)
+            assertTrue(results.isEmpty())
+            assertTrue(drained.isEmpty())
+            // No terminal platform callback after a refusal: the original
+            // timeout must leave the slot occupied, not report completion.
+            val unknown = results.poll(8, TimeUnit.SECONDS) ?: error("Missing original timeout")
+            assertEquals(GestureStatus.UNKNOWN, unknown.status)
+            assertEquals("platform_callback_timeout", unknown.reason)
+            assertTrue(drained.isEmpty())
+            assertEquals(accepted.generatedStart, unknown.generatedStart)
+            assertEquals(accepted.generatedEnd, unknown.generatedEnd)
+            // Refused release has no trusted terminal receipt. Only disposal
+            // drains this simulated host, retaining the original UNKNOWN result.
+            engine.close()
+            assertEquals(swipe.id, drained.poll(8, TimeUnit.SECONDS))
+            assertTrue(results.isEmpty())
+        } finally { engine.close() }
+    }
+
     @Test fun queuedCancellationAndPlatformReceiptKeepExecutionSerial() {
         val calls = java.util.concurrent.LinkedBlockingQueue<Pair<String, GestureResultListener>>()
         val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
@@ -545,6 +643,8 @@ class GestureStandaloneTest {
                 val accepted = guard.dispatchIfAllowed(0) {
                     onPlatformDispatch()
                     val id = checkNotNull(commandId)
+                    // Receipt and drain consumers alone must not install diagnostic work.
+                    assertNull(listener.onSegment)
                     expected[id] = (listOf(spec.startDelayMs + spec.durationMs) +
                         spec.additionalStrokes.map { it.startDelayMs + it.durationMs }).max() + 3000L
                     calls.add(id to listener)

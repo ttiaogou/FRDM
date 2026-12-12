@@ -41,6 +41,21 @@ internal class GestureCommand(
 
     val gesture: GestureSpec = gesture.toImmutableSnapshot()
 
+    // One immutable plan, shared by visualization, receipt timeout and optional diagnostics.
+    val plannedDurationMs: Long = maxOf(
+        this.gesture.startDelayMs + this.gesture.durationMs,
+        this.gesture.additionalStrokes.maxOfOrNull { it.startDelayMs + it.durationMs } ?: 0L
+    )
+    val generatedStart: Pair<Float, Float>? =
+        (this.gesture.commands.firstOrNull() as? GesturePathCommand.MoveTo)?.point?.let { it.x to it.y }
+    val generatedEnd: Pair<Float, Float>? =
+        when (val last = (this.gesture.additionalStrokes.lastOrNull()?.commands ?: this.gesture.commands).lastOrNull()) {
+            is GesturePathCommand.MoveTo -> last.point
+            is GesturePathCommand.LineTo -> last.point
+            is GesturePathCommand.CubicTo -> last.end
+            null -> null
+        }?.let { it.x to it.y }
+
     private fun GestureSpec.toImmutableSnapshot(): GestureSpec =
         copy(
             commands = Collections.unmodifiableList(ArrayList(commands)),

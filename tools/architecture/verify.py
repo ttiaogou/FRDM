@@ -713,7 +713,11 @@ def observation(root):
     assert "runtimeImpl.installRuntimeFactSink" in host and '"runtime.foundation"' in host
     host_code = code_without_comments(host)
     assert host_code.count("Observation.forProcess(") == 1, "Only one optional process archive owner"
-    runtime_callback = host_code.split("runtimeImpl.installRuntimeFactSink {", 1)[1].split("AccessibilityAccess.installDiagnosticSink {", 1)[0]
+    runtime_install = host_code.split("runtimeImpl.installRuntimeFactSink(", 1)[1].split("AccessibilityAccess.installDiagnosticSink {", 1)[0]
+    segment_install, runtime_callback = runtime_install.split(") { fact ->", 1)
+    assert "segmentSink = observation?.let { source ->" in segment_install, "Segment diagnostics require a real optional archive consumer"
+    assert "submitRuntimeObservation(source, fact, platform)" in segment_install, "Missing segment archive connection"
+    assert "publishRuntimeVisual(" not in segment_install, "Segment-only diagnostics must not enter the UI consumer"
     assert "publishRuntimeVisual(" in runtime_callback and "observation ?: return@installRuntimeFactSink" in runtime_callback and runtime_callback.index("publishRuntimeVisual(") < runtime_callback.index("observation ?: return@installRuntimeFactSink"), "Runtime presentation must not require archive availability"
     platform_callback = host_code.split("AccessibilityAccess.installDiagnosticSink {", 1)[1]
     assert "FloatingWindowService.feedbackChanged()" in platform_callback and "observation ?: return@installDiagnosticSink" in platform_callback and platform_callback.index("FloatingWindowService.feedbackChanged()") < platform_callback.index("observation ?: return@installDiagnosticSink"), "Connection presentation must not require archive availability"

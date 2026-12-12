@@ -26,7 +26,10 @@ data class GestureSegmentFact(
     val plannedDurationMs: Long,
     val status: GestureStatus?,
     val generatedStart: Pair<Float, Float>? = null,
-    val generatedEnd: Pair<Float, Float>? = null
+    val generatedEnd: Pair<Float, Float>? = null,
+    /** Non-null only for stationary retained-pointer release, never a spatial segment.
+     * index then identifies the preceding retained segment; duration is the planned release duration. */
+    val pointerReleaseReason: String? = null
 )
 
 fun interface GestureListener {
@@ -35,8 +38,9 @@ fun interface GestureListener {
     /** The execution owner has armed its existing platform receipt timeout. */
     fun onReceiptWaitStarted(id: String, limitMs: Long) = Unit
 
-    /** Read-only physical timing; never a terminal command receipt or permission. */
-    fun onSegmentFact(id: String, fact: GestureSegmentFact) = Unit
+    /** Optional actual consumer of read-only physical timing and release evidence.
+     * No consumer means no segment-only work. Never a command receipt or permission. */
+    val onSegmentFact: ((String, GestureSegmentFact) -> Unit)? get() = null
 
     /** The physical slot actually drained, including a late terminal receipt or host disposal. */
     fun onDrained(id: String) = Unit

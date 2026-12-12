@@ -1256,7 +1256,7 @@ class RuntimeAuthorizationTest {
         }
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installRuntimeFactSink { fact ->
+            runtime.installRuntimeFactSink(segmentSink = { facts += it }) { fact ->
                 facts += fact
                 // The observation consumer cannot abort a valid authority transfer.
                 if (fact.kind == RuntimeFactKind.CHILD_AUTHORIZED) error("observation unavailable")
@@ -1285,7 +1285,7 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
             listener!!.onReceiptWaitStarted("unrelated-action", 9999L)
             listener!!.onReceiptWaitStarted(request.id, 3100L)
-            listener!!.onSegmentFact("unrelated-action", GestureSegmentFact(0, 10L, 100L, 100L, null))
+            checkNotNull(listener!!.onSegmentFact)("unrelated-action", GestureSegmentFact(0, 10L, 100L, 100L, null))
             val authorityMonitor = PublicRuntimeImpl::class.java.getDeclaredField("lock").let { field ->
                 field.isAccessible = true
                 requireNotNull(field.get(runtime))
@@ -1301,7 +1301,7 @@ class RuntimeAuthorizationTest {
             blocker.start()
             assertTrue(lockHeld.await(1, TimeUnit.SECONDS))
             val contendedCallback = FutureTask {
-                listener!!.onSegmentFact(request.id, GestureSegmentFact(
+                checkNotNull(listener!!.onSegmentFact)(request.id, GestureSegmentFact(
                     0, 10L, 100L, 100L, null, 17.5f to 18f, 19f to 18.25f))
             }
             Thread(contendedCallback).start()
@@ -1313,7 +1313,7 @@ class RuntimeAuthorizationTest {
                 releaseLock.countDown()
                 blocker.join(1000)
             }
-            listener!!.onSegmentFact(request.id, GestureSegmentFact(
+            checkNotNull(listener!!.onSegmentFact)(request.id, GestureSegmentFact(
                 0, 110L, 100L, 100L, GestureStatus.COMPLETED))
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED,
                 generatedStart = 17.5f to 18f, generatedEnd = 19f to 18.25f))
@@ -1786,6 +1786,8 @@ class RuntimeAuthorizationTest {
         val source = RuntimePageObservationTest.Source()
         var listener: GestureListener? = null
         PublicRuntimeImpl(source).use { runtime ->
+            val uiFacts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installRuntimeFactSink { uiFacts += it }
             runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
                 override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
                     listener = callback
@@ -1806,6 +1808,7 @@ class RuntimeAuthorizationTest {
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
             val originalVersion = business.version()
             assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, originalVersion, request, locateTarget = fixtureActionTarget(source.rootId, rect)))
+            assertNull("UI-only consumer must not install physical diagnostics", listener!!.onSegmentFact)
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertFalse(guard.dispatchIfAllowed(request, trajectory, 1) { error("unstarted continuation") })
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true })
@@ -1829,6 +1832,9 @@ class RuntimeAuthorizationTest {
             assertEquals(originalVersion, business.receipts.single().pageVersion)
             assertSame(root, business.receipts.single().authorization)
             assertTrue(runtime.isCurrent(root))
+            assertTrue(uiFacts.any { it.kind == RuntimeFactKind.ACTION_RESULT })
+            assertTrue(uiFacts.any { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED })
+            assertFalse(uiFacts.any { it.gestureSegment != null })
         }
     }
 
@@ -1836,10 +1842,11 @@ class RuntimeAuthorizationTest {
         val source = RuntimePageObservationTest.Source()
         source.rootId = "first-page"
         val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val segments = CopyOnWriteArrayList<RuntimeFact>()
         val cancelled = CopyOnWriteArrayList<String>()
         var listener: GestureListener? = null
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installRuntimeFactSink { fact ->
+            runtime.installRuntimeFactSink(segmentSink = { segments += it }) { fact ->
                 facts += fact
                 if (fact.kind == RuntimeFactKind.ACTION_GUARD_DENIED) error("observation unavailable")
             }
@@ -1904,6 +1911,24 @@ class RuntimeAuthorizationTest {
                     it.reason == "CONTINUATION_2_WINDOW_TOPOLOGY_CHANGED" && !it.faultConfirmed && it.faultContext == null
             })
             assertEquals(reads, source.reads.get())
+            val action = facts.single { it.kind == RuntimeFactKind.ACTION_REQUESTED }
+            val report = checkNotNull(listener!!.onSegmentFact)
+            report(request.id, GestureSegmentFact(1, 210L, 1L, 520L, GestureStatus.NOT_DISPATCHED,
+                pointerReleaseReason = "POINTER_RELEASE_REFUSED"))
+            val refusal = segments.single()
+            assertEquals(RuntimeFactKind.ACTION_POINTER_RELEASE_RESULT, refusal.kind)
+            assertEquals(RuntimeFactOutcome.FAILURE, refusal.outcome)
+            assertEquals("POINTER_RELEASE_REFUSED", refusal.reason)
+            assertEquals(action.actionId, refusal.actionId)
+            assertEquals(action.transactionId, refusal.transactionId)
+            assertEquals(action.taskId, refusal.taskId)
+            assertEquals(original, refusal.pageVersion)
+            assertEquals(auth.generation.value, refusal.generation)
+            assertFalse(refusal.faultConfirmed)
+            assertTrue(child.receipts.isEmpty())
+            assertTrue(child.drained.isEmpty())
+            assertFalse(facts.any { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED })
+            assertFalse(facts.any { it.gestureSegment != null })
             // The result stops further dispatch. Positive other-main evidence can
             // now revoke the old leaf, while UNKNOWN still holds the physical slot.
             listener!!.onResult(GestureResult(request.id, GestureStatus.UNKNOWN))
@@ -1918,6 +1943,16 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
             listener!!.onDrained(request.id)
             val next = (runtime.requestAdmission(second.id) as Admission.Granted).lease
+            assertTrue(runtime.isCurrent(next))
+            // A late diagnostic retains its immutable source scope even after
+            // the next main task has been admitted. It cannot change authority.
+            report(request.id, GestureSegmentFact(1, 3500L, 1L, 520L, GestureStatus.UNKNOWN,
+                pointerReleaseReason = "POINTER_RELEASE_DISPATCH_EXCEPTION"))
+            val historical = segments.last()
+            assertEquals(refusal.actionId, historical.actionId)
+            assertEquals(refusal.transactionId, historical.transactionId)
+            assertEquals(refusal.generation, historical.generation)
+            assertEquals(RuntimeFactOutcome.UNKNOWN, historical.outcome)
             assertTrue(runtime.isCurrent(next))
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
             listener!!.onDrained(request.id)

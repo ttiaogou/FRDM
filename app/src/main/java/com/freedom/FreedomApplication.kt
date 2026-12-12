@@ -316,11 +316,15 @@ class FreedomApplication : Application() {
             platform.readFaultScreenshot(AccessibilityFaultContext(occurredAtNanos = at))
                 .toObservationScene(null)
         }
-        runtimeImpl.installRuntimeFactSink { fact ->
-            if (fact.kind !in setOf(RuntimeFactKind.ACTION_SEGMENT_DISPATCHED,
-                    RuntimeFactKind.ACTION_SEGMENT_RESULT)) {
-                publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
+        runtimeImpl.installRuntimeFactSink(
+            segmentSink = observation?.let { source ->
+                { fact: RuntimeFact ->
+                    submitRuntimeObservation(source, fact, platform)
+                    Unit
+                }
             }
+        ) { fact ->
+            publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
             val source = observation ?: return@installRuntimeFactSink
             submitRuntimeObservation(source, fact, platform)
         }
@@ -375,11 +379,18 @@ internal fun submitRuntimeObservation(source: Observation, fact: RuntimeFact,
     fact.pageReadBoundary?.let { attributes["page_read_boundary"] = it }
     fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
     fact.gestureSegment?.let { segment ->
-        attributes["gesture_segment_index"] = segment.index.toString()
-        attributes["gesture_segment_elapsed_ms"] = "ms${segment.elapsedMs}"
-        attributes["gesture_segment_duration_ms"] = segment.segmentDurationMs.toString()
+        if (segment.pointerReleaseReason == null) {
+            attributes["gesture_segment_index"] = segment.index.toString()
+            attributes["gesture_segment_elapsed_ms"] = "ms${segment.elapsedMs}"
+            attributes["gesture_segment_duration_ms"] = segment.segmentDurationMs.toString()
+            segment.status?.let { attributes["gesture_segment_status"] = it.name }
+        } else {
+            attributes["gesture_release_after_segment_index"] = segment.index.toString()
+            attributes["gesture_release_elapsed_ms"] = "ms${segment.elapsedMs}"
+            attributes["gesture_release_planned_duration_ms"] = segment.segmentDurationMs.toString()
+            segment.status?.let { attributes["gesture_release_status"] = it.name }
+        }
         attributes["gesture_plan_duration_ms"] = segment.plannedDurationMs.toString()
-        segment.status?.let { attributes["gesture_segment_status"] = it.name }
     }
     fact.obstruction?.let { blocked ->
         attributes["blocked_window_id"] = blocked.windowId.toString()

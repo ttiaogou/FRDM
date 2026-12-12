@@ -314,7 +314,7 @@ internal class GestureTrailOverlay {
             commandKind = command.kind
             renderedStrokes = strokes
             commandElapsedMs = 0L
-            commandTotalDurationMs = strokes.maxOf { it.startDelayMs + it.durationMs }.coerceAtLeast(1L)
+            commandTotalDurationMs = command.plannedDurationMs.coerceAtLeast(1L)
             val first = strokes.first().startPoint
             val last = strokes.last().endPoint
             statusLabel = buildString {
