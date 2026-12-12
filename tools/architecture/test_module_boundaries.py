@@ -740,7 +740,9 @@ class ModuleBoundariesTest(unittest.TestCase):
         shutil.copytree(source_root / "observation", self.root / "observation",
                         ignore=shutil.ignore_patterns("build", ".gradle"))
         for path in ("settings.gradle.kts", "app/build.gradle", "app/src/main/AndroidManifest.xml",
-                     verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt"):
+                     verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt",
+                     "ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
+                     "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt"):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source_root / path, target)
@@ -777,6 +779,29 @@ class ModuleBoundariesTest(unittest.TestCase):
             with self.subTest(removed=before), self.assertRaises(AssertionError):
                 verify.observation(self.root)
         host.write_text(original, encoding="utf-8")
+        for path, before, after in (
+            ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
+             "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, diagnosticSink != null)",
+             "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true)"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "getBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true)",
+             "getBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, false)"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "includeResultPerformance = false).map", "includeResultPerformance = true).map"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "if (includeResultPerformance && index == 0)", "if (index == 0)"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             'requestId, "REQUEST_PERFORMANCE",', 'requestId, "REMOVED_PERFORMANCE",'),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "OcrPluginContract.EXTRA_QUAD,", '"removed_quad",'),
+        ):
+            target = self.root / path
+            source = target.read_text(encoding="utf-8")
+            self.assertIn(before, source)
+            target.write_text(source.replace(before, after, 1), encoding="utf-8")
+            with self.subTest(removed=before), self.assertRaises(AssertionError):
+                verify.observation(self.root)
+            target.write_text(source, encoding="utf-8")
         activity = self.root / "app/src/main/java/com/freedom/MainActivity.kt"
         original_activity = activity.read_text(encoding="utf-8")
         activity.write_text(original_activity.replace(

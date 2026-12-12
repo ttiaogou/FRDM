@@ -53,6 +53,8 @@ object OcrPluginContract {
     const val COLD_LOAD_TIMEOUT_SIGNAL = "FREEDOM_OCR_COLD_LOAD_TIMEOUT"
     const val WATCHDOG_FAILURE_SIGNAL = "FREEDOM_OCR_WATCHDOG_FAILED"
     const val INPUT_INVALID_SIGNAL = "FREEDOM_OCR_INPUT_INVALID"
+    // Optional v1 result metadata preference; omission retains the original reply.
+    const val EXTRA_INCLUDE_RESULT_PERFORMANCE = "com.freedom.ocr.extra.INCLUDE_RESULT_PERFORMANCE"
     const val EXTRA_DIAGNOSTIC_REQUEST_ID = "com.freedom.ocr.extra.DIAGNOSTIC_REQUEST_ID"
     const val EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS = "com.freedom.ocr.extra.HOST_REQUEST_DEADLINE_ELAPSED_MS"
     const val CAPABILITY_DIAGNOSTIC_PIPE = "com.freedom.ocr.capability.DIAGNOSTIC_PIPE"

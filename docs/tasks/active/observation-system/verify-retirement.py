@@ -70,6 +70,8 @@ def retire_ocr_observation_pipe(root):
     edit(root, manager, "        nature = ocrDiagnosticNature(code, failureKind, droppedRecordsOverride ?: dropped, false),",
          "        nature = ocrDiagnosticNature(code, failureKind, faultConfirmed = false),")
     edit(root, manager,
+         "                        putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, diagnosticSink != null)\n", "")
+    edit(root, manager,
          "                        if (diagnosticSink != null) putString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID, requestId)\n", "")
     replace_span(root, manager, "                        val diagnosticChannel = if (binderCallStartedAt == null) null else runCatching {", "                        val result = try {")
     edit(root, manager,
@@ -145,6 +147,12 @@ def retire_ocr_observation_pipe(root):
          "                Log.withRequest(requestId, options.extras) {",
          "                val requestId = nextRequestId(\"aidl\")\n"
          "                run {")
+    edit(root, plugin_service,
+         "            detectInternal(imageFd, options, includeResultPerformance = false).map { it.text.orEmpty() }.toMutableList()", 
+         "            detect(imageFd, options).map { it.text.orEmpty() }.toMutableList()")
+    replace_span(root, plugin_service, "        ): MutableList<OcrResult> = detectInternal(", 
+                 "            synchronized(imageRequestLock) {",
+                 "        ): MutableList<OcrResult> =\n")
     edit(root, plugin_service, "return@withRequest results", "return@run results")
     replace_span(root, plugin_service, "                        val timings = mutableMapOf(", "                        logStage(requestId, \"IMAGE_DECODED\"")
     edit(root, plugin_service,
@@ -156,7 +164,7 @@ def retire_ocr_observation_pipe(root):
          "                            .mapIndexed { index, item ->\n"
          "                                item.toPluginResult().apply {\n"
          "                                    // Request metrics belong to the first result only; each row retains its own quad.\n"
-         "                                    if (index == 0) extras?.putAll(performance)\n"
+         "                                    if (includeResultPerformance && index == 0) extras?.putAll(performance)\n"
          "                                }\n"
          "                            }.toMutableList()",
          "                        val results = runResult.results.map { it.toPluginResult() }.toMutableList()")
@@ -188,6 +196,9 @@ def retire_ocr_observation_pipe(root):
 
     contract = "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt"
     replace_span(root, contract, "    const val EXTRA_TOTAL_TIME_MS =", "    // Stable runtime exception signals")
+    edit(root, contract,
+         "    // Optional v1 result metadata preference; omission retains the original reply.\n"
+         "    const val EXTRA_INCLUDE_RESULT_PERFORMANCE = \"com.freedom.ocr.extra.INCLUDE_RESULT_PERFORMANCE\"\n", "")
     edit(root, contract, "    const val EXTRA_DIAGNOSTIC_REQUEST_ID = \"com.freedom.ocr.extra.DIAGNOSTIC_REQUEST_ID\"\n", "")
     edit(root, contract, "    const val CAPABILITY_DIAGNOSTIC_PIPE = \"com.freedom.ocr.capability.DIAGNOSTIC_PIPE\"\n", "")
     edit(root, contract, "    const val EXTRA_DIAGNOSTIC_WRITE_FD = \"com.freedom.ocr.extra.DIAGNOSTIC_WRITE_FD\"\n", "")
@@ -496,7 +507,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
                           r"\b(?:installObservationSink|readFaultScreenshot|readFaultNodes|reportFloating|"
                           r"OcrPluginDiagnosticChannel|OcrPluginDiagnosticWire|OcrPerformanceDiagnostics|"
                           r"OcrPluginDiagnosticRelay|CAPABILITY_DIAGNOSTIC_PIPE|EXTRA_DIAGNOSTIC_WRITE_FD|"
-                          r"EXTRA_DIAGNOSTIC_REQUEST_ID)\b")
+                          r"EXTRA_DIAGNOSTIC_REQUEST_ID|EXTRA_INCLUDE_RESULT_PERFORMANCE)\b")
     for name in verify.tracked_paths(root):
         if name.startswith(("docs/", "tools/architecture/")) or verify.test_source(name):
             continue
@@ -508,7 +519,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
         if file.suffix in {".kt", ".java", ".xml", ".gradle", ".kts", ".yml"}:
             match = re.search(r"com\.freedom\.observation\b|:observation\b|OcrPluginDiagnosticChannel|"
                                  r"OcrPluginDiagnosticWire|OcrPerformanceDiagnostics|OcrPluginDiagnosticRelay|"
-                                 r"CAPABILITY_DIAGNOSTIC_PIPE|EXTRA_DIAGNOSTIC_WRITE_FD|EXTRA_DIAGNOSTIC_REQUEST_ID",
+                                 r"CAPABILITY_DIAGNOSTIC_PIPE|EXTRA_DIAGNOSTIC_WRITE_FD|EXTRA_DIAGNOSTIC_REQUEST_ID|EXTRA_INCLUDE_RESULT_PERFORMANCE",
                                  file.read_text(encoding="utf-8"))
             assert not match, f"OBS dependency residue: {name}: {match.group(0)}"
     app_host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")

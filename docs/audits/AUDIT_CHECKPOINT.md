@@ -1,6 +1,14 @@
 # Main 检查点
 
-## 当前专项｜OCR 宿主终态反馈、跨进程诊断与归档消费者收敛（CI_PENDING）
+## 当前专项｜OCR 插件性能载体按实际消费返回（CI_PENDING）
+
+- 基线 8f7044b7bc7f7be162b2f3122b45931d14178597、CI48950030093 SUCCESS 已核实；授权候选 integration/five-candidates-20261211，Main 不操作。阅读 AGENTS.md 及本任务适用规则；反查 shared manager、AIDL detect/recognizeText、OcrResult extras、OcrPerformanceDiagnostics、插件service/relay、SDK结果计时、宿主解析、预览消费、签名许可与v1源复用记录。
+- 裁决：性能数据有既有插件Android Log出口（含空结果）与结果extras独立传输出口；宿主只在实际归档时读取性能，业务读取真实文本、置信、bounds与quad，不依赖这些性能字段；recognizeText只消费字符串。不能以缺诊断pipe判断缺归档（pipe失败/繁忙时结果extras仍是独立证据），也不能用诊断关联ID推断旧调用者意图。
+- 原v1可扩展Bundle增加单个可选EXTRA_INCLUDE_RESULT_PERFORMANCE偏好，宿主明确传 diagnosticSink != null；新插件对缺字段的旧detect调用维持true、旧插件忽略新增可选键；AIDL方法、Parcelable字段/顺序、版本、安全和兼容准入不变。两Binder入口复用同一原识别实现（原detect主体迁至同一binder私有detectInternal），仅实际要求时第一行复制性能Bundle，recognizeText不附加即丢弃的结果性能；每行quad、真实内容/失败/取消、模型/引擎/锁/期限/清理均不改。插件本地REQUEST_PERFORMANCE日志及SDK测量继续消费原有性能数据，不伪称整个插件不再加工性能。
+- 架构接线检查及现有变异用例增加六项独立反证：宿主恒请求、旧默认改false、文本请求附加、无条件附加、删除本地性能日志、删除quad均阻断。原测试用例及断言不删；T14脚本适配新入口与字段退役及残留检查。严格T14尚未运行，既有T14脚本删除详细本地REQUEST_PERFORMANCE记录的语义需在最终退役复验中区分本地日志与归档专属载体，不以当前源码收敛代替该裁决。无全仓本地独立编译或跨版本真机结果，NOT_RUN。
+- 十一项自检：根因、职责、前置、依赖、副作用、重复、预留、防御源码核对；失败隔离、异常及闭环待CI/跨版本IPC验证。新增键为旧调用者兼容所需的可选声明，不引入业务条件或额外控制机制。CI_PENDING；下一独立任务AI，后续输入/消息/持久化、浮窗异常、混合测试保护、T14及五候选总闭合均保留，不核销。
+
+## 最近验收｜OCR 宿主终态反馈、跨进程诊断与归档消费者收敛（CI_PASS 48950030093）
 
 - 基线 6cc290a6c28e14572a5b3c3351cef2e29831c2c7，CI48949045238 SUCCESS 已核实；唯一授权候选 integration/five-candidates-20261211，Main 不操作。核对 AGENTS.md、已有适用分片、OCR manager/host/channel、插件service/relay、宿主、消息OCR调用、相关普通/反射测试及T14脚本。
 - 根因：原常驻OCR UI消费者使归档回调恒存在；即使归档不可用也建立诊断pipe、读取和转换性能extras、宿主文本诊断、生命周期投影并采集专属时间，且UI跟随归档传输异常。原唯一shared工厂分为UI终态和实际可空archive；原责任源只将真实识别终态交给UI，保持原结果/失败分类/任务身份；归档继续消费原完整责任源事实及诊断pipe，传输丢失是归档自身异常而非识别终态。实际archive缺失时不打开诊断pipe、不传诊断请求ID、不解析结果性能字段、不构造归档专属事件或采集专属耗时；宿主原共同身份校验保留，UI不构造ObservationCorrelation/Cycle。两个消费者异常隔离，无新增业务状态、门禁、重试、锁、线程、队列、IPC方法或协议字段。

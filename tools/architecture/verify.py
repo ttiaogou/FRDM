@@ -757,6 +757,13 @@ def observation(root):
     ocr_ui, ocr_archive = ocr_consumer.split("diagnosticSink = observation?.let { source ->", 1)
     assert "publishFloating(" in ocr_ui and "ocrObservationRecords(" not in ocr_ui, "OCR presentation must not construct archive records"
     assert "ocrObservationRecords(event)" in ocr_archive and "publishFloating(" not in ocr_archive, "OCR archive transport must not control presentation"
+    ocr_manager = code_without_comments((root / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8"))
+    ocr_plugin = code_without_comments((root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt").read_text(encoding="utf-8"))
+    assert "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, diagnosticSink != null)" in ocr_manager, "OCR result performance must follow its archive consumer"
+    assert "includeResultPerformance = options.extras?.getBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true) ?: true" in ocr_plugin, "Legacy OCR callers must retain the existing optional result metadata"
+    assert "detectInternal(imageFd, options, includeResultPerformance = false).map { it.text.orEmpty() }" in ocr_plugin, "Text-only calls must not attach unused result performance"
+    assert "if (includeResultPerformance && index == 0) extras?.putAll(performance)" in ocr_plugin, "Only requested first-row performance may be attached"
+    assert 'requestId, "REQUEST_PERFORMANCE",' in ocr_plugin and "OcrPluginContract.EXTRA_QUAD," in ocr_plugin, "Preserve plugin-local performance evidence and recognition geometry"
     assert "onStarted = source?.let" in host_code, "Observation-only input start must not install an empty consumer"
     assert "val source = observationOwner ?: return@createMessageTransaction" in host_code
     assert "val observation = source ?: return@forProcess" in host_code

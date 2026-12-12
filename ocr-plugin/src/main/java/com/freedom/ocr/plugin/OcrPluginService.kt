@@ -59,11 +59,21 @@ class OcrPluginService : Service() {
         override fun recognizeText(
             imageFd: ParcelFileDescriptor,
             options: OcrOptions,
-        ): MutableList<String> = detect(imageFd, options).map { it.text.orEmpty() }.toMutableList()
+        ): MutableList<String> =
+            detectInternal(imageFd, options, includeResultPerformance = false).map { it.text.orEmpty() }.toMutableList()
 
         override fun detect(
             imageFd: ParcelFileDescriptor,
             options: OcrOptions,
+        ): MutableList<OcrResult> = detectInternal(
+            imageFd, options,
+            includeResultPerformance = options.extras?.getBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true) ?: true,
+        )
+
+        private fun detectInternal(
+            imageFd: ParcelFileDescriptor,
+            options: OcrOptions,
+            includeResultPerformance: Boolean,
         ): MutableList<OcrResult> =
             synchronized(imageRequestLock) {
                 val requestId = options.extras
@@ -90,7 +100,7 @@ class OcrPluginService : Service() {
                             .mapIndexed { index, item ->
                                 item.toPluginResult().apply {
                                     // Request metrics belong to the first result only; each row retains its own quad.
-                                    if (index == 0) extras?.putAll(performance)
+                                    if (includeResultPerformance && index == 0) extras?.putAll(performance)
                                 }
                             }.toMutableList()
                         // Empty results have no OcrResult.extras carrier; log the same evidence locally.
