@@ -2,6 +2,8 @@
 
 Freedom 是 Android 无障碍辅助交互项目，包含独立的业务 Feature、平台适配、任务及 UI 操作权协调、手势执行和可选 OCR 插件。此页是项目导航，不是施工授权。
 
+[架构职责归属表](docs/audits/RESPONSIBILITY_MAP.md)
+
 ## PP 当前工程入口
 
 - [AGENTS.md](AGENTS.md)：唯一项目级施工入口；先实际读取 AGENTS.md 第 0 节，再按任务阅读相关规范分片。
