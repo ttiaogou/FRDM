@@ -21,7 +21,6 @@ import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrRequestCancellation
 import com.freedom.ocr.DownloadedOcrPluginApk
 import com.freedom.ocr.OcrPluginReleaseMetadata
-import com.freedom.ocr.OcrPluginDiscoveryReport
 import com.freedom.ocr.OcrPluginInstallAction
 import com.freedom.ocr.OcrPluginInstaller
 import com.freedom.ocr.api.OcrOptions
@@ -95,11 +94,11 @@ class OcrPreviewScreens(
     private data class PluginRow(val container: LinearLayout, val title: TextView, val detail: TextView)
 
     private data class ManagerSnapshot(
-        val report: OcrPluginDiscoveryReport,
         val releases: List<OcrPluginReleaseMetadata>,
         val catalogError: String?,
-        val installedVersions: Map<String, Long?>,
-        val uninstallablePackages: Set<String>,
+        val installedVersionCode: Long?,
+        val connectionHealthy: Boolean,
+        val uninstallable: Boolean,
     )
 
     private fun refreshManager(loadCatalog: Boolean) {
@@ -112,14 +111,6 @@ class OcrPreviewScreens(
         managerScanGeneration = token
         val cached = managerSnapshot
         worker.submit {
-            val report = runCatching {
-                manager.discoverInstalledPluginsWithDiagnostics(correlationId = newOcrUiCorrelation())
-            }.getOrElse { failure ->
-                OcrPluginDiscoveryReport(
-                    emptyList(), 0, 0, 0, false,
-                    listOf(failure.message ?: failure.javaClass.simpleName),
-                )
-            }
             var releases = if (loadCatalog) emptyList() else cached?.releases.orEmpty()
             var catalogError = cached?.catalogError
             if (loadCatalog) {
@@ -130,10 +121,14 @@ class OcrPreviewScreens(
                     catalogError = failure.message ?: failure.javaClass.simpleName
                 }
             }
-            val knownPackages = (report.plugins.map { it.packageName } + releases.map { it.packageName } + MAIN_PLUGIN_PACKAGE).distinct()
-            val versions = knownPackages.associateWith { manager.installedPluginVersionCode(it) }
-            val uninstallable = knownPackages.filter { manager.canUninstallPlugin(it) }.toSet()
-            val snapshot = ManagerSnapshot(report, releases, catalogError, versions, uninstallable)
+            val installedVersion = manager.installedPluginVersionCode(MAIN_PLUGIN_PACKAGE)
+            val snapshot = ManagerSnapshot(
+                releases,
+                catalogError,
+                installedVersion,
+                manager.hasHealthyConnection(),
+                installedVersion != null && manager.canUninstallPlugin(MAIN_PLUGIN_PACKAGE),
+            )
             mainHandler.post {
                 if (managerScanGeneration == token) managerScanGeneration = null
                 if (!isManagerCurrent(token)) return@post
@@ -162,10 +157,8 @@ class OcrPreviewScreens(
                 updatePluginRow(rows, title, detail, packageName, visiblePackages.size - 1)
             }
         }
-        val report = snapshot.report
-        val status = report.diagnosticMessage()
+        val status = ocrConnectionStatusText(snapshot.connectionHealthy)
         val notes = buildList {
-            if (report.failures.isNotEmpty()) add(report.failures.first())
             if (snapshot.catalogError != null) add("发行目录读取失败：${snapshot.catalogError}")
             if (!installer.catalogConfigured && snapshot.releases.isEmpty()) add("未配置在线发行目录；本机已安装状态仍可独立使用。")
             if (installer.catalogConfigured && snapshot.releases.isEmpty() && snapshot.catalogError == null) add("发行目录当前没有可安装的 OCR 插件。")
@@ -175,39 +168,20 @@ class OcrPreviewScreens(
             if (it.text.toString() != summary) it.text = summary
             it.visibility = View.VISIBLE
         }
-        val installedByPackage = report.plugins.associateBy { it.packageName }
-        report.plugins.forEach { installed ->
-            val release = snapshot.releases.firstOrNull { it.packageName == installed.packageName }
-            addPluginRow(
-                title = release?.title ?: "Freedom OCR",
-                detail = buildString {
-                    append("已验证安装 ${installed.versionName} · 服务可用")
-                    val currentCode = snapshot.installedVersions[installed.packageName]
-                    if (currentCode != null && release != null && release.versionCode > currentCode) append(" · 可更新至 ${release.versionName}")
-                },
-                packageName = installed.packageName,
-            )
-        }
-        snapshot.releases.filter { it.packageName !in installedByPackage }.forEach { release ->
-            val installedVersion = snapshot.installedVersions[release.packageName]
-            addPluginRow(
-                title = release.title,
-                detail = when {
-                    installedVersion != null -> installedOcrFailureDetail(installedVersion, report)
-                    else -> "未安装 · 可获取 ${release.versionName}"
-                },
-                packageName = release.packageName,
-            )
-        }
-        if (MAIN_PLUGIN_PACKAGE !in installedByPackage && MAIN_PLUGIN_PACKAGE !in snapshot.releases.map { it.packageName }) {
-            snapshot.installedVersions[MAIN_PLUGIN_PACKAGE]?.let { version ->
-                addPluginRow(
-                    title = MAIN_PLUGIN_PACKAGE,
-                    detail = installedOcrFailureDetail(version, report),
-                    packageName = MAIN_PLUGIN_PACKAGE,
-                )
-            }
-        }
+        val release = snapshot.releases.firstOrNull { it.packageName == MAIN_PLUGIN_PACKAGE }
+        val installedVersion = snapshot.installedVersionCode
+        addPluginRow(
+            title = "Freedom OCR",
+            detail = when {
+                installedVersion != null -> buildString {
+                    append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot.connectionHealthy)}")
+                    if (release != null && release.versionCode > installedVersion) append(" · 可更新至 ${release.versionName}")
+                }
+                release != null -> "未安装 · 可获取 ${release.versionName}"
+                else -> "未安装 · 当前无可用发行版本"
+            },
+            packageName = MAIN_PLUGIN_PACKAGE,
+        )
         (displayedPlugins.keys - visiblePackages).forEach { packageName ->
             displayedPlugins.remove(packageName)?.let { rows.removeView(it.container) }
         }
@@ -653,13 +627,11 @@ class OcrPreviewScreens(
         )
 
         renderPluginActionFields = { snapshot ->
-            val installed = snapshot?.report?.plugins?.firstOrNull { it.packageName == packageName }
             val release = snapshot?.releases?.firstOrNull { it.packageName == packageName }
-            val installedVersion = snapshot?.installedVersions?.get(packageName)
+            val installedVersion = snapshot?.installedVersionCode
             title.text = release?.title ?: "Freedom OCR"
             status.text = buildString {
-                if (installed != null) append("已验证安装 ${installed.versionName} · 服务可用")
-                else if (installedVersion != null) append(installedOcrFailureDetail(installedVersion, snapshot?.report))
+                if (installedVersion != null) append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot?.connectionHealthy == true)}")
                 else append("当前未发现已验证安装。")
                 if (release != null) append("\n发行目录版本 ${release.versionName} (${release.versionCode})")
                 else if (installer.catalogConfigured.not()) append("\n在线发行目录未配置。")
@@ -674,7 +646,7 @@ class OcrPreviewScreens(
             } else null
             installButton.text = installAction.orEmpty()
             installButton.visibility = if (installAction != null) View.VISIBLE else View.GONE
-            val uninstallable = snapshot?.uninstallablePackages?.contains(packageName) == true
+            val uninstallable = snapshot?.uninstallable == true
             uninstallButton.visibility = if (uninstallable) View.VISIBLE else View.GONE
             identityNote.visibility = if (!uninstallable && installedVersion != null) View.VISIBLE else View.GONE
         }
@@ -876,15 +848,8 @@ internal fun formatOcrLines(lines: List<OcrLineResult>): String {
     ).joinToString("\n\n")
 }
 
-internal fun installedOcrFailureDetail(
-    version: Long,
-    report: OcrPluginDiscoveryReport?
-): String =
-    "已安装 versionCode=$version · " + (
-        report?.let {
-            listOfNotNull(it.failureKind?.name, it.diagnosticMessage()).joinToString(" · ")
-        } ?: "服务状态尚未核验"
-    )
+internal fun ocrConnectionStatusText(connected: Boolean): String =
+    if (connected) "OCR 连接已就绪" else "OCR 当前未连接"
 
 private fun newOcrUiCorrelation(): String = "ocr-ui-${UUID.randomUUID()}"
 

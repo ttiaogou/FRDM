@@ -883,12 +883,11 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun singlePluginDiscoveryReportsDistinctFailureBoundaries() {
-        val noService = OcrPluginDiscoveryReport(emptyList(), 1, 0, 0, true, emptyList())
-        assertTrue(noService.diagnosticMessage().contains("不等同于确认 APK 未安装"))
-        val incompatible = OcrPluginDiscoveryReport(emptyList(), 1, 1, 0, true, emptyList(),
-            OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE)
-        assertTrue(incompatible.diagnosticMessage().contains("不兼容"))
+    fun fixedServiceQueryDistinguishesUninstalledFromMissingComponent() {
+        assertEquals(OcrPluginFailureKind.PLUGIN_NOT_INSTALLED, missingOcrServiceFailureKind(null))
+        assertEquals(OcrPluginFailureKind.SERVICE_NOT_DISCOVERED, missingOcrServiceFailureKind(7L))
+        assertEquals(OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE,
+            OcrPluginException("协议不兼容", failureKind = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE).failureKind)
     }
 
     @Test

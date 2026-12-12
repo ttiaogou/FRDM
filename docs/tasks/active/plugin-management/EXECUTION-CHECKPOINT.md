@@ -5,7 +5,8 @@
 - 目标仓库：`ttiaogou/FRDM`
 - 基线：`25f3abcf775ea1cc28f3a19dd287ee74f1b34eec`
 - 候选分支：`codex/plg-main-20261212`
-- 当前 HEAD：S01 提交完成后回填
+- S01 提交：`b26f060c3f06616522f343cdb0fd8456562de9d5`
+- 当前 HEAD：S02 完成前为上述 S01 提交；S02 SHA 在下一阶段检查点回填
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -28,9 +29,14 @@
 
 ### 下一施工位置
 
-- PLG-S02：固定组件系统查询、绑定身份核验以及管理扫描临时 Binder/报告的职责和消费者收敛。
-- 不重复实施：S01 元数据/安装迁移。若后续接口依赖变化，仅做必要调用者适配。
+- PLG-S02 完成：`OcrPluginHost.queryOcrService()` 使用固定 `ComponentName` 与 `PackageManager.getServiceInfo()`（含 Android 33+ Flags API 差异）；`app/src/main/AndroidManifest.xml` 登记 OCR 包可见性。不存在未知服务枚举或候选列表。
+- 管理页安装查询改为 PackageManager 版本读取，当前连接状态只读 `OcrManager.hasHealthyConnection()` 并复用现有连接验证，不创建新 Binder。退役 `OcrPluginDiscoveryReport`、`discoverInstalled*` 管理 API、临时探测连接、扫描候选计数及 `OCR_MANAGEMENT_SCAN_*` 事件。
+- 连接路径继续执行导出/启用状态、权限、签名、Binder 与 `PluginInfo` 协议/能力核验；未安装、组件缺失、禁用、权限拒绝、协议不兼容仍保留各自的真实失败类型。固定组件查询由主绑定路径使用，业务连接保持唯一持有。
+- 验证：`:ocr:testDebugUnitTest` 42/42、`:app:testDebugUnitTest` 46/46、`:app:compileDebugKotlin` PASS；架构 Python 50/50 PASS；`tools/architecture/verify.py` PASS；Manifest、ledger JSON、`git diff --check` PASS。原架构检测对 `scan-*` 管理事务的两条断言已证实只保护已退役扫描入口，已改为拒绝旧扫描 API/事件回归，并新增固定 ComponentName/包可见性门禁。
+- NOT_RUN：设备上已安装/禁用/服务缺失/权限不符/协议不兼容/更新重装状态矩阵；通过正式 CI 的候选分支结果。
+- 下一施工位置：PLG-S03，保护启动唤醒与连接生命周期，退役五分钟空闲解绑的完整方法、状态、计时器和专属诊断；保持历史已验证启动行为。
+- 不重复实施：S01 固定发行契约和系统安装回执；S02 固定组件查询与唯一连接拥有者。
 
 ## 后续阶段记录
 
-PLG-S02—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
+PLG-S03—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。

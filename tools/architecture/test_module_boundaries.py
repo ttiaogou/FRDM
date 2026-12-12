@@ -21,6 +21,19 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.build = self.gesture / "build.gradle.kts"
         self.build.write_text("dependencies { }", encoding="utf-8")
 
+    def test_ocr_management_uses_fixed_component_and_has_no_candidate_scan_api(self):
+        host = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt").read_text(encoding="utf-8")
+        manager = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8")
+        ui = (verify.ROOT / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt").read_text(encoding="utf-8")
+        manifest = (verify.ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn("ComponentName(FREEDOM_OCR_PACKAGE, FREEDOM_OCR_SERVICE)", host)
+        self.assertIn("getServiceInfo(component", host)
+        self.assertNotIn("queryIntentServices", host)
+        self.assertNotIn("OcrPluginDiscoveryReport", host + manager + ui)
+        self.assertNotIn("discoverInstalledPluginsWithDiagnostics", manager + ui)
+        self.assertIn('<package android:name="com.freedom.ocr.plugin" />', manifest)
+        self.assertIn("manager.hasHealthyConnection()", ui)
+
     def test_whole_module_graph_rejects_new_edges_and_scope_changes(self):
         modules = verify.MODULE_DEPENDENCIES
         for name, dependencies in modules.items():
@@ -829,8 +842,8 @@ class ModuleBoundariesTest(unittest.TestCase):
              'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null',
              'val requestId = "startup-${requestSequence.incrementAndGet()}"'),
             ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
-             'val requestId = if (diagnosticSink != null) "scan-${requestSequence.incrementAndGet()}" else null',
-             'val requestId = "scan-${requestSequence.incrementAndGet()}"'),
+             "override fun hasHealthyConnection()",
+             "fun discoverInstalledPluginsWithDiagnostics()\n    override fun hasHealthyConnection()"),
             ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt",
              'journals[requestId]?.append("WARN", message())', 'journals[requestId]?.append("WARN", "unused")'),
             ("ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt",

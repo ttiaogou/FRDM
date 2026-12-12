@@ -398,7 +398,6 @@ internal fun ocrHostDiagnosticFacts(
         }
 
         when (code) {
-            "OCR_DISCOVERY" -> read("candidates")?.takeIf { it == "0" || it == "1" }?.let { put("candidate_count", it) }
             "OCR_BIND_ATTEMPT" -> {
                 bool("exported", "service_exported")
                 bool("serviceEnabled", "service_enabled")
@@ -447,7 +446,7 @@ internal fun ocrHostDiagnosticFacts(
                 read("reason")?.takeIf { it in setOf("BINDER_DIED", "SERVICE_DISCONNECTED") }
                     ?.let { put("proxy_retirement_reason", it) }
             }
-            "OCR_PLUGIN_COMPATIBILITY_VERIFIED", "OCR_SERVICE_CANDIDATE_REJECTED" -> {
+            "OCR_PLUGIN_COMPATIBILITY_VERIFIED", "OCR_PLUGIN_COMPATIBILITY_REJECTED" -> {
                 component()
                 identity("hostVersionCode", "host_version_code", "v")
                 identity("pluginVersionCode", "plugin_version_code", "v")
@@ -553,7 +552,7 @@ interface OcrRecognition {
     ): List<OcrLineResult>
 }
 
-/** User-directed plugin management and preview; no access to the connection owner. */
+/** User-directed management reads system package facts and the connection owner's read-only status. */
 interface OcrManagement : OcrRecognition {
     fun cancelRequest(cancellation: OcrRequestCancellation)
 
@@ -561,13 +560,12 @@ interface OcrManagement : OcrRecognition {
         correlationId: String? = null,
     ): InstalledOcrPlugin
 
-    fun discoverInstalledPluginsWithDiagnostics(
-        correlationId: String? = null,
-    ): OcrPluginDiscoveryReport
-
     fun installedPluginVersionCode(packageName: String): Long?
 
     fun canUninstallPlugin(packageName: String): Boolean
+
+    /** Read the existing connection owner's local Binder state; never creates a connection. */
+    fun hasHealthyConnection(): Boolean
 }
 
 class OcrManager private constructor(
@@ -678,7 +676,7 @@ class OcrManager private constructor(
             }
             try {
                 if (activePlugin == null) {
-                    transition(origin, OcrLifecycleState.DISCOVERING, requestId, reason = "启动预检：查询 OCR 服务目录")
+                    transition(origin, OcrLifecycleState.DISCOVERING, requestId, reason = "启动预检：查询固定 OCR 服务组件")
                 } else {
                     emitFact(origin, "OCR_PREFLIGHT_CACHED_BINDING_CHECK", requestId, phase = "BIND")
                 }
@@ -1281,43 +1279,18 @@ class OcrManager private constructor(
         runCatching { retired?.close() }
     }
 
-    fun discoverInstalledPlugins(): List<InstalledOcrPlugin> = discoverInstalledPluginsWithDiagnostics().plugins
-
-    override fun discoverInstalledPluginsWithDiagnostics(
-        correlationId: String?,
-    ): OcrPluginDiscoveryReport {
-        val requestId = if (diagnosticSink != null) "scan-${requestSequence.incrementAndGet()}" else null
-        val origin = if (requestId != null) safeOrigin(correlationId, null) else null
-        if (requestId != null) emitFact(origin, "OCR_MANAGEMENT_SCAN_STARTED", requestId, phase = "DISCOVERY")
-        try {
-            val report = host.discoverInstalledWithDiagnostics(
-                // Management owns a temporary probe, not the live recognition state machine.
-                onDiagnostic = requestId?.let { diagnosticReporter(origin, it) },
-            )
-            if (requestId != null) emitFact(origin,
-                "OCR_MANAGEMENT_SCAN_FINISHED", requestId, report.attempts.takeIf { it > 0 },
-                phase = "DISCOVERY",
-                result = if (report.plugins.isNotEmpty()) "SUCCESS" else
-                    ocrDiagnosticOutcome((report.failureKind ?: OcrPluginFailureKind.UNKNOWN).name),
-                failureKind = report.failureKind ?: if (report.plugins.isEmpty()) OcrPluginFailureKind.UNKNOWN else null
-            )
-            return report
-        } catch (failure: Exception) {
-            if (requestId != null) {
-                val kind = if (failure is InterruptedException) OcrPluginFailureKind.REQUEST_CANCELLED
-                    else failure.asOcrPluginException().failureKind
-                emitFact(origin,
-                    "OCR_MANAGEMENT_SCAN_FINISHED", requestId, phase = "DISCOVERY",
-                    result = ocrDiagnosticOutcome(kind.name), failureKind = kind
-                )
-            }
-            throw failure
-        }
-    }
-
     override fun installedPluginVersionCode(packageName: String): Long? = host.installedVersionCode(packageName)
 
     override fun canUninstallPlugin(packageName: String): Boolean = host.canUninstall(packageName)
+
+    override fun hasHealthyConnection(): Boolean {
+        val plugin = synchronized(lock) { activePlugin } ?: return false
+        val proxy = plugin.currentProxy() ?: return false
+        if (!plugin.isConnectionCurrent() || !plugin.isProxyCurrent(proxy) ||
+            !plugin.isProxyVerified(proxy) || host.cachedBindingFailure(plugin) != null
+        ) return false
+        return synchronized(lock) { activePlugin === plugin && plugin.isProxyCurrent(proxy) }
+    }
 
     override fun close() {
         synchronized(activeRequestLock) { activeRequestGeneration++ }
@@ -1447,10 +1420,6 @@ class OcrManager private constructor(
                     synchronized(lock) {
                         if (bindingEpoch == epoch && stateMachine.current() != OcrLifecycleState.OCR_TIMEOUT) {
                             when (event.stage) {
-                                OcrPluginHostStage.DISCOVERY_STARTED -> transition(origin, 
-                                    OcrLifecycleState.DISCOVERING, requestId, attempt, event.packageName,
-                                    "第 ${event.attempt} 轮发现 OCR 服务",
-                                )
                                 OcrPluginHostStage.BIND_STARTED -> transition(origin, 
                                     OcrLifecycleState.BINDING, requestId, attempt, event.packageName,
                                     "正在绑定 ${event.componentName ?: "OCR Service"}",
@@ -1459,9 +1428,7 @@ class OcrManager private constructor(
                                     OcrLifecycleState.BIND_FAILED, requestId, attempt, event.packageName,
                                     event.detail,
                                 )
-                                // A host discovery event is evidence, not publication of a current connection.
                                 OcrPluginHostStage.PLUGIN_INFO_VERIFIED,
-                                OcrPluginHostStage.CANDIDATES_FOUND,
                                 OcrPluginHostStage.BIND_CONNECTED -> Unit
                             }
                         }

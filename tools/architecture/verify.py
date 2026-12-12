@@ -158,7 +158,7 @@ def execution_public_symbols(path, source):
             "OcrRecognition", "OcrManagement", "OcrManager"},
         "ocr/src/main/java/com/freedom/ocr/ContentSemantics.kt": {"ContentSemantics"},
         "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": {"OcrLifecycleState", "OcrPluginFailureKind"},
-        "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": {"InstalledOcrPlugin", "OcrPluginDiscoveryReport",
+        "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": {"InstalledOcrPlugin",
             "OcrPluginException", "OcrPluginUnavailableException"},
         "ocr/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt": {"OcrPluginInstallAction", "DownloadedOcrPluginApk",
             "OcrPluginReleaseMetadata", "OcrPluginInstaller"},
@@ -766,7 +766,8 @@ def observation(root):
     assert "val recoveryCompleted = diagnosticSink != null && synchronized(lock)" in ocr_manager, "OCR completed recovery evidence requires the archive"
     assert "if (diagnosticSink != null && requestGeneration < 0L)" in ocr_manager, "OCR pre-admission physical outcome is archive-only"
     assert 'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR startup diagnostic identity requires an archive"
-    assert 'val requestId = if (diagnosticSink != null) "scan-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR management diagnostic identity requires an archive"
+    assert "discoverInstalledPluginsWithDiagnostics" not in ocr_manager, "Management must not run a temporary Binder scan"
+    assert "OCR_MANAGEMENT_SCAN_STARTED" not in ocr_manager and "OCR_MANAGEMENT_SCAN_FINISHED" not in ocr_manager, "Retired OCR management scan events"
     relay = code_without_comments((root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt").read_text(encoding="utf-8"))
     ort = code_without_comments((root / "ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt").read_text(encoding="utf-8"))
     assert 'journals[requestId]?.append("WARN", message())' in relay, "Native termination start evidence must only build for its existing request pipe"
@@ -1114,8 +1115,8 @@ def independent_capability_boundary(root, paths):
             },
             "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {
                 "OcrRecognition": {"recognize"},
-                "OcrManagement : OcrRecognition": {"cancelRequest", "preflight", "discoverInstalledPluginsWithDiagnostics",
-                    "installedPluginVersionCode", "canUninstallPlugin"},
+                "OcrManagement : OcrRecognition": {"cancelRequest", "preflight", "installedPluginVersionCode",
+                    "canUninstallPlugin", "hasHealthyConnection"},
             },
         }
         for contract, methods in contracts.get(path, {}).items():

@@ -537,7 +537,7 @@
         "lifecycleTimeoutReleasesBindingAndAdmitsNewRequestWithoutDiagnosticConsumer",
         "lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout",
         "failureRecoverySeparatesRetryFreshInputCancellationAndDeferral",
-        "singlePluginDiscoveryReportsDistinctFailureBoundaries",
+        "fixedServiceQueryDistinguishesUninstalledFromMissingComponent",
         "managementBindFactsRetainOnlyAllowedFields",
         "bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText",
         "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
@@ -579,8 +579,8 @@
         "observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct",
         "messageOcrEvidenceCorrelatesExactOriginatingPageWithoutAttributingManagementCalls",
         "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity",
-        "installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch",
-        "managementBindFactsAreAcceptedByExistingObservation",
+        "managementDisplaysOnlyTheExistingOwnersConnectionSnapshot",
+        "connectionBindFactsAreAcceptedByExistingObservation",
         "restoredBindingFactsSurviveExistingScopedObservationAndExport",
         "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy",
         "ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation"
@@ -935,6 +935,7 @@
       "path": "tools/architecture/test_module_boundaries.py",
       "owner": "A01",
       "cases": [
+        "test_ocr_management_uses_fixed_component_and_has_no_candidate_scan_api",
         "test_current_physical_boundaries_are_accepted",
         "test_missing_physical_boundary_is_rejected",
         "test_external_dependency_and_algorithm_android_import_are_rejected",
