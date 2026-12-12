@@ -33,14 +33,14 @@ jobs:
         run: |
           set -euo pipefail
           export T14_BASE=1124868a4d0a99aa08168b34ebb623f18539864d
-          export T14_TREE=e9c56a778990b5f1504465072fa89fa1236b0e2d
+          export T14_TREE=2c70950269dc2d3c126721cf5046878a1aaca91c
           export T14_WORK="$RUNNER_TEMP/t14-work"
           export T14_DELTA="$GITHUB_WORKSPACE/docs/tasks/active/observation-system/t14-integrated-final-delta.json"
           export T14_INPUT="$RUNNER_TEMP/t14-input"
           export T14_EVIDENCE="$RUNNER_TEMP/t14-evidence"
           test "$(cat "$T14_INPUT/source-head.txt")" = "$T14_BASE"
           echo "85e57fadc93608b5e37e907785bc659f1546bd2192ac414e276b0eb0de52be39  $T14_INPUT/actual-deletion-full.patch" | sha256sum -c -
-          echo "cacc16711b0a6cbaea0e0d4a42cabb9f80da8c26d8d7fb5fccdd344a81957511  $T14_DELTA" | sha256sum -c -
+          echo "85db1354103db22731f7744b2c7a9e2d8de4af9d94cb68e9d61d90188e3ec1a9  $T14_DELTA" | sha256sum -c -
           git merge-base --is-ancestor e78da355b31326489178350cd2040ebb2b84cbe4 "$T14_BASE"
           git worktree add --detach "$T14_WORK" "$T14_BASE"
           cd "$T14_WORK"
@@ -175,7 +175,7 @@ jobs:
           if grep -E 'ic_floating_export|observation_export' "$T14_EVIDENCE/app-resources.txt"; then
             exit 1
           fi
-          test "$(git write-tree)" = e9c56a778990b5f1504465072fa89fa1236b0e2d
+          test "$(git write-tree)" = 2c70950269dc2d3c126721cf5046878a1aaca91c
           git diff --exit-code
       - name: Record full automated acceptance (not device or main delivery)
         run: |
