@@ -1040,6 +1040,91 @@ _RUNTIME_SCALAR_EDITS = {
 }
 
 
+# Final scalar projection edits anchored to the actual e4c7f5c6 CI-produced tree.
+_RUNTIME_FINAL_SCALAR_EDITS = {
+    "runtime/api/RuntimeTypes.kt": (
+        "d3cc9c043bf8d7f79d0ebf76825ecd1f22ab15e735f583d130f1cc3c08566fff", "bf7b22797abc40d1865c9d5a439ee91b2d237523734f546a8a611fa67bc2c5e4", [
+            (201, 202, "/** Non-sensitive facts for the process host's existing presentation sink.\n"),
+            (244, 245, ""),
+            (247, 249, ""),
+            (250, 254, "    val nature: RuntimeFactNature = RuntimeFactNature.NORMAL\n"),
+        ]),
+    "runtime/control/PublicRuntimeImpl.kt": (
+        "08cc53da0ae83824b21fe78c90b66b536ce8e6d6aeeaabe2a48ef3a1b09a7734", "7e79bd2ca31b5fa5fb4b03d89c6277801d76d5b50f22d9142b7064ccab3c76bf", [
+            (155, 156, "    private var lastUnavailable: ReadRejection? = null\n"),
+            (178, 179, ""),
+            (180, 183, "        unknownEvent: NormalizedAccessibilityEvent? = null\n"),
+            (202, 203, "                    diagnosticId(actionId),\n"),
+            (207, 210, "                    nature\n"),
+            (350, 351, ""),
+            (356, 358, "            owner = currentAuthorizationLocked() ?: lease\n"),
+            (455, 456, "            clearOwnershipLocked(\"CLOSING_NAVIGATION_EXPIRED\")\n"),
+            (899, 900, "            fun reject(failure: AccessibilityReadResult.Rejected): AccessibilityReadResult.Rejected {\n"),
+            (901, 903, "                    failure.queryBlockedScope?.takeIf { queryBlockedInScope(it, before) })\n"),
+            (905, 909, "            fun reject(reason: ReadRejection) = reject(AccessibilityReadResult.Rejected(reason))\n            before.rejection()?.let { return reject(it) }\n            if (!capture.third) return reject(ReadRejection.BUSY)\n"),
+            (913, 915, "                    AccessibilityReadResult.Rejected(read.reason, queryStage = read.queryStage))\n                is AccessibilityReadResult.Rejected -> return reject(read)\n"),
+            (917, 918, "                return reject(ReadRejection.NOT_TARGET)\n"),
+            (936, 937, "                is AccessibilityReadResult.Rejected -> return reject(nodeRead)\n"),
+            (978, 980, ""),
+            (994, 996, "                        reason = partial?.name, evidence = it)\n"),
+            (1001, 1002, "                is AccessibilityReadResult.Rejected -> reject(result)\n"),
+            (1015, 1017, ""),
+            (1188, 1189, "                clearOwnershipLocked(\"CLOSING_NAVIGATION_COMPLETE\", evidence)\n"),
+            (1200, 1201, "        if (report) {\n"),
+            (1215, 1217, "            }\n        }\n"),
+            (1220, 1222, "            clearOwnershipLocked(\"MAIN_PAGE_CHANGED\", evidence)\n"),
+            (1259, 1261, ""),
+            (1265, 1268, "            val repeated = lastUnavailable == reason\n"),
+            (1299, 1301, "            if (repeated && !recordRepeated) return\n            lastUnavailable = reason\n"),
+            (1305, 1307, "                evidence = null, nature = if (platformFault) RuntimeFactNature.FAULT else RuntimeFactNature.NORMAL\n"),
+            (1497, 1498, "            clearOwnershipLocked(\"BUSINESS_RELEASED\")\n"),
+        ]),
+    "runtime/test/RuntimeAuthorizationTest.kt": (
+        "128b1a3bbf8a13f1511d05fbd14fd081681e8007041a1481983f2ec7f8b2f5f1", "9b76211643a9473e3aaa8e744864c22f0add5014aaa1dc651f1eece47eac783f", [
+            (183, 185, "                it.outcome == RuntimeFactOutcome.SUCCESS && !it.faultConfirmed })\n"),
+            (604, 605, "                assertEquals(root.rootTaskId, release.taskId)\n"),
+            (653, 654, ""),
+            (710, 711, "                    assertEquals(root.rootTaskId, release.taskId)\n"),
+            (718, 719, ""),
+            (836, 837, "            assertEquals(root.rootTaskId, facts.single {\n"),
+            (838, 839, "            }.taskId)\n"),
+            (1396, 1397, "            assertEquals(before, child.receipts.single().pageVersion)\n"),
+            (1420, 1421, "            assertEquals(unknownVersion, nextChild.receipts.single().pageVersion)\n"),
+            (1442, 1442, "            assertTrue(runtime.isCurrent(root))\n            assertTrue(facts.none { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED })\n"),
+            (1443, 1443, "            assertFalse(runtime.isCurrent(root))\n"),
+            (1444, 1446, "            assertEquals(\"BUSINESS_RELEASED\", end.reason)\n            assertEquals(root.rootTaskId, end.taskId)\n"),
+            (1448, 1449, ""),
+            (2196, 2197, ""),
+            (2199, 2200, ""),
+            (2242, 2243, "            assertFalse(runtime.isCurrent(lease))\n            assertEquals(lease.rootTaskId, late.transactionId)\n"),
+        ]),
+    "runtime/test/RuntimePageObservationTest.kt": (
+        "f161c4247420ee6eaffb1745e733a25e7415f3e183887e30734c99fcbc165de0", "e92acf57640fc2b5c90ef3b36f948d2755663dd3bbf19e3a9a18a489ebdf2bbf", [
+            (221, 222, "            assertEquals(RuntimeFactOutcome.SUCCESS, facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.outcome)\n"),
+            (227, 228, "            assertEquals(RuntimeFactOutcome.SUCCESS, facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.outcome)\n"),
+            (241, 242, "            assertEquals(RuntimeFactOutcome.SUCCESS, facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.outcome)\n"),
+            (247, 248, "            val recorded = facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.reason == ReadRejection.BUDGET_NODES.name }\n"),
+            (273, 273, "            var nodeQueries = 0\n"),
+            (284, 285, "                    if (Thread.currentThread() === caller && armed) {\n                        nodeQueries++\n                        if (boundary == 2) return rejection\n                    }\n"),
+            (305, 305, "                assertEquals(if (boundary == 3) 2 else 1, windows)\n                assertEquals(if (boundary == 1) 0 else 1, nodeQueries)\n"),
+            (315, 321, ""),
+            (358, 359, "            val captured = facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.reason == ReadRejection.EVIDENCE_UNKNOWN.name }\n"),
+            (360, 362, "            assertEquals(RuntimeFactOutcome.UNKNOWN, captured.outcome)\n"),
+            (363, 364, "            assertTrue(facts.none { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.reason == ReadRejection.BUDGET_EXCEEDED.name })\n"),
+            (437, 439, ""),
+            (471, 473, ""),
+            (499, 500, ""),
+            (522, 523, ""),
+            (866, 867, "                it.reason == \"BUSINESS_RELEASED\" })\n"),
+            (1403, 1404, "                it.reason == ReadRejection.NOT_TARGET.name }\n"),
+            (1405, 1406, "            assertEquals(\"TREE_TRAVERSAL\", read.value.queryStage)\n            assertEquals(RuntimeFactOutcome.UNKNOWN, snapshotFact.outcome)\n"),
+            (1532, 1535, "                it.reason == ReadRejection.STALE.name }\n            assertEquals(result.queryStage, result.value.queryStage)\n            assertEquals(RuntimeFactOutcome.UNKNOWN, snapshotFact.outcome)\n"),
+            (2049, 2051, "                assertEquals(lease.rootTaskId, release.taskId)\n                assertEquals(RuntimeFactOutcome.SUCCESS, release.outcome)\n"),
+            (2151, 2152, "                    it.reason == \"MAIN_PAGE_CHANGED\" })\n"),
+        ]),
+}
+
+
 def apply_current_owner_edits(root, name, table=_CURRENT_OWNER_EDITS):
     import hashlib
     before, after, edits = table[name]
@@ -1201,6 +1286,8 @@ def prepare_integrated_retirement(root, historical_evidence, out):
             apply_current_owner_edits(root, name, _RUNTIME_OWNER_EDITS)
     for name in _RUNTIME_SCALAR_EDITS:
         apply_current_owner_edits(root, name, _RUNTIME_SCALAR_EDITS)
+    for name in _RUNTIME_FINAL_SCALAR_EDITS:
+        apply_current_owner_edits(root, name, _RUNTIME_FINAL_SCALAR_EDITS)
     # No archive wait/driver/physical segment publishing is left on the actual
     # production paths; mixed archive tests and architecture gates remain pending.
     for name in _RUNTIME_OWNER_EDITS:
@@ -1223,8 +1310,8 @@ def prepare_integrated_retirement(root, historical_evidence, out):
         "reviewed_conflicts_resolved": resolved,
         "current_owner_adaptations": sorted(_CURRENT_OWNER_EDITS),
         "runtime_owner_adaptations": sorted(_RUNTIME_OWNER_EDITS),
-        "retired_runtime_scalar_projections": ["windowId", "windowRevision", "obstruction", "parentTransactionId", "childResultStatus", "gestureStatus"],
-        "remaining_semantic_residue": ["RuntimeFact pageVersion/businessId/roundOutcome/queryStage/pageReadBoundary still require consumer and test mapping; current scratch intermediate is not final UI-only payload.",
+        "retired_runtime_scalar_projections": ["windowId", "windowRevision", "obstruction", "parentTransactionId", "childResultStatus", "gestureStatus", "pageVersion", "businessId", "roundOutcome", "queryStage", "pageReadBoundary"],
+        "remaining_semantic_residue": ["RuntimeFact scalar projection retired; remaining release(lease, roundOutcome) argument and caller-only computation must be reviewed without deleting real business closure/checkpoint or roundOutcomeOnHandoff callback effects.",
                                         "OCR host optional diagnostic callback/string work and mixed test equivalence need final check.",
                                         "Final app mixed tests, ledger, architecture and workflow must be adapted and actually run."],
         "ocr_exclusive_cases_pending_ledger_retirement": [
