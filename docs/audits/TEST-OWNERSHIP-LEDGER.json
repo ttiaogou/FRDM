@@ -539,7 +539,14 @@
         "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent",
         "trustedInstalledPluginCanBeUninstalledWithoutCompatibleService",
         "actualUniversalApkFitsBoundedDownloadAndVersionsCannotDowngrade",
-        "bindingAndRetryWaitsNeverExceedRemainingHostBudget"
+        "bindingAndRetryWaitsNeverExceedRemainingHostBudget",
+        "pluginDeadlineWirePreservesActualClocksWithoutRawContent",
+        "terminationStartWireIsEvidenceEvenWithoutNativeSignalReturn",
+        "callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest",
+        "callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor",
+        "alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed",
+        "interruptionDuringPhysicalWaitRetiresCallerButNotPhysicalOwner",
+        "cancelledWaitPreservesActualLateNativeAndTransportFailure"
       ]
     },
     {
@@ -739,7 +746,8 @@
         "imageBoundsAndUniqueReadingCount",
         "listActionPlanUsesCallerBudgetAndRemainsFinite",
         "listActionWeightsApplyWhenBothFitWithoutForcedAlternation",
-        "listPlanBoundsEveryReadingGapAtFifteenSeconds"
+        "listPlanBoundsEveryReadingGapAtFifteenSeconds",
+        "richerReadingPlanRetainsOriginalClockAndNeverReplaysConsumedSlots"
       ]
     },
     {
@@ -807,7 +815,13 @@
         "personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain",
         "personalUnknownOrTransientParentDoesNotEndVisit",
         "commentEntryNoProgressRequiresCompletedReceiptAndSameImage",
-        "commentEntryDifferentFirstImageCannotConfirmOriginalImageNoProgress"
+        "commentEntryDifferentFirstImageCannotConfirmOriginalImageNoProgress",
+        "imageReadingDoesNotWaitForOcrWhenCommentDecisionCannotChange",
+        "imageReadingRetainsOcrWhenCommentDecisionCanChange",
+        "moderateAndMaximumRichnessDoNotStartAuxiliaryRecognition",
+        "revokedVisitCannotSubmitQueuedAuxiliaryWork",
+        "expiredUnconfirmedHorizontalResultIsNotSuccessOrConfirmedFault",
+        "confirmedAdjacentHorizontalResultStillCompletesAfterExpiry"
       ]
     },
     {
@@ -881,7 +895,8 @@
         "actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked",
         "actualAiGenerationAndCancellationDoNotAwaitObservationValidation",
         "actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation",
-        "actualActivityReportMethodsReturnWhileObservationWriterIsBlocked"
+        "actualActivityReportMethodsReturnWhileObservationWriterIsBlocked",
+        "ocrDeadlineEvidenceSurvivesGroupedObservationAdmission"
       ]
     }
   ],

@@ -1,6 +1,19 @@
 # Main 检查点
 
-## 当前专项｜混合测试逐断言保护：独立行为缺口补强（PARTIAL，CI_PENDING）
+## 当前专项｜UI 独立分支及 OCR/动态阅读成果三方整合（CI_PENDING）
+
+- 共同祖先 8a87ddd2a0ef6be5667126ae4212f5d1dfdfa870；整合父 6b1ef20557dc036139f6d9dd99988899552f8230 CI48958088766 SUCCESS；独立父 37b1e140c7bfef7746b920259be24aeaa11397d1 CI48956147225 SUCCESS。双方分别9/14独有提交，32/18改动文件，7共同路径。用户授权仅整合至 integration/five-candidates-20261211，Main 及源分支不改。读 AGENTS、第0/7/8/11/12/13/14/15分片与原专项证据。双父提交，保留独立历史。
+- 源独有10个生产/测试路径直接取源blob；颜色ATTENTION复用UiColors.runAttention=#FF3B30；P0原单一物理OCR占用、调用取消和期限/物理清理分离、原生终止开始/返回证据；P2原生计划先行及按需辅助OCR、P4详情局部失败与未确认结果经真实返回保留，全部保留原源实现与测试。源独有workflow修改只增加源分支push触发，属临时验证配置，不带入目标；现有Main/整合分支触发保持。
+- 实质冲突 OcrManager：以独立父实际物理所有权及识别流程为基础，迁入整合父唯一shared工厂双消费者、safeOrigin及真实调用终态分流；receivedAt是绝对期限依据，必须保留；预算差值、逻辑终态耗时、物理终态耗时只在实际archive存在时计算，物理结束仅归档不再第二次控制UI；独立原诊断管道与性能载体按实际archive偏好接线，保留旧插件v1合同、真实故障分类及取消/超时/物理占用。未新增调度、补偿、状态机或重试。两份共同测试基于祖先逐行差异无重叠合并，保留两处反射签名迁移和源新增OCR证据/物理槽用例，原UI-only断言增加物理终态不构造事实反例。测试登记并集新增源15项，原3个独立行为补强及其他原用例保留。
+- MAIN-OCR-01、MAIN-TEST-001、MAIN-OBS-001及职责表原位保留双方语义；无核销。普通CI_PENDING，本地完整编译未执行；Android真机NOT_RUN。既有T14严格树2317行与候选脚本差异仍未处理，新增物理终态、期限软终止证据及并行辅助OCR需纳入后续独立行为保护/严格删除的新增反查，不宣称等效通过。P3测试校准按源任务最后单独处理，不整体合并旧测试祖先；P1暂缓，P0真实Native根因、同步PNG期限和永久隔离恢复仍未闭合。下一目标以本次整合后CI成功的固定树继续混合测试逐断言保护，不提前核销。
+
+### 源独立专项交接｜P4 详情局部结果闭环，P3置后（2026-12-12）
+
+- 仓库 ttiaogou/FRDM；独立分支 ui/run-attention-color-20261212，故障审计基线 aec1a07bb60f9204e2d4391a0499f16fd0e379e6，本批基线 1a4e33183e0d6bbcaab9b0ec1a527a981bba519e。P0-01/02 CI48944984499、P0-03 CI48945812203、P0-04A CI48946580290、P0-05 CI48948593810、P2-A CI48949612288、P2-B [CI48954752542](https://github.com/ttiaogou/FRDM/actions/runs/48954752542) SUCCESS；设备NOT_RUN。P2-B按批准的原生计划先行、仅高等级按需OCR、已知图序只影响评论、一次有效更新且不缩时/不重放、到期无等待、原物理所有权不改。
+- P4候选：原详情确认横/纵无进展及评论进入无进展报告FAULT却仍返回COMPLETED；详情现保留确认故障FAILED、实际派发后无充分进展证明UNKNOWN，先真实归还再交结果；未派发/自然终点不误报故障，不新增重试、手势、调度、父级全局失败。原runtime CHILD_RESULT_CONSUMED直接消费真实status，观测TRANSACTION_ENDED直接拼接child_result_status；无需修改两层。父列表原时隙消费与自身预算完成合同不变。新增2项真实到期反例，3处错误完成断言授权迁移，保留原方向、故障确认、后续合法动作、返回及未派发保护。源独立父CI48956147225 SUCCESS，真机NOT_RUN，不核销。
+- P3依用户要求最后执行：原 test/horizontal-paging-calibration@30f9d6ca3e9fd61b434057b82a4e9b17f4ab819e 仍存在，专项每组20个有效样本、五组、自动停止与返回；与当前基线共同祖先42a6b3c7a9c598ab0034d257e9952c1b7d592e15，旧分支ahead41/behind62，不整体合并。待P4验证后仅迁移专属入口、分组参数、样本判定、真实几何和测试自动结束能力，逐项适配当前公共运行、观测与手势接口，不修改生产默认参数。P1暂缓（已交接）；P0真实Native根因、永久隔离恢复、同步PNG期限及其他独立未结保留；main未授权合入。
+
+## 最近验收｜混合测试逐断言保护：独立行为缺口补强（PARTIAL，CI_PASS 48958088766）
 
 - 基线 ea90354c71960d998bd83f773739c959df0abd02，CI48956345829 SUCCESS 已核实；唯一授权候选 integration/five-candidates-20261211，Main 不操作。阅读 AGENTS.md、第0/15分片、架构与业务回归保护规则；核对实际13个宿主混合用例的断言位置、9个OCR UI删除候选及原独立严格树28ca8271的对应迁移和映射。
 - 本轮明确补强四项独立真实行为：① AiModelSystemTest.httpTransportReportsOnlyReachedStages 使用非默认配置12345ms、实际HttpsURLConnection.connectTimeout/readTimeout，归档、UI-only、无回调三条入口均验证；UI-only及无回调前人为复位不同值，禁止沿用前次成功假象，原阶段/结果/归档属性断言保持。② OcrHostContractTest.lifecycleTimeoutReleasesBindingAndAdmitsNewRequestWithoutDiagnosticConsumer 使用实际OcrLifecycleStateMachine/OcrBindingRegistration，发现→绑定→就绪→识别→超时、拒绝晚到READY及SUCCESS、IDLE、重复close只解绑一次、新请求成功且无诊断时钟消费；原归档阻塞组合测试不删。③ FloatingWindowContractTest.producerScopeRejectsConflictingIdentityWithoutArchive 调用实际parseRoundScope并消费UI scope，正例、代次冲突、事务冲突、错误digest、负代次、空值及三段继承；T14候选脚本仅将测试入口切换为保留的parseFloatingScope，不改预期。④ ConversationDataTest.storageCommitAndReceiptPreserveDurableStateWithoutReporter 使用真实数据所有者/Codec与无回调内存持久夹具：准备、预约、完成各一实际保存，预约/完成重启可见、同收据幂等不重复保存、写失败不改变编码/计数、恢复后失败任务无未确认发送且原完成记录保持；原receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision同时增强实际写计数断言。新增3项现有职责用例，登记保持A05/A08/B06原文件主归属，AI为原用例增强。

@@ -64,6 +64,12 @@ internal object OcrPluginDiagnosticRelay {
         }
     }
 
+    /** The native termination call may never return; record its actual start without
+     * logcat or a blocking host callback before the native boundary. */
+    fun deadlineSignalStarting(requestId: String, message: String) {
+        runCatching { journals[requestId]?.append("WARN", message) }
+    }
+
     fun i(
         tag: String,
         message: String

@@ -44,6 +44,24 @@ class ReadingPolicyTest {
         check(ReadingPolicy.verticalPlan(rich, 300, Random(9)) == ReadingPolicy.verticalPlan(rich, 300, Random(9)))
     }
 
+    @Test fun richerReadingPlanRetainsOriginalClockAndNeverReplaysConsumedSlots() {
+        val richer = ContentRichness(80.0, Richness.VERY_RICH, true)
+        for (seed in 0..199) {
+            val plan = ReadingPolicy.extendVerticalPlan(richer, 10_000L, 3_000L,
+                consumedSlots = 1, remainingSlots = 2, swipeDurationMs = 1_800L, random = Random(seed))
+            check(plan.totalMs in 10_000L..12_000L)
+            check(plan.swipes.size in 2..4)
+            check(plan.swipes.all { it.startOffsetMs > 3_000L })
+            checkSchedule(plan.totalMs, plan.swipes)
+            check(plan.swipes.size + 1 <= 5)
+        }
+        val almostDone = ReadingPolicy.extendVerticalPlan(richer, 10_000L, 9_999L,
+            consumedSlots = 3, remainingSlots = 0, swipeDurationMs = 1_800L, random = Random(7))
+        check(almostDone.totalMs >= 10_000L)
+        check(almostDone.swipes.all { it.startOffsetMs > 9_999L })
+        checkSchedule(almostDone.totalMs, almostDone.swipes)
+    }
+
     @Test fun imageBoundsAndUniqueReadingCount() {
         for (total in listOf(1, 2, 3, 4, 6, 7, 9, 10, 100, Int.MAX_VALUE)) {
             for (current in listOf(1, (total / 2).coerceAtLeast(1), total)) {

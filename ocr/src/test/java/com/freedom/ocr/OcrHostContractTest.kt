@@ -11,6 +11,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class OcrHostContractTest {
     @Test
@@ -55,6 +58,11 @@ class OcrHostContractTest {
         dispatchOcrSourceFact("OCR_STATE_TRANSITION", { visual += it }, null) {
             constructed++
             error("An archive-only factory must not execute for UI")
+        }
+        assertEquals(0, constructed)
+        dispatchOcrSourceFact("OCR_CLIENT_PHYSICAL_REQUEST_FINISHED", { visual += it }, null) {
+            constructed++
+            error("Physical completion must not settle caller presentation")
         }
         assertEquals(0, constructed)
         dispatchOcrSourceFact(terminal.code, { visual += it }, null) { constructed++; terminal }
@@ -122,6 +130,273 @@ class OcrHostContractTest {
         assertEquals("DIAGNOSTIC_PIPE", wire.performanceFields["metricsCarrier"])
         assertFalse(wire.toString().contains("/private/path"))
         assertFalse(wire.performanceFields.containsKey("unrelated"))
+    }
+
+    @Test
+    fun pluginDeadlineWirePreservesActualClocksWithoutRawContent() {
+        val events = mutableListOf<OcrDiagnosticEvent>()
+        val drain = OcrPluginDiagnosticDrain(123456789L, events::add)
+        val message = "OCR_INFERENCE_DEADLINE requestId=plugin;phase=TERMINATION_SIGNAL;" +
+            "softDueElapsedMs=123461789;hardDueElapsedMs=123463789;" +
+            "signalStartedElapsedMs=123510000;signalStartedUptimeMs=123400000;" +
+            "signalExitedElapsedMs=123510005;signalExitedUptimeMs=123400005;" +
+            "signalDurationMs=5;lateMs=48211;armedElapsedMs=123456789;" +
+            "armedUptimeMs=123346789;accepted=true;unrelated=private"
+        val frame = checkNotNull(OcrPluginDiagnosticWire.encode("WARN", 123510005L, message))
+        drain.read(sequenceOf(frame.decodeToString().trim()))
+        val event = events.single().forRequest("ocr-5", 1, "dynamic-1-24")
+        assertEquals("ocr-5", event.requestId)
+        assertEquals("ms123461789", event.performanceFields["softDueElapsedMs"])
+        assertEquals("ms123463789", event.performanceFields["hardDueElapsedMs"])
+        assertEquals("ms123510000", event.performanceFields["signalStartedElapsedMs"])
+        assertEquals("ms123510005", event.performanceFields["signalExitedElapsedMs"])
+        assertEquals("ms123400000", event.performanceFields["signalStartedUptimeMs"])
+        assertEquals("ms5", event.performanceFields["signalDurationMs"])
+        assertEquals("ms48211", event.performanceFields["lateMs"])
+        assertEquals("true", event.performanceFields["accepted"])
+        assertFalse(event.performanceFields.containsKey("unrelated"))
+        assertFalse(event.toString().contains("private"))
+        val malformed = ocrDiagnosticEventFromMessage(
+            "OCR_INFERENCE_DEADLINE phase=TERMINATION_SIGNAL;lateMs=-1;accepted=unknown;" +
+                "softDueElapsedMs=99999999999999999999999"
+        )
+        assertTrue(malformed.performanceFields.isEmpty())
+        val unrelated = ocrDiagnosticEventFromMessage("OCR_STAGE stage=REQUEST_RECEIVED;lateMs=1")
+        assertTrue(unrelated.performanceFields.isEmpty())
+        val recovery = ocrDiagnosticEventFromMessage(
+            "OCR_ENGINE_RECOVERY phase=ENGINE_ISOLATED;guardPhase=INFERENCE;" +
+                "dueElapsedMs=123463789;actualElapsedMs=123510005;actualUptimeMs=123400005"
+        )
+        assertEquals("INFERENCE", recovery.performanceFields["guardPhase"])
+        assertEquals("ms123510005", recovery.performanceFields["actualElapsedMs"])
+        assertEquals("ms123400005", recovery.performanceFields["actualUptimeMs"])
+    }
+
+    @Test
+    fun terminationStartWireIsEvidenceEvenWithoutNativeSignalReturn() {
+        val events = mutableListOf<OcrDiagnosticEvent>()
+        val startedAt = 123456789L
+        val drain = OcrPluginDiagnosticDrain(startedAt, events::add)
+        val message = "OCR_INFERENCE_DEADLINE requestId=plugin;phase=TERMINATION_SIGNAL_START;" +
+            "softDueElapsedMs=123461789;hardDueElapsedMs=123463789;" +
+            "signalStartedElapsedMs=123461800;signalStartedUptimeMs=123400000;" +
+            "lateMs=11;armedElapsedMs=123456789;armedUptimeMs=123394989;" +
+            "signalExitedElapsedMs=123461900;accepted=true;privateField=secret"
+        val frame = checkNotNull(OcrPluginDiagnosticWire.encode("WARN", 123461801L, message))
+        drain.read(sequenceOf(frame.decodeToString().trim()))
+        val start = events.single().forRequest("ocr-5", 1, "dynamic-1-24")
+        assertEquals("TERMINATION_SIGNAL_START", start.phase)
+        assertEquals("ocr-5", start.requestId)
+        assertEquals("ms123461800", start.performanceFields["signalStartedElapsedMs"])
+        assertEquals("ms123400000", start.performanceFields["signalStartedUptimeMs"])
+        assertEquals("ms11", start.performanceFields["lateMs"])
+        assertEquals("ms123461789", start.performanceFields["softDueElapsedMs"])
+        assertEquals("ms123463789", start.performanceFields["hardDueElapsedMs"])
+        assertFalse(start.performanceFields.containsKey("signalExitedElapsedMs"))
+        assertFalse(start.performanceFields.containsKey("accepted"))
+        assertFalse(start.performanceFields.containsKey("privateField"))
+        assertFalse(start.toString().contains("secret"))
+        assertEquals(5012L, start.pluginRequestOffsetMs)
+    }
+
+    @Test
+    fun callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val entered = CountDownLatch(1)
+        val exit = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            entered.countDown()
+            check(exit.await(5, TimeUnit.SECONDS))
+            "late"
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val token = OcrRequestCancellation().apply { claim() }
+            val clock = { System.nanoTime() / 1_000_000L }
+            val failure = runCatching { awaitOcrOperation(physical, token, clock() + 50L, clock) }.exceptionOrNull()
+            assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, (failure as OcrPluginException).failureKind)
+            assertFalse(physical.isDone)
+            assertFalse(gate.acquire(0L))
+        } finally {
+            exit.countDown()
+        }
+        assertEquals("late", physical.get(5, TimeUnit.SECONDS))
+        assertTrue(gate.acquire(0L))
+        gate.release()
+    }
+
+    @Test
+    fun callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val exit = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            check(exit.await(5, TimeUnit.SECONDS))
+            "late"
+        }
+        val token = OcrRequestCancellation().apply { claim() }
+        val outcome = AtomicReference<Throwable?>()
+        val callerDone = CountDownLatch(1)
+        val clock = { System.nanoTime() / 1_000_000L }
+        val caller = Thread {
+            try {
+                awaitOcrOperation(physical, token, clock() + 5_000L, clock)
+            } catch (failure: Throwable) {
+                outcome.set(failure)
+            } finally {
+                callerDone.countDown()
+            }
+        }
+        try {
+            caller.start()
+            token.cancel()
+            assertTrue(callerDone.await(2, TimeUnit.SECONDS))
+            assertTrue(outcome.get() is OcrRequestCancelledException)
+            assertFalse(physical.isDone)
+            assertFalse(gate.acquire(0L))
+        } finally {
+            exit.countDown()
+            caller.join(5_000L)
+        }
+        assertEquals("late", physical.get(5, TimeUnit.SECONDS))
+        assertTrue(gate.acquire(0L))
+        val next = gate.launchOwned { "fresh" }
+        assertEquals("fresh", awaitOcrOperation(next, OcrRequestCancellation().apply { claim() }, clock() + 5_000L, clock))
+    }
+
+    @Test
+    fun alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val exit = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            check(exit.await(5, TimeUnit.SECONDS))
+            "late"
+        }
+        val token = OcrRequestCancellation().apply { claim() }
+        val outcome = AtomicReference<Throwable?>()
+        val interrupted = java.util.concurrent.atomic.AtomicBoolean()
+        val caller = Thread {
+            Thread.currentThread().interrupt()
+            val clock = { System.nanoTime() / 1_000_000L }
+            outcome.set(runCatching { awaitOcrOperation(physical, token, clock() + 5_000L, clock) }.exceptionOrNull())
+            interrupted.set(Thread.currentThread().isInterrupted)
+        }
+        try {
+            caller.start()
+            caller.join(2_000L)
+            assertFalse(caller.isAlive)
+            assertTrue(outcome.get() is OcrRequestCancelledException)
+            assertTrue(token.isCancelled)
+            assertTrue(interrupted.get())
+            assertFalse(gate.acquire(0L))
+        } finally {
+            exit.countDown()
+            caller.join(5_000L)
+        }
+        assertEquals("late", physical.get(5, TimeUnit.SECONDS))
+        assertTrue(gate.acquire(0L))
+        gate.release()
+    }
+
+    @Test
+    fun interruptionDuringPhysicalWaitRetiresCallerButNotPhysicalOwner() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val physicalEntered = CountDownLatch(1)
+        val physicalExit = CountDownLatch(1)
+        val callerEnteringWait = CountDownLatch(1)
+        val callerDone = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            physicalEntered.countDown()
+            check(physicalExit.await(5, TimeUnit.SECONDS))
+            "old"
+        }
+        val token = OcrRequestCancellation().apply { claim() }
+        val outcome = AtomicReference<Throwable?>()
+        val interrupted = java.util.concurrent.atomic.AtomicBoolean()
+        val clockReads = java.util.concurrent.atomic.AtomicInteger()
+        val clock = { System.nanoTime() / 1_000_000L }
+        val caller = Thread {
+            val deadline = clock() + 5_000L
+            try {
+                awaitOcrOperation(physical, token, deadline) {
+                    // The first read checks admission; the second computes the
+                    // actual remaining wait. The physical worker is still blocked.
+                    if (clockReads.incrementAndGet() == 2) callerEnteringWait.countDown()
+                    clock()
+                }
+            } catch (failure: Throwable) {
+                outcome.set(failure)
+            } finally {
+                interrupted.set(Thread.currentThread().isInterrupted)
+                callerDone.countDown()
+            }
+        }
+        try {
+            assertTrue(physicalEntered.await(2, TimeUnit.SECONDS))
+            caller.start()
+            assertTrue(callerEnteringWait.await(2, TimeUnit.SECONDS))
+            val waitEnd = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+            while (caller.state != Thread.State.TIMED_WAITING && caller.isAlive &&
+                System.nanoTime() < waitEnd) {
+                Thread.yield()
+            }
+            assertEquals(Thread.State.TIMED_WAITING, caller.state)
+            caller.interrupt()
+            assertTrue(callerDone.await(2, TimeUnit.SECONDS))
+            assertTrue(outcome.get() is OcrRequestCancelledException)
+            assertTrue(interrupted.get())
+            assertTrue(token.isCancelled)
+            assertFalse(physical.isDone)
+            assertFalse(gate.acquire(0L))
+        } finally {
+            physicalExit.countDown()
+            caller.join(5_000L)
+        }
+        assertEquals("old", physical.get(5, TimeUnit.SECONDS))
+        assertTrue(gate.acquire(0L))
+        val successor = gate.launchOwned { "fresh" }
+        assertEquals("fresh", awaitOcrOperation(successor, OcrRequestCancellation().apply { claim() },
+            clock() + 5_000L, clock))
+    }
+
+    @Test
+    fun cancelledWaitPreservesActualLateNativeAndTransportFailure() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val exit = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            check(exit.await(5, TimeUnit.SECONDS))
+            throw IllegalStateException(OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL)
+        }
+        val token = OcrRequestCancellation().apply { claim() }
+        val clock = { System.nanoTime() / 1_000_000L }
+        try {
+            token.cancel()
+            assertTrue(runCatching {
+                awaitOcrOperation(physical, token, clock() + 5_000L, clock)
+            }.exceptionOrNull() is OcrRequestCancelledException)
+            assertFalse(physical.isDone)
+            assertFalse(gate.acquire(0L))
+        } finally {
+            exit.countDown()
+        }
+        val late = runCatching { physical.get(5, TimeUnit.SECONDS) }.exceptionOrNull()
+        val failure = checkNotNull(late?.cause) as Exception
+        assertEquals(OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT, ocrPhysicalFailureAfterCancellation(failure))
+        assertTrue(checkNotNull(ocrPhysicalFailureAfterCancellation(failure)).isRetryable())
+        assertEquals(OcrPluginFailureKind.OCR_CLEANUP_FAILED, ocrPhysicalFailureAfterCancellation(
+            IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)))
+        assertEquals(OcrPluginFailureKind.OCR_WATCHDOG_FAILED, ocrPhysicalFailureAfterCancellation(
+            IllegalStateException(OcrPluginContract.WATCHDOG_FAILURE_SIGNAL)))
+        assertEquals(OcrPluginFailureKind.BINDER_DIED, ocrPhysicalFailureAfterCancellation(
+            OcrPluginException("dead", failureKind = OcrPluginFailureKind.BINDER_DIED)))
+        assertNull(ocrPhysicalFailureAfterCancellation(OcrRequestCancelledException()))
+        assertNull(ocrPhysicalFailureAfterCancellation(OcrRequestInvalidatedException()))
+        assertTrue(gate.acquire(0L))
+        gate.release()
     }
 
     @Test
