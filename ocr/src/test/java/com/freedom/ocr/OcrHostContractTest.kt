@@ -141,6 +141,33 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun terminationStartWireIsEvidenceEvenWithoutNativeSignalReturn() {
+        val events = mutableListOf<OcrDiagnosticEvent>()
+        val startedAt = 123456789L
+        val drain = OcrPluginDiagnosticDrain(startedAt, events::add)
+        val message = "OCR_INFERENCE_DEADLINE requestId=plugin;phase=TERMINATION_SIGNAL_START;" +
+            "softDueElapsedMs=123461789;hardDueElapsedMs=123463789;" +
+            "signalStartedElapsedMs=123461800;signalStartedUptimeMs=123400000;" +
+            "lateMs=11;armedElapsedMs=123456789;armedUptimeMs=123394989;" +
+            "signalExitedElapsedMs=123461900;accepted=true;privateField=secret"
+        val frame = checkNotNull(OcrPluginDiagnosticWire.encode("WARN", 123461801L, message))
+        drain.read(sequenceOf(frame.decodeToString().trim()))
+        val start = events.single().forRequest("ocr-5", 1, "dynamic-1-24")
+        assertEquals("TERMINATION_SIGNAL_START", start.phase)
+        assertEquals("ocr-5", start.requestId)
+        assertEquals("ms123461800", start.performanceFields["signalStartedElapsedMs"])
+        assertEquals("ms123400000", start.performanceFields["signalStartedUptimeMs"])
+        assertEquals("ms11", start.performanceFields["lateMs"])
+        assertEquals("ms123461789", start.performanceFields["softDueElapsedMs"])
+        assertEquals("ms123463789", start.performanceFields["hardDueElapsedMs"])
+        assertFalse(start.performanceFields.containsKey("signalExitedElapsedMs"))
+        assertFalse(start.performanceFields.containsKey("accepted"))
+        assertFalse(start.performanceFields.containsKey("privateField"))
+        assertFalse(start.toString().contains("secret"))
+        assertEquals(5012L, start.pluginRequestOffsetMs)
+    }
+
+    @Test
     fun callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest() {
         val gate = OcrOperationGate()
         assertTrue(gate.acquire(0L))

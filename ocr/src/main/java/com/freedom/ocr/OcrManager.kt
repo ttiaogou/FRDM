@@ -310,6 +310,10 @@ private fun ocrPluginDeadlineFields(
             "startedElapsedMs", "softDueElapsedMs", "hardDueElapsedMs", "totalBudgetMs",
             "noProgressBudgetMs", "exitGraceMs", "armedElapsedMs", "armedUptimeMs"
         )
+        code == "OCR_INFERENCE_DEADLINE" && phase == "TERMINATION_SIGNAL_START" -> listOf(
+            "softDueElapsedMs", "hardDueElapsedMs", "signalStartedElapsedMs",
+            "signalStartedUptimeMs", "lateMs", "armedElapsedMs", "armedUptimeMs"
+        )
         code == "OCR_INFERENCE_DEADLINE" && phase == "TERMINATION_SIGNAL" -> listOf(
             "totalBudgetMs", "noProgressBudgetMs", "softDueElapsedMs", "hardDueElapsedMs",
             "signalStartedElapsedMs", "signalStartedUptimeMs", "signalExitedElapsedMs",

@@ -52,8 +52,15 @@ class ORTSessionManager(
                 val signalStartedElapsed = SystemClock.elapsedRealtime()
                 val signalStartedUptime = SystemClock.uptimeMillis()
                 val state = deadline.snapshot()
-                // Attempt cancellation before diagnostic I/O. The independent hard watchdog
-                // remains responsible for isolation if this native signal blocks or is ignored.
+                // Preserve the actual start before entering a possibly blocked native signal.
+                // Only the existing nonblocking request pipe is used here, not logcat or
+                // a new worker. The hard watchdog remains independent of this call.
+                Log.deadlineSignalStarting(requestId,
+                    "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_SIGNAL_START;" +
+                        "softDueElapsedMs=${state.softDeadlineAtMs};hardDueElapsedMs=${state.hardDeadlineAtMs};" +
+                        "signalStartedElapsedMs=$signalStartedElapsed;signalStartedUptimeMs=$signalStartedUptime;" +
+                        "lateMs=${(signalStartedElapsed - state.softDeadlineAtMs).coerceAtLeast(0L)};" +
+                        "armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime")
                 val termination = runCatching { options.setTerminate(true) }
                 val signalExitedElapsed = SystemClock.elapsedRealtime()
                 val signalExitedUptime = SystemClock.uptimeMillis()

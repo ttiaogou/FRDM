@@ -529,6 +529,7 @@
         "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
         "fixedPluginSignalsMapToTheirExactFailureKinds",
         "pluginDeadlineWirePreservesActualClocksWithoutRawContent",
+        "terminationStartWireIsEvidenceEvenWithoutNativeSignalReturn",
         "callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest",
         "callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor",
         "alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed",
