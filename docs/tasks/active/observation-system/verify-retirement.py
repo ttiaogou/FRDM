@@ -1531,6 +1531,154 @@ def verify_remaining_second_batch_residue(root):
     print("Second batch remaining archive fields reverse scan PASS", flush=True)
 
 
+
+def retire_unconsumed_accessibility_facts(root):
+    """Only CONNECTED/DISCONNECTED have a retained presentation consumer."""
+    api = "accessibility/api/AccessibilityTypes.kt"
+    replace_span(root, api, "/** Platform-only diagnostic metadata.",
+                 "/** Obtain the single platform contract",
+                 """// Platform connection notifications for the retained presentation consumer.
+enum class AccessibilityDiagnosticKind { CONNECTED, DISCONNECTED }
+
+data class AccessibilityDiagnostic(val kind: AccessibilityDiagnosticKind)
+
+""")
+    edit(root, api, "    /** The process host installs the existing nonblocking observation submission adapter once. */",
+         "    /** The process host installs the connection notification consumer. */")
+    diagnostic = "accessibility/service/AccessibilityDiagnostics.kt"
+    replace_span(root, diagnostic, "    fun captureRejected(", "    fun emit(")
+    strip_lines(root, diagnostic, lambda l: l.startswith("import com.freedom.accessibility.api.") and
+                l.strip() != "import com.freedom.accessibility.api.AccessibilityDiagnostic")
+    edit(root, diagnostic, "/** Optional host adapter, not a log store or a second observation pipeline. */",
+         "/** Optional connection-notification consumer. */")
+    edit(root, diagnostic, "// Observation failure must not alter platform operation or query results.",
+         "// Presentation callback failure must not alter the platform lifecycle.")
+    service = "accessibility/service/FreedomAccessibilityService.kt"
+    edit(root, service, "\n                report(AccessibilityDiagnosticKind.CONFIGURATION_FAILED, ReadRejection.PLATFORM_ERROR)\n", "\n")
+    edit(root, service,
+         "                if (connection.configured(this, scope.connectionGeneration, scope.configurationGeneration, since))\n"
+         "                    report(AccessibilityDiagnosticKind.CONFIGURATION_APPLIED, stats = dispatcher::stats)",
+         "                connection.configured(this, scope.connectionGeneration, scope.configurationGeneration, since)")
+    edit(root, service, "\n            report(AccessibilityDiagnosticKind.CONFIGURATION_FAILED, ReadRejection.PLATFORM_ERROR)\n", "\n")
+    edit(root, service,
+         "        dispatcher.dispatch(normalized) { connection.isCurrent(scope, authorization(this)) }?.let {\n"
+         "            report(AccessibilityDiagnosticKind.EVENT_OVERFLOW, stats = { it })\n        }",
+         "        dispatcher.dispatch(normalized) { connection.isCurrent(scope, authorization(this)) }")
+    edit(root, service, "        if (connection.snapshot().owner === this) report(AccessibilityDiagnosticKind.INTERRUPTED)\n", "")
+    edit(root, service, "        val ending = connection.snapshot()\n", "")
+    edit(root, service, "            val stats = dispatcher.stats()\n            dispatcher.close()",
+         "            dispatcher.close()")
+    edit(root, service,
+         """            diagnostics.emit {
+                AccessibilityDiagnostic(
+                    AccessibilityDiagnosticKind.DISCONNECTED,
+                    ending.connectionGeneration, ending.configurationGeneration, eventStats = stats
+                )
+            }""",
+         "            report(AccessibilityDiagnosticKind.DISCONNECTED)")
+    replace_span(root, service, "    private fun report(", "    private class Client(",
+                 """    private fun report(kind: AccessibilityDiagnosticKind) {
+        diagnostics.emit { AccessibilityDiagnostic(kind) }
+    }
+
+""")
+    # The original scope acquisition, admission, deadlines, window identity,
+    # revision checks and structured result are still in readCurrent.
+    p = root / service
+    source = p.read_text(encoding="utf-8")
+    start = source.index("            val scope = connection.snapshot()", source.index("        private fun <T> read("))
+    end = source.index("        private fun <T> readCurrent(", start)
+    assert "AccessibilityDiagnosticKind.QUERY_REJECTED" in source[start:end]
+    assert "AccessibilityDiagnosticKind.QUERY_PARTIAL" in source[start:end]
+    source = source[:start] + """            return readCurrent(connection.snapshot(), topologyOnly, screenshotRequest, queryOperation, block)
+        }
+
+""" + source[end:]
+    source = source.replace("            fun rejected(result: AccessibilityReadResult.Rejected) =\n"
+                            "                diagnostics.captureRejected(start, expected.windowId, result)\n", "")
+    assert "diagnostics.captureRejected" not in source
+    old = "return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION))"
+    assert source.count(old) == 1
+    source = source.replace(old, "return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)")
+    old = """            return rejected(if (result is AccessibilityReadResult.Rejected)
+                if (result.captureStage != null) result else result.copy(captureStage = CaptureStage.READ_ADMISSION)
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE))"""
+    assert source.count(old) == 1
+    source = source.replace(old, old.replace("return rejected(if", "return if").removesuffix(")"))
+    p.write_text(source, encoding="utf-8")
+
+    # The two retired test cases assert only archive submissions, not the
+    # real platform result or traversal. Keep the lifecycle callback test.
+    test = "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityDiagnosticsTest.kt"
+    edit(root, test,
+         "    private fun fact(kind: AccessibilityDiagnosticKind, reason: ReadRejection? = null) =\n"
+         "        AccessibilityDiagnostic(kind, 2L, 3L, reason)",
+         "    private fun fact(kind: AccessibilityDiagnosticKind) = AccessibilityDiagnostic(kind)")
+    p = root / test
+    source = p.read_text(encoding="utf-8")
+    start = source.index("    @Test fun screenshotRejectionKeepsPurposeStageCodeAndTargetWithoutDeclaringIncident(")
+    assert "    @Test fun repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact(" in source[start:]
+    source = source[:start].rstrip() + "\n}\n"
+    # The existing callback isolation assertion remains, plus disconnect.
+    source = source.replace("        assertEquals(listOf(connected), recorded)",
+        """        assertEquals(listOf(connected), recorded)
+        val disconnected = fact(AccessibilityDiagnosticKind.DISCONNECTED)
+        diagnostics.emit { disconnected }
+        assertEquals(listOf(connected, disconnected), recorded)""")
+    p.write_text(source, encoding="utf-8")
+    ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    records = json.loads(ledger.read_text(encoding="utf-8"))
+    entry = next(e for e in records["gradle"] if e["path"] == test)
+    removed = {"screenshotRejectionKeepsPurposeStageCodeAndTargetWithoutDeclaringIncident",
+               "repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact"}
+    assert removed <= set(entry["cases"])
+    entry["cases"] = [c for c in entry["cases"] if c not in removed]
+    ledger.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    assert "CaptureStage.PLATFORM_CALLBACK" in (root / "runtime/test/RuntimePageObservationTest.kt").read_text(encoding="utf-8")
+    assert "screenshotErrorCode" in (root / "runtime/test/RuntimePageObservationTest.kt").read_text(encoding="utf-8")
+    forbidden = re.compile(r"AccessibilityDiagnosticKind\.(?:CONFIGURATION_APPLIED|CONFIGURATION_FAILED|INTERRUPTED|EVENT_OVERFLOW|QUERY_REJECTED|QUERY_PARTIAL|SCREENSHOT_REJECTED)\b|diagnostics\.captureRejected\b")
+    for name in sorted(verify.tracked_paths(root)):
+        p = root / name
+        if p.is_file() and p.suffix == ".kt":
+            assert not forbidden.search(p.read_text(encoding="utf-8")), f"Unused accessibility report remains: {name}"
+    print("Third batch: only consumed accessibility connection facts retained; actual structured read results preserved", flush=True)
+
+
+def preserve_host_ui_scope_protection(root):
+    # The old mixed host test checked parseRoundScope in addition to archive
+    # mapping. The retained UI uses parseFloatingScope. Test that actual
+    # parser, not a duplicate, in the existing floating contract file.
+    test = "app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt"
+    edit(root, test, "class FloatingWindowContractTest {\n",
+         """class FloatingWindowContractTest {
+    @Test fun producerScopeRejectsConflictingGenerationAndTransactionWithoutArchive() {
+        val parser = Class.forName("com.freedom.FreedomApplicationKt").declaredMethods.single {
+            it.name == "parseFloatingScope" && it.parameterCount == 3
+        }.apply { isAccessible = true }
+        val root = "a".repeat(64)
+        val leaf = "b".repeat(64)
+        val token = "private-messages/7/$root/$leaf"
+        fun parse(value: String, generation: Long?, transaction: String?) =
+            parser.invoke(null, value, generation, transaction) as FloatingFactScope?
+        assertEquals(FloatingFactScope(7L, root, leaf), parse(token, 7L, leaf))
+        assertEquals(null, parse(token, 8L, null))
+        assertEquals(null, parse(token, 7L, "c".repeat(64)))
+        assertEquals(null, parse("private-messages/7/$root/not-a-digest", null, null))
+        assertEquals(null, parse("private-messages/7/invalid/$leaf", null, null))
+        assertEquals(FloatingFactScope(7L, root, leaf), parse("private-messages/7/$root", 7L, leaf))
+    }
+
+""")
+    ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    records = json.loads(ledger.read_text(encoding="utf-8"))
+    entry = next(e for e in records["gradle"] if e["path"] == test)
+    case = "producerScopeRejectsConflictingGenerationAndTransactionWithoutArchive"
+    assert case not in entry["cases"]
+    entry["cases"].insert(0, case)
+    ledger.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("Third batch: preserved mixed host source-scope protection through the retained actual UI parser", flush=True)
+
+
 def verify_second_batch_residue(root):
     forbidden = re.compile(r"\b(?:DataFactKind|DataFact|onStarted|wireDigest|transportElapsedMs|lastTransportStage|cancellationSource)\b")
     # 'onStarted' may be a real platform lifecycle elsewhere; scope it to input.
@@ -1785,6 +1933,8 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     retire_message_frame_payload(root)
     verify_second_batch_residue(root)
     verify_remaining_second_batch_residue(root)
+    retire_unconsumed_accessibility_facts(root)
+    preserve_host_ui_scope_protection(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
 
