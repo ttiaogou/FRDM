@@ -1753,6 +1753,162 @@ def retire_runtime_gesture_projection(root):
 
 
 
+
+def retire_message_rejection_archive_processing(root):
+    message = "transactions/message/MessageTransaction.kt"
+    # The detached consumer accepts only positive frame progress. Do not
+    # build failure strings or call a reporter that will discard them.
+    # Keep exactly the original three attempts, refreshes, gates and pauses.
+    edit(root, message, """        at: Long,
+    onRejection: (String) -> Unit = {}
+""".replace("        at: Long,", "    at: Long,"), "    at: Long\n")
+    replace_span(root, message, "    val rejection = when {\n        proof.scope != scope", "    val rows = observed.rows\n",
+                 """    if (proof.scope != scope || !proof.directChat || !proof.atLatest ||
+        !observed.chatCandidate || observed.listBounds == null ||
+        observed.status !in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) ||
+        observed.ocrStatus == OcrBatchStatus.STALE
+    ) return null
+""")
+    edit(root, message, """    if (rows.isNotEmpty() && suffix.isEmpty()) {
+        onRejection("BIND_UNPROVEN_SUFFIX")
+        return null
+    }
+""", "    if (rows.isNotEmpty() && suffix.isEmpty()) return null\n")
+    edit(root, message, """            if (!active(auth)) {
+                fact?.invoke("FRAME_AUTH_NOT_CURRENT")
+                return null
+            }
+            val rejection = run attemptResult@{
+""", """            if (!active(auth)) return null
+            run attemptResult@{
+""")
+    p = root / message
+    source = p.read_text(encoding="utf-8")
+    start = source.index("    private fun frame(")
+    end = source.index("\n        return null\n    }", start)
+    body = source[start:end]
+    body, count = re.subn(r'return@attemptResult "[A-Z_]+"(?: \+ read\.reason\.name)?', "return@attemptResult", body)
+    assert count == 11, (message, count)
+    old = '                var bindRejection = "FRAME_BIND_REJECTED"\n'
+    assert body.count(old) == 1
+    body = body.replace(old, "")
+    old = '                ) { bindRejection = it } ?: return@attemptResult bindRejection'
+    assert body.count(old) == 1
+    body = body.replace(old, '                ) ?: return@attemptResult')
+    old = '            fact?.invoke(rejection)\n'
+    assert body.count(old) == 1
+    body = body.replace(old, "")
+    p.write_text(source[:start] + body + source[end:], encoding="utf-8")
+
+    # The recognition path still reports actual successful reuse to UI.
+    # Remove archive-only rejected-reuse strings and their callback chain.
+    visual = "message/momo/MessageVisualOcr.kt"
+    edit(root, visual, '                            fact(row.rowIndex, if (rect == full) "OCR_REQUEST_FULL" else "OCR_REQUEST_REGION")\n', "")
+    edit(root, visual,
+         "        val reused = reusableProjection(native, row, previous, digest, admittedPartialRows, onFact)\n",
+         "        val reused = reusableProjection(native, row, previous, digest, admittedPartialRows)\n")
+    replace_span(root, visual, "    internal fun reusableProjection(", "    internal fun update(",
+                 """    internal fun reusableProjection(
+        native: MessageObservation,
+        row: MessageRow,
+        previous: MessageObservation?,
+        digest: String,
+        admittedPartialRows: Set<Int> = emptySet()
+    ): Projection? {
+        if (previous == null || previous.ocrStatus == OcrBatchStatus.STALE) return null
+        if (previous.id.generation != native.id.generation ||
+            previous.id.connection != native.id.connection ||
+            previous.id.configuration != native.id.configuration ||
+            previous.id.windowId != native.id.windowId ||
+            previous.id.version >= native.id.version
+        ) return null
+        val prior = previous.rows.singleOrNull {
+            it.rowIndex == row.rowIndex &&
+                it.visualIdentity == row.visualIdentity &&
+                it.direction == row.direction && it.directionEvidence == row.directionEvidence &&
+                it.ocrRegion == row.ocrRegion &&
+                it.structureConfirmed && row.structureConfirmed &&
+                (it.quality == ContentQuality.VERIFIED && it.projectionStatus == ProjectionStatus.COMPLETE ||
+                    it.projectionStatus == ProjectionStatus.PARTIAL && it.rowIndex in admittedPartialRows &&
+                    it.kind == MessageKind.TEXT && !it.textProjection.isNullOrBlank()) &&
+                it.cropDigest != null && it.cropDigest == digest
+        } ?: return null
+        val evidence = prior.ocrEvidence?.takeIf {
+            it.executionFailure == null &&
+                (prior.projectionStatus == ProjectionStatus.PARTIAL || it.failure == null)
+        } ?: return null
+        return Projection(prior.rawText, prior.tokens, prior.textProjection, prior.projectionStatus,
+            prior.quality, prior.kind, evidence)
+    }
+
+""")
+    # Maintain direct negative tests for all actual rejected scenarios and
+    # require that failed frames no longer emit false progress to UI.
+    test = "transactions/test/MessageTransactionTest.kt"
+    edit(root, test, """            assertEquals(listOf("FRAME_READ_NOT_TARGET", "FRAME_TARGET_UNPROVEN", "FRAME_NOT_LATEST"),
+                facts.map { it.reason })
+            assertEquals(listOf(10001L, 10002L), provedVersions)
+            assertTrue(facts.all { it.outcome == null &&
+                it.taskDigest == messageHash("task") && it.transactionId == messageHash(auth.token) })
+""", """            assertEquals(listOf(10001L, 10002L), provedVersions)
+            assertTrue(facts.isEmpty())
+""")
+    edit(root, test, """            facts.clear()
+            repeat(3) { reads.add(AccessibilityReadResult.Success(before)) }
+""", """            provedVersions.clear()
+            repeat(3) { reads.add(AccessibilityReadResult.Success(before)) }
+""")
+    edit(root, test, '            assertEquals(List(3) { "FRAME_STALE_BEFORE_PARSE" }, facts.map { it.reason })\n',
+         '            assertEquals(List(3) { before.version }, provedVersions)\n            assertTrue(facts.isEmpty())\n')
+    edit(root, test, """            facts.clear()
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertEquals(listOf("FRAME_AUTH_NOT_CURRENT"), facts.map { it.reason })
+""", """            provedVersions.clear()
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertTrue(provedVersions.isEmpty())
+            assertTrue(facts.isEmpty())
+""")
+    edit(root, test, """        val rejection = mutableListOf<String>()
+        assertNull(bindObservation(observe(true, false), proof, scope, "batch", 1000L) { rejection += it })
+        assertEquals(listOf("BIND_UNPROVEN_SUFFIX"), rejection)
+""", """        assertNull(bindObservation(observe(true, false), proof, scope, "batch", 1000L))
+""")
+    edit(root, test, """        val rejections = mutableListOf<String>()
+        assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L) {
+            rejections += it
+        })
+        assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L) {
+            rejections += it
+        })
+        assertNull(bindObservation(observed, ConversationProof(
+            ConversationScope("momo", "account", "wrong", "chat"), true, true), scope, "batch", 1000L) {
+            rejections += it
+        })
+        assertEquals(listOf("BIND_NOT_DIRECT_CHAT", "BIND_NOT_LATEST", "BIND_SCOPE_MISMATCH"), rejections)
+""", """        assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L))
+        assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L))
+        assertNull(bindObservation(observed, ConversationProof(
+            ConversationScope("momo", "account", "wrong", "chat"), true, true), scope, "batch", 1000L))
+""")
+    parser_test = "message/test/MessageParserTest.kt"
+    edit(root, parser_test,
+         "            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash) { reasons += it }\n",
+         "            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash)\n")
+    strip_lines(root, parser_test, lambda line: bool(re.search(r'assertEquals\("OCR_REUSE_[A-Z_]+", reasons\.last\(\)\)', line)))
+    edit(root, parser_test, "        val same = project(previous(partial), fingerprint)\n",
+         "        assertTrue(reasons.isEmpty())\n        val same = project(previous(partial), fingerprint)\n")
+    edit(root, parser_test, "        assertEquals(4, recognitionCalls)\n",
+         '        assertEquals(4, recognitionCalls)\n        assertEquals(listOf("OCR_REUSED_PARTIAL"), reasons)\n')
+    # Both successful reuse and rejection are still covered by the actual
+    # recognition call count, identity, projection, fresh pixels and scope.
+    for name in (message, visual):
+        source = (root / name).read_text(encoding="utf-8")
+        assert not re.search(r'\b(?:bindRejection|onRejection|OCR_REUSE_[A-Z_]+|OCR_REQUEST_(?:FULL|REGION)|FRAME_(?:AUTH_NOT_CURRENT|READ_|PARTIAL_|TARGET_UNPROVEN|NOT_LATEST|STALE_BEFORE_PARSE|STALE_AFTER_PARSE|STALE_BEFORE_ALIGN|STALE_AFTER_ALIGN|ALIGNMENT_REJECTED|BIND_REJECTED)|BIND_(?:SCOPE_MISMATCH|NOT_DIRECT_CHAT|NOT_LATEST|NOT_CHAT|NO_LIST|OCR_STALE|UNPROVEN_SUFFIX))\b', source), name
+    print("S1/S3: retired unconsumed frame/OCR rejection processing; actual gates, call counts, reuse and positive UI evidence retained", flush=True)
+
+
 def retire_child_result_archive_projection(root):
     # The real parent token and typed result remain on the issued child
     # capability and in the parent's callback. Only their archive copy is gone.
@@ -2178,6 +2334,7 @@ def final_retirement_evidence(root, app_apks, ocr_apks, scanned):
             "Case presence and successful execution alone do not prove assertion-level equivalence; review original and changed mixed tests in the diff.",
             "S1 obstruction projection and three S3 regression gaps addressed. S2 detached HOME/removeView exception disposition, remaining scalar consumers and other mixed assertions remain open; do not promote engineering T14 to semantic closure.",
             "Additional S1 parent digest and child result duplicate removed; actual direct callback and actual message data/receipt assertions strengthened in both fact-consumer paths. Remaining scalar and mixed test verdicts are not closed.",
+            "Message frame/recognition rejection-only strings and callbacks removed from detached source; original negative cases migrated to direct results, actual read/recognition counts and positive UI evidence. S2 remains open; full mixed assertion equivalence and remaining runtime scalars not yet closed.",
             "Runtime scalar source facts (round outcome, actual wait limit, parent/child identity, rejection stage and real receipt status) remain; no claim that every field is consumed by UI.",
             "Listed-symbol scan cannot prove absence of all semantically equivalent unnamed code.",
             "Real Android device behavior NOT_RUN.",
@@ -2456,6 +2613,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     close_verified_semantic_gaps(root)
     retire_child_result_archive_projection(root)
     strengthen_detached_message_regression(root)
+    retire_message_rejection_archive_processing(root)
     print_mixed_host_regression_mapping(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
