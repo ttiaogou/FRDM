@@ -19,5 +19,6 @@
     <color name="freedom_age_input">#2D3931</color>
     <color name="freedom_age_stroke">#68736A</color>
     <color name="freedom_run_waiting">#F4C84C</color>
+    <color name="freedom_run_attention">#FF3B30</color>
     <color name="freedom_run_pressed">#35443A</color>
 </resources>
