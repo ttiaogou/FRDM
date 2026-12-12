@@ -583,6 +583,7 @@
         "modelFactsRetainTheExplicitOriginWithoutChangingGeneration",
         "transportFactsAndResponseMetadataSurviveCallerCancellation",
         "httpTransportReportsOnlyReachedStages",
+        "actualGenerationAndHeaderCancellationReleaseConnectionWithoutArchive",
         "catalogAndPromptPreserveAllSixDimensions",
         "strictAndSimpleFormatsHaveExactContracts",
         "invalidOutputCodesAreSpecificAndContainNoModelText",

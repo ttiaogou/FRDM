@@ -1,6 +1,12 @@
 # Main 检查点
 
-## 当前专项｜混合测试独立行为保护：运行代次与父结果（PARTIAL，CI_PENDING）
+## 当前专项｜混合测试独立行为保护：AI真实生成与取消（PARTIAL，CI_PENDING）
+
+- 固定基线3fb22fa6752be96b70af7e2f8b1dad3469a3abe9，CI48964248777 必要作业全部SUCCESS、CodeQL skipped；授权 integration/five-candidates-20261211，Main及源分支不操作。已读AGENTS、第0/10/11/12/13/14/15分片及两治理规则。
+- 对照原actualAiGenerationAndCancellationDoNotAwaitObservationValidation及A07现有modelFactsRetainTheExplicitOriginWithoutChangingGeneration、transportFactsAndResponseMetadataSurviveCallerCancellation、httpTransportReportsOnlyReachedStages等：原独立模型和HTTP阶段测试各自已有覆盖，缺无归档的实际AiModelSystem→AiHttp→协议解析组合。A07在原AiModelSystemTest新增actualGenerationAndHeaderCancellationReleaseConnectionWithoutArchive，使用实际模型及HTTP传输、配置内存与HTTPS连接夹具，无真实外网；无消费者/UI-only分别执行成功→响应头取消→新请求成功。验证原正文/单次尝试/非fallback/请求ID/usage、每次连接及两流释放、取消后无响应正文读取且无重试、独立新连接、实际配置connect/readTimeout、三次同业务请求负载、UI实际阶段及无归档字段、无消费者scope及archive clock不计算。原混合用例事实分组、归档顺序和真实writer阻塞及原单测全部保留，不删。
+- 十一项自检：复用唯一模型、传输及既有Memory夹具，新增1独立测试且原文件归属登记同步，不改生产、规范、CI、检测或核销索引，不增加前置、补偿、依赖或状态所有者。尚未本地完整编译，CI_PENDING，真实外网/TLS及设备未执行；剩余OCR UI/期限/辅助OCR及混合总校验、无消费者加工语义反查、完整严格T14和五候选闭合PENDING。
+
+## 最近验收｜混合测试独立行为保护：运行代次与父结果（PARTIAL，CI_PASS 48964248777）
 
 - 固定基线48ffbb7c74fa28bdbf733da7d175f41350d98cab，CI48963527806 必要作业全部SUCCESS、CodeQL skipped；授权 integration/five-candidates-20261211，Main及源分支不操作。读取AGENTS、第0/2/11/13/14/15分片及两治理规则。
 - 对照原宿主runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation、runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock、runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation、runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart的实际撤权、代次/根ID、直接父结果和旧执行退出；其归档阻塞/序号/关联仍属原混合用例。既有A04失败页恢复与无归档查询拒绝、A03嵌套归还/物理排空、旧授权失效保护不重复建设。

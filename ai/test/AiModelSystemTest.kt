@@ -223,6 +223,122 @@ class AiModelSystemTest {
         assertEquals(AiError.CANCELLED, (rejected as WireResult.Error).code)
     }
 
+    @Test fun actualGenerationAndHeaderCancellationReleaseConnectionWithoutArchive() {
+        val draft = """{"action":"REPLY","reason":"NORMAL","draft":"挺开心的"}"""
+        val response = JSONObject().put("choices", org.json.JSONArray().put(
+            JSONObject().put("finish_reason", "stop")
+                .put("message", JSONObject().put("content", draft))))
+            .put("usage", JSONObject().put("prompt_tokens", 4).put("completion_tokens", 3))
+            .toString()
+        for (withUi in listOf(false, true)) {
+            val store = Memory()
+            var active = true
+            var cancelAtHeaders = false
+            var calls = 0
+            var disconnects = 0
+            var outputCloses = 0
+            var inputCloses = 0
+            var bodyReads = 0
+            var scopeReads = 0
+            val visual = mutableListOf<AiFact>()
+            val connections = mutableListOf<javax.net.ssl.HttpsURLConnection>()
+            val outputs = mutableListOf<java.io.ByteArrayOutputStream>()
+            val timeout = 12_345
+            val transport = AiHttp { url ->
+                calls++
+                val output = object : java.io.ByteArrayOutputStream() {
+                    override fun close() {
+                        outputCloses++
+                        super.close()
+                    }
+                }
+                outputs += output
+                object : javax.net.ssl.HttpsURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() { disconnects++ }
+                    override fun usingProxy() = false
+                    override fun getCipherSuite() = "test"
+                    override fun getLocalCertificates(): Array<java.security.cert.Certificate>? = null
+                    override fun getServerCertificates(): Array<java.security.cert.Certificate>? = null
+                    override fun getOutputStream(): java.io.OutputStream = output
+                    override fun getResponseCode(): Int {
+                        if (cancelAtHeaders) active = false
+                        return 200
+                    }
+                    override fun getHeaderField(name: String?) =
+                        if (name == "x-request-id") "request-123" else null
+                    override fun getInputStream(): java.io.InputStream =
+                        object : java.io.ByteArrayInputStream(response.toByteArray(Charsets.UTF_8)) {
+                            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                                bodyReads++
+                                return super.read(bytes, offset, length)
+                            }
+                            override fun close() {
+                                inputCloses++
+                                super.close()
+                            }
+                        }
+                }.also { connections += it }
+            }
+            val model = AiModelSystem(store, transport, { error("No retry permitted in this fixture") },
+                { error("Archive clock must not be read") },
+                if (withUi) ({ fact -> visual += fact }) else null, null)
+            model.saveModel(ModelSettings(timeoutMillis = timeout), KeyChange.Replace("unit-test-key"))
+            fun request(id: String) = AiRequest(id, "task-$id", listOf(AiMessage(AiRole.USER, "今天开心吗")),
+                diagnosticScope = { scopeReads++; "private-messages/7/" + "a".repeat(64) }) { active }
+
+            fun assertSuccess(result: AiResult.Decision) {
+                assertEquals("挺开心的", result.draft)
+                assertEquals(1, result.attempts)
+                assertFalse(result.localFallback)
+                assertEquals("request-123", result.metadata.providerRequestId)
+                assertEquals(AiUsage(4, 3), result.metadata.usage)
+            }
+            assertSuccess(model.generate(request("success")) as AiResult.Decision)
+            assertEquals(1, calls)
+            assertEquals(1, disconnects)
+            assertEquals(1, outputCloses)
+            assertEquals(1, inputCloses)
+            assertTrue(bodyReads > 0)
+            val readsBeforeCancel = bodyReads
+            val successStages = listOf("ATTEMPT", "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED",
+                "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED",
+                "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ", "REPLY")
+            assertEquals(if (withUi) successStages else emptyList<String>(), visual.map { it.code })
+            visual.clear()
+
+            cancelAtHeaders = true
+            val cancelled = model.generate(request("cancel")) as AiResult.Failure
+            assertEquals(AiError.CANCELLED, cancelled.code)
+            assertEquals(1, cancelled.attempts)
+            assertEquals(2, calls)
+            assertEquals(2, disconnects)
+            assertEquals(2, outputCloses)
+            assertEquals(2, inputCloses)
+            assertEquals(readsBeforeCancel, bodyReads)
+            assertEquals(if (withUi) successStages.dropLast(2) + "CANCELLED" else emptyList<String>(),
+                visual.map { it.code })
+            assertTrue(visual.all { it.attributes.isEmpty() })
+            visual.clear()
+
+            cancelAtHeaders = false
+            active = true
+            assertSuccess(model.generate(request("replacement")) as AiResult.Decision)
+            assertEquals(3, calls)
+            assertEquals(3, disconnects)
+            assertEquals(3, outputCloses)
+            assertEquals(3, inputCloses)
+            assertTrue(bodyReads > readsBeforeCancel)
+            assertEquals(3, connections.distinct().size)
+            assertTrue(connections.all { it.connectTimeout == timeout && it.readTimeout == timeout })
+            assertTrue(outputs.all { it.size() > 0 })
+            assertTrue(outputs.map { it.toString("UTF-8") }.distinct().size == 1)
+            assertEquals(if (withUi) successStages else emptyList<String>(), visual.map { it.code })
+            assertTrue(visual.all { it.attributes.isEmpty() })
+            assertEquals(if (withUi) 3 else 0, scopeReads)
+        }
+    }
+
     @Test fun catalogAndPromptPreserveAllSixDimensions() {
         assertEquals(listOf("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"), AiCatalog.models(AiProvider.OPENAI).map { it.id })
         assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), AiCatalog.models(AiProvider.DEEPSEEK).map { it.id })
