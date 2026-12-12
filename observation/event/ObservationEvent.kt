@@ -152,21 +152,21 @@ data class ObservationRecord(
             else -> ObservationNature.NORMAL
         }
 
-    /** Convert only a producer-supplied immutable root identity; no lookup of the currently running task. */
-    fun inRound(scope: String?): ObservationRecord {
-        val parts = scope?.split('/') ?: return this
-        if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
-            !parts[2].matches(Regex("[a-f0-9]{64}"))) return this
-        val leaf = parts.getOrNull(3)
-        if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
-                (correlation.transactionId != null && correlation.transactionId != leaf))) return this
-        val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return this
-        if (correlation.generation != null && correlation.generation != generation) return this
+    /** Project a host-validated origin; this layer never parses or infers its source identity. */
+    fun inRound(roundCorrelation: ObservationCorrelation?, roundCycle: ObservationCycle?): ObservationRecord {
+        if (roundCorrelation?.generation == null || roundCorrelation.taskId == null || roundCycle == null ||
+            roundCorrelation.generation < 0 ||
+            roundCycle.id != roundCorrelation.taskId ||
+            correlation.generation?.let { it != roundCorrelation.generation } == true ||
+            roundCorrelation.transactionId?.let { transactionId ->
+                correlation.transactionId?.let { it != transactionId }
+            } == true) return this
         return copy(
-            correlation = correlation.copy(runId = "run-$generation", generation = generation,
-                taskId = parts[2], transactionId = leaf ?: correlation.transactionId,
-                traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
-            cycle = ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP)
+            correlation = correlation.copy(runId = roundCorrelation.runId ?: correlation.runId,
+                generation = roundCorrelation.generation, taskId = roundCorrelation.taskId,
+                transactionId = roundCorrelation.transactionId ?: correlation.transactionId,
+                traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != roundCorrelation.taskId }),
+            cycle = roundCycle
         )
     }
 
@@ -207,7 +207,10 @@ data class ObservationRecord(
             stateSequence: Long?,
             pluginRequestOffsetMs: Long?,
             hostFacts: Map<String, String>,
-            diagnosticScope: String?,
+            diagnosticScoped: Boolean,
+            messageOrigin: ObservationCorrelation?,
+            roundCorrelation: ObservationCorrelation?,
+            roundCycle: ObservationCycle?,
             nature: ObservationNature,
             waitLimitMs: Long?,
             performanceFields: Map<String, String>,
@@ -219,7 +222,7 @@ data class ObservationRecord(
                 "PLUGIN_END" -> if (droppedRecords == 0) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
                 else -> if (failureKind != null) ObservationResult.FAILURE else ObservationResult.UNKNOWN
             }
-            val level = if (diagnosticScope != null && (code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
+            val level = if (diagnosticScoped && (code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
                 code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && result != ObservationResult.SUCCESS)) ObservationLevel.ERROR
             else when (sourceLevel) {
                 "ERROR" -> ObservationLevel.ERROR
@@ -240,11 +243,6 @@ data class ObservationRecord(
                 pluginRequestOffsetMs?.let { put("plugin_request_offset_ms", it.toString()) }
                 putAll(hostFacts)
             }
-            // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
-            val parts = correlationId?.split('-')
-            val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
-                ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
-            val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
             val record = ObservationRecord(
                 level = level,
                 component = "ocr.host",
@@ -252,10 +250,8 @@ data class ObservationRecord(
                 result = result,
                 reason = failureKind,
                 message = code,
-                correlation = ObservationCorrelation(
-                    requestId = requestId, traceId = correlationId,
-                    generation = generation?.takeIf { page != null }, runId = generation?.takeIf { page != null }?.let { "run-$it" },
-                    pageIdentity = page?.let { "page-$it" }
+                correlation = (messageOrigin ?: ObservationCorrelation()).copy(
+                    requestId = requestId, traceId = correlationId
                 ),
                 stage = phase,
                 faultClass = if (nature == ObservationNature.FAULT) ObservationFailureClass.UNKNOWN else null,
@@ -264,7 +260,7 @@ data class ObservationRecord(
                     ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
                 attributes = attributes,
                 nonSensitiveContentConfirmed = true,
-            ).inRound(diagnosticScope)
+            ).inRound(roundCorrelation, roundCycle)
             // UI/management calls have no transaction. Keep the actual budget without
             // attributing it to an unrelated live business.
             val withWait = if (record.correlation.transactionId == null || requestId == null) {
@@ -296,7 +292,6 @@ data class ObservationRecord(
 
         /** The input owner reports only counts and its real verification result, never editor text. */
         fun fromInput(
-            scope: String,
             requestId: String,
             expectedLength: Int,
             confirmedLength: Int,
@@ -345,7 +340,7 @@ data class ObservationRecord(
                 nonSensitiveContentConfirmed = true,
                 faultClass = if (nature == ObservationNature.FAULT) ObservationFailureClass.UNKNOWN else null,
                 nonFaultNature = nature.takeIf { it != ObservationNature.FAULT }
-            ).inRound(scope)
+            )
         }
 
         fun fromLifecycle(name: String): ObservationRecord = ObservationRecord(

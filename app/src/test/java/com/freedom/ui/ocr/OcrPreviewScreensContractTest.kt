@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,6 +68,13 @@ class OcrPreviewScreensContractTest {
         assertTrue(groups.all { it.cycle?.id == root && it.correlation.taskId == root && it.attributes.size <= 11 })
         assertEquals("19", groups.flatMap { it.attributes.entries }.associate { it.key to it.value }["recognition_ms"])
         assertEquals("8", groups.flatMap { it.attributes.entries }.associate { it.key to it.value }["fact_8"])
+        val mismatchedScope = event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED").copy(
+            correlationId = "message-7-24-2", diagnosticScope = "private-messages/8/$root")
+        val unscoped = ocrObservationRecord(mismatchedScope)
+        assertEquals("run-7", unscoped.correlation.runId)
+        assertEquals("page-24", unscoped.correlation.pageIdentity)
+        assertNull(unscoped.correlation.taskId)
+        assertNull(unscoped.cycle)
         val management = ocrObservationRecord(event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED"))
         assertEquals(null, management.correlation.runId)
         assertEquals(null, management.correlation.pageIdentity)

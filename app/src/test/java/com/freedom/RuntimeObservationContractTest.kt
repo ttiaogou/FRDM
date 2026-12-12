@@ -38,6 +38,32 @@ import java.util.zip.ZipFile
 
 /** The app is the existing composition boundary; neither library depends on the other. */
 class RuntimeObservationContractTest {
+    @Test fun producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity() {
+        val root = "a".repeat(64)
+        val leaf = "b".repeat(64)
+        val token = "private-messages/7/$root/$leaf"
+        val origin = checkNotNull(parseRoundScope(token, expectedGeneration = 7, expectedTransaction = leaf))
+        assertEquals("private-messages", origin.businessId)
+        assertEquals(7L, origin.correlation.generation)
+        assertEquals(root, origin.correlation.taskId)
+        assertEquals(leaf, origin.correlation.transactionId)
+        assertNull(parseRoundScope(token, expectedGeneration = 8))
+        assertNull(parseRoundScope(token, expectedTransaction = "c".repeat(64)))
+        assertNull(parseRoundScope("private-messages/7/$root/not-a-digest"))
+
+        val source = ObservationRecord.fromAi("ATTEMPT", "OPENAI", 1, null,
+            ObservationCorrelation(taskId = "source-task", actionId = "request"),
+            nature = ObservationNature.NORMAL)
+        val mapped = source.withRoundOrigin(origin)
+        assertEquals(ObservationCorrelation(runId = "run-7", generation = 7, taskId = root,
+            transactionId = leaf, actionId = "request", traceId = "source-task"), mapped.correlation)
+        assertEquals(origin.cycle, mapped.cycle)
+        val oldGeneration = source.copy(correlation = source.correlation.copy(generation = 8))
+        val otherTransaction = source.copy(correlation = source.correlation.copy(transactionId = "c".repeat(64)))
+        assertSame(oldGeneration, oldGeneration.withRoundOrigin(origin))
+        assertSame(otherTransaction, otherTransaction.withRoundOrigin(origin))
+    }
+
     @Test fun hostPreservesReadFailureAndLocalNodeEvidence() {
         val host = Class.forName("com.freedom.FreedomApplicationKt")
         val toNode = host.getDeclaredMethod("toObservationNode", NodeSnapshot::class.java)
@@ -79,9 +105,10 @@ class RuntimeObservationContractTest {
         val rootDigest = "a".repeat(64)
         val leafDigest = "b".repeat(64)
         val scope = "private-messages/1/$rootDigest/$leafDigest"
-        val record = ObservationRecord.fromInput(scope, "request", 2, 0, 0, false,
+        val record = ObservationRecord.fromInput("request", 2, 0, 0, false,
             "READ_UNAVAILABLE", started = false, readReason = "BUDGET_TIME", queryStage = "EDITOR_REFRESH",
             nature = com.freedom.observation.event.ObservationNature.NORMAL)
+            .withRoundOrigin(parseRoundScope(scope))
         assertEquals("run-1", record.correlation.runId)
         assertEquals(rootDigest, record.correlation.taskId)
         assertEquals(leafDigest, record.correlation.transactionId)
@@ -1040,6 +1067,7 @@ class RuntimeObservationContractTest {
         val rootId = "a".repeat(64)
         val leaf = "b".repeat(64)
         val scope = "private-messages/7/$rootId/$leaf"
+        val roundOrigin = parseRoundScope(scope)
         val requestId = "input-contract"
         val text = "测试文字"
         var editor = ""
@@ -1096,11 +1124,12 @@ class RuntimeObservationContractTest {
         ).apply { isAccessible = true }
         val cancelled: () -> Boolean = { false }
         val started: () -> Unit = {
-            report(ObservationRecord.fromInput(scope, requestId, text.length, 0, 0, false,
-                started = true), block = true)
+            report(ObservationRecord.fromInput(requestId, text.length, 0, 0, false,
+                started = true).withRoundOrigin(roundOrigin), block = true)
         }
         val progress: (Int, Int) -> Unit = { confirmed, attempted ->
-            report(ObservationRecord.fromInput(scope, requestId, text.length, confirmed, attempted, false))
+            report(ObservationRecord.fromInput(requestId, text.length, confirmed, attempted, false)
+                .withRoundOrigin(roundOrigin))
         }
         val diagnosticType = Class.forName("com.freedom.accessibility.service.AccessibilityDiagnostics")
         val diagnostics = diagnosticType.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
@@ -1129,9 +1158,10 @@ class RuntimeObservationContractTest {
             val completed = executor.submit<InputResult> {
                 (enter.invoke(input, "editor", "", text, null, started, progress, cancelled) as InputResult)
                     .also { result ->
-                        report(ObservationRecord.fromInput(scope, requestId, text.length,
+                        report(ObservationRecord.fromInput(requestId, text.length,
                             result.confirmedUtf16Length, result.attemptedSegments, result.lastWriteUnverified,
-                            result.status.name, nature = ObservationNature.valueOf(result.nature)))
+                            result.status.name, nature = ObservationNature.valueOf(result.nature))
+                            .withRoundOrigin(roundOrigin))
                     }
             }
             assertTrue("Actual input-start full validation must be reached", entered.await(5, TimeUnit.SECONDS))
@@ -1299,7 +1329,8 @@ class RuntimeObservationContractTest {
                         "ANOMALY" -> ObservationNature.ANOMALY
                         "FAULT" -> ObservationNature.FAULT
                         else -> ObservationNature.UNKNOWN
-                    }, transportStage = fact.transportStage).inRound(fact.diagnosticScope)
+                    }, transportStage = fact.transportStage)
+                    .withRoundOrigin(parseRoundScope(fact.diagnosticScope))
                 ObservationRecord.groupedObservationFields(record, fact.attributes.entries.map {
                     ObservationRecord.diagnosticKey(it.key) to it.value
                 }).forEach { probe.submit(it, pause = fact.code == "ATTEMPT") }
@@ -1505,7 +1536,8 @@ class RuntimeObservationContractTest {
                                 pageIdentity = fact.pageVersion?.let { "page-$it" },
                                 windowIdentity = fact.windowId?.let { "window-$it" }),
                             fact.framePhase, fact.frameAttempt, fact.receiptSample, fact.rowIndex)
-                            .inRound(fact.diagnosticScope), pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
+                            .withRoundOrigin(parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)),
+                            pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
                     }
                     val page = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                     val auth = checkNotNull(runtime.authorizeChild(parent, page.version, transaction) { owner, result ->

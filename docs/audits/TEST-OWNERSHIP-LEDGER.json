@@ -199,7 +199,7 @@
         "sourceSemanticsSurvivePersistenceRestartAndUnifiedExport",
         "sourceInputSemanticsPreserveProgressAndExplicitFault",
         "sourceUiAndFloatingSemanticsPreserveActualResultsWithoutDeclaringFaults",
-        "sourceRoundIdentityRejectsConflictingAndInvalidScopesWithoutInventingOrigin",
+        "sourceRoundIdentityProjectionRejectsConflictingOrigins",
         "sourceFieldGroupingPreservesBoundariesIdentityAndSingleFaultMetric",
         "sourceAiSemanticsPreserveTransportDecisionAndFaultSeparation",
         "sourceStorageSemanticsKeepCapacityAndTaskFailureDistinctFromConfirmedFault",
@@ -861,6 +861,7 @@
       "report": "app/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.RuntimeObservationContractTest",
       "cases": [
+        "producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity",
         "hostPreservesReadFailureAndLocalNodeEvidence",
         "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation",
         "runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation",

@@ -39,6 +39,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ObservationTest {
+    private data class TestRoundIdentity(
+        val correlation: ObservationCorrelation,
+        val cycle: ObservationCycle
+    )
+
+    private fun testRound(root: String, leaf: String? = null, generation: Long = 7) = TestRoundIdentity(
+        ObservationCorrelation(runId = "run-$generation", generation = generation,
+            taskId = root, transactionId = leaf),
+        ObservationCycle("private-messages", root, ObservationCyclePhase.STEP)
+    )
+
+    private fun ObservationRecord.inRound(identity: TestRoundIdentity?): ObservationRecord =
+        if (identity == null) this else inRound(identity.correlation, identity.cycle)
+
+    private fun ObservationRecord.Companion.fromInput(
+        identity: TestRoundIdentity,
+        requestId: String,
+        expectedLength: Int,
+        confirmedLength: Int,
+        attempted: Int,
+        unverified: Boolean,
+        status: String? = null,
+        started: Boolean = false,
+        readReason: String? = null,
+        queryStage: String? = null,
+        nature: ObservationNature = ObservationNature.NORMAL
+    ): ObservationRecord = fromInput(requestId, expectedLength, confirmedLength, attempted, unverified,
+        status, started, readReason, queryStage, nature).inRound(identity)
+
     private class FakeClock : ObservationPipeline.Clock {
         private val elapsed = AtomicLong(10)
         override fun wallTimeMillis() = 1_700_000_000_000L + elapsed.get()
@@ -57,7 +86,7 @@ class ObservationTest {
         var reader: Observation? = null
         val root = "a".repeat(64)
         val leaf = "b".repeat(64)
-        val scope = "private-messages/7/$root/$leaf"
+        val scope = testRound(root, leaf)
         val owner = ObservationCorrelation(runId = "run-7", generation = 7, taskId = root,
             transactionId = leaf)
         val fields = (1..19).map { ObservationRecord.diagnosticKey("sampleMs" + it) to it.toString() }
@@ -181,7 +210,7 @@ class ObservationTest {
         val dir = Files.createTempDirectory("obs-source-input-semantics").toFile()
         val root = "a".repeat(64)
         val leaf = "b".repeat(64)
-        val scope = "private-messages/7/$root/$leaf"
+        val scope = testRound(root, leaf)
         val owner = ObservationCorrelation(runId = "run-7", generation = 7, taskId = root,
             transactionId = leaf)
         try {
@@ -309,33 +338,31 @@ class ObservationTest {
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun sourceRoundIdentityRejectsConflictingAndInvalidScopesWithoutInventingOrigin() {
+    @Test fun sourceRoundIdentityProjectionRejectsConflictingOrigins() {
         val root = "a".repeat(64)
         val leaf = "b".repeat(64)
         val original = ObservationRecord.fromAi("ATTEMPT", "OPENAI", 1, null,
             ObservationCorrelation(taskId = "task-1", actionId = "request-1", pageIdentity = "page-24"),
             nature = ObservationNature.NORMAL)
-        val scoped = original.inRound("private-messages/7/" + root + "/" + leaf)
+        val identity = testRound(root, leaf)
+        val scoped = original.inRound(identity)
         assertEquals(ObservationCorrelation(runId = "run-7", generation = 7, taskId = root,
             transactionId = leaf, actionId = "request-1", pageIdentity = "page-24", traceId = "task-1"),
             scoped.correlation)
         assertEquals(ObservationCycle("private-messages", root, ObservationCyclePhase.STEP), scoped.cycle)
         assertEquals(original.copy(correlation = scoped.correlation, cycle = scoped.cycle), scoped)
-        assertEquals(scoped, scoped.inRound("private-messages/7/" + root + "/" + leaf))
-        val rootOnly = original.inRound("private-messages/7/" + root)
+        assertEquals(scoped, scoped.inRound(identity))
+        val rootOnly = original.inRound(testRound(root))
         assertNull(rootOnly.correlation.transactionId)
         assertEquals(root, rootOnly.correlation.taskId)
         val existingTrace = original.copy(correlation = original.correlation.copy(traceId = "original-trace"))
-        assertEquals("original-trace", existingTrace.inRound("private-messages/7/" + root).correlation.traceId)
-        assertEquals(leaf, scoped.inRound("private-messages/7/" + root).correlation.transactionId)
-        for (invalid in listOf(null, "", "private-messages/7", "bad scope/7/" + root,
-            "private-messages/-1/" + root, "private-messages/no/" + root,
-            "private-messages/7/" + root.uppercase(), "private-messages/7/" + root + "/invalid",
-            "private-messages/7/" + root + "/" + leaf + "/extra")) {
-            assertSame(original, original.inRound(invalid))
-        }
-        assertSame(scoped, scoped.inRound("private-messages/8/" + root + "/" + leaf))
-        assertSame(scoped, scoped.inRound("private-messages/7/" + root + "/" + "c".repeat(64)))
+        assertEquals("original-trace", existingTrace.inRound(testRound(root)).correlation.traceId)
+        assertEquals(leaf, scoped.inRound(testRound(root)).correlation.transactionId)
+        assertSame(original, original.inRound(null))
+        assertSame(scoped, scoped.inRound(testRound(root, leaf, generation = 8)))
+        assertSame(scoped, scoped.inRound(testRound(root, "c".repeat(64))))
+        assertSame(scoped, scoped.inRound(identity.correlation,
+            ObservationCycle("private-messages", "c".repeat(64), ObservationCyclePhase.STEP)))
     }
 
 
@@ -352,7 +379,7 @@ class ObservationTest {
         try {
             Observation(directory, FakeClock(), startWorker = false).use { observation ->
                 for ((record, limit) in listOf(original to 16,
-                    original.inRound("private-messages/7/" + root + "/" + leaf) to 11)) {
+                    original.inRound(testRound(root, leaf)) to 11)) {
                     val within = supplied.take(limit - record.attributes.size)
                     val single = ObservationRecord.groupedObservationFields(record, within).single()
                     assertEquals(record.copy(attributes = record.attributes + within.toMap()), single)
@@ -1389,8 +1416,8 @@ class ObservationTest {
                 status == "PARTIAL" || status == "CONTENT_CONFLICT" -> ObservationNature.ANOMALY
                 else -> ObservationNature.NORMAL
             }
-            return ObservationRecord.fromInput("private-messages/7/" + "a".repeat(64) + "/" + "b".repeat(64),
-                "input-1", 6, 3, 2, true, status, nature = nature)
+            return ObservationRecord.fromInput("input-1", 6, 3, 2, true, status, nature = nature)
+                .inRound(testRound("a".repeat(64), "b".repeat(64)))
         }
         fun runtime(kind: String, owner: ObservationCorrelation, reason: String? = "SOURCE_ISSUE",
                     nature: ObservationNature = ObservationNature.ANOMALY, gestureStatus: String? = null) =
@@ -1792,7 +1819,7 @@ class ObservationTest {
         val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
         val root = "a".repeat(64)
         val leaf = "b".repeat(64)
-        val scope = "private-messages/7/$root/$leaf"
+        val scope = testRound(root, leaf)
         val owner = ObservationCorrelation(runId = "run-7", generation = 7, taskId = root, transactionId = leaf)
         val access = ObservationRecord.fromAccessibility("QUERY_REJECTED", "PLATFORM_ERROR",
             ObservationCorrelation(generation = 1), mapOf("configuration_generation" to "2", "count" to "1"), false)

@@ -40,6 +40,8 @@ import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationCycle
+import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeFactKind
 import com.freedom.runtime.api.RuntimeFact
@@ -154,15 +156,15 @@ class FreedomApplication : Application() {
         OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()) { event: OcrDiagnosticEvent ->
             runCatching {
                 val origin = ocrMessageOrigin(event)
-                val scope = parseRoundScope(event.diagnosticScope, origin?.first)?.scope
-                    ?: origin?.let { FloatingFactScope(it.first) }
+                val roundOrigin = parseRoundScope(event.diagnosticScope, origin?.generation)
+                val scope = roundOrigin?.scope ?: origin?.generation?.let { FloatingFactScope(it) }
                 publishFloating(scope?.copy(requestId = event.requestId), "ocr.host", event.code,
                     event.failureKind?.name, event.nature.toSourceEventNature(),
                     normalEvidence = event.result in setOf("SUCCESS", "EMPTY", "EMPTY_RESULT") &&
                         event.code.startsWith("OCR_CLIENT_REQUEST_"))
                 if (observation != null) {
                     val occurredAt = System.nanoTime()
-                    ocrObservationRecords(event).forEach { record ->
+                    ocrObservationRecords(event, roundOrigin, origin).forEach { record ->
                         observation.submit(record, occurredAtNanos = occurredAt, runtimeHandoff = true)
                     }
                 }
@@ -177,7 +179,8 @@ class FreedomApplication : Application() {
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val source = observationOwner
         AiModelSystem.forProcess(this) { fact ->
-            publishFloating(parseRoundScope(fact.diagnosticScope)?.scope?.copy(actionId = fact.requestDigest),
+            val origin = parseRoundScope(fact.diagnosticScope)
+            publishFloating(origin?.scope?.copy(actionId = fact.requestDigest),
                 "ai.generation", if (fact.transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
                 fact.code, fact.nature.toSourceEventNature(),
                 normalEvidence = fact.normalProgressEvidence)
@@ -188,7 +191,7 @@ class FreedomApplication : Application() {
                 correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
                 nature = fact.nature.toObservationNature(),
                 transportStage = fact.transportStage
-            ).inRound(fact.diagnosticScope)
+            ).withRoundOrigin(origin)
             ObservationRecord.groupedObservationFields(record,
                 fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
                 .forEach { observation.submit(it, runtimeHandoff = true) }
@@ -216,32 +219,37 @@ class FreedomApplication : Application() {
         TextInput(runtimeImpl,
             onStarted = source?.let { observation ->
                 { scope: String, requestId: String, expectedLength: Int ->
+                    val origin = parseRoundScope(scope)
                     observation.submit(
-                        ObservationRecord.fromInput(scope, requestId, expectedLength, 0, 0, false, started = true),
+                        ObservationRecord.fromInput(requestId, expectedLength, 0, 0, false, started = true)
+                            .withRoundOrigin(origin),
                         runtimeHandoff = true
                     )
                     Unit
                 }
             },
             onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
-                publishFloating(parseRoundScope(scope)?.scope?.copy(requestId = requestId),
+                val origin = parseRoundScope(scope)
+                publishFloating(origin?.scope?.copy(requestId = requestId),
                     "input.execution", "INPUT_SEGMENT_CONFIRMED", null, SourceEventNature.NORMAL, normalEvidence = true)
                 source?.submit(
-                    ObservationRecord.fromInput(scope, requestId, expectedLength, confirmedLength, attempted, false),
+                    ObservationRecord.fromInput(requestId, expectedLength, confirmedLength, attempted, false)
+                        .withRoundOrigin(origin),
                     runtimeHandoff = true
                 )
             },
             onResult = result@{ scope, requestId, expectedLength, result ->
-                publishFloating(parseRoundScope(scope)?.scope?.copy(requestId = requestId),
+                val origin = parseRoundScope(scope)
+                publishFloating(origin?.scope?.copy(requestId = requestId),
                     "input.execution", "INPUT_RESULT", result.status.name,
                     result.nature.toSourceEventNature(),
                     normalEvidence = result.status == InputStatus.COMPLETE)
                 val observation = source ?: return@result
                 val occurredAt = System.nanoTime()
-                val record = ObservationRecord.fromInput(scope, requestId, expectedLength, result.confirmedUtf16Length,
+                val record = ObservationRecord.fromInput(requestId, expectedLength, result.confirmedUtf16Length,
                     result.attemptedSegments, result.lastWriteUnverified, result.status.name,
                     readReason = result.readReason?.name, queryStage = result.queryStage,
-                    nature = result.nature.toObservationNature())
+                    nature = result.nature.toObservationNature()).withRoundOrigin(origin)
                 observation.submit(
                     record, occurredAtNanos = occurredAt, runtimeHandoff = true
                 )
@@ -255,7 +263,8 @@ class FreedomApplication : Application() {
             val successfulFrame = fact.reason in setOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
                 "OCR_REUSED", "OCR_REUSED_PARTIAL")
             val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
-            val scope = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)?.scope
+            val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
+            val scope = origin?.scope
                 ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)
             if (successful || outcome == null && successfulFrame)
                 publishFloating(scope, "message.transaction", outcome?.name ?: "FRAME_EVIDENCE",
@@ -271,7 +280,7 @@ class FreedomApplication : Application() {
                     ),
                     framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
                     receiptSample = fact.receiptSample, rowIndex = fact.rowIndex
-                ).inRound(fact.diagnosticScope), runtimeHandoff = true
+                ).withRoundOrigin(origin), runtimeHandoff = true
             )
         }
 
@@ -527,10 +536,18 @@ private fun String.toObservationNature(): com.freedom.observation.event.Observat
     else -> com.freedom.observation.event.ObservationNature.UNKNOWN
 }
 
-private data class RoundOrigin(val businessId: String, val scope: FloatingFactScope)
+internal data class RoundOrigin(
+    val businessId: String,
+    val scope: FloatingFactScope,
+    val correlation: ObservationCorrelation,
+    val cycle: ObservationCycle
+)
+
+internal fun ObservationRecord.withRoundOrigin(origin: RoundOrigin?): ObservationRecord =
+    inRound(origin?.correlation, origin?.cycle)
 
 /** Parse the original producer identity once, without a lookup of the currently running task. */
-private fun parseRoundScope(
+internal fun parseRoundScope(
     token: String?, expectedGeneration: Long? = null, expectedTransaction: String? = null
 ): RoundOrigin? {
     val parts = token?.split('/') ?: return null
@@ -541,20 +558,35 @@ private fun parseRoundScope(
             (expectedTransaction != null && expectedTransaction != leaf))) return null
     val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
     if (expectedGeneration != null && expectedGeneration != generation) return null
-    return RoundOrigin(parts[0], FloatingFactScope(generation, parts[2], leaf ?: expectedTransaction))
+    val transaction = leaf ?: expectedTransaction
+    return RoundOrigin(parts[0], FloatingFactScope(generation, parts[2], transaction),
+        ObservationCorrelation(runId = "run-$generation", generation = generation, taskId = parts[2],
+            transactionId = transaction),
+        ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP))
 }
 
-private fun ocrMessageOrigin(event: OcrDiagnosticEvent): Pair<Long, Long>? {
+private fun ocrMessageOrigin(event: OcrDiagnosticEvent): ObservationCorrelation? {
     // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
     val parts = event.correlationId?.split('-')
     val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
         ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
     val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
-    return if (generation != null && page != null) generation to page else null
+    return if (generation != null && page != null) ObservationCorrelation(
+        runId = "run-$generation", generation = generation, pageIdentity = "page-$page"
+    ) else null
 }
 
-internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> =
-    ObservationRecord.fromOcr(
+internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> {
+    val messageOrigin = ocrMessageOrigin(event)
+    val roundOrigin = parseRoundScope(event.diagnosticScope, messageOrigin?.generation)
+    return ocrObservationRecords(event, roundOrigin, messageOrigin)
+}
+
+internal fun ocrObservationRecords(
+    event: OcrDiagnosticEvent,
+    roundOrigin: RoundOrigin?,
+    messageOrigin: ObservationCorrelation?
+): List<ObservationRecord> = ObservationRecord.fromOcr(
         code = event.code,
         requestId = event.requestId,
         attempt = event.attempt,
@@ -570,7 +602,10 @@ internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationR
         stateSequence = event.stateSequence,
         pluginRequestOffsetMs = event.pluginRequestOffsetMs,
         hostFacts = event.hostFacts,
-        diagnosticScope = event.diagnosticScope,
+        diagnosticScoped = event.diagnosticScope != null,
+        messageOrigin = messageOrigin,
+        roundCorrelation = roundOrigin?.correlation,
+        roundCycle = roundOrigin?.cycle,
         nature = event.nature.toObservationNature(),
         waitLimitMs = event.waitLimitMs,
         performanceFields = event.performanceFields,
