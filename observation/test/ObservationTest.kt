@@ -4043,6 +4043,13 @@ class ObservationTest {
                 for (segment in listOf(dispatched, segmentResult)) {
                     assertEquals(cycle, segment.cycle)
                     assertNull(ObservationCodec.validate(segment, submitting = true))
+                    // Preserve the long elapsed value without relaxing phone-like number screening.
+                    val longElapsed = segment.copy(attributes = segment.attributes +
+                        ("gesture_segment_elapsed_ms" to "ms123456789"))
+                    assertNull(ObservationCodec.validate(longElapsed, submitting = true))
+                    assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                        ObservationCodec.validate(longElapsed.copy(attributes = longElapsed.attributes +
+                            ("gesture_segment_elapsed_ms" to "123456789")), submitting = true))
                     assertEquals(ObservationRejectReason.INVALID_INPUT,
                         ObservationCodec.validate(segment.copy(attributes = segment.attributes +
                             (1..(12 - segment.attributes.size)).associate { "extra_$it" to "v" }), submitting = true))

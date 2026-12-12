@@ -1,9 +1,13 @@
 # Main 检查点
 
-## 当前专项｜五候选最终成果保全：来源身份及动作证据测试补强（PARTIAL，CI_PENDING）
+## 当前专项｜五候选最终差异语义裁决与历史断言保全（PARTIAL，CI_PENDING）
 
-- 固定正式整合基线 `821f6941bd06e4e11bbcbdc398000434dcff760f`，CI [48990143988](https://github.com/ttiaogou/FRDM/actions/runs/48990143988) SUCCESS；main 144cb8d5577200317901c64f8dab72d4ac5f18d0 不变。已按 AGENTS、第0/4/11/12/14/15及职责表复核。两项确认缺口集中原位补强：FloatingWindowContractTest.producerScopeRejectsConflictingIdentityWithoutArchive 恢复旧源用例空值/空串/短路径/非法业务名/负数或非数字代次/大写摘要/非法叶/额外段与根级来源断言；ObservationTest.scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget 保护实际字段分离、普通分段派发及回执的原始作用域与归档/编解码、未替代等待结束、超11字段及敏感键拒绝，补原收据敏感键及无关事件超限拒绝。保留既有用例、原有有效断言、登记671 Gradle/49 Python、生产代码、架构检测、工作流与规范；不复活旧24字段例外，不新增生产机制。上述新断言尚未经CI实跑，不能据此核销。
-- 已对公共运行/授权、手势/无障碍、消息/AI/持久化、四主业务/公共子事务、OCR请求/插件与UI生命周期主链作源码核实，未发现明确由专项合并导致的生产退化；95路径并集/35共享/67非同内容路径对账仍非逐符号闭合，未作全部保全判定。最终剩余差异语义裁决与T14独立插件本地日志、旧版IPC等效补证仍PENDING，设备NOT_RUN。不得合入main。
+- 仓库 ttiaogou/FRDM；授权分支 integration/five-candidates-20261211；固定正式基线 `3d5c792b51e25a36798df7baca749464e7b39b59`，CI [48995840423](https://github.com/ttiaogou/FRDM/actions/runs/48995840423) SUCCESS；main 144cb8d5577200317901c64f8dab72d4ac5f18d0 不变。已读 AGENTS、第0节、适用分片、职责总表/总图/权威状态及治理规则；通过授权Git接口读取，无本地工作区Gradle/Python实跑。
+- 五源 b17d4a59/38623eaa/ffafea53/f66b4702/f98ed758 的各自祖先差异47/24/59/18/7，去重95，共享35；源文件对最终blob相同5/8/15/0/0，67唯一非同内容路径。六棵Git树均未截断；统计仅固定范围。
+- 实际源码及历史保护裁决：WindowQuery.selectFaultTarget/readFaultTarget、独立截图/树与3个原回归保留，旧activeWindow(recheck=false)退出；GestureEngine/AndroidGestureDispatcher真实回执、原物理槽与原地释放独立，PublicRuntimeImpl.actionSegmentObserver仅可空诊断且不获权/排空。UI HomePage/UiHost及5个页面原blob一致，ExportPreview两树均无，FloatingWindowContractTest原9用例保留，新增本地HOME及资源退出失败保护；ATTENTION专色已接入。ObservationPipeline旧waitLock/ArrayBlockingQueue及竞争拒绝入口退出，AdmissionState/CAS接纳和原writer/Incident职责保留；ObservationRecord.inRound与宿主parseRoundScope分离，原身份冲突断言分布于现有测试；MessageTransaction保留六种帧进展和SENT/ALREADY_COMPLETED责任源分类。
+- RuntimePageObservationTest.runIntentReadDoesNotQueryPlatformOrGrantAdmission替换旧RunIndicator用例，保留无额外查询/无准入以及目标丢失恢复证据；RuntimeAuthorizationTest原36用例同名保留，driverGate在权威锁外等待、原代次及返回帧复核，实际撤权及同工作线程回归。ConversationData可空事实出口不参与原存储合同，持久化/重启/幂等与失败保存反例保留增强；InputExecution可空开始/进展消费者保持真实写入/回读/忙标记释放。Inbox.rowFailures只在成功返回Inbox时生成不被业务使用的诊断，PrivateMessagesBusiness.admissionRejection不消费该分支原因；旧字符串断言改为真实行/未读/已读边界/目标。GreetingListTest保留等待源身份、8000ms、actionId、终态与release顺序，移除夹具观测回调前置条件。其他已查主业务/公共事务事实性质迁回责任源；动态详情保留整合的新OCR非阻塞与真实结果合同，不恢复旧同步准备断言。架构检测保留唯一观测入口、无反向依赖、可空消费者、独立窗口及业务读取边界和相关变异反证。
+- 确认缺口：f66b4702 ObservationTest.completeActionEvidenceFitsCycleBudgetWithoutRelaxingOtherRecords 使用ms123456789；现scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget此前只用ms100/ms300。本次仅在既有用例内补长值实际codec准入及裸数字拒绝，不放宽容量/隐私，不新增用例文件。原正式671 Gradle/49 Python登记、生产源码、架构门禁、工作流和规范不变，待本次提交CI实际验证。
+- 未结：67路径完整逐符号及跨文件反向消费者裁决尚未全部闭合，特别是OCR大型改写、完整检测退役与余下历史断言；不以路径统计或CI代替，不核销MAIN-TEST-001。ARCH-04独立T14本地日志及旧v1 IPC补证另办；设备NOT_RUN，未授权合入main。
 
 ## 最近验收｜五候选最终成果闭合与 Main 同步（PARTIAL，CI_PASS 48990143988）
 
