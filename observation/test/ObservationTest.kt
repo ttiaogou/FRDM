@@ -4041,8 +4041,7 @@ class ObservationTest {
                 val intent = mapOf("gesture_kind" to "HORIZONTAL_PAGING", "gesture_direction" to "LEFT",
                     "requested_gesture_bounds" to "0,100,1000,1800", "requested_gesture_duration_ms" to "300")
                 val actual = mapOf("gesture_status" to "COMPLETED", "gesture_reason" to "completed",
-                    "generated_gesture_start_px" to "850.0,700.0", "generated_gesture_end_px" to "150.0,702.0",
-                    "generated_gesture_dx_px" to "-700.0")
+                    "generated_gesture_start_px" to "850.0,700.0", "generated_gesture_end_px" to "150.0,702.0")
                 fun fact(type: String, correlation: ObservationCorrelation, attributes: Map<String, String> = emptyMap()) =
                     ObservationRecord(ObservationLevel.INFO, "runtime.foundation", type, ObservationResult.SUCCESS,
                         correlation = correlation, attributes = attributes, cycle = cycle,
@@ -4135,6 +4134,11 @@ class ObservationTest {
                 val receipt = pipeline.recent(0, 256).single { it.eventType == "ACTION_RESULT" }
                 assertEquals(action, receipt.correlation)
                 assertEquals(actual, receipt.attributes.filterKeys { it in actual })
+                // The exported endpoints retain the displacement without a redundant attribute.
+                assertFalse("generated_gesture_dx_px" in receipt.attributes)
+                val startX = checkNotNull(receipt.attributes["generated_gesture_start_px"]).substringBefore(',').toFloat()
+                val endX = checkNotNull(receipt.attributes["generated_gesture_end_px"]).substringBefore(',').toFloat()
+                assertEquals(-700f, endX - startX, 0f)
                 assertEquals("ENDED", receipt.attributes["wait_phase"])
                 assertEquals(ObservationMetric("observed_operation_duration", 1000.0, "ms"), receipt.metric)
                 assertEquals(receipt, ObservationCodec.decode(ObservationCodec.encode(receipt)))
