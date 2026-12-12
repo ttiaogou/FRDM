@@ -375,6 +375,174 @@ def verify_ui_retirement_phase(root):
     print(f"OBS_T14_UI_PHASE_PASS: {len(actual)} retained app cases, app APK; NOT full T14", flush=True)
 
 
+# Reviewed against actual migration artifact 16615955387, not inferred from case names.
+_REVIEWED_CONFLICTS = {
+    "accessibility/api/AccessibilityTypes.kt":
+        ("50a296d90d582454a645f2aaa749843c8f9c3befd4d66e6bab49c668d585f02c", (1,), "58a3eeb4127c4156558ea5b4ec8536bce663ac21e7d860512ce397061fb81422"),
+    "accessibility/service/AccessibilityDiagnostics.kt":
+        ("38f1c0c7dc58ec9e3dac99ac253afacad9e979e879604e1d0144e59bb2dabb38", (2,), "3cf91a1b495ef08dbb7f1715e21403855c17c12237cd29002b4aa9f31c10057f"),
+    "accessibility/service/FreedomAccessibilityService.kt":
+        ("3534cdf98d5903bdfeebdb627bfdec41357a4174f7750ccb6e55fd35da9f3eab", (2, 2), "3e44f77c690616eab983a21660291091e368c0a42b93a4452189375f78f2abdc"),
+    "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityDiagnosticsTest.kt":
+        ("fa9456c2dcb49ed738f85e04199869f51a96bdb5fad6672d0b16e18a4b13ecdd", (2,), "f3c6e3cdbfb75680d7b590f388956cef837aa41e8aa86d9cf249dea8702deef3"),
+    "input/api/TextInput.kt":
+        ("37b48b16872b4519c40a299311505089a8fe7f439877ea73b4fabfce9f6ef62a", (1,), "282f243315856412b2e64ce9337394215679c96cd4211cf28d20f97b6d07f6fd"),
+    "input/execution/InputExecution.kt":
+        ("eea596220a2cdd175f7abe6a21fc9e6631ec963abed4764be57bb5eca0088af4", (1, 2), "f7fa038c8da1af7e19cc7f766c8b53898d3b46a6745ca717d66d1f7f3cc43f5d"),
+    "conversation/test/ConversationDataTest.kt":
+        ("753b2bc95bddd4c50b768672db3f3dd8fef7da8bb7abeda34d937510034073fa", (2,), "9fb27ab39c3ccddd1376580f2864dbe6fac6d4c06466c5818402ecd8f675651a"),
+}
+
+
+def resolve_reviewed_conflict(root, name):
+    import hashlib
+    path = root / name
+    before, choices, after = _REVIEWED_CONFLICTS[name]
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before, name
+    pattern = r"^<<<<<<< ours\n(.*?)^=======\n(.*?)^>>>>>>> theirs\n"
+    source = path.read_text(encoding="utf-8")
+    assert len(re.findall(pattern, source, re.M | re.S)) == len(choices), name
+    selected = iter(choices)
+    source = re.sub(pattern, lambda match: match.group(next(selected)), source, flags=re.M | re.S)
+    assert not re.search(r"^<<<<<<<|^>>>>>>>", source, re.M), name
+    path.write_text(source, encoding="utf-8")
+
+    if name == "accessibility/api/AccessibilityTypes.kt":
+        replace_span(root, name, "// Platform connection notifications for the retained presentation consumer.",
+                     "/** Obtain the single platform contract")
+        edit(root, name, """    /** Process-host connection presentation and optional nonblocking archive submission. */
+    fun installDiagnosticSink(
+        onConnectionChanged: (() -> Unit)? = null,
+        sink: ((AccessibilityDiagnostic) -> Unit)? = null
+    ) = FreedomAccessibilityService.installDiagnosticSink(onConnectionChanged, sink)""",
+             """    /** Process-host connection presentation. */
+    fun installDiagnosticSink(onConnectionChanged: (() -> Unit)? = null) =
+        FreedomAccessibilityService.installDiagnosticSink(onConnectionChanged)""")
+    elif name == "accessibility/service/AccessibilityDiagnostics.kt":
+        path.write_text("""package com.freedom.accessibility.service
+
+/** Optional connection-notification consumer. */
+internal class AccessibilityDiagnostics {
+    @Volatile private var connectionChanged: (() -> Unit)? = null
+
+    fun install(onConnectionChanged: (() -> Unit)? = null) {
+        connectionChanged = onConnectionChanged
+    }
+
+    fun notifyConnectionChanged() {
+        try {
+            connectionChanged?.invoke()
+        } catch (_: Exception) {
+            // Presentation callback failure must not alter the platform lifecycle.
+        }
+    }
+}
+""", encoding="utf-8")
+    elif name == "accessibility/service/FreedomAccessibilityService.kt":
+        edit(root, name, """        internal fun installDiagnosticSink(
+            onConnectionChanged: (() -> Unit)?,
+            sink: ((AccessibilityDiagnostic) -> Unit)?
+        ) = diagnostics.install(onConnectionChanged, sink)""",
+             """        internal fun installDiagnosticSink(onConnectionChanged: (() -> Unit)?) =
+            diagnostics.install(onConnectionChanged)""")
+        edit(root, name, "        report(AccessibilityDiagnosticKind.CONNECTED)", "        diagnostics.notifyConnectionChanged()")
+        edit(root, name, "            report(AccessibilityDiagnosticKind.DISCONNECTED)", "            diagnostics.notifyConnectionChanged()")
+        replace_span(root, name, "    private fun report(kind: AccessibilityDiagnosticKind) {", "    private class Client(")
+    elif name == "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityDiagnosticsTest.kt":
+        # Two exclusive archive cases need temporary ledger retirement later.
+        # Real capture rejection/stage belongs to runtime/query contracts.
+        path.write_text("""package com.freedom.accessibility
+
+import com.freedom.accessibility.service.AccessibilityDiagnostics
+import org.junit.Assert.*
+import org.junit.Test
+
+class AccessibilityDiagnosticsTest {
+    @Test fun missingOrFailingObservationSinkDoesNotInterruptPlatformFacts() {
+        val diagnostics = AccessibilityDiagnostics()
+        diagnostics.notifyConnectionChanged()
+        var calls = 0
+        diagnostics.install { calls++ }
+        diagnostics.notifyConnectionChanged()
+        diagnostics.notifyConnectionChanged()
+        assertEquals(2, calls)
+        diagnostics.install { calls++; error("presentation failure") }
+        diagnostics.notifyConnectionChanged()
+        assertEquals(3, calls)
+        diagnostics.install { calls++ }
+        diagnostics.notifyConnectionChanged()
+        assertEquals(4, calls)
+        diagnostics.install()
+        diagnostics.notifyConnectionChanged()
+        assertEquals(4, calls)
+    }
+}
+""", encoding="utf-8")
+    elif name == "input/api/TextInput.kt":
+        edit(root, name, "            onStarted = onStarted?.let { sink -> { sink(scope, requestId, text.length) } },\n", "")
+    elif name == "input/execution/InputExecution.kt":
+        edit(root, name, "        onStarted: (() -> Unit)? = null,\n", "")
+    elif name == "conversation/test/ConversationDataTest.kt":
+        edit(root, name, "        val f = Fixture(reportFacts = false)", "        val f = Fixture()")
+        edit(root, name, "        assertTrue(f.facts.isEmpty())\n", "")
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == after, name
+    run(root, "git", "add", "--", name)
+
+
+def finish_reviewed_migrations(root):
+    import hashlib
+    edit(root, "input/test/TextInputTest.kt", "                onStarted = null,\n", "")
+    # Keep real queue/drop statistics and worker behavior; no overflow report projection.
+    dispatcher = "accessibility/event/AccessibilityEventDispatcher.kt"
+    edit(root, dispatcher, "        reportOverflow: Boolean = true,\n", "")
+    edit(root, dispatcher, "): EventDeliveryStats? {", ") {")
+    p = root / dispatcher
+    source = p.read_text(encoding="utf-8")
+    assert source.count("return null") == 2
+    p.write_text(source.replace("return null", "return"), encoding="utf-8")
+    edit(root, dispatcher, "            val previousDrops = overflowContent + overflowWindow\n", "")
+    edit(root, dispatcher, """            val drops = overflowContent + overflowWindow
+            return if (reportOverflow && drops > previousDrops &&
+                (previousDrops == 0L || drops / 64 != previousDrops / 64)) stats() else null
+""", "")
+    test = "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityEventDispatcherTest.kt"
+    p = root / test
+    source = p.read_text(encoding="utf-8")
+    start = source.index("        for (reportOverflow in listOf(false, true)) {")
+    end = source.index("\n    @Test fun canceledRunningObserver", start)
+    body = source[start:end]
+    assert body.endswith("        }\n    }\n")
+    body = body.split("\n", 1)[1].removesuffix("        }\n    }\n")
+    body = "\n".join(line[4:] if line.startswith("    ") else line for line in body.split("\n"))
+    old = """                val overflow = dispatcher.dispatch(event(i, if (i <= 3L) 2048 else 32, i.toInt()),
+                    reportOverflow = reportOverflow)
+                if (reportOverflow && i == 4L) {
+                    assertEquals(1L, checkNotNull(overflow).overflowContent)
+                } else {
+                    assertNull(overflow)
+                }"""
+    assert body.count(old) == 1
+    body = body.replace(old, """                dispatcher.dispatch(event(i, if (i <= 3L) 2048 else 32, i.toInt()))
+                if (i == 4L) assertEquals(1L, dispatcher.stats().overflowContent)""")
+    p.write_text(source[:start] + body + "    }\n" + source[end:], encoding="utf-8")
+    for name, digest in (
+        ("input/test/TextInputTest.kt", "451713ab281a6cf8fbb8b9d36c8e412becaaae6b835bacc978ce6eb708971da6"),
+        (dispatcher, "99591540b91a926800d2e9ed1802a35a6195b8c7e299a1f20f15491f1216fe7d"),
+        (test, "55217fed2657be00c88b03bfb0cde9699853b657b3864bede2e3fcbe7ae03b1d"),
+    ):
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, name
+    for name in _REVIEWED_CONFLICTS:
+        source = (root / name).read_text(encoding="utf-8")
+        assert not re.search(r"^<<<<<<<|^>>>>>>>", source, re.M), name
+        if name.startswith("accessibility/"):
+            assert not re.search(r"\b(?:AccessibilityDiagnosticKind|AccessibilityDiagnostic|CapturePurpose|hasArchiveConsumer|captureRejected)\b", source), name
+        if name.startswith("input/"):
+            assert "onStarted" not in source, name
+        if name.startswith("conversation/"):
+            assert not re.search(r"\bDataFact\b|f\.facts|reportFacts", source), name
+    print("Reviewed 7 conflicts and 3 dependent files match locally applied source evidence", flush=True)
+
+
 def prepare_integrated_retirement(root, historical_evidence, out):
     """Migrate previously verified actual deletions, not historic source versions."""
     import hashlib
@@ -468,7 +636,7 @@ def prepare_integrated_retirement(root, historical_evidence, out):
     names = [line.split("\t", 2)[2] for line in
              subprocess.check_output(["git", "apply", "--numstat", str(patch)], cwd=root, text=True).splitlines()]
     assert len(names) == len(set(names)) and len(names) >= 60
-    clean, conflicts, pending = [], [], []
+    clean, conflicts, pending, resolved = [], [], [], []
     def git_bytes(*args):
         return subprocess.run(["git", *args], cwd=root, capture_output=True)
     for name in names:
@@ -492,13 +660,23 @@ def prepare_integrated_retirement(root, historical_evidence, out):
         if p.is_file():
             (target / "merge-attempt.txt").write_bytes(p.read_bytes())
         (target / "unmerged.txt").write_bytes(git_bytes("ls-files", "-u", "--", name).stdout)
+        if name in _REVIEWED_CONFLICTS:
+            resolve_reviewed_conflict(root, name)
+            resolved.append(name)
+            continue
         run(root, "git", "restore", "--source=HEAD", "--staged", "--worktree", "--", name)
         conflicts.append(name)
+    assert set(resolved) == set(_REVIEWED_CONFLICTS), resolved
+    finish_reviewed_migrations(root)
     assert not git_bytes("ls-files", "-u").stdout
     (out / "migration-report.json").write_text(json.dumps({
         "formal_head": formal, "historical_verified_head": historical,
         "actual_historical_patch_sha256": hashlib.sha256(patch.read_bytes()).hexdigest(),
         "clean_transplants": clean, "conflicts": conflicts,
+        "reviewed_conflicts_resolved": resolved,
+        "reviewed_dependent_adaptations": [
+            "input/test/TextInputTest.kt", "accessibility/event/AccessibilityEventDispatcher.kt",
+            "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityEventDispatcherTest.kt"],
         "explicit_semantic_adaptations": sorted(special),
         "manual_assertion_and_gate_review": pending,
         "status": "MIGRATION_REVIEW_REQUIRED",

@@ -1,6 +1,12 @@
 # Main 检查点
 
-## 当前专项｜严格 T14 剩余完整迁移：历史真实删除差异与当前树三向核对（PARTIAL，MIGRATION_EVIDENCE_PENDING）
+## 当前专项｜严格 T14 完整迁移：无障碍/输入/存储冲突实际适配（PARTIAL，MIGRATION_REVIEW_REQUIRED）
+
+- 固定正式基线e78da355，独立验证分支audit/obs-t14-integrated-20261212；初始HEAD a9a24a380395306a7dc40ca59626f56878f8c3a6，CI48971097085 SUCCESS，artifact16615955387已下载，报告33无冲突候选、14特定适配、16实际冲突、8必须语义核对路径。完整文本快照与实际candidate.patch在本地独立git验证树成功git apply --check并应用；阅读AGENTS、相关分片及两治理规则。
+- 本轮本地实际解决7个冲突（AccessibilityTypes/Diagnostics/Service/DiagnosticsTest、TextInput/InputExecution、ConversationDataTest），适配另3个依赖文件（AccessibilityEventDispatcher及其测试、TextInputTest）。无障碍保留现行直接连接变化回调与实际正常查询/截图返回，退役archive对象和overflow快照返回，保留实际队列/投递/统计和异常隔离；独立回调测试保留无消费者、通知、异常和再次安装，2个独占归档用例退出需最终临时ledger同步；真实截图拒绝对象边界仍待最终交叉核查。输入保留可空progress回调、分段/等待/真实读回与重复进入，只删start回调及测试参数。存储保留实际3次写入、幂等重复确认、失败磁盘不变和重启状态的新增独立用例，删除已物理不存在的reporter夹具和事实数；历史替代用例保留，临时ledger待统一同步。
+- 10文件本地实际差异git diff --check通过，指定符号反查通过；原探针新增固定冲突输入SHA和输出SHA的可复现语义适配，原正式生产和测试零改，不新建平行探针。剩余9个冲突（AI3、host1、runtime2、message2、OCR manager1）、8个手工测试/门禁路径及新版无冲突候选逐断言审查（例如GestureStandalone新case onSegment引用、runtime独立测试和新OCR终态）仍未闭合。本次不冒充全部迁移；本地缺Gradle/SDK，未编译、未跑回归、真机NOT_RUN，CI只复现已审差异，不得输出完整T14_PASS，不核销。十一项静态自检范围仅此10文件，正式integration/Main不修改。
+
+## 最近取证｜严格 T14 剩余完整迁移：历史真实删除差异与当前树三向核对（PARTIAL，CI_PASS 48971097085）
 
 - T14 UI阶段efec1673fc209f00c7c5652197e245a1ea51c463，CI48969903540 job150618100453 SUCCESS，真实日志OBS_T14_UI_SOURCE_PASS、44个保留App测试、app APK、OBS_T14_UI_PHASE_PASS；不是完整T14。正式integration/e78da355不改、Main不操作。
 - 历史28ca8271实际已验证删除差异artifact16601368866为迁移输入，固定patch SHA256 9100038d529d157bee466a36219df6c3d4327f4281e849e8035a93a7d4c8a85f，证据JSON亦固定校验。两树比较41个生产/测试文件变化，当前671 Gradle用例、49 Python；不能直接拿旧487测试数当现树等效。完整迁移、最终验证两批，不再设置五个验收关口。
