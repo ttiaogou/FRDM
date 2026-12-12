@@ -283,6 +283,60 @@ class RuntimePageObservationTest {
         assertEquals(0, source.activeWindowQueries.get())
     }
 
+    @Test fun initialPlatformFailureDoesNotAdmitAndRestartExecutesOnlyNewGenerationWithoutArchive() {
+        val source = Source()
+        source.failure = ReadRejection.PLATFORM_ERROR
+        val rejected = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL")
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+                if (source.failure != null) rejected else source.activeWindow()
+        }
+        val unavailable = CountDownLatch(1)
+        val failures = CopyOnWriteArrayList<ReadRejection>()
+        val pages = CopyOnWriteArrayList<PageSnapshot>()
+        val executions = CopyOnWriteArrayList<OperationLease>()
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val business = object : RuntimeBusiness {
+                override val id = "initial-failure"
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewId == "root-id") null else "OTHER_PAGE"
+                override fun onPageUnavailable(reason: ReadRejection) {
+                    failures += reason
+                    unavailable.countDown()
+                }
+                override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+                override fun execute(lease: OperationLease): Long? {
+                    executions += lease
+                    return 30_000L
+                }
+            }
+            assertTrue(runtime.register(business))
+            val original = runtime.start()
+            assertTrue(unavailable.await(5, TimeUnit.SECONDS))
+            assertEquals(ReadRejection.PLATFORM_ERROR, failures.first())
+            assertTrue(runtime.isRunning())
+            assertTrue(pages.isEmpty())
+            assertTrue(executions.isEmpty())
+            assertTrue(runtime.requestAdmission(business.id) is Admission.Rejected)
+            runtime.stop()
+            assertFalse(runtime.isRunning())
+            source.failure = null
+            val replacement = runtime.start()
+            assertNotEquals(original, replacement)
+            await { executions.isNotEmpty() }
+            val lease = executions.first()
+            assertEquals(replacement, lease.generation)
+            assertTrue(runtime.isCurrent(lease))
+            assertTrue(executions.all { it.generation == replacement })
+            assertTrue(pages.isNotEmpty())
+            assertTrue(pages.all { it.generation == replacement })
+            assertEquals(replacement, checkNotNull(runtime.currentPage(lease)).generation)
+            runtime.stop()
+            assertFalse(runtime.isRunning())
+            assertFalse(runtime.isCurrent(lease))
+        }
+    }
+
     @Test fun failedReadInvalidatesOldPageAndRecoversFromEvent() {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->

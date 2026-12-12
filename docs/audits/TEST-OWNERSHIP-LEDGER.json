@@ -286,6 +286,7 @@
         "unknownTruncationCannotBecomeBudgetFailureOrCurrentAuthority",
         "sharedNodeEvidenceAndOwnedDistribution",
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
+        "initialPlatformFailureDoesNotAdmitAndRestartExecutesOnlyNewGenerationWithoutArchive",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
         "faultScreenshotUsesCurrentAuthorizedWindowWithoutBusinessPageOrRetry",
