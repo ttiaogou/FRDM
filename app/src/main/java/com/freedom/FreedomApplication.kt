@@ -240,8 +240,10 @@ class FreedomApplication : Application() {
             },
             onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
                 val origin = parseRoundScope(scope)
-                publishFloating(origin?.scope?.copy(requestId = requestId),
-                    "input.execution", "INPUT_SEGMENT_CONFIRMED", null, SourceEventNature.NORMAL, normalEvidence = true)
+                runCatching {
+                    publishFloating(origin?.scope?.copy(requestId = requestId),
+                        "input.execution", "INPUT_SEGMENT_CONFIRMED", null, SourceEventNature.NORMAL, normalEvidence = true)
+                }
                 source?.submit(
                     ObservationRecord.fromInput(requestId, expectedLength, confirmedLength, attempted, false)
                         .withRoundOrigin(origin),
@@ -250,10 +252,12 @@ class FreedomApplication : Application() {
             },
             onResult = result@{ scope, requestId, expectedLength, result ->
                 val origin = parseRoundScope(scope)
-                publishFloating(origin?.scope?.copy(requestId = requestId),
-                    "input.execution", "INPUT_RESULT", result.status.name,
-                    result.nature.toSourceEventNature(),
-                    normalEvidence = result.status == InputStatus.COMPLETE)
+                runCatching {
+                    publishFloating(origin?.scope?.copy(requestId = requestId),
+                        "input.execution", "INPUT_RESULT", result.status.name,
+                        result.nature.toSourceEventNature(),
+                        normalEvidence = result.status == InputStatus.COMPLETE)
+                }
                 val observation = source ?: return@result
                 val occurredAt = System.nanoTime()
                 val record = ObservationRecord.fromInput(requestId, expectedLength, result.confirmedUtf16Length,
@@ -268,29 +272,35 @@ class FreedomApplication : Application() {
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
-        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
-            val outcome = fact.outcome
-            val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
-            val scope = origin?.scope
-                ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)
-            if (fact.normalProgressEvidence)
-                publishFloating(scope, "message.transaction", outcome?.name ?: "FRAME_EVIDENCE",
+        createMessageTransaction(
+            runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target,
+            uiSink = { fact ->
+                val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
+                val scope = origin?.scope
+                    ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)
+                publishFloating(scope, "message.transaction", fact.outcome?.name ?: "FRAME_EVIDENCE",
                     fact.reason, SourceEventNature.NORMAL, normalEvidence = true)
-            val source = observationOwner ?: return@createMessageTransaction
-            source.submit(
-                ObservationRecord.fromMessage(
-                    outcome = outcome?.name, reason = fact.reason,
-                    correlation = ObservationCorrelation(
-                        runId = "run-" + fact.generation, generation = fact.generation, taskId = fact.taskDigest,
-                        transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-" + it },
-                        windowIdentity = fact.windowId?.let { "window-" + it }
-                    ),
-                    framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
-                    receiptSample = fact.receiptSample, rowIndex = fact.rowIndex,
-                    normalProgressEvidence = fact.normalProgressEvidence
-                ).withRoundOrigin(origin), runtimeHandoff = true
-            )
-        }
+            },
+            observe = observationOwner?.let { source ->
+                { fact ->
+                    val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
+                    source.submit(
+                        ObservationRecord.fromMessage(
+                            outcome = fact.outcome?.name, reason = fact.reason,
+                            correlation = ObservationCorrelation(
+                                runId = "run-" + fact.generation, generation = fact.generation, taskId = fact.taskDigest,
+                                transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-" + it },
+                                windowIdentity = fact.windowId?.let { "window-" + it }
+                            ),
+                            framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
+                            receiptSample = fact.receiptSample, rowIndex = fact.rowIndex,
+                            normalProgressEvidence = fact.normalProgressEvidence
+                        ).withRoundOrigin(origin), runtimeHandoff = true
+                    )
+                    Unit
+                }
+            }
+        )
 
     /** Called only by an admitted main business, never starts a task by itself. */
     private fun conversationTransaction(

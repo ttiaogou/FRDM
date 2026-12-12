@@ -25,8 +25,8 @@ internal class InputExecution<T>(
         expectedPrefix: String,
         text: String,
         seed: Long? = null,
-        onStarted: () -> Unit = {},
-        onSegmentConfirmed: (Int, Int) -> Unit = { _, _ -> },
+        onStarted: (() -> Unit)? = null,
+        onSegmentConfirmed: ((Int, Int) -> Unit)? = null,
         isCancelled: () -> Boolean = { false }
     ): InputResult {
         if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY, nature = InputFactNature.NORMAL)
@@ -94,7 +94,7 @@ internal class InputExecution<T>(
                     else -> result(InputStatus.UNKNOWN)
                 }
             }
-            runCatching { onStarted() }
+            onStarted?.let { runCatching { it() } }
             verify(expected)?.let { return it }
             for (segment in segments) {
                 if (cancelled()) return result(InputStatus.CANCELLED)
@@ -138,7 +138,7 @@ internal class InputExecution<T>(
                 verify(next)?.let { return it }
                 expected = next
                 // Publish the result of the existing readback, never perform an extra read.
-                runCatching { onSegmentConfirmed(confirmed, attempted) }
+                onSegmentConfirmed?.let { runCatching { it(confirmed, attempted) } }
             }
             return result(if (cancelled()) InputStatus.CANCELLED else InputStatus.COMPLETE)
         } finally {

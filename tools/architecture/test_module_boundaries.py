@@ -743,7 +743,9 @@ class ModuleBoundariesTest(unittest.TestCase):
                      verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
                      "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
-                     "ai/api/AiModelSystem.kt", "ai/generation/AiHttp.kt"):
+                     "ai/api/AiModelSystem.kt", "ai/generation/AiHttp.kt",
+                     "transactions/message/MessageTransaction.kt",
+                     "input/api/TextInput.kt", "input/execution/InputExecution.kt"):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source_root / path, target)
@@ -756,7 +758,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("observation = source?.let { archive ->", "observation = requireNotNull(source).let { archive ->"),
             ("archive.submit(it, runtimeHandoff = true)", "archive.removedSubmit(it, runtimeHandoff = true)"),
             ("val observation = source ?: return@result", "val observation = requireNotNull(source)"),
-            ("val source = observationOwner ?: return@createMessageTransaction", "val source = requireNotNull(observationOwner)"),
+            ("observe = observationOwner?.let { source ->", "observe = requireNotNull(observationOwner).let { source ->"),
+            ("ObservationRecord.fromMessage(", "removedMessageProjection("),
             ("publishRuntimeVisual(fact,", "removedRuntimeVisual(fact,"),
             ("SourceEventNature.valueOf(fact.nature.name)", "SourceEventNature.NORMAL"),
             ("ObservationNature.valueOf(fact.nature.name)", "ObservationNature.NORMAL"),
@@ -783,6 +786,18 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.observation(self.root)
         host.write_text(original, encoding="utf-8")
         for path, before, after in (
+            ("transactions/message/MessageTransaction.kt",
+             "uiSink.takeIf { messageProgressEvidence(outcome, reason) }", "uiSink"),
+            ("transactions/message/MessageTransaction.kt",
+             "if (visual == null && observe == null) return", "if (false) return"),
+            ("transactions/message/MessageTransaction.kt",
+             "framePhase = phase.takeIf { observe != null }", "framePhase = phase"),
+            ("input/api/TextInput.kt",
+             "onStarted = onStarted?.let", "onStarted = requireNotNull(onStarted).let"),
+            ("input/api/TextInput.kt",
+             "onSegmentConfirmed = onSegmentConfirmed?.let", "onSegmentConfirmed = requireNotNull(onSegmentConfirmed).let"),
+            ("input/execution/InputExecution.kt",
+             "onStarted: (() -> Unit)? = null", "onStarted: () -> Unit = {}"),
             ("ai/api/AiModelSystem.kt",
              "if (observation != null) attributes() else emptyMap()", "attributes()"),
             ("ai/api/AiModelSystem.kt",

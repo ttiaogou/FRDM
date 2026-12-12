@@ -765,7 +765,18 @@ def observation(root):
     assert "if (includeResultPerformance && index == 0) extras?.putAll(performance)" in ocr_plugin, "Only requested first-row performance may be attached"
     assert 'requestId, "REQUEST_PERFORMANCE",' in ocr_plugin and "OcrPluginContract.EXTRA_QUAD," in ocr_plugin, "Preserve plugin-local performance evidence and recognition geometry"
     assert "onStarted = source?.let" in host_code, "Observation-only input start must not install an empty consumer"
-    assert "val source = observationOwner ?: return@createMessageTransaction" in host_code
+    message_consumer = host_code.split("private fun messageTransaction", 1)[1].split("private fun conversationTransaction", 1)[0]
+    assert "uiSink = { fact ->" in message_consumer and "observe = observationOwner?.let { source ->" in message_consumer, "Message progress and archive must be independently installed"
+    message_ui, message_archive = message_consumer.split("observe = observationOwner?.let { source ->", 1)
+    assert "publishFloating(" in message_ui and "ObservationRecord" not in message_ui, "Message presentation must not construct archive records"
+    assert "ObservationRecord.fromMessage(" in message_archive and "publishFloating(" not in message_archive, "Message archive must preserve typed source facts"
+    message_source = code_without_comments((root / "transactions/message/MessageTransaction.kt").read_text(encoding="utf-8"))
+    assert "uiSink.takeIf { messageProgressEvidence(outcome, reason) }" in message_source and "if (visual == null && observe == null) return" in message_source, "Message UI must not construct non-progress archive facts"
+    assert "framePhase = phase.takeIf { observe != null }" in message_source and "pageVersion = if (observe != null) page?.version else null" in message_source, "Message frame archive fields must follow the actual archive consumer"
+    input_source = code_without_comments((root / "input/api/TextInput.kt").read_text(encoding="utf-8"))
+    input_execution = code_without_comments((root / "input/execution/InputExecution.kt").read_text(encoding="utf-8"))
+    assert "onStarted = onStarted?.let" in input_source and "onSegmentConfirmed = onSegmentConfirmed?.let" in input_source, "Text input must not install empty diagnostic callbacks"
+    assert "onStarted: (() -> Unit)? = null" in input_execution and "onSegmentConfirmed: ((Int, Int) -> Unit)? = null" in input_execution, "Input execution must preserve optional callbacks"
     ai_consumer = host_code.split("private val aiOwner", 1)[1].split("private val conversationData", 1)[0]
     assert "uiSink = { fact ->" in ai_consumer and "observation = source?.let { archive ->" in ai_consumer, "AI presentation and archive must be independently installed"
     ai_ui, ai_archive = ai_consumer.split("observation = source?.let { archive ->", 1)

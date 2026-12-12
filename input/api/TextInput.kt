@@ -81,13 +81,13 @@ class TextInput(
         val scope = authorization.diagnosticWaitScope
         val requestId = UUID.randomUUID().toString()
         return execution.enter(request, expectedPrefix, text, seed,
-            onStarted = { onStarted?.invoke(scope, requestId, text.length) },
-            onSegmentConfirmed = { confirmed, attempted ->
-                onSegmentConfirmed?.invoke(scope, requestId, text.length, confirmed, attempted)
+            onStarted = onStarted?.let { sink -> { sink(scope, requestId, text.length) } },
+            onSegmentConfirmed = onSegmentConfirmed?.let { sink ->
+                { confirmed, attempted -> sink(scope, requestId, text.length, confirmed, attempted) }
             },
             isCancelled = isCancelled
         ).also { result ->
-            runCatching { onResult?.invoke(scope, requestId, text.length, result) }
+            onResult?.let { sink -> runCatching { sink(scope, requestId, text.length, result) } }
         }
     }
 

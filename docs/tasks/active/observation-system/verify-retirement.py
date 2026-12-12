@@ -305,15 +305,17 @@ def retire(root):
                  "        })\n"
                  "    }\n\n")
     replace_span(root, app,
-                 "        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->",
+                 "        createMessageTransaction(\n            runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target,",
                  "    /** Called only by an admitted main business,",
-                 "        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->\n"
-                 "            if (!fact.normalProgressEvidence) return@createMessageTransaction\n"
-                 "            val origin = parseFloatingScope(fact.diagnosticScope, fact.generation, fact.transactionId)\n"
-                 "            val scope = origin ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)\n"
-                 "            publishFloating(scope, \"message.transaction\", fact.outcome?.name ?: \"FRAME_EVIDENCE\",\n"
-                 "                fact.reason, SourceEventNature.NORMAL, normalEvidence = true)\n"
-                 "        }\n\n")
+                 "        createMessageTransaction(\n"
+                 "            runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target,\n"
+                 "            uiSink = { fact ->\n"
+                 "                val origin = parseFloatingScope(fact.diagnosticScope, fact.generation, fact.transactionId)\n"
+                 "                val scope = origin ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)\n"
+                 "                publishFloating(scope, \"message.transaction\", fact.outcome?.name ?: \"FRAME_EVIDENCE\",\n"
+                 "                    fact.reason, SourceEventNature.NORMAL, normalEvidence = true)\n"
+                 "            }\n"
+                 "        )\n\n")
     app_path = root / app
     source = app_path.read_text(encoding="utf-8")
     anchor = "        val observation = observationOwner"

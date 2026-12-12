@@ -88,6 +88,10 @@ private val MESSAGE_FRAME_PROGRESS_EVIDENCE = setOf(
     "OCR_REUSED", "OCR_REUSED_PARTIAL"
 )
 
+private fun messageProgressEvidence(outcome: MessageOutcome?, reason: String): Boolean =
+    if (outcome == null) reason in MESSAGE_FRAME_PROGRESS_EVIDENCE
+    else outcome == MessageOutcome.SENT || outcome == MessageOutcome.ALREADY_COMPLETED
+
 class MessageFact(
     val outcome: MessageOutcome?,
     val reason: String,
@@ -103,8 +107,7 @@ class MessageFact(
     val rowIndex: Int? = null
 ) {
     val normalProgressEvidence: Boolean
-        get() = if (outcome == null) reason in MESSAGE_FRAME_PROGRESS_EVIDENCE
-        else outcome == MessageOutcome.SENT || outcome == MessageOutcome.ALREADY_COMPLETED
+        get() = messageProgressEvidence(outcome, reason)
 }
 
 internal fun messageHash(text: String) =
@@ -288,8 +291,9 @@ fun createMessageTransaction(
     data: ConversationReplies,
     ocr: OcrRecognition,
     target: MessageTarget,
+    uiSink: ((MessageFact) -> Unit)? = null,
     observe: ((MessageFact) -> Unit)? = null
-): MessageTransaction = MessageTransactionImpl(runtime, capture, input, ai, data, ocr, target, observe)
+): MessageTransaction = MessageTransactionImpl(runtime, capture, input, ai, data, ocr, target, uiSink, observe)
 
 internal class MessageTransactionImpl(
     private val runtime: PublicRuntime,
@@ -299,6 +303,7 @@ internal class MessageTransactionImpl(
     private val data: ConversationReplies,
     private val ocr: OcrRecognition,
     private val target: MessageTarget,
+    private val uiSink: ((MessageFact) -> Unit)? = null,
     private val observe: ((MessageFact) -> Unit)? = null
 ) : MessageTransaction {
     override val id = "message-" + UUID.randomUUID()
@@ -370,6 +375,14 @@ internal class MessageTransactionImpl(
         isCurrent = { active(auth) }
     )
 
+    private fun publishFact(outcome: MessageOutcome?, reason: String, create: () -> MessageFact) {
+        val visual = uiSink.takeIf { messageProgressEvidence(outcome, reason) }
+        if (visual == null && observe == null) return
+        val fact = create()
+        visual?.let { runCatching { it(fact) } }
+        observe?.let { runCatching { it(fact) } }
+    }
+
     private fun frame(
         auth: ChildAuthorization,
         taskId: String,
@@ -380,19 +393,26 @@ internal class MessageTransactionImpl(
         previous: Frame? = null,
         receiptSample: Int? = null
     ): Frame? {
-        val fact = observe?.let { sink ->
+        val fact = if (uiSink != null || observe != null) {
             val taskDigest = messageHash(taskId)
             val transactionId = messageHash(auth.token)
             val diagnosticScope = auth.diagnosticScope
             fun report(reason: String, attempt: Int, page: PageSnapshot?, rowIndex: Int?) {
                 runCatching {
-                    sink(MessageFact(null, reason, taskDigest, auth.generation.value,
-                        transactionId, diagnosticScope, phase, attempt, receiptSample,
-                        page?.version, page?.window?.windowId, rowIndex))
+                    publishFact(null, reason) {
+                        MessageFact(null, reason, taskDigest, auth.generation.value,
+                            transactionId, diagnosticScope,
+                            framePhase = phase.takeIf { observe != null },
+                            frameAttempt = attempt.takeIf { observe != null },
+                            receiptSample = receiptSample.takeIf { observe != null },
+                            pageVersion = if (observe != null) page?.version else null,
+                            windowId = if (observe != null) page?.window?.windowId else null,
+                            rowIndex = rowIndex.takeIf { observe != null })
+                    }
                 }
             }
             ::report
-        }
+        } else null
         // Reuse the actual frame only while the runtime still owns that exact snapshot.
         if (previous != null && active(auth) && runtime.isPageCurrent(auth, previous.page)) {
             fact?.invoke("FRAME_REUSED", 0, previous.page, null)
@@ -844,10 +864,10 @@ internal class MessageTransactionImpl(
                 runCatching { runtime.reportPageFact(auth, result.reason, pageNature) }
             }
             // Report the actual result before the parent consumes it; handoff is a separate fact.
-            observe?.let { sink ->
-                runCatching {
-                    sink(MessageFact(result.outcome, result.reason, messageHash(taskId),
-                        auth.generation.value, messageHash(auth.token), auth.diagnosticScope))
+            runCatching {
+                publishFact(result.outcome, result.reason) {
+                    MessageFact(result.outcome, result.reason, messageHash(taskId),
+                        auth.generation.value, messageHash(auth.token), auth.diagnosticScope)
                 }
             }
             // Only same-page handoff. Navigation to the list belongs to the actual conversation child.

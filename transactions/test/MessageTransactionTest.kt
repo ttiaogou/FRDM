@@ -277,6 +277,8 @@ class MessageTransactionTest {
         verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, deferGenerated = true)
         verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true, deferGenerated = true)
         verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false, reportUi = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportUi = true)
     }
 
     @Test fun actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt() {
@@ -301,7 +303,8 @@ class MessageTransactionTest {
         generateFirst: Boolean = false,
         deferGenerated: Boolean = false,
         partialFields: Boolean = false,
-        reportFacts: Boolean = true
+        reportFacts: Boolean = true,
+        reportUi: Boolean = false
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -415,6 +418,7 @@ class MessageTransactionTest {
             while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             var parent = checkNotNull(lease.get())
             val facts = mutableListOf<MessageFact>()
+            val visualFacts = mutableListOf<MessageFact>()
             val consumed = mutableListOf<Pair<ChildResult, MessageResult>>()
             val writes = mutableListOf<String>()
             var typed = ""
@@ -537,6 +541,10 @@ class MessageTransactionTest {
                             .apply { isAccessible = true }
                         ctor.newInstance("REPLY", null, "回", AiMetadata(AiProvider.CUSTOM, "fixture"), 1, false) as AiResult.Decision
                     }, replies, ocr, target,
+                    uiSink = if (reportUi) ({ fact ->
+                        visualFacts += fact
+                        error("Optional UI consumer failed")
+                    }) else null,
                     observe = if (reportFacts) ({ fact -> facts += fact }) else null)
                 val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
@@ -575,6 +583,22 @@ class MessageTransactionTest {
                     assertTrue(facts.any { it.outcome == MessageOutcome.SENT && it.normalProgressEvidence })
                 } else {
                     assertTrue(facts.isEmpty())
+                }
+                if (reportUi) {
+                    assertTrue(visualFacts.isNotEmpty())
+                    assertTrue(visualFacts.all { it.normalProgressEvidence })
+                    assertTrue(visualFacts.any { it.reason == "FRAME_MESSAGES_REUSED" })
+                    assertTrue(visualFacts.any { it.outcome == MessageOutcome.SENT })
+                    if (reportFacts) {
+                        assertEquals(facts.filter { it.normalProgressEvidence }.map { it.reason }, visualFacts.map { it.reason })
+                    } else {
+                        assertTrue(visualFacts.all {
+                            it.framePhase == null && it.frameAttempt == null && it.receiptSample == null &&
+                                it.pageVersion == null && it.windowId == null && it.rowIndex == null
+                        })
+                    }
+                } else {
+                    assertTrue(visualFacts.isEmpty())
                 }
                 assertTrue(data.clearVisit(visit))
                 assertTrue(data.pendingVisits("parent", scope.platform).isEmpty())

@@ -117,6 +117,25 @@ class TextInputTest {
         assertEquals(e.content.length, r.confirmedUtf16Length)
         assertFalse(r.lastWriteUnverified); assertEquals(InputFactNature.NORMAL, r.nature)
         assertEquals(parts.size + 1, e.reads)
+
+        for (withProgress in listOf(false, true)) {
+            val editor = Editor()
+            val observed = mutableListOf<Pair<Int, Int>>()
+            val delays = mutableListOf<Long>()
+            val withoutStart = input(editor, 500) { delays += it }.enter(
+                "editor", "", "你好，朋友呀",
+                onStarted = null,
+                onSegmentConfirmed = if (withProgress) ({ length, attempt ->
+                    observed += length to attempt
+                    error("Optional progress consumer failed")
+                }) else null
+            )
+            assertEquals(r, withoutStart)
+            assertEquals(e.writes, editor.writes)
+            assertEquals(e.reads, editor.reads)
+            assertEquals(waits, delays)
+            assertEquals(if (withProgress) confirmed else emptyList<Pair<Int, Int>>(), observed)
+        }
     }
     @Test fun oneGraphemeStillWaitsAndReads() {
         val e = Editor(); var waits = 0
