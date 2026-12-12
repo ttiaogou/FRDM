@@ -1001,6 +1001,44 @@ _RUNTIME_OWNER_EDITS = {
 }
 _RUNTIME_OWNER_CONFLICTS = ["runtime/control/PublicRuntimeImpl.kt", "runtime/test/RuntimeAuthorizationTest.kt"]
 
+# Actual post-migration source, verified against the fixed c72ebec CI artifact.
+# Only archive projections are removed; direct authorization and receipt assertions remain.
+_RUNTIME_SCALAR_EDITS = {
+    "runtime/api/RuntimeTypes.kt": (
+        "af1b6bb70e48839c6f4344528dd0d71e0d23534f7e9431da7cd073438849a974", "d3cc9c043bf8d7f79d0ebf76825ecd1f22ab15e735f583d130f1cc3c08566fff", [
+            (5, 6, ""),
+            (246, 247, ""),
+            (249, 250, ""),
+            (252, 255, ""),
+            (257, 258, ""),
+        ]),
+    "runtime/control/PublicRuntimeImpl.kt": (
+        "be70d1a657754beb1e34db1ba6f3146cff3f874dffadddc19f318ec0e4cd55da", "08cc53da0ae83824b21fe78c90b66b536ce8e6d6aeeaabe2a48ef3a1b09a7734", [
+            (179, 181, ""),
+            (183, 184, ""),
+            (205, 206, "                    diagnosticId(actionId), evidence?.version,\n"),
+            (210, 212, ""),
+            (213, 219, "                    roundOutcome, nature,\n"),
+            (254, 255, ""),
+            (260, 261, ""),
+            (266, 268, "        }\n"),
+            (1488, 1489, "                owner = child,\n"),
+            (1551, 1553, "            fun denied(action: PendingAction, reason: String, faultConfirmed: Boolean = false) {\n"),
+            (1555, 1556, "                    RuntimeFactOutcome.FAILURE, \"${phase}_$reason\", faultConfirmed\n"),
+            (1597, 1598, "                    }, faultConfirmed = queryFault)\n"),
+        ]),
+    "runtime/test/RuntimeAuthorizationTest.kt": (
+        "8fbc4378b253e05ed129b3bb82a0f7244dc1ce1e959b36340d5ac3fecc34581f", "128b1a3bbf8a13f1511d05fbd14fd081681e8007041a1481983f2ec7f8b2f5f1", [
+            (1316, 1317, "            val consumedResults = CopyOnWriteArrayList<Pair<ChildAuthorization, ChildResult>>()\n            val authorization = runtime.authorizeChild(root, business.version(), child) { owner, result ->\n                consumedResults += owner to result\n            }!!\n            assertEquals(root.token, authorization.parentToken)\n"),
+            (1329, 1329, "            assertTrue(consumedResults.isEmpty())\n"),
+            (1340, 1340, "            assertEquals(1, consumedResults.size)\n            assertSame(authorization, consumedResults.single().first)\n            assertEquals(success, consumedResults.single().second)\n"),
+            (1370, 1372, "            assertEquals(RuntimeFactOutcome.SUCCESS, receipt.outcome)\n"),
+            (1375, 1376, ""),
+            (1382, 1383, ""),
+            (1385, 1387, "            assertEquals(RuntimeFactOutcome.SUCCESS, childConsumed.outcome)\n"),
+        ]),
+}
+
 
 def apply_current_owner_edits(root, name, table=_CURRENT_OWNER_EDITS):
     import hashlib
@@ -1161,6 +1199,8 @@ def prepare_integrated_retirement(root, historical_evidence, out):
     for name in _RUNTIME_OWNER_EDITS:
         if name not in _RUNTIME_OWNER_CONFLICTS:
             apply_current_owner_edits(root, name, _RUNTIME_OWNER_EDITS)
+    for name in _RUNTIME_SCALAR_EDITS:
+        apply_current_owner_edits(root, name, _RUNTIME_SCALAR_EDITS)
     # No archive wait/driver/physical segment publishing is left on the actual
     # production paths; mixed archive tests and architecture gates remain pending.
     for name in _RUNTIME_OWNER_EDITS:
@@ -1183,7 +1223,8 @@ def prepare_integrated_retirement(root, historical_evidence, out):
         "reviewed_conflicts_resolved": resolved,
         "current_owner_adaptations": sorted(_CURRENT_OWNER_EDITS),
         "runtime_owner_adaptations": sorted(_RUNTIME_OWNER_EDITS),
-        "remaining_semantic_residue": ["RuntimeFact scalar archive projection needs consumer-by-consumer retirement; current scratch intermediate is not final UI-only payload.",
+        "retired_runtime_scalar_projections": ["windowId", "windowRevision", "obstruction", "parentTransactionId", "childResultStatus", "gestureStatus"],
+        "remaining_semantic_residue": ["RuntimeFact pageVersion/businessId/roundOutcome/queryStage/pageReadBoundary still require consumer and test mapping; current scratch intermediate is not final UI-only payload.",
                                         "OCR host optional diagnostic callback/string work and mixed test equivalence need final check.",
                                         "Final app mixed tests, ledger, architecture and workflow must be adapted and actually run."],
         "ocr_exclusive_cases_pending_ledger_retirement": [

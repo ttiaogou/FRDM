@@ -1,11 +1,13 @@
 # Main 检查点
 
-## 当前专项｜严格 T14 完整迁移：Runtime最终两处冲突和等待报告链适配（PARTIAL，FINAL_REVIEW_REQUIRED）
+## 当前专项｜严格 T14 完整迁移：Runtime归档标量消费链清理（PARTIAL，CI_PENDING，FINAL_REVIEW_REQUIRED）
 
 - 正式基线e78da355b31326489178350cd2040ebb2b84cbe4；独立验证分支audit/obs-t14-integrated-20261212，初始HEAD0fb396e8d432465149b2bbf858b7f26640631857，CI48974497171 SUCCESS，已下载artifact16617345202。实际migration-report记录14已解、2 Runtime冲突、7手工路径。读取AGENTS、第0/2/3/4/9/11/12/13/14/15及两治理规范；正式integration/Main不操作。
 - 本轮在本地真实候选树解决Runtime production/test两处冲突，并实际适配12个依赖路径。对最新CI artifact的source zip重新git apply实际candidate.patch，14个输入SHA、逐项修改后输出SHA、实际本地文件字节完全一致。git diff --check通过。Runtime仅保留单一事实入口，物理删除独占归档segment、历史对象、gesture投影、wait/driver/receipt wait报告及专属字段、UUID/分类加工；保留真实代次/操作权、driverGate、取消与中断标志恢复、真实动作回执、物理排空、回调异常和结果交接。当前RuntimeFact仍含历史标量证据（如pageVersion/parentTransactionId/roundOutcome等）供原混合测试使用，部分实际UI未消费；这是中间态，最终不得将它算作无消费者零加工，需要逐字段裁决并迁移测试，不能只凭旧探针PASS。
 - 导航保持实际8秒Future等待、timeout事实/迟到回执处理与InterruptedException传播；消息保持原ai.generate真实结果，删除两端仅归档的reportWaitFact/try-finally加工。手势引擎保留原command.plannedDurationMs+3000L真实schedule，删除onReceiptWaitStarted和专属回调；测试仅在临时树通过反射直接读取既有私有active.timeout真实ScheduledFuture核验id、deadline边界，不新增生产测试hook、补偿、独立调度或反向门禁。真实回执、派发轨迹、取消、后续物理排空/串行、父事务消费均保留；RuntimeAuthorization原39项名称不变，RuntimePage两处等待改查原executing槽，原保护断言需实际编译回归证明。招呼测试改用真实返回回执->release，PublicTransactionTest保留实际双回执身份和状态；导航原限时仍需最终架构检测证明。无新的正式测试删除。
 - 累计16/16三方冲突本地解决，14已CI复现，本轮2待远端复现。14个实际路径以固定输入/输出SHA记录于原探针，七手工路径（app混合测试、ledger、register、responsibility map、两架构检测、workflow）尚待适配，另有RuntimeFact标量和OCR host诊断接口等残留语义闭合；故不冒称严格T14通过。下一步集中完成这些实际残留/测试登记/门禁后直接完整构建与验证，不新增中间验收。十一项仅本轮静态自检，未执行Gradle/设备NOT_RUN；不核销，不合Main。
+
+- 本轮基线 `c72ebec9093f3e4afde931a188e466612c16d4ff`；CI 48976550606 SUCCESS 仅证明历史迁移，artifact 16617053413 固定源码包和 actual-deletion-full.patch 已在本地隔离树实际应用。完整阅读 AGENTS、第0至15分片及两治理规范。实际清理 RuntimeFact 的 windowId/windowRevision/obstruction/parentTransactionId/childResultStatus/gestureStatus 六项归档投影与生产端参数；仅删 RuntimeFact 中的投影，不删真实 WindowSnapshot/WindowObstruction、授权对象、手势结果或实际安全检查。保留 UI 实际消费的运行代次、事件、原因、关联 ID、连接/配置代次和分类。RuntimeAuthorization 原用例改用真实 parentToken、直接父回调消费对象与 ChildResult、实际 GestureResult/回执与排空断言。原测试名称不变，未增加生产机制；三个实际文件输入/输出SHA已核实，git diff --check PASS。剩余 pageVersion/businessId/roundOutcome/queryStage/pageReadBoundary、OCR host 及七手工路径待闭合；App 混合测试仍引用已退役归档字段，尚未达到编译/验收条件。远端本轮仅迁移复现，完整测试/双APK/设备证据未取得，不核销、不合 main。
 
 ## 最近验收｜严格 T14 完整迁移：App/OCR现行宿主剥离实际适配（PARTIAL，CI_PASS 48974497171）
 
