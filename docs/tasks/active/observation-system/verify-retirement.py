@@ -2,6 +2,7 @@
 """OBS T14: remove only observation and its actual integration in a detached worktree."""
 from pathlib import Path
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -39,6 +40,164 @@ def replace_span(root, name, start, end, replacement=""):
     a = source.index(start)
     b = source.index(end, a + len(start))
     path.write_text(source[:a] + replacement + source[b:], encoding="utf-8")
+
+
+def retire_ocr_observation_pipe(root):
+    """Remove the archive-only OCR plugin diagnostics wire in the detached tree.
+
+    Keep the host's existing typed request/result facts used by the floating UI,
+    Binder/image transfer, budget, cancellation, and plugin lifecycle contracts.
+    """
+    manager = "ocr/src/main/java/com/freedom/ocr/OcrManager.kt"
+    strip_lines(root, manager, lambda line:
+                line.strip() == "import com.freedom.ocr.api.OcrPerformanceDiagnostics")
+    replace_span(root, manager, "    val receivedRecords: Int? = null,", "    val hostFacts: Map<String, String> = emptyMap(),")
+    edit(root, manager,
+         "    droppedRecords: Int?,\n    faultConfirmed: Boolean",
+         "    faultConfirmed: Boolean")
+    edit(root, manager,
+         '    code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||\n'
+         '        code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (droppedRecords ?: 0) > 0 -> "ANOMALY"\n'
+         '    code == "OCR_CLIENT_REQUEST_FINISHED"',
+         '    code == "OCR_CLIENT_REQUEST_FINISHED"')
+    replace_span(root, manager, "/** The pipe is owned by the host request, not by identity strings supplied by its peer. */", "/** Decode the existing bounded textual diagnostic wire/host callbacks only at their boundary. */")
+    edit(root, manager,
+         "    droppedRecordsOverride: Int? = null,\n", "")
+    replace_span(root, manager, "    val received = Regex(", "    return OcrDiagnosticEvent(")
+    edit(root, manager, "        receivedRecords = receivedRecordsOverride ?: received,\n", "")
+    edit(root, manager, "        droppedRecords = droppedRecordsOverride ?: dropped,\n", "")
+    edit(root, manager, "        performanceFields = performance,\n", "")
+    edit(root, manager, "        nature = ocrDiagnosticNature(code, failureKind, droppedRecordsOverride ?: dropped, false),",
+         "        nature = ocrDiagnosticNature(code, failureKind, faultConfirmed = false),")
+    edit(root, manager,
+         "                        putString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID, requestId)\n", "")
+    replace_span(root, manager, "                        val diagnosticChannel = if (binderCallStartedAt == null) null else runCatching {", "                        val result = try {")
+    edit(root, manager,
+         "                            diagnosticChannel?.let {\n"
+         "                                runCatching { options.extras?.putParcelable(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD, it.writeEnd) }\n"
+         "                            }\n", "")
+    replace_span(root, manager,
+                 "                                // Result extras and the pipe carry independent transport evidence.",
+                 "                            }\n                        } catch (failure: Throwable) {")
+    edit(root, manager, "                            runCatching { options.extras?.remove(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD) }\n", "")
+    edit(root, manager, "                            runCatching { diagnosticChannel?.finishAsync(idleHandler) }\n", "")
+    edit(root, manager,
+         "                    previousState = transition.previous, stateSequence = transition.sequence,\n", "")
+    edit(root, manager,
+         "        performanceFields: Map<String, String> = emptyMap(),\n        previousState: OcrLifecycleState? = null,\n        stateSequence: Long? = null,\n", "")
+    edit(root, manager, "        waitLimitMs: Long? = null,\n", "")
+    edit(root, manager,
+         "                performanceFields = performanceFields, previousState = previousState,\n"
+         "                stateSequence = stateSequence, diagnosticScope = origin?.second,\n"
+         "                nature = ocrDiagnosticNature(code, failureKind, null, faultConfirmed),\n"
+         "                waitLimitMs = waitLimitMs\n",
+         "                diagnosticScope = origin?.second,\n"
+         "                nature = ocrDiagnosticNature(code, failureKind, faultConfirmed),\n")
+    # Budget facts remain enforced locally; the archive-only wait-limit attribute is not emitted.
+    edit(root, manager,
+         "            emitFact(origin, \"OCR_CLIENT_REQUEST_BUDGET\", requestId,\n"
+         "                waitLimitMs = if (hostDeadlineElapsedMs <= requestStartedAt) 0L\n"
+         "                else hostDeadlineElapsedMs - requestStartedAt)",
+         "            emitFact(origin, \"OCR_CLIENT_REQUEST_BUDGET\", requestId)")
+
+    host_test = "ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt"
+    pipe_cases = {
+        "pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt",
+        "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent",
+        "diagnosticDrainKeepsElapsedTimeAndStopsAtTerminalFrame",
+        "diagnosticDrainReportsMissingTerminalAndRejectedFrames",
+        "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
+    }
+    test_source = (root / host_test).read_text(encoding="utf-8")
+    for case in sorted(pipe_cases):
+        anchor = f"    @Test\n    fun {case}("
+        assert test_source.count(anchor) == 1, (host_test, case)
+        start = test_source.index(anchor)
+        end = test_source.index("\n    }", start) + len("\n    }")
+        test_source = test_source[:start] + test_source[end:].lstrip("\n")
+    test_source = test_source.replace(
+        '        assertEquals("ANOMALY", ocrDiagnosticEventFromMessage(\n'
+        '            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE received=2").nature)\n'
+        '        assertEquals("ANOMALY", ocrDiagnosticEventFromMessage(\n'
+        '            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=PLUGIN_END;received=2;dropped=1").nature)\n'
+        '        assertEquals("NORMAL", ocrDiagnosticEventFromMessage(\n'
+        '            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=PLUGIN_END;received=2;dropped=0").nature)\n', "")
+    edit_text = (
+        'OcrPluginFailureKind.OCR_WATCHDOG_FAILED, null, faultConfirmed = true)'
+    )
+    assert test_source.count(edit_text) == 1
+    test_source = test_source.replace(edit_text, 'OcrPluginFailureKind.OCR_WATCHDOG_FAILED, faultConfirmed = true)')
+    (root / host_test).write_text(test_source, encoding="utf-8")
+    strip_lines(root, host_test, lambda line:
+                line.startswith(("import com.freedom.ocr.api.OcrPluginDiagnosticWire", "import com.freedom.ocr.api.OcrPerformanceDiagnostics")))
+
+    plugin_service = "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt"
+    edit(root, plugin_service,
+         "import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log",
+         "import android.util.Log")
+    edit(root, plugin_service,
+         "import com.freedom.ocr.api.OcrPerformanceDiagnostics\n", "")
+    edit(root, plugin_service,
+         "                val requestId = options.extras\n"
+         "                    ?.getString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID)\n"
+         "                    ?.takeIf { it.isNotBlank() }\n"
+         "                    ?: nextRequestId(\"aidl\")\n"
+         "                Log.withRequest(requestId, options.extras) {",
+         "                val requestId = nextRequestId(\"aidl\")\n"
+         "                run {")
+    edit(root, plugin_service, "return@withRequest results", "return@run results")
+    replace_span(root, plugin_service, "                        val timings = mutableMapOf(", "                        logStage(requestId, \"IMAGE_DECODED\"")
+    edit(root, plugin_service,
+         "                        val runResult = recognizeBitmap(bitmap, options, requestId, timings)\n"
+         "                        val performance = performanceExtras(runResult, timings)\n",
+         "                        val runResult = recognizeBitmap(bitmap, options, requestId)\n")
+    edit(root, plugin_service,
+         "                        val results = runResult.results\n"
+         "                            .mapIndexed { index, item ->\n"
+         "                                item.toPluginResult().apply {\n"
+         "                                    // Request metrics belong to the first result only; each row retains its own quad.\n"
+         "                                    if (index == 0) extras?.putAll(performance)\n"
+         "                                }\n"
+         "                            }.toMutableList()",
+         "                        val results = runResult.results.map { it.toPluginResult() }.toMutableList()")
+    replace_span(root, plugin_service,
+                 "                        // Empty results have no OcrResult.extras carrier; log the same evidence locally.",
+                 "                        logStage(requestId, \"REQUEST_SUCCESS\"")
+    edit(root, plugin_service, "                putBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE, true)\n", "")
+    edit(root, plugin_service,
+         "        timings: MutableMap<String, Long>? = null,\n", "")
+    edit(root, plugin_service, "            return Log.withEngineRequest(requestId) {", "            return run {")
+    edit(root, plugin_service, "return@withEngineRequest", "return@run")
+    strip_lines(root, plugin_service, lambda line: "timings?.put(" in line)
+    replace_span(root, plugin_service, "    /** Copy existing SDK measurements only; never inspect recognized text for diagnostics. */", "    private fun PaddleResult.toPluginResult()")
+    for source in (
+        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt",
+        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/model/OcrModelManager.kt",
+        "ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt",
+    ):
+        edit(root, source,
+             "import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log",
+             "import android.util.Log")
+    for obsolete in (
+        "ocr/src/main/java/com/freedom/ocr/OcrPluginDiagnosticChannel.kt",
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginDiagnosticWire.kt",
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPerformanceDiagnostics.kt",
+        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt",
+    ):
+        (root / obsolete).unlink()
+
+    contract = "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt"
+    replace_span(root, contract, "    const val EXTRA_TOTAL_TIME_MS =", "    // Stable runtime exception signals")
+    edit(root, contract, "    const val EXTRA_DIAGNOSTIC_REQUEST_ID = \"com.freedom.ocr.extra.DIAGNOSTIC_REQUEST_ID\"\n", "")
+    edit(root, contract, "    const val CAPABILITY_DIAGNOSTIC_PIPE = \"com.freedom.ocr.capability.DIAGNOSTIC_PIPE\"\n", "")
+    edit(root, contract, "    const val EXTRA_DIAGNOSTIC_WRITE_FD = \"com.freedom.ocr.extra.DIAGNOSTIC_WRITE_FD\"\n", "")
+
+    ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    data = json.loads(ledger.read_text(encoding="utf-8"))
+    entry = next(item for item in data["gradle"] if item["path"] == host_test)
+    assert pipe_cases <= set(entry["cases"]), "Unregistered OCR pipe tests"
+    entry["cases"] = [case for case in entry["cases"] if case not in pipe_cases]
+    ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def retire(root):
@@ -87,6 +246,7 @@ def retire(root):
     ) = Unit""")
     replace_span(root, activity, "    companion object", "\n}",
                  "    companion object {\n        private const val OCR_IMAGE_REQUEST = 7302\n    }\n")
+    replace_span(root, activity, "    private fun copyAndVerifyExport(", "    companion object")
     strip_lines(root, activity, lambda line:
                 line.startswith("import com.freedom.observation.") or
                 line.startswith(("import android.provider.DocumentsContract", "import java.io.File",
@@ -209,7 +369,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     floating = "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt"
     replace_span(root, floating, "    private fun report(", "    companion object")
     strip_lines(root, floating, lambda line:
-                line.strip().startswith('report("') or line == "import com.freedom.FreedomApplication\n")
+                line.strip().startswith('report("'))
     home = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
     edit(root, home,
          """            val export = ImageView(context).apply {
@@ -230,6 +390,35 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     # dependency fixtures, actual registered tests and module graph checks.
     gate = "tools/architecture/verify.py"
     edit(root, gate, "    observation(root)\n", "")
+    edit(root, gate,
+         '        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPerformanceDiagnostics.kt": {"OcrPerformanceDiagnostics", "OcrSlowCallObservation"},\n', "")
+    edit(root, gate,
+         '        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginDiagnosticWire.kt": {"OcrPluginDiagnosticWire"},\n', "")
+    edit(root, gate,
+         '    assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host\n'
+         '    assert re.search(r"source\\.submit\\(\\s*ObservationRecord\\.fromAccessibility\\(", host), "Missing accessibility fact submission"',
+         '    assert "AccessibilityAccess.installDiagnosticSink" in host\n'
+         '    if (root / "observation").is_dir():\n'
+         '        assert "Observation.forProcess(" in host\n'
+         '        assert re.search(r"source\\.submit\\(\\s*ObservationRecord\\.fromAccessibility\\(", host), "Missing accessibility fact submission"\n'
+         '    else:\n'
+         '        assert "AccessibilityDiagnosticKind.CONNECTED" in host and "AccessibilityDiagnosticKind.DISCONNECTED" in host\n'
+         '        assert "FloatingWindowService.feedbackChanged()" in host\n')
+    boundary_tests = "tools/architecture/test_module_boundaries.py"
+    replace_span(root, boundary_tests,
+                 "    def test_observation_semantic_factories_preserve_host_submission_boundary(self):",
+                 "    def test_independent_capability_rejects_reexposure(self):",
+                 """    def test_retired_observation_keeps_only_runtime_ui_fact_consumers(self):
+        source_root = Path(__file__).resolve().parents[2]
+        host = (source_root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
+        self.assertFalse((source_root / "observation").exists())
+        self.assertIn("runtimeImpl.installRuntimeFactSink", host)
+        self.assertIn("publishRuntimeVisual(fact", host)
+        self.assertIn("AccessibilityDiagnosticKind.CONNECTED", host)
+        self.assertIn("AccessibilityDiagnosticKind.DISCONNECTED", host)
+        self.assertNotRegex(host, r"com\\.freedom\\.observation|ObservationRecord|Observation\\.forProcess")
+
+""")
     # Only in the detached copy, remove tests of the deleted observation adapter.
     # The mixed OCR empty-result test retains its real UI assertion. Production
     # test sources and the ordinary full-CI ledger are never changed.
@@ -282,6 +471,14 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     assert (root / app_test).is_file()
     (root / app_test).unlink()
     data["gradle"] = [entry for entry in data["gradle"] if entry["path"] != app_test]
+    boundary_entry = next(entry for entry in data["python"]
+                          if entry["path"] == "tools/architecture/test_module_boundaries.py")
+    assert "test_observation_semantic_factories_preserve_host_submission_boundary" in boundary_entry["cases"]
+    boundary_entry["cases"] = [
+        "test_retired_observation_keeps_only_runtime_ui_fact_consumers"
+        if case == "test_observation_semantic_factories_preserve_host_submission_boundary" else case
+        for case in boundary_entry["cases"]
+    ]
     entries = [entry for entry in data["gradle"] if entry["path"] == ocr_test]
     assert len(entries) == 1
     registered = entries[0]["cases"]
@@ -290,6 +487,8 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     assert "successfulEmptyOcrResultRemainsDistinctFromFailure" in entries[0]["cases"]
     assert len(entries[0]["cases"]) == len(registered) - len(observation_cases)
     ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    retire_ocr_observation_pipe(root)
 
     workflow = root / ".github/workflows/android-build.yml"
     source = workflow.read_text(encoding="utf-8")
@@ -301,7 +500,10 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     strip_lines(root, "docs/audits/AUDIT_REGISTER.md", lambda line: line.startswith("| MAIN-OBS-001 |"))
     run(root, "git", "add", "-A")
     residual = re.compile(r"com\.freedom\.observation\b|Observation\.forProcess\s*\(|ObservationRecord\s*\(|"
-                          r"\b(?:installObservationSink|readFaultScreenshot|readFaultNodes|reportFloating)\s*\(")
+                          r"\b(?:installObservationSink|readFaultScreenshot|readFaultNodes|reportFloating|"
+                          r"OcrPluginDiagnosticChannel|OcrPluginDiagnosticWire|OcrPerformanceDiagnostics|"
+                          r"OcrPluginDiagnosticRelay|CAPABILITY_DIAGNOSTIC_PIPE|EXTRA_DIAGNOSTIC_WRITE_FD|"
+                          r"EXTRA_DIAGNOSTIC_REQUEST_ID)\b")
     for name in verify.tracked_paths(root):
         if name.startswith(("docs/", "tools/architecture/")) or verify.test_source(name):
             continue
@@ -311,8 +513,11 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
         if name.startswith("app/src/main/") and file.suffix in {".kt", ".java"}:
             assert not residual.search(file.read_text(encoding="utf-8")), f"OBS host residue: {name}"
         if file.suffix in {".kt", ".java", ".xml", ".gradle", ".kts", ".yml"}:
-            assert not re.search(r"com\.freedom\.observation\b|:observation\b", file.read_text(encoding="utf-8")), \
-                f"OBS dependency residue: {name}"
+            match = re.search(r"com\.freedom\.observation\b|:observation\b|OcrPluginDiagnosticChannel|"
+                                 r"OcrPluginDiagnosticWire|OcrPerformanceDiagnostics|OcrPluginDiagnosticRelay|"
+                                 r"CAPABILITY_DIAGNOSTIC_PIPE|EXTRA_DIAGNOSTIC_WRITE_FD|EXTRA_DIAGNOSTIC_REQUEST_ID",
+                                 file.read_text(encoding="utf-8"))
+            assert not match, f"OBS dependency residue: {name}: {match.group(0)}"
     app_host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
     assert app_host.count("AccessibilityAccess.installDiagnosticSink") == 1
     assert "AccessibilityDiagnosticKind.CONNECTED" in app_host and "AccessibilityDiagnosticKind.DISCONNECTED" in app_host
@@ -324,20 +529,29 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     tasks = sorted({f":{Path(module).name}:{report.split('/')[-1]}"
                     for entry in data["gradle"]
                     for module, report in [entry["report"].split("/build/", 1)]})
+    ocr_cache = Path(os.environ.get("FREEDOM_OCR_CACHE_DIR", Path.home() / ".cache/freedom-ocr"))
     run(root, "gradle", "--no-daemon", "--build-cache",
-        f"-PfreedomOcrCacheDir={Path.home() / '.cache/freedom-ocr'}",
+        f"-PfreedomOcrCacheDir={ocr_cache}",
         *tasks, ":app:assembleDebug", ":ocr-plugin:assembleDebug")
     run(root, sys.executable, "tools/architecture/verify.py", "--gradle-results")
-    apks = list((root / "app/build/outputs/apk/debug").glob("*.apk"))
-    assert len(apks) == 1
-    run(root, sys.executable, "tools/architecture/verify.py", "--apk", str(apks[0]))
+    app_apks = list((root / "app/build/outputs/apk/debug").glob("*.apk"))
+    ocr_apks = list((root / "ocr-plugin/build/outputs/apk/debug").glob("*.apk"))
+    assert len(app_apks) == 1 and len(ocr_apks) == 1
+    run(root, sys.executable, "tools/architecture/verify.py", "--apk", str(app_apks[0]))
     import zipfile
-    with zipfile.ZipFile(apks[0]) as archive:
-        dex = [name for name in archive.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
-        assert dex, "No DEX evidence"
-        for name in dex:
-            assert b"Lcom/freedom/observation/" not in archive.read(name), "Observation remains in APK"
-    print("OBS_T14_PASS: isolated retirement, retained regression, APK and reverse scan", flush=True)
+    for apk in app_apks + ocr_apks:
+        with zipfile.ZipFile(apk) as archive:
+            dex = [name for name in archive.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
+            assert dex, f"No DEX evidence in {apk.name}"
+            for name in dex:
+                data = archive.read(name)
+                assert b"Lcom/freedom/observation/" not in data, f"Observation remains in {apk.name}"
+                for retired_symbol in (b"Lcom/freedom/ocr/OcrPluginDiagnosticChannel;",
+                                       b"Lcom/freedom/ocr/api/OcrPluginDiagnosticWire;",
+                                       b"Lcom/freedom/ocr/api/OcrPerformanceDiagnostics;",
+                                       b"Lcom/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay;"):
+                    assert retired_symbol not in data, f"OCR archive diagnostics remain in {apk.name}: {retired_symbol!r}"
+    print("OBS_T14_PASS: isolated retirement, retained regression, dual APK and DEX reverse scan", flush=True)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,12 @@
 # Main 检查点
 
-## 五候选整合 Task9｜观测源端残留与剥离探针（施工中）
+## 五候选整合 Task10｜最终物理剥离探针（本地 PASS，最终 CI 待核）
 
-- 基于 Task8 已推送/CI通过的 `dca68438a19130a71ade40fd6d1a44579ed1669d`。定向复核发现 `PublicRuntimeImpl` 的 `installObservationSink` 同时送达现有浮窗 UI 与归档，名称错误表达了 Observation 所有权；已将入口/字段及全部生产、测试、架构引用改为 `installRuntimeFactSink`，不改事实、权限、锁、执行顺序或消费者行为。当前本地架构检查、`git diff --check`、accessibility/runtime/transactions/observation/app 单元测试通过；完整远端 CI 待提交。
-- Task10 detached 删除探针发现旧锚点无法匹配当前 MainActivity/FreedomApplication，并会一并删掉 UI 事实消费者。已更新脚本的隔离转换：保留运行事实、OCR/AI/输入/消息的既有 FloatingRunFeedback 回调和无障碍连接 UI 更新；仅移除归档消费、导出入口及归档专属适配。隔离脚本仍在增量验证，尚未宣称最终物理剥离、全模块回归、双 APK 或 DEX 检查通过。
-- 当前恢复点：Task9 脚本仍需通过当前 HEAD 的 detached 验证并经完整 CI；随后运行 Task10 最终物理剥离、全注册模块回归、主/OCR APK及DEX反向检查，记录最终 SHA CI。手势 continuation、真实设备、OCR跨进程设备行为均按任务书条件记录 NOT_RUN；不合入 Main。
+- Task9 完成：`PublicRuntimeImpl.installObservationSink` 实际向现有浮窗 UI 和归档共同投递运行事实；已将入口、字段及生产/测试/架构引用迁为 `installRuntimeFactSink`，不改事实、权限、锁、顺序或消费者。提交 `f84222f4026bf8d9e18f0a762fdd4661ca0d15dc` 已推送；CI [48914549703](https://github.com/ttiaogou/FRDM/actions/runs/48914549703) completed/success。
+- Task10 在该 HEAD 的独立 detached worktree 执行删除模拟。保留 `RuntimeFact`→FloatingRunFeedback、OCR/AI/输入/消息既有 UI 事实，以及无障碍连接反馈；删除 Observation 模块与实际归档接线、导出入口和仅供归档的适配。定向反查还退役 OCR 跨进程诊断管道：删除宿主 pipe reader、wire、性能元数据合同、插件 relay 和接线；`OcrPluginService` 保留 Android Log 输出、图片识别、原 AIDL v1、请求预算、取消、Binder/注册代次和资源释放。OCR 识别保护测试继续保留，隔离测试登记只移除依赖已删除 wire/观测适配的用例。
+- Task10 本地证据：`verify-retirement.py` 输出 `OBS_T14_PASS`；49 项 Python 架构测试通过；架构准入通过；全部剩余登记 Gradle 模块测试、`:app:assembleDebug` 与 `:ocr-plugin:assembleDebug` 成功；`--gradle-results` 通过；主 APK Manifest 检查通过；主/OCR 两个 APK 所有 DEX 均无 Observation、OCR diagnostic pipe/wire/performance/relay 类；反向扫描未发现 Observation 接线或 OCR pipe/wire/relay 源码残留。隔离 worktree 已清理，正式施工树未删除 Observation。
+- Task10 十一项自检：1 根因 PASS（以最终隔离树反查真实归档依赖，移除模块及执行接线）；2 职责 PASS（浮窗事实和 OCR 正常识别保留在原业务/UI及 OCR 所有者）；3 故障隔离 PASS（OCR 请求异常、取消、预算及 Binder 释放路径保留）；4 前置条件 PASS（未增加识别或业务准入）；5 依赖 PASS（无 Observation/OCR pipe/wire/relay 反向残留，架构检测通过）；6 副作用 PASS（识别结果仍经原 AIDL/host 返回，归档删除不拥有资源）；7 异常 PASS（现有 OCR typed failure 与 Runtime/gesture保护用例继续执行）；8 闭环 PASS（完整登记模块测试、双 APK、Manifest、双 APK DEX及 T14）；9 重复实现 PASS（删除 OCR 观测管道和 relay，不留兼容旁路）；10 预留 PASS（不新增组件、线程、模块或协议）；11 防御 PASS（原图像预算、host deadline、取消、Binder验证、重试与资源释放保持）。设备级事实未验，标记 NOT_RUN，不把软件模拟等同真机。
+- 当前恢复点：施工 HEAD 仍为 `f84222f4026bf8d9e18f0a762fdd4661ca0d15dc`；Task10 脚本/本检查点待原子提交并推送，随后须核实该 SHA 完整 CI。真机手势连续段、OCR 跨进程实际设备行为和设备故障现场均 `NOT_RUN`；本任务不授权合入 Main。
 
 ## 五候选整合分支连续施工恢复点（2026-12-11）
 
