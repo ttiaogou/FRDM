@@ -1679,6 +1679,121 @@ def preserve_host_ui_scope_protection(root):
     print("Third batch: preserved mixed host source-scope protection through the retained actual UI parser", flush=True)
 
 
+
+def retire_runtime_gesture_projection(root):
+    # The real gesture command, safety intent, callback and receipt are not
+    # retired. Only the archive projection in the common fact is removed.
+    types = "runtime/api/RuntimeTypes.kt"
+    replace_span(root, types,
+                 "    /** Requested intent, not a claim about the actual generated trajectory. */",
+                 "    val gestureStatus:")
+    edit(root, types, "    val gestureReason: String? = null,\n"
+         "    val generatedGestureStart: Pair<Float, Float>? = null,\n"
+         "    val generatedGestureEnd: Pair<Float, Float>? = null,\n", "")
+    runtime = "runtime/control/PublicRuntimeImpl.kt"
+    edit(root, runtime, "        gestureRequest: GestureIntentRequest? = null,\n", "")
+    replace_span(root, runtime, "            val intent = gestureRequest?.intent", "            sink(\n                RuntimeFact(")
+    replace_span(root, runtime, "                    gestureKind = when (intent) {", "                    gestureStatus = gestureResult?.status,")
+    replace_span(root, runtime, "                    gestureReason = gestureResult?.reason?.takeIf", "                    queryStage = queryStage, pageReadBoundary = pageReadBoundary")
+    edit(root, runtime, "waitLimitMs = waitLimitMs, gestureRequest = action.request, gestureResult = gestureResult",
+         "waitLimitMs = waitLimitMs, gestureResult = gestureResult")
+    edit(root, runtime, "actionId = request.id, gestureRequest = request", "actionId = request.id")
+    test = "runtime/test/RuntimeAuthorizationTest.kt"
+    # Check exactly what the real execution port receives, not the removed
+    # copy of the requested intent. Keep authority and action order assertions.
+    p = root / test
+    source = p.read_text(encoding="utf-8")
+    case = "    @Test fun onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff()"
+    start = source.index(case)
+    end = source.index("\n    @Test fun ", start + len(case))
+    body = source[start:end]
+    old = "        var listener: GestureListener? = null\n"
+    assert body.count(old) == 1
+    body = body.replace(old, old + "        val submittedRequests = CopyOnWriteArrayList<GestureIntentRequest>()\n")
+    old = "                listener = callback\n"
+    assert body.count(old) == 1
+    body = body.replace(old, old + "                submittedRequests += request\n")
+    old = """            for (fact in listOf(submitted, dispatched, receipt)) {
+                assertEquals("TAP", fact.gestureKind)
+                assertEquals(ScreenBounds(10, 10, 30, 30), fact.gestureBounds)
+                assertEquals(100L, fact.gestureDurationMs)
+            }"""
+    assert body.count(old) == 1
+    body = body.replace(old, """            assertEquals(listOf(request.id, unknownRequest.id), submittedRequests.map { it.id })
+            assertEquals(request.intent, submittedRequests.first().intent)
+            assertEquals(unknownRequest.intent, submittedRequests.last().intent)""")
+    for old, new in (
+        ("            assertNull(submitted.generatedGestureStart)\n", ""),
+        ("            assertNull(dispatched.generatedGestureEnd)\n", ""),
+        ("            assertEquals(17.5f to 18f, receipt.generatedGestureStart)", "            assertEquals(17.5f to 18f, child.receipts.single().result.generatedStart)"),
+        ("            assertEquals(19f to 18.25f, receipt.generatedGestureEnd)", "            assertEquals(19f to 18.25f, child.receipts.single().result.generatedEnd)"),
+        ('            assertEquals("platform_callback_timeout", unknownReceipt.gestureReason)', '            assertEquals("platform_callback_timeout", unknownReceipt.reason)'),
+    ):
+        assert body.count(old) == 1, (old, body.count(old))
+        body = body.replace(old, new)
+    p.write_text(source[:start] + body + source[end:], encoding="utf-8")
+    forbidden = re.compile(r"\b(?:gestureKind|gestureDirection|gestureBounds|gestureDurationMs|gestureReason|generatedGestureStart|generatedGestureEnd|gestureRequest)\b")
+    residues = []
+    for name in sorted(verify.tracked_paths(root)):
+        f = root / name
+        if not f.is_file() or f.suffix != ".kt":
+            continue
+        # A real business request may legitimately have this local variable
+        # name. Restrict the removed parameter to its former runtime owner.
+        for number, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            for match in forbidden.finditer(line):
+                if match.group(0) == "gestureRequest" and name != runtime:
+                    continue
+                residues.append(f"{name}:{number}: {match.group(0)}")
+    for residue in residues:
+        print("Runtime archive gesture residue:", residue, flush=True)
+    assert not residues, f"Runtime archive gesture projection residual references: {len(residues)}"
+    print("Third batch: archive gesture projection retired; actual request and child receipt checked", flush=True)
+
+
+def print_mixed_host_regression_mapping(root):
+    # A case name match proves presence, not full assertion equivalence.
+    # Retain the mapping as evidence to be reviewed, not a closure verdict.
+    mapping = {
+        "hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary": {
+            "gesture/test/GestureStandaloneTest.kt": ["retainedPointerReleaseEvidenceDoesNotReplaceCommandReceiptOrDrain", "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain"]},
+        "producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity": {
+            "app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt": ["producerScopeRejectsConflictingGenerationAndTransactionWithoutArchive"]},
+        "hostPreservesReadFailureAndLocalNodeEvidence": {
+            "runtime/test/RuntimePageObservationTest.kt": ["capturePreservesRejectedQueryDetailsAtEveryReadBoundary", "contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority"]},
+        "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation": {
+            "runtime/test/RuntimeAuthorizationTest.kt": ["interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker"]},
+        "runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock": {
+            "runtime/test/RuntimeAuthorizationTest.kt": ["childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes", "childResultWaitingForDriverIsConsumedOnlyWhileItsHandoffIsCurrent"]},
+        "runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation": {
+            "runtime/test/RuntimeAuthorizationTest.kt": ["interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker"]},
+        "runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart": {
+            "runtime/test/RuntimeAuthorizationTest.kt": ["stoppedOrRevokedChildrenCannotReturnOrReacquire", "interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker"]},
+        "runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation": {
+            "runtime/test/RuntimeAuthorizationTest.kt": ["nestedChildReturnsOnlyToItsDirectParentWithoutReadmission", "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff", "establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain"]},
+        "storageCommitAndReceiptDoNotAwaitObservationValidation": {
+            "conversation/test/ConversationDataTest.kt": ["storageTransitionsRetainTaskAndDispatchIdentityWithoutReporter", "reservationPersistsBeforeDispatchAndUnknownSurvivesRestart", "receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision"]},
+        "actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked": {
+            "input/test/TextInputTest.kt": ["observationCallbackCannotChangeVerifiedInputResult", "requiresActualReadbackEvenWhenWriteAccepted", "stopsOnRevocationBeforeOrAfterWrite"]},
+        "actualAiGenerationAndCancellationDoNotAwaitObservationValidation": {
+            "ai/test/AiModelSystemTest.kt": ["transportFactsAndResponseMetadataSurviveCallerCancellation", "httpTransportReportsOnlyReachedStages", "cancelledOrChangedContextStopsRetry"]},
+        "actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation": {
+            "transactions/test/MessageTransactionTest.kt": ["generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment", "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt", "originalDraftResumesThroughActualWorkerAndParentReceiptAfterRestart"]},
+        "actualActivityReportMethodsReturnWhileObservationWriterIsBlocked": {},
+    }
+    ledger = json.loads((root / "docs/audits/TEST-OWNERSHIP-LEDGER.json").read_text(encoding="utf-8"))
+    cases = {entry["path"]: set(entry["cases"]) for entry in ledger["gradle"]}
+    for old, targets in mapping.items():
+        for file, names in targets.items():
+            assert set(names) <= cases[file], (old, file, names)
+            source = (root / file).read_text(encoding="utf-8")
+            for case in names:
+                assert re.search(r"\bfun\s+" + re.escape(case) + r"\s*\(", source), (file, case)
+        print("Mixed host regression mapping (presence verified; equivalence review pending):",
+              old, json.dumps(targets, ensure_ascii=False), flush=True)
+    print("Activity archive-only reporting case has no surviving method; actual UI behavior review remains separate", flush=True)
+
+
 def verify_second_batch_residue(root):
     forbidden = re.compile(r"\b(?:DataFactKind|DataFact|onStarted|wireDigest|transportElapsedMs|lastTransportStage|cancellationSource)\b")
     # 'onStarted' may be a real platform lifecycle elsewhere; scope it to input.
@@ -1935,6 +2050,8 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     verify_remaining_second_batch_residue(root)
     retire_unconsumed_accessibility_facts(root)
     preserve_host_ui_scope_protection(root)
+    retire_runtime_gesture_projection(root)
+    print_mixed_host_regression_mapping(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
 
@@ -1997,8 +2114,15 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
                 for retired_symbol in (b"Lcom/freedom/ocr/OcrPluginDiagnosticChannel;",
                                        b"Lcom/freedom/ocr/api/OcrPluginDiagnosticWire;",
                                        b"Lcom/freedom/ocr/api/OcrPerformanceDiagnostics;",
-                                       b"Lcom/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay;"):
-                    assert retired_symbol not in data, f"OCR archive diagnostics remain in {apk.name}: {retired_symbol!r}"
+                                       b"Lcom/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay;",
+                                       b"Lcom/freedom/accessibility/api/AccessibilityFaultContext;",
+                                       b"Lcom/freedom/accessibility/api/AccessibilityFaultNodes;",
+                                       b"Lcom/freedom/accessibility/api/AccessibilityFaultScreenshot;",
+                                       b"Lcom/freedom/accessibility/api/CapturePurpose;",
+                                       b"Lcom/freedom/gesture/api/GestureSegmentFact;",
+                                       b"Lcom/freedom/conversation/api/DataFact;",
+                                       b"Lcom/freedom/conversation/api/DataFactKind;"):
+                    assert retired_symbol not in data, f"Retired archive type remains in {apk.name}: {retired_symbol!r}"
     print("OBS_T14_PASS: isolated retirement, retained regression, dual APK and DEX reverse scan", flush=True)
 
 
