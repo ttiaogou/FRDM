@@ -1,6 +1,15 @@
 # Main 检查点
 
-## 当前专项｜输入、消息事务与会话数据实际消费者收敛（CI_PENDING）
+## 当前专项｜悬浮窗真实异常及资源生命周期闭合候选（CI_PENDING）
+
+- 基线 64d0a12ff7bf87ee3e5d6b6e6285393ca77cfa5d，CI48955084330 SUCCESS 已核实；唯一授权候选 integration/five-candidates-20261211，Main 不操作。阅读 AGENTS.md 及服务/可视化/并发/异常/观测/测试规则；核对 MainActivity 启停与错误提示、FreedomApplication 唯一停止入口与归档接线、FloatingWindowService 完整生命周期、原混合T14退役路径。
+- 请求桌面：全局运行停止仍由原runtime入口完成，HOME请求单次执行；抛RuntimeException时悬浮窗本地Toast明确运行已停止、桌面请求失败，原归档记录仅消费事实；无失败重启、额外全局停止、重试或模拟手势。成功事件仅称HOME已请求，不证明桌面实际前台。
+- 窗口释放：先撤销当前Service的active/计时/动画/点击状态及持有引用，真实view撤销点击/触摸监听、可点击/聚焦并置GONE，再单次removeViewImmediate；正常返回才记录window.detached/WINDOW_REMOVED，未确认移除时保留失败事实及本地提示，不再无条件伪称成功，未有窗口也不伪造移除事实。物理移除失败后系统资源是否最终清理仍需真机验证，不能以本地失活或成功返回冒充设备实证。
+- 解除AppOps监听失败明确提示与记录；权限回调在投递及执行时均验证原active实例，active在真实attach后、注册监听前建立，销毁即撤销，避免已销毁实例回调继续控制服务。窗口移除、监听解除、前台服务收尾采用同文件实际执行的try/finally独立阶段，super.onDestroy在finally；不以归档结果决定任何清理。无新增管理器、线程、队列、状态机、重试或业务门禁。未改手势可视化执行、原双击阈值、正常运行视觉及全局运行权威。
+- 现有FloatingWindowContractTest增独立A05用例并登记：实际单次平台操作结果辅助函数与实际teardown阶段执行函数验证成功、HOME拒绝、移除异常、监听解除异常及后续独立清理顺序；反馈模型原代次停止/启动保护仍成立。JVM不实例化真实Android Service，不能证明真实窗口释放/Toast/系统HOME/权限回调行为。T14脚本移除归档专属成功分支但保留本地真实失败处理；未运行严格T14。本地完整编译未执行，CI_PENDING，Android真机NOT_RUN，不核销。
+- 十一项自检：根因、职责、前置、依赖、副作用、重复、预留、防御源码核对；隔离、异常及软件闭环待CI，物理窗口及监听资源闭环待设备。下一目标混合测试逐断言等效保护；最终严格T14及五候选成果总闭合仍PENDING。
+
+## 最近验收｜输入、消息事务与会话数据实际消费者收敛（CI_PASS 48955084330）
 
 - 基线 ce23791a9197f85cc8ed8e535fb2b1d9e866a53d，CI48953948693 SUCCESS 已核实；唯一授权候选 integration/five-candidates-20261211，Main 不操作。阅读 AGENTS.md 及适用输入、AI安全、并发、通信、异常、观测与测试规则；反查 TextInput/InputExecution、消息事务及MessageParser/MessageVisualOcr、会话数据工厂、DataFact、宿主、测试与退役脚本。
 - 输入：原宿主归档开始回调已可空、分段和终态实际UI需要保留；原执行层仍以空函数代替缺消费者，现沿原接口传实际可空回调，未安装不调用；不新增输入读取/等待/写入/前置条件，原InputResult、精确回读和取消/未确认分类保留；宿主UI失败不再跳过已有归档提交，归档仍实际可空且只构造需提交事实。

@@ -3,6 +3,8 @@ package com.freedom.ui.floating
 import com.freedom.ui.components.RunVisual
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +40,37 @@ class FloatingWindowContractTest {
         assertTrue(clicks.click(1600))
         assertFalse(clicks.isPending(1600))
         assertFalse(clicks.click(1700))
+    }
+
+    @Test fun platformHomeAndReleaseFailuresStayLocalAndAreNeverRetried() {
+        val feedback = FloatingRunFeedback()
+        assertTrue(feedback.start(7))
+        assertTrue(feedback.stop(7))
+        var requests = 0
+        val denied = SecurityException("home request rejected")
+        assertSame(denied, floatingPlatformFailure { requests++; throw denied })
+        assertEquals(1, requests)
+        assertEquals(RunVisual.CONNECTED, feedback.presentation(true).visual)
+        assertNull(floatingPlatformFailure { requests++ })
+        assertEquals(2, requests)
+
+        val removal = IllegalArgumentException("window removal unconfirmed")
+        val calls = mutableListOf<String>()
+        val unwatch = IllegalStateException("listener removal failed")
+        for (failure in listOf(null, removal, unwatch)) {
+            calls.clear()
+            assertSame(failure, floatingPlatformFailure {
+                floatingReleaseResources(
+                    remove = { calls += "remove"; if (failure === removal) throw removal },
+                    unwatch = { calls += "unwatch"; if (failure === unwatch) throw unwatch },
+                    finish = { calls += "foreground" }
+                )
+            })
+            assertEquals(listOf("remove", "unwatch", "foreground"), calls)
+        }
+        assertTrue(feedback.start(8))
+        assertSame(unwatch, floatingPlatformFailure { throw unwatch })
+        assertEquals(8L, feedback.presentation(true).generation)
     }
 
     @Test fun lateClickStartsNewPairAndDragOrCancelClearsPair() {

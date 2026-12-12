@@ -24,6 +24,7 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.Toast
 import com.freedom.FreedomApplication
 import com.freedom.R
 import com.freedom.ui.components.dp
@@ -72,9 +73,9 @@ class FloatingWindowService : Service() {
         if (refreshPosted.compareAndSet(false, true)) main.post(refresh)
     }
     private val permissionChanged = AppOpsManager.OnOpChangedListener { op, pkg ->
-        if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && pkg == packageName) {
+        if (active === this && op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && pkg == packageName) {
             main.post {
-                if (!Settings.canDrawOverlays(this)) {
+                if (active === this && !Settings.canDrawOverlays(this)) {
                     report("permission.revoked", false, "OVERLAY_PERMISSION_REVOKED")
                     stopSelf()
                 }
@@ -108,8 +109,8 @@ class FloatingWindowService : Service() {
                 return START_NOT_STICKY
             }
             attachLauncher()
-            appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, permissionChanged)
             active = this
+            appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, permissionChanged)
             refreshIndicator()
             stateChanged?.invoke()
             report("window.attached", true, "WINDOW_ADDED")
@@ -217,12 +218,15 @@ class FloatingWindowService : Service() {
         refreshIndicator()
         stateChanged?.invoke()
         // Explicit user action only; do not inject a gesture or use the business navigation path.
-        try {
+        val failure = floatingPlatformFailure {
             startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        if (failure != null) {
+            report("run.home_failed", false, failure.javaClass.simpleName)
+            Toast.makeText(this, "运行已停止，无法返回桌面", Toast.LENGTH_SHORT).show()
+        } else {
             report("run.home_requested", true, "USER_DOUBLE_CLICK_STOP")
-        } catch (e: RuntimeException) {
-            report("run.home_failed", false, e.javaClass.simpleName)
         }
     }
 
@@ -338,10 +342,18 @@ class FloatingWindowService : Service() {
     }
 
     private fun removeWindow(view: View) {
-        try {
-            windows.removeViewImmediate(view)
-        } catch (e: RuntimeException) {
-            report("window.remove_failed", false, e.javaClass.simpleName)
+        // Relinquish local interaction even when the system cannot confirm removal.
+        view.setOnClickListener(null)
+        view.setOnTouchListener(null)
+        view.isClickable = false
+        view.isFocusable = false
+        view.visibility = View.GONE
+        val failure = floatingPlatformFailure { windows.removeViewImmediate(view) }
+        if (failure != null) {
+            report("window.remove_failed", false, failure.javaClass.simpleName)
+            Toast.makeText(this, "悬浮窗移除未确认", Toast.LENGTH_SHORT).show()
+        } else {
+            report("window.detached", true, "WINDOW_REMOVED")
         }
     }
 
@@ -363,18 +375,32 @@ class FloatingWindowService : Service() {
         if (active === this) active = null
         main.removeCallbacksAndMessages(null)
         animation?.cancel()
+        animation = null
         clicks.reset()
-        launcher?.let(::removeWindow)
+        val view = launcher
         launcher = null
         image = null
         capsule = null
         displayedVisual = null
         params = null
-        runCatching { appOps.stopWatchingMode(permissionChanged) }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stateChanged?.invoke()
-        report("window.detached", true, "SERVICE_DESTROYED")
-        super.onDestroy()
+        try {
+            floatingReleaseResources(
+                remove = { view?.let(::removeWindow) },
+                unwatch = {
+                    val failure = floatingPlatformFailure { appOps.stopWatchingMode(permissionChanged) }
+                    if (failure != null) {
+                        report("permission.unwatch_failed", false, failure.javaClass.simpleName)
+                        Toast.makeText(this, "悬浮窗权限监听解除未确认", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                finish = {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stateChanged?.invoke()
+                }
+            )
+        } finally {
+            super.onDestroy()
+        }
     }
 
     private fun report(
@@ -401,6 +427,28 @@ class FloatingWindowService : Service() {
         internal var stateChanged: (() -> Unit)? = null
 
         fun isShowing(context: Context): Boolean = active?.launcher != null && Settings.canDrawOverlays(context)
+    }
+}
+
+/** One system operation; preserve the actual exception, without retry or inferred success. */
+internal fun floatingPlatformFailure(operation: () -> Unit): RuntimeException? =
+    try {
+        operation()
+        null
+    } catch (e: RuntimeException) {
+        e
+    }
+
+/** Independent teardown stages must all be attempted, even if an earlier one throws. */
+internal fun floatingReleaseResources(remove: () -> Unit, unwatch: () -> Unit, finish: () -> Unit) {
+    try {
+        remove()
+    } finally {
+        try {
+            unwatch()
+        } finally {
+            finish()
+        }
     }
 }
 

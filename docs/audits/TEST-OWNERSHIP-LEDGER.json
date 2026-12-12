@@ -54,6 +54,7 @@
         "fullButtonRestoresToTheSameEdge",
         "verticalPlacementRespectsInsetsAndSmallScreens",
         "wakeClickCountsAsFirstAndSecondStopsWithin600Millis",
+        "platformHomeAndReleaseFailuresStayLocalAndAreNeverRetried",
         "lateClickStartsNewPairAndDragOrCancelClearsPair",
         "presentationUsesBindingAndOnlyCurrentRunNormalEvidence",
         "allNonNormalNaturesHoldAttentionUntilTheirOwnScopeEnds",

@@ -376,6 +376,13 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     replace_span(root, floating, "    private fun report(", "    companion object")
     strip_lines(root, floating, lambda line:
                 line.strip().startswith('report("'))
+    # Remove archive-only success arms; retain actual local failure handling.
+    edit(root, floating,
+         '        } else {\n        }\n    }\n\n    private fun clampY',
+         '        }\n    }\n\n    private fun clampY')
+    edit(root, floating,
+         '        } else {\n        }\n    }\n\n    override fun onConfigurationChanged',
+         '        }\n    }\n\n    override fun onConfigurationChanged')
     home = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
     edit(root, home,
          """            val export = ImageView(context).apply {
