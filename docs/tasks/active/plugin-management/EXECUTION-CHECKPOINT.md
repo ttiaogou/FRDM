@@ -9,7 +9,7 @@
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
 - S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
 - S04 提交：`44f99929414c823109dd046ef8e036f47cde6d92`
-- 当前 HEAD：S05 提交 `3632d679e70f59b2d329a6c75f28ab8d647e9c99`；S06 正在施工
+- 当前 HEAD：S06 提交 `b1434dc0f829dc367212bd655d69113c92c7c6ce`；S07 已完成源码核验，正在补记检查点
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -70,8 +70,8 @@
 - 活动且已验证 Binder 是连接状态的权威事实，所以请求超时/失败时只要 Binder 仍健康，状态仍为 `CONNECTED`。恢复流程以唯一连接 owner 的 recovery ID 显示 `RECOVERING`；未安装或握手失败显示不可用/未连接。请求返回继续由 `List`/精确异常信号表达成功、空结果、忙碌、取消、超时和其他失败；保留既有超时、迟到响应隔离及 busy signal。
 - 移除主程序版本码传入 `OcrManager`/`OcrPluginHost` 的连接准入链，以及 `requiresHostVersion` capability 注册、插件发布和拒绝理由。握手仍要求协议版本、Paddle 引擎和文本检测/识别能力，并保留固定服务身份、签名权限及 PackageManager 核验；协议 v1 AIDL/Parcelable 布局未变。`REQUIRES_HOST_VERSION` 是移植能力键，本次删除其使用常量与运行门禁，其他来源/许可相关对象留待 S10/S11 逐项核定。
 - 验证：`:ocr:testDebugUnitTest` 44/44、`:ocr-plugin:testDebugUnitTest` 39/39、`:app:testDebugUnitTest` 46/46、`:app:compileDebugKotlin` PASS、`:ocr-plugin:compileDebugKotlin` PASS；架构 Python 51/51 PASS、`tools/architecture/verify.py` PASS、TEST-OWNERSHIP-LEDGER JSON 与 `git diff --check` PASS。连接投影测试覆盖识别超时/调用失败下健康连接保持 connected、恢复中、连接中、永久不可用及 manager close。
-- 尚待提交。设备/多版本真机组合 NOT_RUN；UI 快照按现有页面刷新读取，当前没有新增状态监听或轮询。候选分支远端 CI 目前未执行。
-- 下一施工位置：PLG-S07，核实并保留插件侧惰性模型加载、热复用、配置失效及真实结束释放；不重写已正确的引擎安全机制。
+- 提交：`b1434dc0f829dc367212bd655d69113c92c7c6ce`。设备/多版本真机组合 NOT_RUN；UI 快照按现有页面刷新读取，当前没有新增状态监听或轮询。候选分支远端 CI 目前未执行。
+- 下一施工位置：PLG-S07，已完成源码核验；当前补记其保留结论与验证证据，随后进入 PLG-S08。
 - 不重复实施：S01固定发行管理，S02固定组件身份/签名协议核验，S03持久连接，S04唯一有限恢复，S05非等待忙碌和取消隔离。
 
 ## PLG-S03｜启动唤醒与持续连接
@@ -83,4 +83,18 @@
 - 下一施工位置：PLG-S04，整合唯一有限连接恢复、退役旧请求重放和独立重复预算，保持失败请求最多实际调用一次。
 - 不重复实施：S01 发行安装契约，S02 固定组件绑定/管理查询拆分，S03 空闲解绑完整退役及唤醒保护。
 
-PLG-S04—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
+PLG-S08—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
+
+
+## PLG-S07｜引擎模型生命周期最小闭环
+
+- 当前 HEAD（本阶段提交前）：`b1434dc0f829dc367212bd655d69113c92c7c6ce`。
+
+- 定向核对 `OcrPluginService` 的 `modelManager`/`engineHolder` 惰性初始化：`getInfo()` 与启动绑定握手不访问模型或引擎；识别路径 `detectInternal -> recognizeBitmap` 才调用 `ensureInstalled()` 并取得引擎。故启动唤醒保持轻量，首次识别负责模型准备。
+- `OcrModelManager` 使用 APK 内固定模型清单，核对 schema、引擎、大小和 SHA-256；先写 staging、同步落盘后原子提升，失败时恢复备份；仅缓存已验证模型。没有联网模型下载、模型选择器或空闲释放计时器。
+- `OcrEngineHolder` 按模型 ID/版本、线程数及 OCR 配置复用引擎；请求级图像尺寸不污染共享缓存键。配置变更会重建；异常引擎隔离，失败释放不会发布可用实例。`onUnbind/onDestroy` 的代次和实例计数防止旧异步清理释放新引擎，并在既有引擎锁内安全释放。S05 的物理请求槽保证取消只使调用者结果失效，推理真实返回/清理前不允许并行请求或提前释放。
+- 裁决：当前实现已满足本阶段；没有生产代码修改，也没有将必要 watchdog、原生退出/释放失败保护误判为业务重试。没有发现能够证明安全退役的额外引擎机制。
+- 验证复用本阶段前一提交的有效结果：`:ocr-plugin:testDebugUnitTest` 39/39，含引擎恢复与生命周期保护；`:ocr:testDebugUnitTest` 44/44；`:app:testDebugUnitTest` 46/46；`:app:compileDebugKotlin`、`:ocr-plugin:compileDebugKotlin` PASS；架构 Python 51/51，`tools/architecture/verify.py` PASS。S07 未改生产/测试源码，因此不重复运行未受影响套件。
+- NOT_RUN：真机启动不加载模型、首次冷加载/热复用、长时间空闲后复用、服务真实结束释放及内存/延迟趋势；候选远端 CI 未运行。
+- 本阶段代码净变更：0；新增施工证据仅本检查点。
+- 下一施工位置：PLG-S08，定向核对插件管理与图片识别界面，退役单独连接测试/识别按钮及其独占状态，确保选择成功即复用同一 OCR 入口执行一次。
