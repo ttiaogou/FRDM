@@ -581,7 +581,7 @@ def retire_fault_capture_and_segments(root):
          "        // Normal tree reads consume the enclosing query deadline.")
     service = "accessibility/service/FreedomAccessibilityService.kt"
     edit(root, service, "            purpose: CapturePurpose = CapturePurpose.BUSINESS,\n", "")
-    edit(root, service, "            purpose: CapturePurpose,\n", "")
+    edit(root, service, "            purpose: CapturePurpose,\n            screenshotRequest: Boolean,", "            screenshotRequest: Boolean,")
     edit(root, service, "readCurrent(scope, topologyOnly, purpose, screenshotRequest, queryOperation, block)",
          "readCurrent(scope, topologyOnly, screenshotRequest, queryOperation, block)")
     edit(root, service, "queryAdmission.run(screenshotRequest, purpose, queryOperation)", "queryAdmission.run(screenshotRequest, queryOperation)")
@@ -708,12 +708,20 @@ def retire_fault_segment_tests(root):
                 "faultSelectionReleasesIdentityOnScopeLossDeadlineAndPlatformException")
     remove_case(query_test, "faultSelectionReleasesIdentityOnScopeLossDeadlineAndPlatformException",
                 "singleWindowReadRequiresUnchangedTargetAndActualRoot")
-    replace_span(root, query_test, "                    assertEquals(AccessibilityReadResult.Success(4),\n",
-                 "                    AccessibilityReadResult.Success(5)")
+    p = root / query_test
+    source = p.read_text(encoding="utf-8")
+    start = source.index("                    assertEquals(AccessibilityReadResult.Success(4),\n",
+                         source.index("    @Test fun concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure("))
+    end = source.index("                    AccessibilityReadResult.Success(5)", start)
+    p.write_text(source[:start] + source[end:], encoding="utf-8")
     replace_span(root, query_test, "        assertTrue(runCatching {\n            admission.run<Int>(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE)",
                  "    @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot(", "    }\n\n")
-    replace_span(root, query_test, "            assertEquals(AccessibilityReadResult.Success(5),\n                admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE)",
-                 "        } finally {\n            drain.countDown()")
+    p = root / query_test
+    source = p.read_text(encoding="utf-8")
+    start = source.index("            assertEquals(AccessibilityReadResult.Success(5),\n                admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE)",
+                         source.index("    @Test fun deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult("))
+    end = source.index("        } finally {\n            drain.countDown()", start)
+    p.write_text(source[:start] + source[end:], encoding="utf-8")
     replace_span(root, query_test, "        assertTrue(later.sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))",
                  "    @Test fun captureRetainsPurposeSpecificTargetRevisionContract(",
                  """        assertNotEquals(expected, later)
@@ -804,7 +812,7 @@ def retire_fault_segment_tests(root):
         p = root / name
         source = p.read_text(encoding="utf-8")
         source = re.sub(r"\s*&& it\.faultContext (?:==|!=) null", "", source)
-        source = re.sub(r"(?m)^[ \t]*assert(?:NotNull|Null)\([^()\n]*\.faultContext\)\n", "", source)
+        source = re.sub(r"(?m)^[ \t]*assert(?:NotNull|Null)\([^\n]*\.faultContext\)\n", "", source)
         source = re.sub(r"(?m)^[ \t]*assert(?:False|Null)\([^\n]*(?:\.gestureSegment|\.onSegmentFact)[^\n]*\)\n", "", source)
         p.write_text(source, encoding="utf-8")
 
