@@ -700,13 +700,21 @@ class RuntimeObservationContractTest {
         runtime.installObservationSink { fact ->
             if (fact.kind in setOf(RuntimeFactKind.ADMISSION, RuntimeFactKind.CHILD_AUTHORIZED,
                     RuntimeFactKind.CHILD_RESULT_CONSUMED, RuntimeFactKind.ACTION_REQUESTED,
-                    RuntimeFactKind.ACTION_DISPATCHED, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
+                    RuntimeFactKind.ACTION_DISPATCHED, RuntimeFactKind.ACTION_SEGMENT_DISPATCHED,
+                    RuntimeFactKind.ACTION_SEGMENT_RESULT, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
                     RuntimeFactKind.ACTION_RESULT, RuntimeFactKind.ACTION_CHANNEL_RELEASED)) {
                 val attributes = buildMap {
                     fact.connectionGeneration?.let { put("connection_generation", it.toString()) }
                     fact.configurationGeneration?.let { put("configuration_generation", it.toString()) }
                     fact.windowRevision?.let { put("window_revision", it.toString()) }
                     fact.parentTransactionId?.let { put("parent_transaction_id", it) }
+                    fact.gestureSegment?.let { segment ->
+                        put("gesture_segment_index", segment.index.toString())
+                        put("gesture_segment_elapsed_ms", "ms${segment.elapsedMs}")
+                        put("gesture_segment_duration_ms", segment.segmentDurationMs.toString())
+                        put("gesture_plan_duration_ms", segment.plannedDurationMs.toString())
+                        segment.status?.let { put("gesture_segment_status", it.name) }
+                    }
                 }
                 val record = ObservationRecord.fromRuntime(fact.kind.name, fact.outcome.name,
                     fact.reason, ObservationCorrelation(runId = "run-${fact.generation}",
@@ -722,8 +730,8 @@ class RuntimeObservationContractTest {
                     gestureBounds = fact.gestureBounds?.let {
                         ObservationFaultBounds(it.left, it.top, it.right, it.bottom)
                     }, gestureDurationMs = fact.gestureDurationMs, gestureReason = fact.gestureReason,
-                    generatedGestureStart = fact.generatedGestureStart,
-                    generatedGestureEnd = fact.generatedGestureEnd)
+                    generatedGestureStart = fact.generatedGestureStart ?: fact.gestureSegment?.generatedStart,
+                    generatedGestureEnd = fact.generatedGestureEnd ?: fact.gestureSegment?.generatedEnd)
                 val reported = if (fact.kind == RuntimeFactKind.CHILD_AUTHORIZED) {
                     val fields = record.attributes
                     record.copy(attributes = object : Map<String, String> by fields {
@@ -800,6 +808,8 @@ class RuntimeObservationContractTest {
             val guard = runtime.gestureGuard(status.connectionGeneration)
             assertTrue(guard.dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
             val callback = checkNotNull(listener.get())
+            callback.onSegmentFact(request.id, GestureSegmentFact(0, 5L, 100L, 100L, null,
+                10f to 10f, 20f to 20f))
             callback.onReceiptWaitStarted(request.id, 3100L)
             callback.onResult(GestureResult(request.id, GestureStatus.UNKNOWN,
                 "platform_callback_timeout", faultConfirmed = true))
@@ -836,6 +846,7 @@ class RuntimeObservationContractTest {
             val action = records.single { it.first.kind == RuntimeFactKind.ACTION_RESULT }
             val drain = records.single { it.first.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED }
             val dispatched = records.single { it.first.kind == RuntimeFactKind.ACTION_DISPATCHED }
+            val segment = records.single { it.first.kind == RuntimeFactKind.ACTION_SEGMENT_DISPATCHED }
             assertEquals(2, grants.size)
             assertEquals(2, handoffs.size)
             assertEquals(grants[0].first.transactionId, grants[1].first.parentTransactionId)
@@ -848,7 +859,7 @@ class RuntimeObservationContractTest {
             assertEquals("platform_callback_timeout", action.first.reason)
             assertTrue(action.first.faultConfirmed)
             assertNotNull(action.first.faultContext)
-            val ordered = listOf(grants[0], grants[1], dispatched, action, drain, handoffs[0], handoffs[1])
+            val ordered = listOf(grants[0], grants[1], dispatched, segment, action, drain, handoffs[0], handoffs[1])
             assertTrue(ordered.all { it.first.taskId == parent.rootTaskId &&
                 it.first.generation == parent.generation.value && it.second is ObservationSubmission.Accepted })
             val sequences = ordered.map { (it.second as ObservationSubmission.Accepted).sequence }
@@ -860,7 +871,7 @@ class RuntimeObservationContractTest {
             ordered.forEach { assertValidated(it.second) }
             // Association completion is not a persistence barrier. Read the actual
             // archived facts through the public export contract, keyed by event ID.
-            val expected = (listOf(action, drain) + handoffs).map {
+            val expected = (listOf(action, drain, segment) + handoffs).map {
                 (it.second as ObservationSubmission.Accepted).eventId
             }
             fun matches(line: String, key: String, value: String): Boolean =
@@ -895,6 +906,13 @@ class RuntimeObservationContractTest {
                 return events.single { matches(it, "eventId", id) }
             }
             val event = persisted(action.second)
+            val segmentEvent = persisted(segment.second)
+            assertTrue(matches(segmentEvent, "eventType", RuntimeFactKind.ACTION_SEGMENT_DISPATCHED.name))
+            assertTrue(matches(segmentEvent, "transactionId", checkNotNull(segment.first.transactionId)))
+            assertTrue(matches(segmentEvent, "actionId", checkNotNull(segment.first.actionId)))
+            assertTrue(matches(segmentEvent, "gesture_segment_index", "0"))
+            assertTrue(matches(segmentEvent, "gesture_segment_elapsed_ms", "ms5"))
+            assertTrue(matches(segmentEvent, "generated_gesture_start_px", "10.0,10.0"))
             assertTrue(matches(event, "nature", ObservationNature.FAULT.name))
             assertTrue(matches(event, "result", ObservationResult.UNKNOWN.name))
             assertTrue(matches(event, "reason", "platform_callback_timeout"))

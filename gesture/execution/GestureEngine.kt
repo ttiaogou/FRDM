@@ -156,16 +156,39 @@ internal class GestureEngine(
         val submission = runCatching {
             platform.dispatchGesture(
                 command.gesture,
-                GestureResultListener { result ->
-                    synchronized(lock) {
-                        if (!closed) worker.execute {
-                            val cancelled = synchronized(lock) { entry.cancelled }
-                            finish(
-                                entry,
-                                if (cancelled || result == GestureCompletion.CANCELLED) GestureStatus.CANCELLED
-                                else GestureStatus.COMPLETED,
-                                if (cancelled) "caller_cancelled;platform=${result.name}" else result.name
-                            )
+                object : GestureResultListener {
+                    override fun onResult(result: GestureCompletion) {
+                        synchronized(lock) {
+                            if (!closed) worker.execute {
+                                val cancelled = synchronized(lock) { entry.cancelled }
+                                finish(
+                                    entry,
+                                    if (cancelled || result == GestureCompletion.CANCELLED) GestureStatus.CANCELLED
+                                    else GestureStatus.COMPLETED,
+                                    if (cancelled) "caller_cancelled;platform=${result.name}" else result.name
+                                )
+                            }
+                        }
+                    }
+
+                    override fun onSegment(index: Int, elapsedMs: Long, completion: GestureCompletion?) {
+                        val spec = command.gesture
+                        val total = (listOf(spec.startDelayMs + spec.durationMs) +
+                            spec.additionalStrokes.map { it.startDelayMs + it.durationMs }).max()
+                        val segmentDuration = if (!spec.willContinue) total
+                            else if (index == 0) spec.durationMs
+                            else spec.additionalStrokes.getOrNull(index - 1)?.durationMs ?: return
+                        val endpoints = if (index == 0 && completion == null) generatedEndpoints(spec) else null
+                        val status = when (completion) {
+                            GestureCompletion.COMPLETED -> GestureStatus.COMPLETED
+                            GestureCompletion.CANCELLED -> GestureStatus.CANCELLED
+                            null -> null
+                        }
+                        runCatching {
+                            entry.listener.onSegmentFact(entry.request.id, GestureSegmentFact(
+                                index, elapsedMs, segmentDuration, total, status,
+                                endpoints?.first, endpoints?.second
+                            ))
                         }
                     }
                 },
@@ -268,7 +291,14 @@ internal class GestureEngine(
         reason: String,
         faultConfirmed: Boolean = false
     ) {
-        val spec = entry.command?.gesture
+        val endpoints = generatedEndpoints(entry.command?.gesture)
+        runCatching {
+            entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed,
+                generatedStart = endpoints.first, generatedEnd = endpoints.second))
+        }
+    }
+
+    private fun generatedEndpoints(spec: GestureSpec?): Pair<Pair<Float, Float>?, Pair<Float, Float>?> {
         val start = (spec?.commands?.firstOrNull() as? GesturePathCommand.MoveTo)?.point
         val last = (spec?.additionalStrokes?.lastOrNull()?.commands ?: spec?.commands)?.lastOrNull()
         val end = when (last) {
@@ -277,11 +307,7 @@ internal class GestureEngine(
             is GesturePathCommand.CubicTo -> last.end
             null -> null
         }
-        runCatching {
-            entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed,
-                generatedStart = start?.let { it.x to it.y },
-                generatedEnd = end?.let { it.x to it.y }))
-        }
+        return start?.let { it.x to it.y } to end?.let { it.x to it.y }
     }
 
     override fun cancel(id: String): Boolean =

@@ -17,6 +17,9 @@ import com.freedom.runtime.control.PublicRuntimeImpl
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.FutureTask
 
 class RuntimeAuthorizationTest {
     private open class Transaction(override val id: String) : RuntimeTransaction {
@@ -1107,6 +1110,36 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
             listener!!.onReceiptWaitStarted("unrelated-action", 9999L)
             listener!!.onReceiptWaitStarted(request.id, 3100L)
+            listener!!.onSegmentFact("unrelated-action", GestureSegmentFact(0, 10L, 100L, 100L, null))
+            val authorityMonitor = PublicRuntimeImpl::class.java.getDeclaredField("lock").let { field ->
+                field.isAccessible = true
+                requireNotNull(field.get(runtime))
+            }
+            val lockHeld = CountDownLatch(1)
+            val releaseLock = CountDownLatch(1)
+            val blocker = Thread {
+                synchronized(authorityMonitor) {
+                    lockHeld.countDown()
+                    releaseLock.await()
+                }
+            }
+            blocker.start()
+            assertTrue(lockHeld.await(1, TimeUnit.SECONDS))
+            val contendedCallback = FutureTask {
+                listener!!.onSegmentFact(request.id, GestureSegmentFact(
+                    0, 10L, 100L, 100L, null, 17.5f to 18f, 19f to 18.25f))
+            }
+            Thread(contendedCallback).start()
+            try {
+                contendedCallback.get(1, TimeUnit.SECONDS)
+                assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_SEGMENT_DISPATCHED &&
+                    it.gestureSegment?.elapsedMs == 10L })
+            } finally {
+                releaseLock.countDown()
+                blocker.join(1000)
+            }
+            listener!!.onSegmentFact(request.id, GestureSegmentFact(
+                0, 110L, 100L, 100L, GestureStatus.COMPLETED))
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED,
                 generatedStart = 17.5f to 18f, generatedEnd = 19f to 18.25f))
             listener!!.onReceiptWaitStarted(request.id, 9999L)
@@ -1138,7 +1171,9 @@ class RuntimeAuthorizationTest {
             val granted = facts.first { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS }
             val childGrant = facts.first { it.kind == RuntimeFactKind.CHILD_AUTHORIZED }
             val submitted = facts.first { it.kind == RuntimeFactKind.ACTION_REQUESTED }
-            val dispatched = facts.single { it.kind == RuntimeFactKind.ACTION_DISPATCHED }
+            val dispatchFacts = facts.filter { it.kind == RuntimeFactKind.ACTION_DISPATCHED }
+            assertEquals("dispatch facts: $dispatchFacts", 1, dispatchFacts.size)
+            val dispatched = dispatchFacts.first()
             val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
             assertEquals(submitted.actionId, dispatched.actionId)
             assertEquals(submitted.transactionId, dispatched.transactionId)
@@ -1156,7 +1191,9 @@ class RuntimeAuthorizationTest {
             val unknownReceipt = facts.last { it.kind == RuntimeFactKind.ACTION_RESULT }
             assertEquals(GestureStatus.UNKNOWN, unknownReceipt.gestureStatus)
             assertEquals("platform_callback_timeout", unknownReceipt.gestureReason)
-            val limit = facts.single { it.kind == RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED }
+            val limits = facts.filter { it.kind == RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED }
+            assertEquals("receipt wait facts: $limits", 1, limits.size)
+            val limit = limits.first()
             assertEquals(3100L, limit.waitLimitMs)
             assertEquals(submitted.actionId, limit.actionId)
             assertEquals(submitted.transactionId, limit.transactionId)
@@ -1189,8 +1226,34 @@ class RuntimeAuthorizationTest {
             assertEquals("platform_callback_timeout", unknownReceipt.reason)
             assertNotNull(unknownReceipt.faultContext)
             val unknownSubmission = facts.last { it.kind == RuntimeFactKind.ACTION_REQUESTED }
-            val unknownDrain = facts.single { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED &&
+            val unknownDrains = facts.filter { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED &&
                 it.actionId == unknownSubmission.actionId }
+            assertEquals("unknown action drain facts: $unknownDrains", 1, unknownDrains.size)
+            val unknownDrain = unknownDrains.first()
+            val segments = facts.filter { it.kind in setOf(
+                RuntimeFactKind.ACTION_SEGMENT_DISPATCHED, RuntimeFactKind.ACTION_SEGMENT_RESULT) &&
+                it.actionId == submitted.actionId }
+            assertEquals(2, segments.size)
+            val dispatchSegments = segments.filter { it.kind == RuntimeFactKind.ACTION_SEGMENT_DISPATCHED }
+            assertEquals(1, dispatchSegments.size)
+            val firstSegment = dispatchSegments.single { it.gestureSegment?.index == 0 }
+            val lastSegment = segments.single { it.kind == RuntimeFactKind.ACTION_SEGMENT_RESULT }
+            assertEquals(submitted.actionId, firstSegment.actionId)
+            assertEquals(submitted.transactionId, firstSegment.transactionId)
+            assertEquals(0, firstSegment.gestureSegment?.index)
+            assertEquals(10L, firstSegment.gestureSegment?.elapsedMs)
+            assertEquals(17.5f to 18f, firstSegment.gestureSegment?.generatedStart)
+            assertEquals(100L, firstSegment.gestureSegment?.plannedDurationMs)
+            assertEquals(0, lastSegment.gestureSegment?.index)
+            assertEquals(GestureStatus.COMPLETED, lastSegment.gestureSegment?.status)
+            assertNull(lastSegment.gestureSegment?.generatedEnd)
+            assertEquals(19f to 18.25f, receipt.generatedGestureEnd)
+            assertEquals(100L, lastSegment.gestureSegment?.plannedDurationMs)
+            val submittedDrains = facts.filter { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED &&
+                it.actionId == submitted.actionId }
+            assertEquals("submitted action drain facts: $submittedDrains", 1, submittedDrains.size)
+            val submittedDrain = submittedDrains.first()
+            assertEquals(submitted.actionId, submittedDrain.actionId)
             assertNotNull(unknownSubmission.actionId)
             assertEquals(next.rootTaskId, unknownReceipt.taskId)
             assertEquals(unknownSubmission.transactionId, unknownReceipt.transactionId)

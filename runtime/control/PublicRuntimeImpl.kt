@@ -90,6 +90,7 @@ class PublicRuntimeImpl(
         var cancelRequested = false
         var reported = false
         var unknown = false
+        var drained = false
         // Distinguish a reservation from an actual platform call, including a refused
         // call whose physical result is not yet known.
         var dispatchAttempted = false
@@ -2208,6 +2209,10 @@ class PublicRuntimeImpl(
                         }
                     }
 
+                    override fun onSegmentFact(id: String, fact: GestureSegmentFact) {
+                        handleActionSegmentFact(reservation, id, fact)
+                    }
+
                     override fun onDrained(id: String) = handleActionDrained(reservation, id)
                 }
             )
@@ -2309,12 +2314,87 @@ class PublicRuntimeImpl(
                 }
     }
 
+    /** Passive dispatch evidence retains the immutable action identity and bypasses the
+     * authority lock; the installed observation sink is explicitly nonblocking. */
+    private fun handleActionSegmentFact(action: PendingAction, id: String, fact: GestureSegmentFact) {
+        if (id != action.request.id) return
+        val sink = observationSink ?: return
+        val intent = action.request.intent
+        val bounds = when (intent) {
+            is GestureIntent.Tap -> intent.targetBounds
+            is GestureIntent.DoubleTap -> intent.targetBounds
+            is GestureIntent.VerticalSwipe -> intent.viewport
+            is GestureIntent.HorizontalPagingSwipe -> intent.viewport
+            is GestureIntent.CurvedSwipe -> intent.viewport
+            is GestureIntent.DirectionalSwipe -> intent.viewport
+            is GestureIntent.CalibrationSwipe -> intent.region
+        }
+        val duration = when (intent) {
+            is GestureIntent.Tap -> intent.durationMs
+            is GestureIntent.DoubleTap -> intent.durationMs
+            is GestureIntent.VerticalSwipe -> intent.durationMs
+            is GestureIntent.HorizontalPagingSwipe -> null
+            is GestureIntent.CurvedSwipe -> intent.durationMs
+            is GestureIntent.DirectionalSwipe -> intent.durationMs
+            is GestureIntent.CalibrationSwipe -> intent.durationMs
+        }
+        val outcome = when (fact.status) {
+            GestureStatus.CANCELLED -> RuntimeFactOutcome.CANCELLED
+            GestureStatus.COMPLETED, null -> RuntimeFactOutcome.SUCCESS
+            else -> RuntimeFactOutcome.UNKNOWN
+        }
+        val page = action.page
+        runCatching {
+            sink(RuntimeFact(
+                kind = if (fact.status == null) RuntimeFactKind.ACTION_SEGMENT_DISPATCHED
+                    else RuntimeFactKind.ACTION_SEGMENT_RESULT,
+                outcome = outcome,
+                generation = action.authorization.generation.value,
+                reason = fact.status?.name,
+                taskId = action.taskId,
+                transactionId = diagnosticId(action.authorization.token),
+                actionId = diagnosticId(action.request.id),
+                pageVersion = page.version,
+                windowId = page.window.windowId,
+                connectionGeneration = page.connectionGeneration,
+                configurationGeneration = page.configurationGeneration,
+                windowRevision = page.windowRevision,
+                businessId = action.authorization.businessId,
+                gestureKind = when (intent) {
+                    is GestureIntent.Tap -> "TAP"
+                    is GestureIntent.DoubleTap -> "DOUBLE_TAP"
+                    is GestureIntent.VerticalSwipe -> "VERTICAL_SWIPE"
+                    is GestureIntent.HorizontalPagingSwipe -> "HORIZONTAL_PAGING"
+                    is GestureIntent.CurvedSwipe -> "CURVED_SWIPE"
+                    is GestureIntent.DirectionalSwipe -> "DIRECTIONAL_SWIPE"
+                    is GestureIntent.CalibrationSwipe -> "CALIBRATION_SWIPE"
+                },
+                gestureDirection = when (intent) {
+                    is GestureIntent.VerticalSwipe -> intent.direction.name
+                    is GestureIntent.HorizontalPagingSwipe -> intent.direction.name
+                    else -> null
+                },
+                gestureBounds = ScreenBounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                gestureDurationMs = duration,
+                gestureSegment = fact
+            ))
+        }
+    }
+
     private fun handleActionDrained(
         action: PendingAction,
         id: String
     ) {
         val deliver = synchronized(lock) {
-            if (pendingAction !== action || id != action.request.id) return
+            if (id != action.request.id || action.drained) return
+            action.drained = true
+            if (pendingAction !== action) {
+                // A normal result frees the authority slot before the physical engine
+                // reports that its serialized channel has drained.
+                if (action.reported && !action.unknown) actionFactLocked(action,
+                    RuntimeFactKind.ACTION_CHANNEL_RELEASED)
+                return
+            }
             pendingAction = null
             actionFactLocked(action, RuntimeFactKind.ACTION_CHANNEL_RELEASED)
             val current = ownsLocked(action.authorization) && gestureHost === action.host

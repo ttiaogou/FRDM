@@ -315,7 +315,10 @@ class FreedomApplication : Application() {
                 .toObservationScene(null)
         }
         runtimeImpl.installObservationSink { fact ->
-            publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
+            if (fact.kind !in setOf(RuntimeFactKind.ACTION_SEGMENT_DISPATCHED,
+                    RuntimeFactKind.ACTION_SEGMENT_RESULT)) {
+                publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
+            }
             val source = observation ?: return@installObservationSink
             val occurredAt = System.nanoTime()
             val attributes = mutableMapOf<String, String>()
@@ -324,6 +327,13 @@ class FreedomApplication : Application() {
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
             fact.pageReadBoundary?.let { attributes["page_read_boundary"] = it }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
+            fact.gestureSegment?.let { segment ->
+                attributes["gesture_segment_index"] = segment.index.toString()
+                attributes["gesture_segment_elapsed_ms"] = "ms${segment.elapsedMs}"
+                attributes["gesture_segment_duration_ms"] = segment.segmentDurationMs.toString()
+                attributes["gesture_plan_duration_ms"] = segment.plannedDurationMs.toString()
+                segment.status?.let { attributes["gesture_segment_status"] = it.name }
+            }
             fact.obstruction?.let { blocked ->
                 attributes["blocked_window_id"] = blocked.windowId.toString()
                 attributes["blocked_window_type"] = blocked.windowType.toString()
@@ -364,7 +374,8 @@ class FreedomApplication : Application() {
                 gestureKind = fact.gestureKind, gestureDirection = fact.gestureDirection,
                 gestureBounds = fact.gestureBounds?.toObservationBounds(),
                 gestureDurationMs = fact.gestureDurationMs, gestureReason = fact.gestureReason,
-                generatedGestureStart = fact.generatedGestureStart, generatedGestureEnd = fact.generatedGestureEnd,
+                generatedGestureStart = fact.generatedGestureStart ?: fact.gestureSegment?.generatedStart,
+                generatedGestureEnd = fact.generatedGestureEnd ?: fact.gestureSegment?.generatedEnd,
                 queryStage = fact.queryStage
             )
             source.submit(record, fact.faultContext?.let { context ->

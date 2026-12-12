@@ -219,6 +219,8 @@ enum class RuntimeFactKind {
     ACTION_REQUESTED,
     ACTION_SUBMISSION,
     ACTION_DISPATCHED,
+    ACTION_SEGMENT_DISPATCHED,
+    ACTION_SEGMENT_RESULT,
     ACTION_RECEIPT_WAIT_STARTED,
     WAIT_STARTED,
     WAIT_ENDED,
@@ -281,7 +283,8 @@ data class RuntimeFact(
     val generatedGestureEnd: Pair<Float, Float>? = null,
     /** Actual read limitation stage and its runtime read boundary, not inferred causes. */
     val queryStage: String? = null,
-    val pageReadBoundary: String? = null
+    val pageReadBoundary: String? = null,
+    val gestureSegment: com.freedom.gesture.api.GestureSegmentFact? = null
 ) {
     val faultConfirmed: Boolean get() = nature == RuntimeFactNature.FAULT
 }

@@ -17,11 +17,26 @@ data class GestureResult(
     val generatedEnd: Pair<Float, Float>? = null
 )
 
+/** Immutable timing facts from the physical adapter; null status means accepted dispatch.
+ * Generated endpoints describe the planned command, not measured touch input. */
+data class GestureSegmentFact(
+    val index: Int,
+    val elapsedMs: Long,
+    val segmentDurationMs: Long,
+    val plannedDurationMs: Long,
+    val status: GestureStatus?,
+    val generatedStart: Pair<Float, Float>? = null,
+    val generatedEnd: Pair<Float, Float>? = null
+)
+
 fun interface GestureListener {
     fun onResult(result: GestureResult)
 
     /** The execution owner has armed its existing platform receipt timeout. */
     fun onReceiptWaitStarted(id: String, limitMs: Long) = Unit
+
+    /** Read-only physical timing; never a terminal command receipt or permission. */
+    fun onSegmentFact(id: String, fact: GestureSegmentFact) = Unit
 
     /** The physical slot actually drained, including a late terminal receipt or host disposal. */
     fun onDrained(id: String) = Unit

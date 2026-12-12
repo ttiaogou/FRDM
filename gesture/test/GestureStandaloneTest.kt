@@ -441,6 +441,7 @@ class GestureStandaloneTest {
 
     @Test fun continuationGuardRejectsSkippedAndDuplicatePhysicalSegments() {
         val stages = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val segmentFacts = java.util.concurrent.CopyOnWriteArrayList<GestureSegmentFact>()
         val done = CountDownLatch(1)
         val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
         val port = object : GestureExecutionPort {
@@ -452,6 +453,8 @@ class GestureStandaloneTest {
                 assertTrue(spec.additionalStrokes.isNotEmpty())
                 assertFalse(guard.dispatchIfAllowed(1) { error("continuation before first") })
                 assertTrue(guard.dispatchIfAllowed(0) { onPlatformDispatch(); true })
+                listener.onSegment(0, 100L, null)
+                listener.onSegment(0, 200L, GestureCompletion.COMPLETED)
                 assertFalse(guard.dispatchIfAllowed(0) { error("duplicate first") })
                 if (spec.additionalStrokes.size > 1)
                     assertFalse(guard.dispatchIfAllowed(2) { error("skipped segment") })
@@ -459,6 +462,8 @@ class GestureStandaloneTest {
                     assertTrue(spec.additionalStrokes[index].continuationOfPrevious)
                     // Simulated completion; real Android receipt still requires device proof.
                     assertTrue(guard.dispatchIfAllowed(index + 1) { true })
+                    listener.onSegment(index + 1, 300L + index * 200L, null)
+                    listener.onSegment(index + 1, 400L + index * 200L, GestureCompletion.COMPLETED)
                     assertFalse(guard.dispatchIfAllowed(index + 1) { error("duplicate segment") })
                 }
                 assertFalse(guard.dispatchIfAllowed(spec.additionalStrokes.size + 1) { error("past command end") })
@@ -477,7 +482,13 @@ class GestureStandaloneTest {
             val swipe = request("continued").copy(intent = GestureIntent.VerticalSwipe(
                 ScreenRect(100, 100, 980, 1820), VerticalSwipeDirection.UP, 520
             ))
-            assertTrue(engine.submit(swipe) { results.add(it); done.countDown() })
+            assertTrue(engine.submit(swipe, object : GestureListener {
+                override fun onResult(result: GestureResult) { results.add(result); done.countDown() }
+                override fun onSegmentFact(id: String, fact: GestureSegmentFact) {
+                    assertEquals(swipe.id, id)
+                    segmentFacts.add(fact)
+                }
+            }))
             assertTrue(done.await(8, TimeUnit.SECONDS))
             val receipt = results.single()
             assertEquals(GestureStatus.COMPLETED, receipt.status)
@@ -488,6 +499,16 @@ class GestureStandaloneTest {
             assertEquals(end.x to end.y, receipt.generatedEnd)
             assertTrue(stages.size > 1)
             assertEquals(stages.indices.toList(), stages.toList())
+            assertEquals(stages.size * 2, segmentFacts.size)
+            assertEquals(stages.toList(), segmentFacts.filter { it.status == null }.map { it.index })
+            assertTrue(segmentFacts.filter { it.status != null }.all { it.status == GestureStatus.COMPLETED })
+            assertEquals(receipt.generatedStart, segmentFacts.first().generatedStart)
+            assertEquals(receipt.generatedEnd, segmentFacts.first().generatedEnd)
+            val durations = listOf(spec.durationMs) + spec.additionalStrokes.map { it.durationMs }
+            assertEquals(durations, segmentFacts.filter { it.status == null }.map { it.segmentDurationMs })
+            assertTrue(segmentFacts.all { it.plannedDurationMs == durations.sum() })
+            assertEquals(100L, segmentFacts.first().elapsedMs)
+            assertEquals(200L, segmentFacts[1].elapsedMs)
         } finally { engine.close() }
     }
 

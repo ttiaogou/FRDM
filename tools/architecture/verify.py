@@ -182,7 +182,7 @@ def execution_public_symbols(path, source):
         "transactions/dynamic/DynamicContent.kt": {"ScreenBounds", "dynamicContentRegions", "dynamicObstacles"},
         "transactions/dynamic/DynamicReadingTransaction.kt": {"DynamicDetailTransaction", "createDynamicDetailTransaction"},
         "gesture/android/AndroidGestureSystem.kt": {"AndroidGestureSystem"},
-        "gesture/api/GestureApi.kt": {"GestureStatus", "GestureResult", "GestureListener", "GestureRequestGuard", "GestureApi"},
+        "gesture/api/GestureApi.kt": {"GestureStatus", "GestureResult", "GestureSegmentFact", "GestureListener", "GestureRequestGuard", "GestureApi"},
         "gesture/api/GestureIntent.kt": {"GestureIntent", "GestureIntentAxis", "HorizontalPagingDirection",
                                         "VerticalSwipeDirection", "GestureCoordinateContext", "GestureExecutionContext", "GestureIntentRequest"},
         "gesture/api/GesturePhysicalTypes.kt": {"ScreenRect"},

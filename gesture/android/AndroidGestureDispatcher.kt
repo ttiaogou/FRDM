@@ -32,6 +32,13 @@ internal class AndroidGestureDispatcher(
         guard: GestureDispatchGuard,
         onPlatformDispatch: () -> Unit
     ): GestureSubmission {
+        val gestureStartedAtNanos = System.nanoTime()
+        fun elapsedMs(): Long = ((System.nanoTime() - gestureStartedAtNanos) / 1_000_000L).coerceAtLeast(0L)
+
+        fun segmentFact(index: Int, elapsed: Long, completion: GestureCompletion? = null) {
+            runCatching { listener.onSegment(index, elapsed, completion) }
+        }
+
         var dispatchTimestampReported = false
 
         fun reportPlatformDispatch() {
@@ -97,20 +104,30 @@ internal class AndroidGestureDispatcher(
             val description = runCatching { builder.build() }.getOrNull() ?: run {
                 return GestureSubmission.DEFERRED_NOT_READY
             }
+            var dispatchedAt: Long? = null
             val accepted = runCatching {
                 guard.dispatchIfAllowed(0) {
                     reportPlatformDispatch()
-                    service.dispatchGesture(
+                    val result = service.dispatchGesture(
                         description,
                         object : AccessibilityService.GestureResultCallback() {
-                            override fun onCompleted(gestureDescription: GestureDescription?) = finish(true)
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                segmentFact(0, elapsedMs(), GestureCompletion.COMPLETED)
+                                finish(true)
+                            }
 
-                            override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                segmentFact(0, elapsedMs(), GestureCompletion.CANCELLED)
+                                finish(false)
+                            }
                         },
                         callbackHandler
                     )
+                    if (result) dispatchedAt = elapsedMs()
+                    result
                 }
             }.getOrDefault(false)
+            if (accepted) dispatchedAt?.let { segmentFact(0, it) }
             return if (accepted) GestureSubmission.ACCEPTED else if (dispatchTimestampReported)
                 GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
         }
@@ -192,15 +209,17 @@ internal class AndroidGestureDispatcher(
             // preceding segment. If a pointer is retained, close it in place without moving
             // it; never submit the next segment after the guard fails.
             var receiptDelivered = false
+            var dispatchedAt: Long? = null
             val accepted = runCatching {
                 guard.dispatchIfAllowed(index) {
                     if (index == 0) reportPlatformDispatch()
-                    service.dispatchGesture(
+                    val result = service.dispatchGesture(
                         description,
                         object : AccessibilityService.GestureResultCallback() {
                             override fun onCompleted(gestureDescription: GestureDescription?) {
                                 if (terminalDelivered || receiptDelivered) return
                                 receiptDelivered = true
+                                segmentFact(index, elapsedMs(), GestureCompletion.COMPLETED)
                                 if (index == strokes.lastIndex) {
                                     finish(true)
                                 } else {
@@ -211,13 +230,17 @@ internal class AndroidGestureDispatcher(
                             override fun onCancelled(gestureDescription: GestureDescription?) {
                                 if (terminalDelivered || receiptDelivered) return
                                 receiptDelivered = true
+                                segmentFact(index, elapsedMs(), GestureCompletion.CANCELLED)
                                 finish(false)
                             }
                         },
                         callbackHandler
                     )
+                    if (result) dispatchedAt = elapsedMs()
+                    result
                 }
             }.getOrDefault(false)
+            if (accepted) dispatchedAt?.let { segmentFact(index, it) }
             if (!accepted && previousStroke != null) {
                 releaseContinuedPointer(previousStroke, index - 1)
             }
