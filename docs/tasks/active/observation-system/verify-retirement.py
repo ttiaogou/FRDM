@@ -375,6 +375,145 @@ def verify_ui_retirement_phase(root):
     print(f"OBS_T14_UI_PHASE_PASS: {len(actual)} retained app cases, app APK; NOT full T14", flush=True)
 
 
+def prepare_integrated_retirement(root, historical_evidence, out):
+    """Migrate previously verified actual deletions, not historic source versions."""
+    import hashlib
+    import zipfile
+    assert root.resolve() != ROOT.resolve()
+    formal = "e78da355b31326489178350cd2040ebb2b84cbe4"
+    historical = "28ca827114cb532195fd3001becb87160df2d931"
+    run(root, "git", "merge-base", "--is-ancestor", formal, "HEAD")
+    changed = subprocess.check_output(["git", "diff", "--name-only", formal, "HEAD"], cwd=root, text=True).splitlines()
+    assert set(changed) <= {".github/workflows/android-build.yml",
+                            "docs/tasks/active/observation-system/verify-retirement.py",
+                            "docs/audits/AUDIT_CHECKPOINT.md"}
+    patch = historical_evidence / "actual-deletion-full.patch"
+    evidence = historical_evidence / "final-retirement-evidence.json"
+    assert hashlib.sha256(patch.read_bytes()).hexdigest() == "9100038d529d157bee466a36219df6c3d4327f4281e849e8035a93a7d4c8a85f"
+    assert hashlib.sha256(evidence.read_bytes()).hexdigest() == "a9032edf7a04e422cf59328de08f6820ffc2595d075f1d283e31cfc801b93a72"
+    assert json.loads(evidence.read_text(encoding="utf-8"))["validation_head"] == historical
+    out.mkdir(parents=True, exist_ok=True)
+    # Capture current source for local anchor verification despite Git DNS failure.
+    extensions = {".kt", ".java", ".aidl", ".xml", ".gradle", ".kts", ".yml", ".yaml", ".json",
+                  ".toml", ".properties", ".pro", ".cfg", ".txt", ".sh", ".py", ".c", ".cpp", ".h", ".md", ".tsv"}
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
+    with zipfile.ZipFile(out / "integrated-source-baseline.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(set(tracked)):
+            p = root / name
+            if name and p.is_file() and not p.is_symlink() and p.suffix.lower() in extensions:
+                archive.write(p, name)
+
+    # Reuse the exact UI deletion that passed on this formal source.
+    retire_ui(root)
+    ui_paths = {
+        "app/src/main/java/com/freedom/MainActivity.kt", "app/src/main/java/com/freedom/ui/UiHost.kt",
+        "app/src/main/java/com/freedom/ui/home/HomePage.kt", "app/src/main/java/com/freedom/ui/settings/SettingsMenu.kt",
+        "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt",
+        "app/src/main/res/drawable/ic_floating_export.xml",
+    }
+    # Preserve local performance logging, old v1 metadata and its optional
+    # preference. Only the observation pipe is exclusive to the removed owner.
+    plugin = "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt"
+    contract = "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt"
+    relay = "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt"
+    ort = "ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt"
+    performance = "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPerformanceDiagnostics.kt"
+    test = "ocr-plugin/src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt"
+    holder = "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt"
+    model = "ocr-plugin/src/main/java/com/freedom/ocr/plugin/model/OcrModelManager.kt"
+    for name in (plugin, ort, holder, model):
+        edit(root, name, "import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log", "import android.util.Log")
+    edit(root, plugin,
+         "                val requestId = options.extras\n"
+         "                    ?.getString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID)\n"
+         "                    ?.takeIf { it.isNotBlank() }\n"
+         "                    ?: nextRequestId(\"aidl\")\n"
+         "                Log.withRequest(requestId, options.extras) {",
+         "                val requestId = nextRequestId(\"aidl\")\n"
+         "                run {")
+    edit(root, plugin, "return@withRequest results", "return@run results")
+    edit(root, plugin, "                putBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE, true)\n", "")
+    edit(root, plugin, "            return Log.withEngineRequest(requestId) {", "            return run {")
+    edit(root, plugin, "return@withEngineRequest", "return@run")
+    replace_span(root, ort, "                // Preserve the actual start before entering a possibly blocked native signal.",
+                 "                val termination = runCatching { options.setTerminate(true) }")
+    for line in (
+        '    const val EXTRA_DIAGNOSTIC_REQUEST_ID = "com.freedom.ocr.extra.DIAGNOSTIC_REQUEST_ID"\n',
+        '    const val CAPABILITY_DIAGNOSTIC_PIPE = "com.freedom.ocr.capability.DIAGNOSTIC_PIPE"\n',
+        '    const val EXTRA_DIAGNOSTIC_WRITE_FD = "com.freedom.ocr.extra.DIAGNOSTIC_WRITE_FD"\n',
+    ):
+        edit(root, contract, line, "")
+    (root / relay).unlink()
+    replace_span(root, test,
+                 "    @Test\n    fun nativeTerminationStartDoesNotBuildPipeMessageWithoutRequestJournal()",
+                 "    @Test\n    fun bundledModelReusesValidFilesAndRepairsSameSizeCorruption()")
+    assert (root / performance).is_file()
+    service = (root / plugin).read_text(encoding="utf-8")
+    for anchor in ("REQUEST_PERFORMANCE", "performanceExtras(runResult, timings)", "EXTRA_INCLUDE_RESULT_PERFORMANCE, true",
+                   "if (includeResultPerformance && index == 0)", "includeResultPerformance = false).map", "hostDeadlineElapsedMs"):
+        assert anchor in service, anchor
+    assert "options.setTerminate(true)" in (root / ort).read_text(encoding="utf-8")
+    assert "EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS" in (root / contract).read_text(encoding="utf-8")
+
+    # Every remaining historical path is considered. Merge against exact
+    # base blobs, never overwrite a conflict with the old version.
+    special = ui_paths | {plugin, contract, relay, ort, performance, test, holder, model}
+    review = {
+        "docs/audits/TEST-OWNERSHIP-LEDGER.json", "docs/audits/AUDIT_REGISTER.md",
+        "docs/audits/RESPONSIBILITY_MAP.md", ".github/workflows/android-build.yml",
+        "app/src/test/java/com/freedom/RuntimeObservationContractTest.kt",
+        "ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt",
+        "tools/architecture/verify.py", "tools/architecture/test_module_boundaries.py",
+    }
+    names = [line.split("\t", 2)[2] for line in
+             subprocess.check_output(["git", "apply", "--numstat", str(patch)], cwd=root, text=True).splitlines()]
+    assert len(names) == len(set(names)) and len(names) >= 60
+    clean, conflicts, pending = [], [], []
+    def git_bytes(*args):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True)
+    for name in names:
+        if name in special:
+            continue
+        if name in review:
+            pending.append(name)
+            continue
+        result = git_bytes("apply", "--3way", "--index", "--include=" + name, str(patch))
+        if result.returncode == 0:
+            clean.append(name)
+            continue
+        target = out / "conflicts" / name.replace("/", "__")
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "git-output.txt").write_bytes(result.stdout + result.stderr)
+        for label, revision in (("base", ":1:"), ("current", ":2:"), ("desired", ":3:")):
+            blob = git_bytes("show", revision + name)
+            if blob.returncode == 0:
+                (target / (label + ".txt")).write_bytes(blob.stdout)
+        p = root / name
+        if p.is_file():
+            (target / "merge-attempt.txt").write_bytes(p.read_bytes())
+        (target / "unmerged.txt").write_bytes(git_bytes("ls-files", "-u", "--", name).stdout)
+        run(root, "git", "restore", "--source=HEAD", "--staged", "--worktree", "--", name)
+        conflicts.append(name)
+    assert not git_bytes("ls-files", "-u").stdout
+    (out / "migration-report.json").write_text(json.dumps({
+        "formal_head": formal, "historical_verified_head": historical,
+        "actual_historical_patch_sha256": hashlib.sha256(patch.read_bytes()).hexdigest(),
+        "clean_transplants": clean, "conflicts": conflicts,
+        "explicit_semantic_adaptations": sorted(special),
+        "manual_assertion_and_gate_review": pending,
+        "status": "MIGRATION_REVIEW_REQUIRED",
+        "limitations": ["Clean Git merge is not semantic or assertion equivalence.",
+                        "No full T14 verdict, no formal branch changes, no device evidence."]
+    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("T14 migration evidence: clean:", len(clean), "conflicts:", len(conflicts),
+          "manual review:", len(pending), flush=True)
+    print("Unresolved paths:", *conflicts, *pending, sep="\n", flush=True)
+    (out / "migration-candidate.patch").write_bytes(
+        subprocess.check_output(["git", "diff", "HEAD"], cwd=root))
+    run(root, "git", "diff", "--check", "HEAD")
+    print("OBS_T14_MIGRATION_EVIDENCE_READY (NOT full T14)", flush=True)
+
+
 def retire(root):
     # Worktree only: remove the module and real composition/diagnostic call sites.
     # Keep every non-observation owner, UI lifecycle, permission and OCR entry.

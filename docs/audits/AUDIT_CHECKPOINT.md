@@ -1,6 +1,12 @@
 # Main 检查点
 
-## 当前专项｜严格 T14 整合验证第一批：UI 归档入口物理删除（PARTIAL，CI_PENDING）
+## 当前专项｜严格 T14 剩余完整迁移：历史真实删除差异与当前树三向核对（PARTIAL，MIGRATION_EVIDENCE_PENDING）
+
+- T14 UI阶段efec1673fc209f00c7c5652197e245a1ea51c463，CI48969903540 job150618100453 SUCCESS，真实日志OBS_T14_UI_SOURCE_PASS、44个保留App测试、app APK、OBS_T14_UI_PHASE_PASS；不是完整T14。正式integration/e78da355不改、Main不操作。
+- 历史28ca8271实际已验证删除差异artifact16601368866为迁移输入，固定patch SHA256 9100038d529d157bee466a36219df6c3d4327f4281e849e8035a93a7d4c8a85f，证据JSON亦固定校验。两树比较41个生产/测试文件变化，当前671 Gradle用例、49 Python；不能直接拿旧487测试数当现树等效。完整迁移、最终验证两批，不再设置五个验收关口。
+- 同一原探针加入真实差异迁移过程，复用已通过retire_ui；OCR插件明确删除pipe relay、诊断身份/FD能力、native start pipe-only格式及其专属测试，保留本地REQUEST_PERFORMANCE和旧v1 extras/偏好、实际native setTerminate及宿主期限。历史其余路径逐文件三方合并，冲突保存base/current/desired及merge尝试后仅在临时树恢复失败文件，不擅选旧版；新版混合断言、ledger、两架构检测及workflow为明确语义核对对象。保存完整文本源快照及实际候选diff，解决本地Git DNS障碍；不把Git合并当等效。不执行或宣称完整T14_PASS；完整探针尚需逐冲突/新增断言复核后实际运行。正式生产/测试/规范未改，设备NOT_RUN，不核销。
+
+## 最近验收｜严格 T14 整合验证第一批：UI 归档入口物理删除（PARTIAL，CI_PASS 48969903540）
 
 - 固定正式整合树e78da355b31326489178350cd2040ebb2b84cbe4，CI48968868680必要作业SUCCESS、CodeQL skipped；独立验证分支audit/obs-t14-integrated-20261212，正式integration及Main不修改。旧严格探针28ca8271为2317行、当前585行，旧UI/事实接线/协议与新增测试不可直接覆盖。
 - 本轮迁回历史retire_ui严格删除函数，适配整合后悬浮窗两个归档专属空else；原五处UI生产文件中实际导出入口/资源/回调、Activity报告方法及host reportFloating物理删除，仅独立worktree。保留真实用户启动/停止、权限、OCR图片选择、状态、Toast、HOME、资源释放。原Activity混合用例只测试反射归档报告，无真实Activity行为，独立UI子阶段仅退役该用例并同步临时ledger；其余所有登记项以实际登记及报告核验，不以预估数量验收。
