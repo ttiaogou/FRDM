@@ -98,6 +98,46 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun pluginDeadlineWirePreservesActualClocksWithoutRawContent() {
+        val events = mutableListOf<OcrDiagnosticEvent>()
+        val drain = OcrPluginDiagnosticDrain(123456789L, events::add)
+        val message = "OCR_INFERENCE_DEADLINE requestId=plugin;phase=TERMINATION_SIGNAL;" +
+            "softDueElapsedMs=123461789;hardDueElapsedMs=123463789;" +
+            "signalStartedElapsedMs=123510000;signalStartedUptimeMs=123400000;" +
+            "signalExitedElapsedMs=123510005;signalExitedUptimeMs=123400005;" +
+            "signalDurationMs=5;lateMs=48211;armedElapsedMs=123456789;" +
+            "armedUptimeMs=123346789;accepted=true;unrelated=private"
+        val frame = checkNotNull(OcrPluginDiagnosticWire.encode("WARN", 123510005L, message))
+        drain.read(sequenceOf(frame.decodeToString().trim()))
+        val event = events.single().forRequest("ocr-5", 1, "dynamic-1-24")
+        assertEquals("ocr-5", event.requestId)
+        assertEquals("ms123461789", event.performanceFields["softDueElapsedMs"])
+        assertEquals("ms123463789", event.performanceFields["hardDueElapsedMs"])
+        assertEquals("ms123510000", event.performanceFields["signalStartedElapsedMs"])
+        assertEquals("ms123510005", event.performanceFields["signalExitedElapsedMs"])
+        assertEquals("ms123400000", event.performanceFields["signalStartedUptimeMs"])
+        assertEquals("ms5", event.performanceFields["signalDurationMs"])
+        assertEquals("ms48211", event.performanceFields["lateMs"])
+        assertEquals("true", event.performanceFields["accepted"])
+        assertFalse(event.performanceFields.containsKey("unrelated"))
+        assertFalse(event.toString().contains("private"))
+        val malformed = ocrDiagnosticEventFromMessage(
+            "OCR_INFERENCE_DEADLINE phase=TERMINATION_SIGNAL;lateMs=-1;accepted=unknown;" +
+                "softDueElapsedMs=99999999999999999999999"
+        )
+        assertTrue(malformed.performanceFields.isEmpty())
+        val unrelated = ocrDiagnosticEventFromMessage("OCR_STAGE stage=REQUEST_RECEIVED;lateMs=1")
+        assertTrue(unrelated.performanceFields.isEmpty())
+        val recovery = ocrDiagnosticEventFromMessage(
+            "OCR_ENGINE_RECOVERY phase=ENGINE_ISOLATED;guardPhase=INFERENCE;" +
+                "dueElapsedMs=123463789;actualElapsedMs=123510005;actualUptimeMs=123400005"
+        )
+        assertEquals("INFERENCE", recovery.performanceFields["guardPhase"])
+        assertEquals("ms123510005", recovery.performanceFields["actualElapsedMs"])
+        assertEquals("ms123400005", recovery.performanceFields["actualUptimeMs"])
+    }
+
+    @Test
     fun cancellationTokenCannotRetireAnotherCallerOrItsSuccessor() {
         val activeBusiness = OcrRequestCancellation().apply { claim() }
         val queuedUi = OcrRequestCancellation()

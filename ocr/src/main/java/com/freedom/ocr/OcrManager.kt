@@ -235,7 +235,7 @@ internal fun ocrDiagnosticEventFromMessage(
             { key -> fields[numericLabels[key]]?.toLongOrNull() },
             { key -> fields[seriesLabels[key]] },
         ) + ("metricsCarrier" to "DIAGNOSTIC_PIPE")
-    } else emptyMap()
+    } else if (!trustedHostCallback) ocrPluginDeadlineFields(code, phase, message) else emptyMap()
     return OcrDiagnosticEvent(
         code = code,
         requestId = requestId,
@@ -253,6 +253,55 @@ internal fun ocrDiagnosticEventFromMessage(
         hostFacts = hostFacts,
         nature = ocrDiagnosticNature(code, failureKind, droppedRecordsOverride ?: dropped, false),
     )
+}
+
+/** Preserve the existing plugin's deadline evidence on the bounded diagnostic field path.
+ * Absolute monotonic clocks are typed as ms-prefixed values, not phone-like free text.
+ * No raw plugin message, exception text, or plugin-supplied request identity is retained. */
+private fun ocrPluginDeadlineFields(
+    code: String,
+    phase: String?,
+    message: String
+): Map<String, String> {
+    val fields = when {
+        code == "OCR_INFERENCE_DEADLINE" && phase == "WATCHDOG_ARMED" -> listOf(
+            "startedElapsedMs", "softDueElapsedMs", "hardDueElapsedMs", "totalBudgetMs",
+            "noProgressBudgetMs", "exitGraceMs", "armedElapsedMs", "armedUptimeMs"
+        )
+        code == "OCR_INFERENCE_DEADLINE" && phase == "TERMINATION_SIGNAL" -> listOf(
+            "totalBudgetMs", "noProgressBudgetMs", "softDueElapsedMs", "hardDueElapsedMs",
+            "signalStartedElapsedMs", "signalStartedUptimeMs", "signalExitedElapsedMs",
+            "signalExitedUptimeMs", "signalDurationMs", "lateMs", "armedElapsedMs", "armedUptimeMs"
+        )
+        code == "OCR_INFERENCE_DEADLINE" &&
+            phase in setOf("WATCHDOG_TASK_FAILED", "WATCHDOG_SCHEDULE_FAILED") ->
+            listOf("dueElapsedMs", "actualElapsedMs")
+        code == "OCR_INFERENCE_PROGRESS" ->
+            listOf("lastProgressElapsedMs", "softDueElapsedMs", "hardDueElapsedMs")
+        code == "OCR_STAGE" && phase == "RECOVERY_WATCHDOG_ARMED" ->
+            listOf("budgetMs", "dueElapsedMs", "armedElapsedMs", "armedUptimeMs")
+        code == "OCR_ENGINE_RECOVERY" && phase == "ENGINE_ISOLATED" ->
+            listOf("dueElapsedMs", "actualElapsedMs", "lateMs", "armedElapsedMs", "armedUptimeMs", "actualUptimeMs")
+        else -> return emptyMap()
+    }
+    fun read(key: String): String? =
+        Regex("(?:^|[; ])" + key + "=([A-Za-z0-9_]{1,32})(?=$|[; ])")
+            .find(message.substringBefore(";message="))?.groupValues?.getOrNull(1)
+    return buildMap {
+        for (key in fields) {
+            read(key)?.takeIf { it.all(Char::isDigit) }?.toLongOrNull()
+                ?.takeIf { it >= 0L }?.let { put(key, "ms" + it) }
+        }
+        if (code == "OCR_INFERENCE_DEADLINE" && phase == "TERMINATION_SIGNAL") {
+            read("accepted")?.takeIf { it == "true" || it == "false" }?.let { put("accepted", it) }
+        }
+        if (code == "OCR_INFERENCE_PROGRESS") {
+            read("sequence")?.toLongOrNull()?.takeIf { it > 0 }?.let { put("sequence", "n" + it) }
+        }
+        if (code == "OCR_ENGINE_RECOVERY" || code == "OCR_STAGE") {
+            read("guardPhase")?.takeIf { it in setOf("INFERENCE", "COLD_LOAD") }?.let { put("guardPhase", it) }
+        }
+    }
 }
 
 /** Retain only typed host-produced facts, never raw diagnostic or plugin-provided text. */

@@ -38,6 +38,41 @@ import java.util.zip.ZipFile
 
 /** The app is the existing composition boundary; neither library depends on the other. */
 class RuntimeObservationContractTest {
+    @Test fun ocrDeadlineEvidenceSurvivesGroupedObservationAdmission() {
+        val root = Files.createTempDirectory("ocr-deadline-observation").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
+        try {
+            val fields = mapOf(
+                "softDueElapsedMs" to "ms123461789", "hardDueElapsedMs" to "ms123463789",
+                "signalStartedElapsedMs" to "ms123510000", "signalStartedUptimeMs" to "ms123400000",
+                "signalExitedElapsedMs" to "ms123510005", "signalExitedUptimeMs" to "ms123400005",
+                "signalDurationMs" to "ms5", "lateMs" to "ms48211",
+                "armedElapsedMs" to "ms123456789", "armedUptimeMs" to "ms123346789",
+                "accepted" to "true"
+            )
+            val records = ocrObservationRecords(com.freedom.ocr.OcrDiagnosticEvent(
+                code = "OCR_INFERENCE_DEADLINE", requestId = "ocr-5", attempt = 1,
+                phase = "TERMINATION_SIGNAL", result = "INFO", failureKind = null,
+                elapsedMs = null, correlationId = "dynamic-1-24", level = "WARN",
+                performanceFields = fields,
+                diagnosticScope = "dynamic-browsing/1/${"a".repeat(64)}/${"b".repeat(64)}"
+            ))
+            assertTrue(records.size > 1)
+            for (record in records) {
+                assertEquals("ocr-5", record.correlation.requestId)
+                assertEquals("TERMINATION_SIGNAL", record.stage)
+                assertEquals("b".repeat(64), record.correlation.transactionId)
+                assertValidated(observation.submit(record))
+            }
+            val projected = records.flatMap { it.attributes.entries }.associate { it.key to it.value }
+            for ((key, value) in fields) assertEquals(value, projected[ObservationRecord.diagnosticKey(key)])
+        } finally {
+            observation.close()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary() {
         val root = Files.createTempDirectory("host-pointer-release").toFile()
         val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
