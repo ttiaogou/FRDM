@@ -9,7 +9,7 @@
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
 - S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
 - S04 提交：`44f99929414c823109dd046ef8e036f47cde6d92`
-- 当前 HEAD：S06 提交 `b1434dc0f829dc367212bd655d69113c92c7c6ce`；S07 已完成源码核验，正在补记检查点
+- 当前 HEAD：S07 检查点提交 `588cab54b1a4222869bc33f459b354a808798e28`；S08 已完成施工与本地验证，正在提交
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -71,7 +71,7 @@
 - 移除主程序版本码传入 `OcrManager`/`OcrPluginHost` 的连接准入链，以及 `requiresHostVersion` capability 注册、插件发布和拒绝理由。握手仍要求协议版本、Paddle 引擎和文本检测/识别能力，并保留固定服务身份、签名权限及 PackageManager 核验；协议 v1 AIDL/Parcelable 布局未变。`REQUIRES_HOST_VERSION` 是移植能力键，本次删除其使用常量与运行门禁，其他来源/许可相关对象留待 S10/S11 逐项核定。
 - 验证：`:ocr:testDebugUnitTest` 44/44、`:ocr-plugin:testDebugUnitTest` 39/39、`:app:testDebugUnitTest` 46/46、`:app:compileDebugKotlin` PASS、`:ocr-plugin:compileDebugKotlin` PASS；架构 Python 51/51 PASS、`tools/architecture/verify.py` PASS、TEST-OWNERSHIP-LEDGER JSON 与 `git diff --check` PASS。连接投影测试覆盖识别超时/调用失败下健康连接保持 connected、恢复中、连接中、永久不可用及 manager close。
 - 提交：`b1434dc0f829dc367212bd655d69113c92c7c6ce`。设备/多版本真机组合 NOT_RUN；UI 快照按现有页面刷新读取，当前没有新增状态监听或轮询。候选分支远端 CI 目前未执行。
-- 下一施工位置：PLG-S07，已完成源码核验；当前补记其保留结论与验证证据，随后进入 PLG-S08。
+- PLG-S07 检查点提交：`588cab54b1a4222869bc33f459b354a808798e28`。下一阶段为 PLG-S08。
 - 不重复实施：S01固定发行管理，S02固定组件身份/签名协议核验，S03持久连接，S04唯一有限恢复，S05非等待忙碌和取消隔离。
 
 ## PLG-S03｜启动唤醒与持续连接
@@ -83,7 +83,7 @@
 - 下一施工位置：PLG-S04，整合唯一有限连接恢复、退役旧请求重放和独立重复预算，保持失败请求最多实际调用一次。
 - 不重复实施：S01 发行安装契约，S02 固定组件绑定/管理查询拆分，S03 空闲解绑完整退役及唤醒保护。
 
-PLG-S08—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
+PLG-S09—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
 
 
 ## PLG-S07｜引擎模型生命周期最小闭环
@@ -98,3 +98,15 @@ PLG-S08—S12 尚未施工；不得将本节计划视为验收通过。每批完
 - NOT_RUN：真机启动不加载模型、首次冷加载/热复用、长时间空闲后复用、服务真实结束释放及内存/延迟趋势；候选远端 CI 未运行。
 - 本阶段代码净变更：0；新增施工证据仅本检查点。
 - 下一施工位置：PLG-S08，定向核对插件管理与图片识别界面，退役单独连接测试/识别按钮及其独占状态，确保选择成功即复用同一 OCR 入口执行一次。
+
+
+## PLG-S08｜插件管理界面最小交互
+
+- 基线：`588cab54b1a4222869bc33f459b354a808798e28`。
+- 在 `OcrPreviewScreens.managerContent()`/`showTest()` 移除单独的“本地连接验证”和“开始 OCR 识别”按钮及其 `verifyLocalConnection()`、`recognizeSelectedImage()` 行为；入口改为“选择图片并识别”。插件管理刷新仍仅读取 PackageManager、发行元数据和既有 `manager.connectionStatus()`，没有管理页 Binder 握手/扫描。
+- `onImageSelected()` 在系统选择成功后先执行原有有界图片读取和解码；随后直接调用本页面唯一 `startRecognition()`，仅提交一次 `manager.recognize(bitmap, OcrOptions(), correlationId, cancellation)`。取消选图不提交；忙碌、取消、空结果、失败和有效结果继续使用真实请求结果。新增实际耗时显示。
+- 新增受限尺寸的缩略预览 Bitmap，与识别输入 Bitmap 分离；输入仍受 `MAX_PREVIEW_IMAGE_BYTES` 限制，结果回调仍由 UI generation 和当前页面校验。预览在下一次选图前先从 ImageView 脱离再释放；识别 Bitmap 由尚未启动时的 cancellation owner 或实际请求 worker 回收。关闭/离开页面仍撤销本界面请求、丢弃迟到结果并释放页面所拥有的图片资源。未新增连接状态、调度、业务入口或持久化。
+- 变更文件：`app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt`、对应 `OcrPreviewScreensContractTest.kt`、`tools/architecture/verify.py`、`tools/architecture/test_module_boundaries.py`、`docs/audits/TEST-OWNERSHIP-LEDGER.json`、本检查点。UI 源文件净 +14 行（60 增/46 删）；其余新增：UI 测试 +9、台账 +2、架构测试 +17、硬检测 +18。本阶段源码/检测净增约 +60 行，无模块依赖、协议、默认配置或手势变更。
+- 验证：`:app:testDebugUnitTest` 47/47（零失败/错误/跳过；UI 合约测试 16/16）；`:app:compileDebugKotlin` PASS；架构检测 52/52 PASS、`tools/architecture/verify.py` PASS；TEST-OWNERSHIP-LEDGER JSON、`git diff --check` PASS。新增测试保护实际耗时与空结果；新增架构突变断言保护单一选图入口、禁止独立连接测试及识别按钮，并要求选图回调直接提交。
+- 设备 NOT_RUN：系统图片选择取消、大图/损坏图、真实插件忙碌/超时/结果渲染、连续进入退出及内存释放需真机。候选分支远端 CI NOT_RUN；未推送/未发布。
+- 下一施工位置：PLG-S09，核对 OCR 唯一观测接线、宿主事件转换与插件诊断 relay/channel 的实际消费者，退役只服务已移除管理扫描、空闲解绑和请求重放的重复事件。

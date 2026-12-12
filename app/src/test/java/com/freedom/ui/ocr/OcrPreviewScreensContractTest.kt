@@ -152,6 +152,15 @@ class OcrPreviewScreensContractTest {
     }
 
     @Test
+    fun selectedImageRecognitionDisplaysRealElapsedTimeForSuccessAndEmptyResult() {
+        assertEquals("识别已完成：未检测到文字（空结果）。\n\n识别耗时：23 ms",
+            formatOcrRecognitionResult(emptyList(), 23L))
+        assertTrue(formatOcrRecognitionResult(listOf(OcrLineResult("text", .9f, emptyList())), 4L)
+            .endsWith("识别耗时：4 ms"))
+        assertTrue(formatOcrRecognitionResult(emptyList(), -1L).endsWith("识别耗时：0 ms"))
+    }
+
+    @Test
     fun renderedResultsIncludeTextConfidenceAndCoordinates() {
         val display = formatOcrLines(listOf(OcrLineResult("sample text", .875f, listOf(0f to .25f, .75f to 1f))))
         assertTrue(display.contains("sample text"))

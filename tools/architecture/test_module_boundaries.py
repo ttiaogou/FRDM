@@ -34,6 +34,23 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertIn('<package android:name="com.freedom.ocr.plugin" />', manifest)
         self.assertIn("manager.connectionStatus()", ui)
 
+    def test_ocr_image_selection_is_the_single_direct_recognition_entry(self):
+        import shutil
+        source = verify.ROOT / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt"
+        target = self.root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        verify.ocr_ui_boundary(self.root)
+        original = target.read_text(encoding="utf-8")
+        for invalid in (
+            original.replace("startRecognition(bitmap, token)", "selectedBitmap = bitmap", 1),
+            original.replace("manager.connectionStatus()", "manager.preflight()", 1),
+            original.replace('filledAction(context, "选择图片并识别"', 'filledAction(context, "开始 OCR 识别"'),
+        ):
+            target.write_text(invalid, encoding="utf-8")
+            with self.subTest(source=invalid), self.assertRaises(AssertionError):
+                verify.ocr_ui_boundary(self.root)
+
     def test_ocr_keeps_healthy_binding_and_retains_async_diagnostic_handler(self):
         manager = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8")
         self.assertNotIn("scheduleIdleUnbind", manager)

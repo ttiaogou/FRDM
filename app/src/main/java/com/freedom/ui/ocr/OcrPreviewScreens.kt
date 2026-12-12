@@ -12,6 +12,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ScrollView
@@ -69,9 +70,9 @@ class OcrPreviewScreens(
     private val displayedPlugins = mutableMapOf<String, PluginRow>()
     private var testStatus: TextView? = null
     private var selectedImageStatus: TextView? = null
+    private var selectedImagePreview: ImageView? = null
+    private var previewBitmap: Bitmap? = null
     private var selectImageButton: TextView? = null
-    private var connectionButton: TextView? = null
-    private var recognizeButton: TextView? = null
     private var cancelButton: TextView? = null
     private var managerSnapshot: ManagerSnapshot? = null
     private var selectedPackage: String? = null
@@ -272,7 +273,7 @@ class OcrPreviewScreens(
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(
             horizontal(context).apply {
-                val test = filledAction(context, "测试 OCR", pale = true) { showTest() }
+                val test = filledAction(context, "选择图片并识别", pale = true) { showTest() }
                 val refresh = filledAction(context, "刷新", pale = true) { refreshManager(loadCatalog = true) }
                 addView(test, LinearLayout.LayoutParams(0, context.dp(48), 1f))
                 addView(refresh, LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) })
@@ -375,23 +376,26 @@ class OcrPreviewScreens(
         if (disposed) return
         testGeneration++
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(12)) }
-        root.addView(header("OCR 独立测试") { closeTest() }, LinearLayout.LayoutParams(-1, context.dp(48)))
+        root.addView(header("OCR 图片识别") { closeTest() }, LinearLayout.LayoutParams(-1, context.dp(48)))
         root.addView(
-            label(context, "选择本机图片后，通过已安装插件的本地 Binder 执行单图测试。", 12f, UiColors.muted),
+            label(context, "选择图片后立即通过已安装 OCR 插件识别；图片与结果仅保留在本页面。", 12f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
         selectedImageStatus = label(context, "尚未选择图片", 12f, UiColors.secondary)
         selectedImageStatus?.minHeight = context.dp(38)
         root.addView(selectedImageStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-        testStatus = label(context, "图片只在本次测试中读取，不会上传或保存为样本。", 12f, UiColors.muted)
+        selectedImagePreview = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            maxHeight = context.dp(180)
+            visibility = View.GONE
+        }
+        root.addView(selectedImagePreview, LinearLayout.LayoutParams(-1, context.dp(180)))
+        testStatus = label(context, "图片仅用于本次本地识别，不会上传或保存为样本。", 12f, UiColors.muted)
         testStatus?.minHeight = context.dp(70)
         root.addView(testStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-        selectImageButton = filledAction(context, "选择图片", pale = true) { beginImageSelection() }
+        selectImageButton = filledAction(context, "选择图片并识别", pale = true) { beginImageSelection() }
         root.addView(selectImageButton, LinearLayout.LayoutParams(-1, context.dp(48)))
-        connectionButton = filledAction(context, "本地连接验证", pale = true) { verifyLocalConnection() }
-        root.addView(connectionButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
-        recognizeButton = filledAction(context, "开始 OCR 识别", pale = true) { recognizeSelectedImage() }
-        root.addView(recognizeButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
         cancelButton = filledAction(context, "取消识别", pale = false) { cancelRecognition() }.apply { visibility = View.GONE }
         root.addView(cancelButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
         root.addView(
@@ -408,6 +412,11 @@ class OcrPreviewScreens(
 
     private fun beginImageSelection() {
         if (disposed || operationBusy || selectionPending) return
+        selectedImagePreview?.setImageDrawable(null)
+        previewBitmap?.recycle()
+        previewBitmap = null
+        selectedImagePreview?.visibility = View.GONE
+        selectedImageStatus?.text = "尚未选择图片"
         selectionPending = true
         testStatus?.text = "正在打开系统图片选择器…"
         if (!onImagePicker()) {
@@ -430,18 +439,31 @@ class OcrPreviewScreens(
         testStatus?.text = "正在有界读取图片…"
         updateTestControls()
         operation = worker.submit {
-            val decoded = runCatching { decodeSelectedImage(uri) }
+            val decoded = runCatching {
+                val bitmap = decodeSelectedImage(uri)
+                try {
+                    bitmap to createPreviewBitmap(bitmap)
+                } catch (failure: Exception) {
+                    bitmap.recycle()
+                    throw failure
+                }
+            }
             mainHandler.post {
                 if (!isTestCurrent(token)) {
-                    decoded.getOrNull()?.recycle()
+                    decoded.getOrNull()?.let { (bitmap, preview) -> bitmap.recycle(); preview.recycle() }
                     return@post
                 }
                 operationBusy = false
-                decoded.fold(onSuccess = { bitmap ->
+                decoded.fold(onSuccess = { (bitmap, preview) ->
                     selectedBitmap?.recycle()
+                    previewBitmap?.recycle()
+                    previewBitmap = preview
+                    selectedImagePreview?.setImageBitmap(preview)
+                    selectedImagePreview?.visibility = View.VISIBLE
                     selectedBitmap = bitmap
                     selectedImageStatus?.text = "已选择图片 · ${bitmap.width} × ${bitmap.height}"
-                    testStatus?.text = "图片已在本机解码，可执行插件连接验证或识别。"
+                    testStatus?.text = "图片已就绪，正在提交一次 OCR 请求…"
+                    startRecognition(bitmap, token)
                 }, onFailure = { failure ->
                     selectedBitmap?.recycle()
                     selectedBitmap = null
@@ -467,39 +489,23 @@ class OcrPreviewScreens(
             ?: throw IOException("所选文件不是可读取的图片。")
         if (bitmap.isRecycled || bitmap.allocationByteCount > MAX_PREVIEW_IMAGE_BYTES) {
             bitmap.recycle()
-            throw IOException("图片解码结果超过本次测试的内存上限。")
+            throw IOException("图片解码结果超过本次识别的内存上限。")
         }
         return bitmap
     }
 
-    private fun verifyLocalConnection() {
-        if (operationBusy) return
-        val token = testGeneration
-        val correlation = newOcrUiCorrelation()
-        operationBusy = true
-        testStatus?.text = "正在执行本机 Binder 与 PluginInfo 握手；不会请求网络 OCR。"
-        updateTestControls()
-        operation = worker.submit {
-            val result = runCatching {
-                manager.preflight(correlationId = correlation)
-            }
-            mainHandler.post {
-                if (!isTestCurrent(token)) return@post
-                operationBusy = false
-                testStatus?.text = result.fold(
-                    onSuccess = { plugin -> "本地 Binder 验证成功 · ${plugin.versionName} · ${plugin.info.engine ?: "OCR"}" },
-                    onFailure = { failure -> failure.message ?: failure.javaClass.simpleName },
-                )
-                updateTestControls()
-            }
-        }
+    private fun createPreviewBitmap(bitmap: Bitmap): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        val scale = minOf(1f, 1024f / longest)
+        val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        return if (width == bitmap.width && height == bitmap.height) bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        else Bitmap.createScaledBitmap(bitmap, width, height, true)
     }
 
-    private fun recognizeSelectedImage() {
-        val bitmap = selectedBitmap ?: return
-        if (disposed || operationBusy) return
+    private fun startRecognition(bitmap: Bitmap, token: Long) {
+        if (disposed || operationBusy || !isTestCurrent(token)) return
         selectedBitmap = null
-        val token = testGeneration
         val correlation = newOcrUiCorrelation()
         val cancellation = OcrRequestCancellation()
         val pendingBitmap = AtomicReference<Bitmap?>(bitmap)
@@ -507,7 +513,8 @@ class OcrPreviewScreens(
         pendingRecognitionBitmap = pendingBitmap
         operationBusy = true
         recognizing = true
-        testStatus?.text = "正在通过本地插件识别所选图片…"
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        testStatus?.text = "正在识别所选图片…"
         updateTestControls()
         operation = worker.submit {
             val ownedBitmap = pendingBitmap.getAndSet(null) ?: return@submit
@@ -531,13 +538,15 @@ class OcrPreviewScreens(
                 pendingRecognitionBitmap = null
                 operationBusy = false
                 recognizing = false
+                val elapsed = (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
                 testStatus?.text = result.fold(
-                    onSuccess = ::formatOcrLines,
+                    onSuccess = { lines -> formatOcrRecognitionResult(lines, elapsed) },
                     onFailure = { failure ->
-                        when (failure) {
+                        val detail = when (failure) {
                             is CancellationException -> "识别已取消或请求已失效。"
                             else -> failure.message ?: failure.javaClass.simpleName
                         }
+                        "识别失败 · ${elapsed} ms\n$detail"
                     },
                 )
                 updateTestControls()
@@ -576,6 +585,10 @@ class OcrPreviewScreens(
         operationBusy = false
         selectedBitmap?.recycle()
         selectedBitmap = null
+        selectedImagePreview?.setImageDrawable(null)
+        previewBitmap?.recycle()
+        previewBitmap = null
+        selectedImagePreview = null
         dialog.dismiss()
         if (openManager && !disposed) refreshManager(loadCatalog = true)
     }
@@ -587,8 +600,6 @@ class OcrPreviewScreens(
 
     private fun updateTestControls() {
         selectImageButton?.isEnabled = !operationBusy && !selectionPending && !disposed
-        connectionButton?.isEnabled = !operationBusy && !disposed
-        recognizeButton?.isEnabled = !operationBusy && selectedBitmap != null && !disposed
         cancelButton?.visibility = if (recognizing) View.VISIBLE else View.GONE
     }
 
@@ -848,6 +859,9 @@ internal fun formatOcrLines(lines: List<OcrLineResult>): String {
             if (lines.size > MAX_DISPLAYED_LINES) listOf("其余 ${lines.size - MAX_DISPLAYED_LINES} 行未在预览中展开。") else emptyList()
     ).joinToString("\n\n")
 }
+
+internal fun formatOcrRecognitionResult(lines: List<OcrLineResult>, elapsedMs: Long): String =
+    "${formatOcrLines(lines)}\n\n识别耗时：${elapsedMs.coerceAtLeast(0L)} ms"
 
 internal fun ocrConnectionStatusText(status: OcrConnectionStatus): String = when (status) {
     OcrConnectionStatus.NOT_CONNECTED -> "OCR 尚未连接"

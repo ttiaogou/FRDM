@@ -323,6 +323,7 @@ def ocr_module_boundaries(root):
                 assert not re.search(r"\bstartActivity\s*\(", source), f"OCR service owner must not launch an Activity outside startup: {path}"
     if seen:
         assert seen == approved, f"Incomplete OCR startup activation path: {sorted(approved - seen)}"
+    ocr_ui_boundary(root)
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
     for module in (api.name, plugin.name):
         assert f'":{module}"' in settings, f"OCR module is not registered: {module}"
@@ -399,6 +400,23 @@ def ocr_module_boundaries(root):
         if "implementation project(':ocr')" in app_build:
             assert "implementation project(':ocr-plugin-api')" not in app_build, \
                 "App should receive OCR API transitively through its host"
+
+
+def ocr_ui_boundary(root):
+    """Keep image recognition as one picker-to-request UI flow."""
+    path = root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt"
+    if not path.is_file():
+        return
+    source = code_without_comments(path.read_text(encoding="utf-8"))
+    assert "manager.preflight(" not in source, "OCR management UI must not run a separate connection test"
+    assert "connectionButton" not in source and "recognizeButton" not in source, \
+        "OCR UI must not keep separate connection or recognize buttons"
+    assert 'filledAction(context, "选择图片并识别"' in source, "OCR UI needs a single image recognition entry"
+    selected = re.search(r"(?ms)^    fun onImageSelected\(uri: Uri\?\) \{.*?^    \}", source)
+    assert selected is not None and "startRecognition(bitmap, token)" in selected.group(), \
+        "A successfully decoded selection must submit OCR directly"
+    assert "formatOcrRecognitionResult(lines, elapsed)" in source and "识别耗时" in source, \
+        "OCR UI must show actual result and elapsed time"
 
 def gesture_safety(root, sources):
     dispatcher = root / "gesture/android/AndroidGestureDispatcher.kt"
