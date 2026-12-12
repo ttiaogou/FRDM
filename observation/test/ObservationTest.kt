@@ -1984,53 +1984,81 @@ class ObservationTest {
         }
     }
 
-    @Test fun runtimeAdmissionReturnsImmediatelyOnExistingLockContentionAndCountsLoss() {
+    @Test fun runtimeAdmissionPreservesLifecycleAndFaultsDuringPublicationLockContention() {
         val root = Files.createTempDirectory("obs-runtime-contention").toFile()
-        val pipeline = ObservationPipeline(root, FakeClock(), 2, 1, true)
+        val pipeline = ObservationPipeline(root, FakeClock(), 32, 8, true)
         val owner = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
-            transactionId = "leaf-1")
-        val fact = ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null, owner, emptyMap(),
-            ObservationNature.NORMAL, null, businessId = "private-messages")
-        fun assertLockContention(fieldName: String) {
-            val field = ObservationPipeline::class.java.getDeclaredField(fieldName).apply { isAccessible = true }
-            val admissionLock = field.get(pipeline) as java.util.concurrent.locks.ReentrantLock
-            val held = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val holder = Thread {
-                admissionLock.lock()
-                try {
-                    held.countDown()
-                    check(release.await(5, TimeUnit.SECONDS))
-                } finally {
-                    admissionLock.unlock()
-                }
-            }.apply { start() }
-            try {
-                assertTrue(held.await(1, TimeUnit.SECONDS))
-                val completed = CountDownLatch(1)
-                val result = AtomicReference<ObservationSubmission>()
-                Thread {
-                    try {
-                        result.set(pipeline.submit(fact, runtimeHandoff = true,
-                            nonBlockingRuntimeAdmission = true))
-                    } finally {
-                        completed.countDown()
-                    }
-                }.apply { start() }
-                assertTrue("runtime source handoff waited on $fieldName", completed.await(1, TimeUnit.SECONDS))
-                assertEquals(ObservationRejectReason.QUEUE_FULL,
-                    (result.get() as ObservationSubmission.Rejected).reason)
-            } finally {
-                release.countDown()
-                holder.join(1_000)
-            }
+            transactionId = "parent-1")
+        val child = owner.copy(transactionId = "child-1")
+        val request = child.copy(requestId = "wait-1")
+        val next = ObservationCorrelation(runId = "run-2", generation = 2, taskId = "root-2",
+            transactionId = "parent-2")
+        fun fact(kind: String, scope: ObservationCorrelation, outcome: String = "SUCCESS",
+                 reason: String? = null, fields: Map<String, String> = emptyMap(),
+                 nature: ObservationNature = ObservationNature.NORMAL, waitObject: String? = null,
+                 roundOutcome: String? = null) = ObservationRecord.fromRuntime(
+            kind, outcome, reason, scope, fields, nature, null,
+            businessId = scope.taskId?.let { "private-messages" }, roundOutcome = roundOutcome,
+            waitObject = waitObject)
+        fun unknown(scope: ObservationCorrelation) = fact("UNKNOWN_EVENT", scope, "UNKNOWN",
+            "INVALIDATION_ONLY", mapOf("event_origin" to "UNKNOWN"), ObservationNature.UNKNOWN)
+        val records = listOf(
+            fact("ADMISSION", owner),
+            fact("CHILD_AUTHORIZED", child, fields = mapOf("parent_transaction_id" to "parent-1")),
+            fact("WAIT_STARTED", request, "UNKNOWN", "WAITING", waitObject = "AI_GENERATION"),
+            unknown(child),
+            fact("WAIT_ENDED", request, reason = "RESULT_RECEIVED"),
+            unknown(child),
+            fact("PAGE_FAULT", child, "FAILURE", "PROFILE_ID_MISSING", nature = ObservationNature.FAULT),
+            fact("ACTION_CHANNEL_RELEASED", child.copy(actionId = "action-1")),
+            fact("CHILD_RESULT_CONSUMED", child, fields = mapOf("parent_transaction_id" to "parent-1")),
+            fact("WAIT_STARTED", owner.copy(requestId = "parent-wait"), "UNKNOWN", "WAITING",
+                waitObject = "OCR_RECOGNITION"),
+            fact("STOPPED", owner.copy(taskId = null, transactionId = null), reason = "USER_STOP"),
+            fact("OWNERSHIP_RELEASED", owner, roundOutcome = "DEFERRED"),
+            unknown(owner),
+            fact("STARTED", next.copy(taskId = null, transactionId = null)),
+            fact("ADMISSION", next),
+            unknown(next)
+        )
+        val publication = ObservationPipeline::class.java.getDeclaredField("lock").apply { isAccessible = true }
+            .get(pipeline) as java.util.concurrent.locks.ReentrantLock
+        val producer = java.util.concurrent.FutureTask {
+            records.map { pipeline.submit(it, runtimeHandoff = true) }
         }
+        val thread = Thread(producer).apply { isDaemon = true }
         try {
-            assertLockContention("waitLock")
-            assertLockContention("lock")
-            assertEquals(2L, pipeline.stats().queueDrops)
+            val receipts = try {
+                publication.lock()
+                thread.start()
+                // The writer cannot publish while this real monitor is occupied.
+                // Available capacity must accept every fact, not report false QUEUE_FULL.
+                producer.get(5, TimeUnit.SECONDS).map { it as ObservationSubmission.Accepted }
+            } finally {
+                publication.unlock()
+            }
+            assertTrue(receipts.map { it.sequence }.zipWithNext().all { it.first < it.second })
+            receipts.forEach { assertNull(it.association.get(5, TimeUnit.SECONDS).rejection) }
+            val events = pipeline.recent(0, 256)
+            fun event(index: Int) = events.single { it.eventId == receipts[index].eventId }
+            assertEquals("AI_GENERATION", event(3).attributes["observed_object"])
+            assertEquals("observed_operation_duration", event(4).metric?.name)
+            assertNull(event(5).attributes["observed_object"])
+            assertNotNull(receipts[6].association.get(5, TimeUnit.SECONDS).incidentId)
+            assertEquals(ObservationNature.FAULT, event(6).nature)
+            assertEquals("ACTION_CHANNEL_RELEASED", event(7).eventType)
+            assertEquals("CHILD_RESULT_CONSUMED", event(8).eventType)
+            assertEquals("STOPPED", event(10).eventType)
+            assertEquals("OWNERSHIP_RELEASED", event(11).eventType)
+            assertNull(event(12).attributes["observed_object"])
+            assertEquals(2L, event(15).correlation.generation)
+            assertNull(event(15).attributes["observed_object"])
+            assertEquals(0L, pipeline.stats().queueDrops)
         } finally {
+            thread.join(5000)
             pipeline.close()
+            assertTrue(pipeline.awaitTermination(5000))
+            root.deleteRecursively()
         }
     }
 

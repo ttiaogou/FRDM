@@ -1,6 +1,14 @@
 # Main 检查点
 
-## 专项返工｜父子事务执行与结果消费（候选 CI_PENDING / 设备 NOT_RUN）
+## 专项返工｜观测事实交付与接纳隔离（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 授权分支 `integration/five-candidates-20261211`，固定基线 `ef26e651b48c4796779a3055b299433664c5cd36`；上一项父子事务治理完整 CI [48921393747](https://github.com/ttiaogou/FRDM/actions/runs/48921393747) 已实际核实 success（架构、全模块回归、真实登记及编译边界、双 APK、发布；CodeQL 按配置跳过）。上一项软件验收通过，不核销其他 RUN-AUDIT-01/MAIN-OBS-001 未决。main 已由外部推进到 144cb8d5577200317901c64f8dab72d4ac5f18d0，四次仅规范/职责表更新；本项不合并、不覆盖 main。
+- 根因：原 runtimeHandoff 在 waitLock 和事件锁的 tryLock 竞争出口直接以 QUEUE_FULL 拒绝，分别跳过源生命周期和周期损失登记，即使实际容量空闲；把锁改回阻塞会恢复公共运行权威锁耦合。原等待现场在日志准备之前消费、真实容量拒绝后的生命周期清理、相邻重复聚合、重要/致命预留、节点槽与故障冻结、真实父事件关联均为已保护合同。
+- 实现：ObservationPipeline 原 queue/序号/容量/轮次/节点槽/源等待状态归同一 AdmissionState 原子引用，替换原有 ArrayBlockingQueue 接纳与 waitLock、withAdmissionLock，退役全链 nonBlockingRuntimeAdmission 参数；原容量普通512、重要128、致命1及节点单在途/最新待处理、原附件预算不改。源等待上下文仍先于后续日志准备取得，实际容量拒绝与相应周期损失和 queueDrops 一起发布；CAS 冲突重算当前状态而非伪装成队列满。原事件及节点工作线程、唤醒、Incident、存储、导出和关闭清理保留；原发布锁只保护处理结果/时间线/统计等，不再是生产接纳前置。关联完成移出原锁内的关闭/替换路径。未增加线程、补偿队列、调度器、模块依赖或运行层状态。CAS 为非阻塞原子竞争，不宣称每个调用 wait-free；有界队列引用快照复制及持续高并发耗时/堆压力尚待专项验证。
+- 宿主原 UI 先消费、可空 archive 后接线不变；原运行事实映射和实际 submit 原位提取为同一内部 submitRuntimeObservation，由生产回调和真实 runtime 组合回归共同使用，不复制映射，不接管授权。架构检测迁移至真实接线和映射位置，保留原反证并加强退役门禁。既有 B05 runtimeAdmissionReturnsImmediatelyOnExistingLockContentionAndCountsLoss 替换为 runtimeAdmissionPreservesLifecycleAndFaultsDuringPublicationLockContention（原非等待保护保留，错误竞争丢失预期替换为真实空闲容量全部接纳、真实等待/父子/停止/故障/新代次）；新增 RuntimeObservationContractTest.runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock，实际 runtime + 宿主原映射 + Observation 在真实发布锁占用时推进两个代次及直接子结果消费，释放后验证实际接纳和关联。原容量、未知现场因果、节点、故障、物理排空和全部业务回归保留，测试归属同步。
+- 验收：源码核对通过；尚未执行本次完整 Gradle/Android 构建及实际新回归，CI_PENDING；设备 NOT_RUN。11项自检：根因/职责/前置/依赖/重复/预留源码方向闭合；隔离/副作用/异常/闭环/防御的实际并发、容量及性能反证待 CI 和压力证据，不能核销。恢复点：核实本候选 CI；失败只修复本调用链，不跳过门禁、不提前进入手势诊断或严格剥离，不合入 main。
+
+## 专项返工｜父子事务执行与结果消费（软件 CI PASS 48921393747 / 设备 NOT_RUN）
 
 - 唯一授权分支 `integration/five-candidates-20261211`；基线 `789ef6b78c4492c2ecb685b95bac26829c662136`，完整 CI [48917277552](https://github.com/ttiaogou/FRDM/actions/runs/48917277552) success；Main 未修改。读取 AGENTS.md、00/01/02/04/11/13/14/15、架构治理及业务回归规则；核对既有检查点、台账、职责及测试登记。原回归 CI [48896010325](https://github.com/ttiaogou/FRDM/actions/runs/48896010325) runtime 77项中1项失败（childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes，L1053）；a3f1d228 引入 driverGate 以保护真实父执行和直接结果消费者互斥。
 - 根因：原 `completeChild` 在 authority lock 内保留 returning 后，等待 driverGate，未在获得 gate 后复核该 reservation 即调用旧 frame.onResult；停止、服务撤权、代次变更可在等待期间清除原归属。后置身份复核不能撤销已发生的回调副作用。原 driver 在取得 gate 前记录 EXECUTION_STARTED，可能为最终未进入 execute 的候选步骤留下开始事实；gate 释放早于执行槽清理。四主业务的父回调均消费原 flight/visit，Conversation/Profile/PersonalDynamic 的嵌套回调消费原子事务实例，生产子完成在原业务调用链内同步发生。原有效并发交接用例要求外部合法完成与实际执行串行，不能直接删 gate 或改为无差别拒绝。

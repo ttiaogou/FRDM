@@ -756,6 +756,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("publishRuntimeVisual(fact,", "removedRuntimeVisual(fact,"),
             ("SourceEventNature.valueOf(fact.nature.name)", "SourceEventNature.NORMAL"),
             ("ObservationNature.valueOf(fact.nature.name)", "ObservationNature.NORMAL"),
+            ("submitRuntimeObservation(source, fact, platform)", "removedRuntimeProjection(source, fact, platform)"),
             ("val record = ObservationRecord.fromRuntime(", "val record = removedRuntimeMapping("),
             ("source.submit(record, fact.faultContext", "source.removedSubmit(record, fact.faultContext"),
             ("ObservationRecord.fromAccessibility(", "removedAccessibilityMapping("),

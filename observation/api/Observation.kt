@@ -253,7 +253,8 @@ class Observation internal constructor(
     /** Source time is an immutable fact, not an instruction to capture.
      * An explicit source screenshot context, when present, retains its own original time.
      * runtimeHandoff selects the existing minimal handoff for the host's immutable, bounded fact projections.
-     * It reserves the original queue/slot immediately; the original writer validates
+     * Admission uses the original bounded slots without acquiring the publication lock;
+     * the original writer validates
      * the record and exact encoded size before publishing it. General submissions retain
      * the existing immediate validation and rejection contract. */
     fun submit(
@@ -261,23 +262,20 @@ class Observation internal constructor(
         fault: ObservationFaultRequest? = null,
         nodes: (() -> ObservationFaultNode)? = null,
         occurredAtNanos: Long? = null,
-        runtimeHandoff: Boolean = false,
-        nonBlockingRuntimeAdmission: Boolean = false
+        runtimeHandoff: Boolean = false
     ): ObservationSubmission {
         if (record.eventType == "PAGE_SNAPSHOT" && nodes == null)
-            return pipeline.rejectInvalid(record, nonBlockingRuntimeAdmission = nonBlockingRuntimeAdmission)
+            return pipeline.rejectInvalid(record)
         if (nodes != null) {
             if (record.eventType != "PAGE_SNAPSHOT" || record.faultClass != null || fault != null ||
                 record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
                 record.cycle != null || record.incidentEndId != null || record.attributes["fault_boundary"] != null)
-                return pipeline.rejectInvalid(record, nonBlockingRuntimeAdmission = nonBlockingRuntimeAdmission)
-            return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) }, runtimeHandoff = runtimeHandoff,
-                nonBlockingRuntimeAdmission = nonBlockingRuntimeAdmission)
+                return pipeline.rejectInvalid(record)
+            return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) }, runtimeHandoff = runtimeHandoff)
         }
         // A request or source time alone never declares an anomaly or a fault.
         val nature = record.nature
-        if (nature == ObservationNature.NORMAL) return pipeline.submit(record, runtimeHandoff = runtimeHandoff,
-            nonBlockingRuntimeAdmission = nonBlockingRuntimeAdmission)
+        if (nature == ObservationNature.NORMAL) return pipeline.submit(record, runtimeHandoff = runtimeHandoff)
         val correlation = record.correlation
         // Preserve the original source-specific capture scope. Management OCR, ordinary
         // input progress and unrelated runtime events do not acquire page authority.
@@ -292,14 +290,12 @@ class Observation internal constructor(
                 else -> false
             }
         }?.let { ObservationFaultRequest(it) }
-        return if (request == null) pipeline.submit(record, runtimeHandoff = runtimeHandoff,
-            nonBlockingRuntimeAdmission = nonBlockingRuntimeAdmission)
-        else observeScene(record, request, runtimeHandoff, nonBlockingRuntimeAdmission)
+        return if (request == null) pipeline.submit(record, runtimeHandoff = runtimeHandoff)
+        else observeScene(record, request, runtimeHandoff)
     }
 
     private fun observeScene(original: ObservationRecord, request: ObservationFaultRequest,
-                             runtimeHandoff: Boolean,
-                             nonBlockingRuntimeAdmission: Boolean): ObservationSubmission {
+                             runtimeHandoff: Boolean): ObservationSubmission {
         // Validate the trigger's own identity and explicit declaration, not its
         // unrelated log text, attachments, cycle metadata or archive admission.
         val trigger = ObservationRecord(original.level, original.component, original.eventType,
@@ -310,8 +306,7 @@ class Observation internal constructor(
             nonSensitiveContentConfirmed = true)
         if (original.incident != null || original.incidentEndId != null ||
             ObservationCodec.validate(trigger, submitting = true) != null || sceneWorker.isShutdown)
-            return pipeline.submit(original, runtimeHandoff = runtimeHandoff,
-                nonBlockingRuntimeAdmission = nonBlockingRuntimeAdmission)
+            return pipeline.submit(original, runtimeHandoff = runtimeHandoff)
 
         val parent = CompletableFuture<ObservationSubmission>()
         // Start the existing bounded capture path before touching the event queue.
@@ -321,8 +316,7 @@ class Observation internal constructor(
         try {
             val state = busy ?: "REQUESTED"
             val record = original.copy(attributes = original.attributes + ("scene_state" to state))
-            result = pipeline.submit(record, captureRequested = true, runtimeHandoff = runtimeHandoff,
-                nonBlockingRuntimeAdmission = nonBlockingRuntimeAdmission)
+            result = pipeline.submit(record, captureRequested = true, runtimeHandoff = runtimeHandoff)
             return result
         } finally {
             parent.complete(result)

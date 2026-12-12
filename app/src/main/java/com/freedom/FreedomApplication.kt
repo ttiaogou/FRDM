@@ -3,6 +3,7 @@ package com.freedom
 import android.app.Activity
 import android.app.Application
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.accessibility.api.AccessibilityFaultScreenshot
 import com.freedom.accessibility.api.AccessibilityFaultContext
 import com.freedom.accessibility.api.readFaultScreenshot
@@ -39,6 +40,7 @@ import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
+import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationCycle
 import com.freedom.observation.event.ObservationCyclePhase
@@ -320,76 +322,7 @@ class FreedomApplication : Application() {
                 publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
             }
             val source = observation ?: return@installRuntimeFactSink
-            val occurredAt = System.nanoTime()
-            val attributes = mutableMapOf<String, String>()
-            fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
-            fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
-            fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
-            fact.pageReadBoundary?.let { attributes["page_read_boundary"] = it }
-            fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
-            fact.gestureSegment?.let { segment ->
-                attributes["gesture_segment_index"] = segment.index.toString()
-                attributes["gesture_segment_elapsed_ms"] = "ms${segment.elapsedMs}"
-                attributes["gesture_segment_duration_ms"] = segment.segmentDurationMs.toString()
-                attributes["gesture_plan_duration_ms"] = segment.plannedDurationMs.toString()
-                segment.status?.let { attributes["gesture_segment_status"] = it.name }
-            }
-            fact.obstruction?.let { blocked ->
-                attributes["blocked_window_id"] = blocked.windowId.toString()
-                attributes["blocked_window_type"] = blocked.windowType.toString()
-                attributes["blocked_window_layer"] = blocked.layer.toString()
-                attributes["blocked_window_bounds"] = with(blocked.bounds) { "$left,$top,$right,$bottom" }
-                attributes["action_area_bounds"] = with(blocked.actionArea) { "$left,$top,$right,$bottom" }
-                attributes["blocked_root_owner"] = blocked.rootOwner.name
-                attributes["blocked_visualization"] =
-                    "title=${blocked.visualizationTitle};marker=${blocked.visualizationMarker};verified=${blocked.verifiedVisualization}"
-            }
-            fact.unknownEvent?.let { event ->
-                attributes["event_origin"] = "UNKNOWN"
-                attributes["event_type"] = event.eventType.toString()
-                attributes["event_uptime_ms"] = "ms${event.eventTimeMillis}"
-                event.windowRevision?.let { attributes["event_revision"] = it.toString() }
-            }
-            fact.pageSnapshot?.takeIf {
-                fact.kind == RuntimeFactKind.PAGE_SNAPSHOT || fact.kind == RuntimeFactKind.UNKNOWN_EVENT
-            }?.let { snapshot ->
-                // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
-                attributes["captured_elapsed_ms"] = "ms${snapshot.capturedAtMillis}"
-            }
-            val record = ObservationRecord.fromRuntime(
-                kind = fact.kind.name, outcome = fact.outcome.name, reason = fact.reason,
-                correlation = ObservationCorrelation(
-                    runId = "run-" + fact.generation, generation = fact.generation,
-                    taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
-                    requestId = fact.waitRequestId,
-                    traceId = fact.unknownEvent?.let { "event-" + it.sequence },
-                    pageIdentity = fact.pageVersion?.let { "page-" + it },
-                    windowIdentity = fact.windowId?.let { "window-" + it }
-                ),
-                attributes = attributes,
-                nature = ObservationNature.valueOf(fact.nature.name), gestureStatus = fact.gestureStatus?.name,
-                businessId = fact.businessId, roundOutcome = fact.roundOutcome?.name,
-                childResultStatus = fact.childResultStatus?.name,
-                waitObject = fact.waitObject, waitLimitMs = fact.waitLimitMs,
-                gestureKind = fact.gestureKind, gestureDirection = fact.gestureDirection,
-                gestureBounds = fact.gestureBounds?.toObservationBounds(),
-                gestureDurationMs = fact.gestureDurationMs, gestureReason = fact.gestureReason,
-                generatedGestureStart = fact.generatedGestureStart ?: fact.gestureSegment?.generatedStart,
-                generatedGestureEnd = fact.generatedGestureEnd ?: fact.gestureSegment?.generatedEnd,
-                queryStage = fact.queryStage
-            )
-            source.submit(record, fact.faultContext?.let { context ->
-                ObservationFaultRequest(context.occurredAtNanos) {
-                    platform.readFaultScreenshot(context)
-                        .toObservationScene(fact.pageSnapshot, fact.kind.name)
-                }
-            },
-                occurredAtNanos = occurredAt,
-                nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
-                // The snapshot is immutable. Conversion and privacy encoding run on the
-                // independent node writer, not under the runtime authority lock.
-                { snapshot.nodes.toObservationNode() }
-            }, runtimeHandoff = true, nonBlockingRuntimeAdmission = true)
+            submitRuntimeObservation(source, fact, platform)
         }
         AccessibilityAccess.installDiagnosticSink { fact ->
             if (fact.kind == AccessibilityDiagnosticKind.CONNECTED ||
@@ -430,6 +363,81 @@ class FreedomApplication : Application() {
 }
 
 private fun ScreenBounds.toObservationBounds() = ObservationFaultBounds(left, top, right, bottom)
+
+// The actual process-host archive projection, separate from the UI consumer.
+internal fun submitRuntimeObservation(source: Observation, fact: RuntimeFact,
+                                      platform: AccessibilityClient): ObservationSubmission {
+    val occurredAt = System.nanoTime()
+    val attributes = mutableMapOf<String, String>()
+    fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
+    fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
+    fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
+    fact.pageReadBoundary?.let { attributes["page_read_boundary"] = it }
+    fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
+    fact.gestureSegment?.let { segment ->
+        attributes["gesture_segment_index"] = segment.index.toString()
+        attributes["gesture_segment_elapsed_ms"] = "ms${segment.elapsedMs}"
+        attributes["gesture_segment_duration_ms"] = segment.segmentDurationMs.toString()
+        attributes["gesture_plan_duration_ms"] = segment.plannedDurationMs.toString()
+        segment.status?.let { attributes["gesture_segment_status"] = it.name }
+    }
+    fact.obstruction?.let { blocked ->
+        attributes["blocked_window_id"] = blocked.windowId.toString()
+        attributes["blocked_window_type"] = blocked.windowType.toString()
+        attributes["blocked_window_layer"] = blocked.layer.toString()
+        attributes["blocked_window_bounds"] = with(blocked.bounds) { "$left,$top,$right,$bottom" }
+        attributes["action_area_bounds"] = with(blocked.actionArea) { "$left,$top,$right,$bottom" }
+        attributes["blocked_root_owner"] = blocked.rootOwner.name
+        attributes["blocked_visualization"] =
+            "title=${blocked.visualizationTitle};marker=${blocked.visualizationMarker};verified=${blocked.verifiedVisualization}"
+    }
+    fact.unknownEvent?.let { event ->
+        attributes["event_origin"] = "UNKNOWN"
+        attributes["event_type"] = event.eventType.toString()
+        attributes["event_uptime_ms"] = "ms${event.eventTimeMillis}"
+        event.windowRevision?.let { attributes["event_revision"] = it.toString() }
+    }
+    fact.pageSnapshot?.takeIf {
+        fact.kind == RuntimeFactKind.PAGE_SNAPSHOT || fact.kind == RuntimeFactKind.UNKNOWN_EVENT
+    }?.let { snapshot ->
+        // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
+        attributes["captured_elapsed_ms"] = "ms${snapshot.capturedAtMillis}"
+    }
+    val record = ObservationRecord.fromRuntime(
+        kind = fact.kind.name, outcome = fact.outcome.name, reason = fact.reason,
+        correlation = ObservationCorrelation(
+            runId = "run-" + fact.generation, generation = fact.generation,
+            taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
+            requestId = fact.waitRequestId,
+            traceId = fact.unknownEvent?.let { "event-" + it.sequence },
+            pageIdentity = fact.pageVersion?.let { "page-" + it },
+            windowIdentity = fact.windowId?.let { "window-" + it }
+        ),
+        attributes = attributes,
+        nature = ObservationNature.valueOf(fact.nature.name), gestureStatus = fact.gestureStatus?.name,
+        businessId = fact.businessId, roundOutcome = fact.roundOutcome?.name,
+        childResultStatus = fact.childResultStatus?.name,
+        waitObject = fact.waitObject, waitLimitMs = fact.waitLimitMs,
+        gestureKind = fact.gestureKind, gestureDirection = fact.gestureDirection,
+        gestureBounds = fact.gestureBounds?.toObservationBounds(),
+        gestureDurationMs = fact.gestureDurationMs, gestureReason = fact.gestureReason,
+        generatedGestureStart = fact.generatedGestureStart ?: fact.gestureSegment?.generatedStart,
+        generatedGestureEnd = fact.generatedGestureEnd ?: fact.gestureSegment?.generatedEnd,
+        queryStage = fact.queryStage
+    )
+    return source.submit(record, fact.faultContext?.let { context ->
+        ObservationFaultRequest(context.occurredAtNanos) {
+            platform.readFaultScreenshot(context)
+                .toObservationScene(fact.pageSnapshot, fact.kind.name)
+        }
+    },
+        occurredAtNanos = occurredAt,
+        nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
+        // The snapshot is immutable. Conversion and privacy encoding run on the
+        // independent node writer, not under the runtime authority lock.
+        { snapshot.nodes.toObservationNode() }
+    }, runtimeHandoff = true)
+}
 
 private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = ObservationFaultNode(
     className, viewId, bounds.toObservationBounds(), visibleToUser, clickable,

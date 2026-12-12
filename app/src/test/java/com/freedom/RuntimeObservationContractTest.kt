@@ -323,6 +323,128 @@ class RuntimeObservationContractTest {
         }
     }
 
+    @Test fun runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock() {
+        val root = Files.createTempDirectory("runtime-host-publication-contention").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val publication = pipeline.javaClass.getDeclaredField("lock").apply { isAccessible = true }
+            .get(pipeline) as java.util.concurrent.locks.ReentrantLock
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val window = WindowSnapshot(3, "com.example.target", 1, bounds, true, true)
+        val node = NodeSnapshot("root", "root-id", null, null, bounds, true, false, emptyList(), false)
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget(window.packageName), 1, 1, true, 1)
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            when (method.name) {
+                "status" -> status
+                "subscribe" -> AccessibilityReadResult.Success(AutoCloseable {})
+                "activeWindow" -> AccessibilityReadResult.Success(window)
+                "nodeSnapshot" -> AccessibilityReadResult.Success(node)
+                else -> error("Unexpected platform method: " + method.name)
+            }
+        } as AccessibilityClient
+        val runtime = PublicRuntimeImpl(platform)
+        val first = AtomicReference<OperationLease>()
+        val replacement = AtomicReference<OperationLease>()
+        val rootPage = AtomicReference<PageSnapshot>()
+        val childPage = AtomicReference<PageSnapshot>()
+        val firstExecuted = CountDownLatch(1)
+        val nextExecuted = CountDownLatch(1)
+        val consumed = AtomicReference<ChildAuthorization>()
+        val records = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
+        // The actual composition-root method used by the production callback.
+        // The runtime never consumes its receipt or waits for association.
+        runtime.installRuntimeFactSink { fact ->
+            if (fact.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.STOPPED,
+                    RuntimeFactKind.ADMISSION, RuntimeFactKind.OWNERSHIP_RELEASED,
+                    RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
+                    RuntimeFactKind.WAIT_STARTED, RuntimeFactKind.WAIT_ENDED, RuntimeFactKind.EXECUTION_STARTED)) {
+                records.add(fact to submitRuntimeObservation(observation, fact, platform))
+            }
+        }
+        val child = object : RuntimeTransaction {
+            override val id = "child"
+            override fun onPage(snapshot: PageSnapshot) { childPage.set(snapshot) }
+        }
+        assertTrue(runtime.register(object : RuntimeBusiness {
+            override val id = "publication-contention-test"
+            override fun admissionRejection(page: PageSnapshot): String? = null
+            override fun onPage(snapshot: PageSnapshot) { rootPage.set(snapshot) }
+            override fun execute(lease: OperationLease): Long? {
+                if (first.compareAndSet(null, lease)) firstExecuted.countDown()
+                else if (lease.generation != first.get().generation &&
+                    replacement.compareAndSet(null, lease)) nextExecuted.countDown()
+                return 30_000L
+            }
+        }))
+        fun awaitPage(page: AtomicReference<PageSnapshot>): PageSnapshot {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (page.get() == null && System.nanoTime() < deadline) Thread.sleep(5)
+            return checkNotNull(page.get())
+        }
+        val driver = java.util.concurrent.FutureTask {
+            val generation = runtime.start()
+            check(firstExecuted.await(5, TimeUnit.SECONDS))
+            val parent = checkNotNull(first.get())
+            val authorization = checkNotNull(runtime.authorizeChild(parent, awaitPage(rootPage).version, child) { auth, _ ->
+                consumed.set(auth)
+            })
+            val page = awaitPage(childPage)
+            runtime.reportWaitFact(authorization, { "publication-wait" }, RuntimeFactKind.WAIT_STARTED,
+                { "WAITING" to RuntimeFactOutcome.UNKNOWN }, waitObject = "AI_GENERATION")
+            runtime.reportWaitFact(authorization, { "publication-wait" }, RuntimeFactKind.WAIT_ENDED,
+                { "RESULT_RECEIVED" to RuntimeFactOutcome.SUCCESS })
+            check(runtime.completeChild(authorization, page.version, ChildResult(ChildResult.Status.COMPLETED, true)))
+            check(consumed.get() === authorization)
+            check(runtime.isCurrent(parent))
+            runtime.stop()
+            check(!runtime.isRunning())
+            check(!runtime.isCurrent(parent))
+            val next = runtime.start()
+            check(next != generation)
+            check(nextExecuted.await(5, TimeUnit.SECONDS))
+            check(runtime.isCurrent(checkNotNull(replacement.get())))
+            generation.value to next.value
+        }
+        val producer = Thread(driver).apply { isDaemon = true }
+        try {
+            val generations = try {
+                publication.lock()
+                producer.start()
+                // Keep the actual writer's publication lock held until both
+                // generations execute and the child result has been consumed.
+                driver.get(12, TimeUnit.SECONDS)
+            } finally {
+                publication.unlock()
+            }
+            val ordered = records.filter { it.first.kind in setOf(RuntimeFactKind.STARTED,
+                RuntimeFactKind.STOPPED, RuntimeFactKind.CHILD_AUTHORIZED,
+                RuntimeFactKind.CHILD_RESULT_CONSUMED, RuntimeFactKind.WAIT_STARTED, RuntimeFactKind.WAIT_ENDED,
+                RuntimeFactKind.OWNERSHIP_RELEASED, RuntimeFactKind.EXECUTION_STARTED) }
+            assertTrue(ordered.any { it.first.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED })
+            assertTrue(ordered.any { it.first.kind == RuntimeFactKind.STOPPED && it.first.generation == generations.first })
+            assertTrue(ordered.any { it.first.kind == RuntimeFactKind.EXECUTION_STARTED && it.first.generation == generations.second })
+            assertTrue(ordered.all { it.second is ObservationSubmission.Accepted })
+            ordered.forEach { assertValidated(it.second) }
+            val sequences = ordered.map { (it.second as ObservationSubmission.Accepted).sequence }
+            assertTrue(sequences.zipWithNext().all { it.first < it.second })
+        } finally {
+            producer.join(5000)
+            runtime.close()
+            observation.close()
+            for (name in listOf("worker", "nodeWorker")) {
+                val worker = pipeline.javaClass.getDeclaredField(name).apply { isAccessible = true }
+                    .get(pipeline) as? Thread
+                worker?.join(5000)
+                assertFalse(worker?.isAlive == true)
+            }
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation() {
         val root = Files.createTempDirectory("runtime-observation-admission").toFile()
         val entered = CountDownLatch(1)

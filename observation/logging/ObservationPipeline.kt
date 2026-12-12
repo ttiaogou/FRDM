@@ -31,23 +31,13 @@ import java.io.File
 import java.util.ArrayDeque
 import java.util.UUID
 import java.security.MessageDigest
-import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
-
-private inline fun <T> ReentrantLock.withAdmissionLock(
-    nonBlocking: Boolean,
-    onBusy: () -> T,
-    block: () -> T
-): T {
-    if (!nonBlocking) return withLock(block)
-    if (!tryLock()) return onBusy()
-    return try { withLock(block) } finally { unlock() }
-}
 
 internal class ObservationPipeline(
     private val rootDirectory: File,
@@ -69,7 +59,7 @@ internal class ObservationPipeline(
     }
 
     private class Pending(
-        var event: ObservationEvent,
+        @Volatile var event: ObservationEvent,
         val normal: Boolean,
         val contents: Map<String, ByteArray>,
         var encoded: ByteArray?,
@@ -83,7 +73,7 @@ internal class ObservationPipeline(
         var terminalEvents: List<ObservationEvent> = emptyList()
     ) {
         // null: awaiting association; true: resolved; false: finally rejected.
-        var resolved: Boolean? = null
+        @Volatile var resolved: Boolean? = null
 
         fun timelineEvents(): List<ObservationEvent> {
             if (resolved == false) return emptyList()
@@ -104,8 +94,8 @@ internal class ObservationPipeline(
         val association: CompletableFuture<ObservationSubmission.Association> =
             CompletableFuture.completedFuture(ObservationSubmission.Association())
     ) {
-        // Original accepted first fault, if any; accessed under the existing lock.
-        var fault: ObservationEvent? = null
+        // First-fault association is published by the original event writer.
+        @Volatile var fault: ObservationEvent? = null
         var validated = validationSource == null
     }
 
@@ -116,24 +106,12 @@ internal class ObservationPipeline(
         val startedAt: Long,
         val operationStartedAt: Long = startedAt
     )
-    // Never acquire the event lock while holding this monitor.
-    private val waitLock = ReentrantLock()
-    private var leaf: ObservationCorrelation? = null
-    private val waits = linkedMapOf<String, MutableMap<String, WaitTiming>>()
-
-    private var payloadBytes = 0L
     private val normalCapacity: Int
     private val eventCapacity: Int
+    // Publication of processed evidence is independent of source admission.
     private val lock = ReentrantLock()
-    private val queue: ArrayBlockingQueue<Pending>
     private val available = Semaphore(0)
-    private var inFlight: Pending? = null
     private val nodeAvailable = Semaphore(0)
-    private var nodePending: PendingNode? = null
-    private var nodeInFlight: PendingNode? = null
-    private var nodeProcessingDrops = 0L
-    private var normalNodeSuperseded = 0L
-    private var normalLogRetired = 0L
     private var lossCheckpointRequested = false
     private val recent = ArrayDeque<Pair<ObservationEvent, Int>>()
     private val incidents = ObservationIncidents()
@@ -146,25 +124,55 @@ internal class ObservationPipeline(
     // Admission evidence only, not a second business lifecycle or storage owner.
     // Same root kind/id and capacity as the existing persisted cycle tracker.
     private enum class CycleAdmission { CLEAN, LOSS, REJECTED_END, UNTRACKED }
-    private val cycleAdmissions = LinkedHashMap<Pair<String, String>, CycleAdmission>()
-    private var normalQueued = 0
-    private var sequence = 0L
-    @Volatile private var accepting = true
+    /**
+     * The original bounded event queue, node slots, sequence, cycle admissions and
+     * source wait state have one atomic publication point. Snapshots share immutable
+     * records/payloads; only the bounded queue references/maps change. No producer
+     * enters the processed-evidence monitor or waits for the writer to release it.
+     */
+    private data class AdmissionState(
+        val accepting: Boolean = true,
+        val nodeAccepting: Boolean = true,
+        val queue: List<Pending> = emptyList(),
+        val inFlight: Pending? = null,
+        val nodePending: PendingNode? = null,
+        val nodeInFlight: PendingNode? = null,
+        val cycles: Map<Pair<String, String>, CycleAdmission> = emptyMap(),
+        val leaf: ObservationCorrelation? = null,
+        val waits: Map<String, Map<String, WaitTiming>> = emptyMap(),
+        val payloadBytes: Long = 0L,
+        val normalQueued: Int = 0,
+        val sequence: Long = 0L,
+        val accepted: Long = 0L,
+        val queueHighWater: Int = 0,
+        val queueDrops: Long = 0L,
+        val nodeProcessingDrops: Long = 0L,
+        val normalNodeSuperseded: Long = 0L
+    )
+
+    private val admission = AtomicReference(AdmissionState())
+
+    /** Publish state once, then wake workers/complete receipts outside the transition. */
+    private inline fun <T> updateAdmission(change: (AdmissionState) -> Pair<AdmissionState, T>): T {
+        while (true) {
+            val before = admission.get()
+            val (after, result) = change(before)
+            if (admission.compareAndSet(before, after)) return result
+        }
+    }
+
     private var recentBytes = 0
-    private var accepted = 0L
     private var processed = 0L
-    private val queueDrops = AtomicLong()
     private val sceneProcessingDrops = AtomicLong()
     private val invalidInputs = AtomicLong()
     private val internalFailures = AtomicLong()
     private var persistenceFailures = 0L
     private var storageDrops = 0L
-    private var queueHighWater = 0
     private var crashClosing = false
     private val sessionId = UUID.randomUUID().toString()
     private val sessionStartNanos = clock.elapsedTimeNanos()
     private val store = ObservationStore(rootDirectory, protectPendingNode = { event ->
-        lock.withLock { pendingFaultForNodeLocked(event) }
+        pendingFaultForNode(admission.get(), event)
     })
     private val exporter = ObservationExporter(rootDirectory, store)
 
@@ -177,9 +185,6 @@ internal class ObservationPipeline(
         require(rootDirectory.path.isNotBlank())
         this.normalCapacity = normalCapacity
         eventCapacity = normalCapacity + reservedCapacity
-        // The fatal process fact has one reserved position even when all ordinary
-        // and important positions are occupied. No ordinary producer may use it.
-        queue = ArrayBlockingQueue(eventCapacity + 1)
         nodeWorker = if (startWorker) Thread(::runNodeWriter, "Freedom-Observation-Nodes").apply { isDaemon = true } else null
         worker = if (startWorker) Thread(::runWriter, "Freedom-Observation-Events").apply { isDaemon = true } else null
         worker?.start()
@@ -190,13 +195,11 @@ internal class ObservationPipeline(
         authorizedFaultEvidence: Boolean = false,
         nodeEvidence: (() -> ByteArray)? = null,
         captureRequested: Boolean = false,
-        runtimeHandoff: Boolean = false,
-        nonBlockingRuntimeAdmission: Boolean = false
+        runtimeHandoff: Boolean = false
     ): ObservationSubmission {
         val manual = manualProcessing
-        return if (manual == null) admit(record, authorizedFaultEvidence, nodeEvidence, captureRequested,
-            runtimeHandoff, nonBlockingRuntimeAdmission)
-        else synchronized(manual) { admit(record, authorizedFaultEvidence, nodeEvidence, captureRequested, false, false) }
+        return if (manual == null) admit(record, authorizedFaultEvidence, nodeEvidence, captureRequested, runtimeHandoff)
+        else synchronized(manual) { admit(record, authorizedFaultEvidence, nodeEvidence, captureRequested, false) }
     }
 
     private fun admit(
@@ -204,43 +207,18 @@ internal class ObservationPipeline(
         authorizedFaultEvidence: Boolean,
         nodeEvidence: (() -> ByteArray)?,
         captureRequested: Boolean,
-        runtimeHandoff: Boolean,
-        nonBlockingRuntimeAdmission: Boolean
+        runtimeHandoff: Boolean
     ): ObservationSubmission {
         return try {
             val invalid = if (runtimeHandoff) ObservationCodec.validateRuntimeHandoff(record)
             else ObservationCodec.validate(record, submitting = true,
                 authorizedFaultEvidence = authorizedFaultEvidence)
-            if (invalid != null) {
-                if (nonBlockingRuntimeAdmission) {
-                    invalidInputs.incrementAndGet()
-                    return ObservationSubmission.Rejected(invalid)
-                }
-                return rejectInvalid(record, invalid)
-            }
-            // Consume valid source lifecycle facts independently of log admission.
-            // No disk or business calls under waitLock.
-            val (waitMetric, unknownContext) = waitLock.withAdmissionLock(nonBlockingRuntimeAdmission, {
-                queueDrops.incrementAndGet()
-                return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
-            }) {
-                if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
-                val metric = observeWaitFactLocked(record)
-                val context = if (record.eventType == "UNKNOWN_EVENT" && record.attributes.size <= 9 &&
-                    record.correlation.leafIdentity() == leaf) {
-                    val group = record.correlation.actionId?.let(waits::get) ?: waits.values.singleOrNull()
-                    val watch = group?.values?.minByOrNull { it.startedAt }
-                    if (watch != null) mapOf(
-                        "observed_object" to watch.objectCode,
-                        "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
-                            (clock.elapsedTimeNanos() - watch.startedAt).coerceAtLeast(0L)).toString()
-                    ) else if (waits.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
-                    else emptyMap()
-                } else emptyMap()
-                metric to context
-            }
+            if (invalid != null) return rejectInvalid(record, invalid)
+            // Consume valid lifecycle facts independently of actual log capacity.
+            // Preserve source-time wait context before later log preparation.
+            val (waitMetric, unknownContext) = observeWaitState(record)
             // Wall time is source evidence, not event-order authority. Sample it before
-            // taking the event monitor; a delayed clock read cannot hold other producers.
+            // attempting publication; a delayed clock read cannot hold other producers.
             val wallTime = clock.wallTimeMillis()
             // Detach the bounded source fields before publication. The original
             // event writer, not this producer, owns Incident identity calculation.
@@ -267,16 +245,13 @@ internal class ObservationPipeline(
             )
             val textSizes = if (runtimeHandoff) null else ObservationCodec.prepareAdmissionTextSizes(baseEvent)
             val validationSource = record.takeIf { runtimeHandoff }
-            var admitted: Pending? = null
-            val receipt = lock.withAdmissionLock(nonBlockingRuntimeAdmission, {
-                queueDrops.incrementAndGet()
-                return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
-            }) {
-                if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
+            while (true) {
+                val state = admission.get()
+                if (!state.accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
                 // A captured part exceeding the remaining shared payload budget
                 // must still report its actual loss if an event position exists.
                 val record = if (authorizedFaultEvidence &&
-                    payloadBytes + originalContentSize > Observation.MAX_ATTACHMENT_BYTES) {
+                    state.payloadBytes + originalContentSize > Observation.MAX_ATTACHMENT_BYTES) {
                     detached.copy(level = ObservationLevel.WARN, result = ObservationResult.UNKNOWN,
                         attachments = detached.attachments.map { item ->
                             if (item.attachmentId in detached.attachmentContents)
@@ -301,10 +276,10 @@ internal class ObservationPipeline(
                 val correlation = record.correlation
                 // A rejected terminal cannot occupy an event slot. Transfer its exact
                 // identity on the next admitted log entry, in original queue order.
-                val rejectedEnds = if (nodeEvidence == null) cycleAdmissions.filterValues {
+                val rejectedEnds = if (nodeEvidence == null) state.cycles.filterValues {
                     it == CycleAdmission.REJECTED_END
                 }.keys.toList() else emptyList()
-                val cycleAdmission = record.cycle?.let { cycleAdmissionLocked(it, rejectedEnds.size) }
+                val cycleAdmission = record.cycle?.let { cycleAdmission(state, it, rejectedEnds.size) }
                 val repeatRecord = record.takeIf {
                     rejectedEnds.isEmpty() && waitMetric == null && !captureRequested && it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
                         correlation.parentEventId == null && record.attributes["fault_boundary"] == null &&
@@ -314,22 +289,22 @@ internal class ObservationPipeline(
                         (correlation.transactionId != null || correlation.actionId != null ||
                             correlation.requestId != null || correlation.traceId != null || correlation.generation != null)
                 }
-                val tail = queue.lastOrNull()
+                val tail = state.queue.lastOrNull()
                 // Preserve the first confirmed fault as its own representative;
                 // only subsequent identical, non-capture facts can share an entry.
                 val previous = tail?.takeIf {
                     repeatRecord != null && (it.validationSource != null) == runtimeHandoff &&
-                        it.repeatRecord == repeatRecord && it.event.sequence == sequence &&
+                        it.repeatRecord == repeatRecord && it.event.sequence == state.sequence &&
                         (it.event.repeat?.count ?: 1) < 1_000_000
                 }
-                val nextSequence = sequence + 1
+                val nextSequence = state.sequence + 1
                 val eventId = previous?.event?.eventId ?: baseEvent.eventId
-                if (nodeEvidence == null && ((previous == null && (queue.size >= eventCapacity + (if (fatal) 1 else 0) ||
-                    (!highPriority && normalQueued >= normalCapacity))) ||
-                    payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES)
+                if (nodeEvidence == null && ((previous == null && (state.queue.size >= eventCapacity + (if (fatal) 1 else 0) ||
+                    (!highPriority && state.normalQueued >= normalCapacity))) ||
+                    state.payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES)
                 ) {
-                    queueDrops.incrementAndGet()
-                    rejectCycleLocked(record.cycle)
+                    val rejected = state.rejectCycle(record.cycle).copy(queueDrops = state.queueDrops + 1)
+                    if (!admission.compareAndSet(state, rejected)) continue
                     return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
                 }
                 val now = clock.elapsedTimeNanos()
@@ -360,33 +335,37 @@ internal class ObservationPipeline(
                 // exact bytes on its existing writer before publishing anything.
                 if (textSizes != null &&
                     ObservationCodec.exactEncodedSize(event, textSizes) > ObservationCodec.MAX_EVENT_BYTES) {
-                    return rejectInvalid(record, ObservationRejectReason.INVALID_INPUT)
+                    if (!admission.compareAndSet(state, state.rejectCycle(record.cycle))) continue
+                    invalidInputs.incrementAndGet()
+                    return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
                 }
                 if (nodeEvidence != null) {
                     // One conversion in flight, one latest pending snapshot.
                     // Ordinary log capacity cannot reject this evidence.
-                    if (nodePending?.let { it.fault != null || pendingFaultForNodeLocked(it.event) } == true ||
-                        nodeWorker?.state == Thread.State.TERMINATED) {
-                        nodeProcessingDrops++
-                        rejectCycleLocked(record.cycle)
+                    if (state.nodePending?.let { it.fault != null || pendingFaultForNode(state, it.event) } == true ||
+                        !state.nodeAccepting) {
+                        val next = state.rejectCycle(record.cycle).copy(nodeProcessingDrops = state.nodeProcessingDrops + 1)
+                        if (!admission.compareAndSet(state, next)) continue
                         return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
                     }
-                    val displaced = nodePending
+                    val displaced = state.nodePending
+                    val association = if (runtimeHandoff) CompletableFuture<ObservationSubmission.Association>()
+                        else CompletableFuture.completedFuture(ObservationSubmission.Association())
+                    val next = state.copy(
+                        nodePending = PendingNode(event, nodeEvidence,
+                            record = detached.takeIf { runtimeHandoff },
+                            validationSource = validationSource, association = association),
+                        sequence = nextSequence,
+                        accepted = state.accepted + 1,
+                        normalNodeSuperseded = state.normalNodeSuperseded + if (displaced == null) 0 else 1
+                    )
+                    if (!admission.compareAndSet(state, next)) continue
                     if (displaced != null) {
-                        normalNodeSuperseded++
                         displaced.association.complete(ObservationSubmission.Association(
                             rejection = ObservationRejectReason.SUPERSEDED))
                     } else nodeAvailable.release()
-                    val association = if (runtimeHandoff) CompletableFuture<ObservationSubmission.Association>()
-                        else CompletableFuture.completedFuture(ObservationSubmission.Association())
-                    nodePending = PendingNode(event, nodeEvidence,
-                        record = detached.takeIf { runtimeHandoff },
-                        validationSource = validationSource, association = association)
-                    sequence = nextSequence
-                    accepted++
                     return ObservationSubmission.Accepted(eventId, nextSequence, association)
                 }
-                if (authorizedFaultEvidence && originalContentSize > contentSize) sceneProcessingDrops.incrementAndGet()
                 val normal = !highPriority
                 val association = if (previous != null && previous.resolved == null) previous.association
                     else CompletableFuture<ObservationSubmission.Association>()
@@ -394,40 +373,41 @@ internal class ObservationPipeline(
                     event, normal, record.attachmentContents, null,
                     repeatRecord?.takeIf {
                         record.faultClass == null || (tail != null && tail.record == record &&
-                            tail.event.sequence == sequence)
+                            tail.event.sequence == state.sequence)
                     },
                     record.copy(attachmentContents = emptyMap()), captureRequested, association, rejectedEnds,
                     if (previous != null && previous.resolved == null) previous.unresolvedCount + 1 else 1,
                     validationSource = validationSource
                 )
-                if (previous != null) check(queue.remove(previous))
-                check(queue.offer(pending))
-                rejectedEnds.forEach { cycleAdmissions.remove(it) }
-                record.cycle?.let { acceptCycleLocked(it, requireNotNull(cycleAdmission)) }
-                payloadBytes += contentSize
+                // Replace the original tail only when the original repeat contract
+                // permits it. This is a bounded snapshot of references, not a second queue.
+                val queued = ArrayList(state.queue).apply {
+                    if (previous != null) set(lastIndex, pending) else add(pending)
+                }
+                val cycles = if (rejectedEnds.isEmpty()) state.cycles else state.cycles - rejectedEnds.toSet()
+                val next = state.copy(
+                    queue = queued,
+                    cycles = record.cycle?.let { acceptCycle(cycles, it, requireNotNull(cycleAdmission)) } ?: cycles,
+                    payloadBytes = state.payloadBytes + contentSize,
+                    // Reserve the same terminal positions after their source boundary.
+                    sequence = nextSequence + if (ObservationIncidents.isBoundary(event))
+                        ObservationIncidents.MAX_ACTIVE else 0,
+                    normalQueued = state.normalQueued + if (previous == null && normal) 1 else 0,
+                    accepted = state.accepted + 1,
+                    queueHighWater = maxOf(state.queueHighWater, queued.size)
+                )
+                if (!admission.compareAndSet(state, next)) continue
+                if (authorizedFaultEvidence && originalContentSize > contentSize) sceneProcessingDrops.incrementAndGet()
                 if (previous == null) available.release()
-                // Terminal facts are ordered immediately after their source
-                // boundary. Reserve its bounded positions before publishing
-                // later source IDs; unused positions are not event loss.
-                sequence = nextSequence + if (ObservationIncidents.isBoundary(event))
-                    ObservationIncidents.MAX_ACTIVE else 0
-                if (previous == null && normal) normalQueued++
-                accepted++
-                queueHighWater = maxOf(queueHighWater, queue.size)
-                admitted = pending
-                ObservationSubmission.Accepted(event.eventId, event.sequence, association)
+                // Only the existing no-writer test mode processes synchronously.
+                if (manualProcessing != null) resolvePending(pending)
+                return ObservationSubmission.Accepted(event.eventId, event.sequence, association)
             }
-            // Test-only no-writer mode exercises exactly the same association
-            // processor and keeps the queue occupied for capacity assertions.
-            if (manualProcessing != null) admitted?.let(::resolvePending)
-            receipt
+            @Suppress("UNREACHABLE_CODE")
+            ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         } catch (_: Exception) {
-            if (nonBlockingRuntimeAdmission) {
-                internalFailures.incrementAndGet()
-            } else lock.withLock {
-                internalFailures.incrementAndGet()
-                rejectCycleLocked(record.cycle)
-            }
+            internalFailures.incrementAndGet()
+            updateAdmission { state -> state.rejectCycle(record.cycle) to Unit }
             ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         }
     }
@@ -472,9 +452,12 @@ internal class ObservationPipeline(
             pending.encoded = encoded
             pending.terminalEvents = terminals
             pending.resolved = true
-            accepted += terminals.size
+            if (terminals.isNotEmpty()) updateAdmission { state ->
+                state.copy(accepted = state.accepted + terminals.size) to Unit
+            }
             if (source.nature == ObservationNature.FAULT && event.incident?.firstSequence == firstSequence) {
-                for (node in listOfNotNull(nodeInFlight, nodePending)) {
+                val state = admission.get()
+                for (node in listOfNotNull(state.nodeInFlight, state.nodePending)) {
                     if (node.fault == null && store.priorNodeBelongsToFault(node.event, event))
                         node.fault = event
                 }
@@ -504,56 +487,61 @@ internal class ObservationPipeline(
             if (reason == ObservationRejectReason.INTERNAL_FAILURE)
                 internalFailures.addAndGet(pending.unresolvedCount.toLong())
             else invalidInputs.addAndGet(pending.unresolvedCount.toLong())
-            if (manualProcessing != null) {
-                if (queue.remove(pending) && pending.normal) normalQueued--
-                payloadBytes -= pending.contents.values.sumOf { it.size.toLong() }
+            updateAdmission { state ->
+                val rejected = state.rejectCycle(pending.record.cycle)
+                val next = if (manualProcessing != null) {
+                    val removed = pending in state.queue
+                    rejected.copy(
+                        queue = if (removed) state.queue - pending else state.queue,
+                        normalQueued = state.normalQueued - if (removed && pending.normal) 1 else 0,
+                        payloadBytes = state.payloadBytes - pending.contents.values.sumOf { it.size.toLong() }
+                    )
+                } else rejected
+                next to Unit
             }
-            rejectCycleLocked(pending.record.cycle)
             pending.resolved = false
         }
         pending.association.complete(ObservationSubmission.Association(rejection = reason))
         return false
     }
 
-    private fun pendingFaultForNodeLocked(node: ObservationEvent): Boolean =
-        (queue.asSequence() + listOfNotNull(inFlight).asSequence()).any { pending ->
+    private fun pendingFaultForNode(state: AdmissionState, node: ObservationEvent): Boolean =
+        (state.queue.asSequence() + listOfNotNull(state.inFlight).asSequence()).any { pending ->
+            val resolved = pending.resolved
+            val event = pending.event
             pending.record.faultClass != null &&
-                pending.resolved != false &&
-                (pending.resolved == null || pending.event.incident?.firstSequence ==
-                    (pending.event.repeat?.firstSequence ?: pending.event.sequence)) &&
-                store.priorNodeBelongsToFault(node, pending.event,
+                resolved != false &&
+                (resolved == null || event.incident?.firstSequence ==
+                    (event.repeat?.firstSequence ?: event.sequence)) &&
+                store.priorNodeBelongsToFault(node, event,
                     crash = pending.record.faultClass == com.freedom.observation.event.ObservationFailureClass.CRASH)
         }
 
-    fun rejectInvalid(record: ObservationRecord, reason: ObservationRejectReason = ObservationRejectReason.INVALID_INPUT,
-                      nonBlockingRuntimeAdmission: Boolean = false): ObservationSubmission.Rejected =
-        lock.withAdmissionLock(nonBlockingRuntimeAdmission, {
-            queueDrops.incrementAndGet()
-            ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
-        }) {
-            invalidInputs.incrementAndGet()
-            rejectCycleLocked(record.cycle)
-            ObservationSubmission.Rejected(reason)
-        }
+    fun rejectInvalid(record: ObservationRecord, reason: ObservationRejectReason = ObservationRejectReason.INVALID_INPUT): ObservationSubmission.Rejected {
+        updateAdmission { state -> state.rejectCycle(record.cycle) to Unit }
+        invalidInputs.incrementAndGet()
+        return ObservationSubmission.Rejected(reason)
+    }
 
     // Only the explicit producer cycle identifies ownership. Unscoped records,
     // unrelated failures and auxiliary rolling nodes never taint the current root.
-    private fun rejectCycleLocked(cycle: ObservationCycle?) {
-        if (cycle == null) return
+    private fun AdmissionState.rejectCycle(cycle: ObservationCycle?): AdmissionState {
+        if (cycle == null) return this
         val key = cycle.kind to cycle.id
-        val current = cycleAdmissions[key] ?: return
-        if (current == CycleAdmission.REJECTED_END) return
-        cycleAdmissions[key] = when (cycle.phase) {
+        val current = cycles[key] ?: return this
+        if (current == CycleAdmission.REJECTED_END) return this
+        val value = when (cycle.phase) {
             ObservationCyclePhase.START, ObservationCyclePhase.STEP -> CycleAdmission.LOSS
             else -> CycleAdmission.REJECTED_END
         }
+        return copy(cycles = cycles + (key to value))
     }
 
-    private fun cycleAdmissionLocked(cycle: ObservationCycle, retiring: Int): CycleAdmission {
-        val existing = cycleAdmissions[cycle.kind to cycle.id]
+    private fun cycleAdmission(state: AdmissionState, cycle: ObservationCycle, retiring: Int): CycleAdmission {
+        val existing = state.cycles[cycle.kind to cycle.id]
         if (cycle.phase == ObservationCyclePhase.START) {
             if (existing != null) return CycleAdmission.LOSS
-            return if (cycleAdmissions.size - retiring < ObservationStore.MAX_ACTIVE_CYCLES)
+            return if (state.cycles.size - retiring < ObservationStore.MAX_ACTIVE_CYCLES)
                 CycleAdmission.CLEAN else CycleAdmission.UNTRACKED
         }
         return when (existing) {
@@ -563,15 +551,14 @@ internal class ObservationPipeline(
         }
     }
 
-    private fun acceptCycleLocked(cycle: ObservationCycle, admission: CycleAdmission) {
+    private fun acceptCycle(cycles: Map<Pair<String, String>, CycleAdmission>, cycle: ObservationCycle,
+                            admission: CycleAdmission): Map<Pair<String, String>, CycleAdmission> {
         val key = cycle.kind to cycle.id
-        when (cycle.phase) {
-            ObservationCyclePhase.START -> {
-                if (admission == CycleAdmission.CLEAN ||
-                    (admission == CycleAdmission.LOSS && key in cycleAdmissions)) cycleAdmissions[key] = admission
-            }
-            ObservationCyclePhase.STEP -> Unit
-            else -> cycleAdmissions.remove(key)
+        return when (cycle.phase) {
+            ObservationCyclePhase.START -> if (admission == CycleAdmission.CLEAN ||
+                (admission == CycleAdmission.LOSS && key in cycles)) cycles + (key to admission) else cycles
+            ObservationCyclePhase.STEP -> cycles
+            else -> cycles - key
         }
     }
 
@@ -583,100 +570,101 @@ internal class ObservationPipeline(
     private fun sameRoot(a: ObservationCorrelation, b: ObservationCorrelation) =
         a.runId == b.runId && a.generation == b.generation && a.taskId == b.taskId
 
-    private fun setLeafLocked(value: ObservationCorrelation?) {
-        leaf = value?.leafIdentity()
-        waits.clear()
-    }
+    private fun AdmissionState.withLeaf(value: ObservationCorrelation?) =
+        copy(leaf = value?.leafIdentity(), waits = emptyMap())
 
-    /** Only source-reported lifecycle and wait facts are consumed.
-     * A driver return, a page read and a scheduler poll are not semantic progress. */
-    private fun observeWaitFactLocked(record: ObservationRecord): ObservationMetric? {
-        val c = record.correlation
-        val active = leaf
+    /** Source-time context must precede potentially delayed log preparation. */
+    private fun observeWaitState(record: ObservationRecord): Pair<ObservationMetric?, Map<String, String>> {
         val runtime = record.component == "runtime.foundation"
-        if (record.attributes["wait_phase"] == null && (!runtime || record.eventType !in setOf(
-                "STARTED", "STOPPED", "ADMISSION", "OWNERSHIP_RELEASED",
-                "CHILD_AUTHORIZED", "CHILD_RESULT_CONSUMED"))) return null
-        if (runtime) {
-            when (record.eventType) {
-                "STARTED", "STOPPED" -> {
-                    if (active != null && c.generation != null &&
+        val lifecycle = runtime && record.eventType in setOf(
+            "STARTED", "STOPPED", "ADMISSION", "OWNERSHIP_RELEASED", "CHILD_AUTHORIZED", "CHILD_RESULT_CONSUMED")
+        val phase = record.attributes["wait_phase"]
+        val unknown = record.eventType == "UNKNOWN_EVENT" && record.attributes.size <= 9
+        if (!lifecycle && phase == null && !unknown) return null to emptyMap()
+        val (metric, context, overflow) = updateAdmission { state ->
+            if (!state.accepting) return@updateAdmission state to Triple(null, emptyMap<String, String>(), false)
+            val c = record.correlation
+            val active = state.leaf
+            val now = clock.elapsedTimeNanos()
+            var next = state
+            var result: ObservationMetric? = null
+            var exceeded = false
+            if (lifecycle) {
+                next = when (record.eventType) {
+                    "STARTED", "STOPPED" -> if (active != null && c.generation != null &&
                         (c.generation == active.generation ||
-                            (record.eventType == "STARTED" && c.generation > (active.generation ?: -1L)))) {
-                        setLeafLocked(null)
-                    }
-                    return null
-                }
-                "ADMISSION" -> {
-                    if (record.result == ObservationResult.SUCCESS && c.taskId != null &&
+                            (record.eventType == "STARTED" && c.generation > (active.generation ?: -1L))))
+                        state.withLeaf(null) else state
+                    "ADMISSION" -> if (record.result == ObservationResult.SUCCESS && c.taskId != null &&
                         c.transactionId != null && c.generation != null && c.runId != null &&
-                        (active == null || (c.generation >= (active.generation ?: -1L) &&
-                            c.leafIdentity() != active))) {
-                        setLeafLocked(c)
+                        (active == null || (c.generation >= (active.generation ?: -1L) && c.leafIdentity() != active)))
+                        state.withLeaf(c) else state
+                    "OWNERSHIP_RELEASED" -> if (active != null && sameRoot(active, c)) state.withLeaf(null) else state
+                    "CHILD_AUTHORIZED" -> if (active != null && sameRoot(active, c) && c.transactionId != null &&
+                        record.attributes["parent_transaction_id"] == active.transactionId)
+                        state.withLeaf(c) else state
+                    "CHILD_RESULT_CONSUMED" -> {
+                        val parent = record.attributes["parent_transaction_id"]
+                        if (active != null && c.leafIdentity() == active && parent != null)
+                            state.withLeaf(c.copy(transactionId = parent)) else state
                     }
-                    return null
+                    else -> state
                 }
-                "OWNERSHIP_RELEASED" -> {
-                    if (active != null && sameRoot(active, c)) setLeafLocked(null)
-                    return null
-                }
-                "CHILD_AUTHORIZED" -> {
-                    if (active != null && sameRoot(active, c) && c.transactionId != null &&
-                        record.attributes["parent_transaction_id"] == active.transactionId) {
-                        setLeafLocked(c)
+            } else if (active != null && c.leafIdentity() == active && phase != null) {
+                val member = c.requestId ?: c.actionId
+                if (member != null) {
+                    val groupId = c.actionId ?: member
+                    val group = state.waits[groupId]
+                    val timing = group?.get(member)
+                    when (phase) {
+                        "STARTED" -> if (timing == null) {
+                            if ((group == null && state.waits.size >= 8) || (group != null && group.size >= 2)) {
+                                exceeded = true
+                            } else {
+                                val added = group.orEmpty() + (member to WaitTiming(
+                                    requireNotNull(record.attributes["wait_object"]), now))
+                                next = state.copy(waits = state.waits + (groupId to added))
+                            }
+                        }
+                        "PROGRESSED" -> if (group != null && timing != null) {
+                            next = state.copy(waits = state.waits + (groupId to
+                                (group + (member to timing.copy(startedAt = now)))))
+                        }
+                        "ENDED" -> if (group != null && timing != null) {
+                            val remaining = group - member
+                            next = state.copy(waits = if (remaining.isEmpty()) state.waits - groupId
+                                else state.waits + (groupId to remaining))
+                            result = ObservationMetric("observed_operation_duration",
+                                (now - timing.operationStartedAt).coerceAtLeast(0L) / 1_000_000.0, "ms")
+                        }
                     }
-                    return null
-                }
-                "CHILD_RESULT_CONSUMED" -> {
-                    val parent = record.attributes["parent_transaction_id"]
-                    if (active != null && c.leafIdentity() == active && parent != null) {
-                        setLeafLocked(c.copy(transactionId = parent))
-                    }
-                    return null
                 }
             }
+            val observed = if (unknown && c.leafIdentity() == next.leaf) {
+                val group = c.actionId?.let(next.waits::get) ?: next.waits.values.singleOrNull()
+                val watch = group?.values?.minByOrNull { it.startedAt }
+                if (watch != null) mapOf(
+                    "observed_object" to watch.objectCode,
+                    "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
+                        (now - watch.startedAt).coerceAtLeast(0L)).toString()
+                ) else if (next.waits.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
+                else emptyMap()
+            } else emptyMap()
+            next to Triple(result, observed, exceeded)
         }
-        if (active == null || c.leafIdentity() != active) return null
-        val phase = record.attributes["wait_phase"] ?: return null
-        val member = c.requestId ?: c.actionId ?: return null
-        // The physical action and its caller remain associated; independent requests stay separate.
-        val groupId = c.actionId ?: member
-        val now = clock.elapsedTimeNanos()
-        when (phase) {
-            "STARTED" -> {
-                val group = waits[groupId] ?: run {
-                    if (waits.size >= 8) { internalFailures.incrementAndGet(); return null }
-                    linkedMapOf<String, WaitTiming>().also { waits[groupId] = it }
-                }
-                if (group.containsKey(member)) return null
-                if (group.size >= 2) { internalFailures.incrementAndGet(); return null }
-                group[member] = WaitTiming(requireNotNull(record.attributes["wait_object"]), now)
-            }
-            "PROGRESSED" -> {
-                val group = waits[groupId] ?: return null
-                val timing = group[member] ?: return null
-                group[member] = timing.copy(startedAt = now)
-            }
-            "ENDED" -> {
-                val group = waits[groupId] ?: return null
-                val completed = group.remove(member) ?: return null
-                if (group.isEmpty()) waits.remove(groupId)
-                return ObservationMetric("observed_operation_duration",
-                    (now - completed.operationStartedAt).coerceAtLeast(0L) / 1_000_000.0, "ms")
-            }
-        }
-        return null
+        if (overflow) internalFailures.incrementAndGet()
+        return metric to context
     }
-
-    private fun clearWaitTimingLocked() = waitLock.withLock { setLeafLocked(null) }
 
     /** Take one consistent snapshot of published event values; ordering and
      * consumer-side copying do not need to hold the admission monitor. */
     private fun timeline(): List<ObservationEvent> {
         val events = lock.withLock {
-            recent.map { it.first } + queue.flatMap { it.timelineEvents() } +
-                inFlight?.timelineEvents().orEmpty() +
-                listOfNotNull(nodeInFlight?.takeIf { it.validated }?.event, nodePending?.takeIf { it.validated }?.event)
+            val state = admission.get()
+            recent.map { it.first } + state.queue.flatMap { it.timelineEvents() } +
+                state.inFlight?.timelineEvents().orEmpty() +
+                listOfNotNull(state.nodeInFlight?.takeIf { it.validated }?.event,
+                    state.nodePending?.takeIf { it.validated }?.event)
         }
         return events.distinctBy { it.sequence }.sortedBy { it.sequence }
     }
@@ -697,12 +685,13 @@ internal class ObservationPipeline(
         lock.withLock {
             val (evictions, retired, attachmentFailures) = store.retentionLosses()
             val (normalHistoryRetired, incidentSceneRetired) = store.additionalRetentionCounts()
+            val state = admission.get()
             ObservationStats(
-                accepted, processed, queue.size, queueHighWater, queueDrops.get(), invalidInputs.get(), internalFailures.get(),
+                state.accepted, processed, state.queue.size, state.queueHighWater, state.queueDrops, invalidInputs.get(), internalFailures.get(),
                 persistenceFailures, storageDrops, recent.size, recentBytes, evictions, retired, attachmentFailures,
-                sceneProcessingDrops.get(), nodeProcessingDrops, normalLogRetired,
-                normalHistoryRetired, normalNodeSuperseded, incidentSceneRetired, sessionId,
-                queuedAttachmentBytes = payloadBytes, eventQueueCapacity = eventCapacity + 1
+                sceneProcessingDrops.get(), state.nodeProcessingDrops, normalLogRetired,
+                normalHistoryRetired, state.normalNodeSuperseded, incidentSceneRetired, sessionId,
+                queuedAttachmentBytes = state.payloadBytes, eventQueueCapacity = eventCapacity + 1
             )
         }
 
@@ -741,7 +730,7 @@ internal class ObservationPipeline(
             lock.withLock {
                 if (cutoff != null) {
                     recent.removeAll { it.first.sequence <= cutoff.forEvent(it.first) &&
-                        (if (it.first.eventType == "PAGE_SNAPSHOT") !pendingFaultForNodeLocked(it.first)
+                        (if (it.first.eventType == "PAGE_SNAPSHOT") !pendingFaultForNode(admission.get(), it.first)
                         else it.first.eventId in removedLogs) }
                     recentBytes = recent.sumOf { it.second }
                 }
@@ -763,26 +752,26 @@ internal class ObservationPipeline(
             nodeWorker?.start()
             while (true) {
                 available.acquire()
-                val pending = lock.withLock {
-                    queue.poll()?.also {
-                        inFlight = it
-                        if (it.normal) normalQueued--
-                    }
+                val pending = updateAdmission { state ->
+                    val first = state.queue.firstOrNull()
+                    if (first == null) state to null
+                    else state.copy(queue = state.queue.drop(1), inFlight = first,
+                        normalQueued = state.normalQueued - if (first.normal) 1 else 0) to first
                 }
                 if (pending == null) {
                     val (stopping, checkpoint) = lock.withLock {
                         val requested = lossCheckpointRequested
                         lossCheckpointRequested = false
-                        (!accepting && queue.isEmpty()) to requested
+                        admission.get().let { !it.accepting && it.queue.isEmpty() } to requested
                     }
                     if (!stopping) {
                         if (checkpoint) runCatching { store.checkpointLosses(stats()) }
                             .onFailure { lock.withLock { persistenceFailures++ } }
                         continue
                     }
-                    val rejectedEnds = lock.withLock {
-                        cycleAdmissions.filterValues { it == CycleAdmission.REJECTED_END }.keys.toList()
-                            .also { cycleAdmissions.clear() }
+                    val rejectedEnds = updateAdmission { state ->
+                        state.copy(cycles = emptyMap()) to
+                            state.cycles.filterValues { it == CycleAdmission.REJECTED_END }.keys.toList()
                     }
                     rejectedEnds.forEach(::retireRejectedCycle)
                     // Only final session sealing waits for node shutdown, never live logs.
@@ -793,11 +782,11 @@ internal class ObservationPipeline(
                     }
                     val terminalEvents = synchronized(incidentLock) {
                         incidents.interruptOpen(
-                            sessionId, lock.withLock { sequence + 1 }, clock.wallTimeMillis(),
+                            sessionId, admission.get().sequence + 1, clock.wallTimeMillis(),
                             (clock.elapsedTimeNanos() - sessionStartNanos).coerceAtLeast(0)
                         )
                     }
-                    lock.withLock { sequence += terminalEvents.size }
+                    updateAdmission { state -> state.copy(sequence = state.sequence + terminalEvents.size) to Unit }
                     terminalEvents.forEach { persistEvent(it, normal = false) }
                     runCatching { store.checkpointLosses(stats()) }.onFailure { lock.withLock { persistenceFailures++ } }
                     // The shutdown wake-up was consumed. Do not wait for another permit.
@@ -817,21 +806,21 @@ internal class ObservationPipeline(
                     runCatching { store.checkpointLosses(stats()) }
                         .onFailure { lock.withLock { persistenceFailures++ } }
                 }
-                lock.withLock {
-                    payloadBytes -= pending.contents.values.sumOf { it.size.toLong() };
-                    inFlight = null
+                updateAdmission { state ->
+                    state.copy(payloadBytes = state.payloadBytes - pending.contents.values.sumOf { it.size.toLong() },
+                        inFlight = null) to Unit
                 }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             lock.withLock {
                 internalFailures.incrementAndGet();
-                accepting = false
+                updateAdmission { state -> state.copy(accepting = false) to Unit }
             }
         } catch (_: Exception) {
             lock.withLock {
                 internalFailures.incrementAndGet();
-                accepting = false
+                updateAdmission { state -> state.copy(accepting = false) to Unit }
             }
         } finally {
             // A crash, interrupted writer or failed persistence must not be marked as a clean exit.
@@ -842,21 +831,20 @@ internal class ObservationPipeline(
                     lock.withLock { persistenceFailures++ }
                 }
             }
-            lock.withLock {
-                accepting = false
-                clearWaitTimingLocked()
-                nodeAvailable.release()
-                if (!drainedNormally) storageDrops += queue.sumOf { (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size } +
-                    (inFlight?.let { (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size } ?: 0L)
-                (queue.asSequence() + listOfNotNull(inFlight).asSequence()).forEach {
-                    it.association.complete(ObservationSubmission.Association(rejection = ObservationRejectReason.INTERNAL_FAILURE))
+            val abandoned = lock.withLock {
+                val unfinished = updateAdmission { state ->
+                    state.copy(accepting = false, leaf = null, waits = emptyMap(),
+                        queue = emptyList(), cycles = emptyMap(), payloadBytes = 0L, inFlight = null,
+                        normalQueued = 0) to (state.queue + listOfNotNull(state.inFlight))
                 }
-                queue.clear()
-                cycleAdmissions.clear()
-                payloadBytes = 0
-                inFlight = null
-                normalQueued = 0
-
+                if (!drainedNormally) storageDrops += unfinished.sumOf {
+                    (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size
+                }
+                unfinished
+            }
+            nodeAvailable.release()
+            abandoned.forEach {
+                it.association.complete(ObservationSubmission.Association(rejection = ObservationRejectReason.INTERNAL_FAILURE))
             }
             exporter.cancel()
         }
@@ -871,14 +859,13 @@ internal class ObservationPipeline(
         try {
             while (true) {
                 nodeAvailable.acquire()
-                val node = lock.withLock {
-                    nodePending?.also {
-                        nodePending = null
-                        nodeInFlight = it
-                    }
+                val node = updateAdmission { state ->
+                    val pending = state.nodePending
+                    if (pending == null) state to null
+                    else state.copy(nodePending = null, nodeInFlight = pending) to pending
                 }
                 if (node == null) {
-                    if (lock.withLock { !accepting }) return
+                    if (!admission.get().accepting) return
                     continue
                 }
                 val validation = node.validationSource
@@ -888,7 +875,7 @@ internal class ObservationPipeline(
                         lock.withLock {
                             if (reason == ObservationRejectReason.INTERNAL_FAILURE) internalFailures.incrementAndGet()
                             else invalidInputs.incrementAndGet()
-                            nodeInFlight = null
+                            updateAdmission { state -> state.copy(nodeInFlight = null) to Unit }
                         }
                         node.association.complete(ObservationSubmission.Association(rejection = reason))
                         continue
@@ -921,15 +908,14 @@ internal class ObservationPipeline(
         } catch (_: Exception) {
             lock.withLock { internalFailures.incrementAndGet() }
         } finally {
-            lock.withLock {
-                if (nodeInFlight != null) nodeProcessingDrops++
-                if (nodePending != null) nodeProcessingDrops++
-                listOfNotNull(nodeInFlight, nodePending).forEach {
-                    it.association.complete(ObservationSubmission.Association(
-                        rejection = ObservationRejectReason.INTERNAL_FAILURE))
-                }
-                nodeInFlight = null
-                nodePending = null
+            val abandoned = updateAdmission { state ->
+                val unfinished = listOfNotNull(state.nodeInFlight, state.nodePending)
+                state.copy(nodeAccepting = false, nodeInFlight = null, nodePending = null,
+                    nodeProcessingDrops = state.nodeProcessingDrops + unfinished.size) to unfinished
+            }
+            abandoned.forEach {
+                it.association.complete(ObservationSubmission.Association(
+                    rejection = ObservationRejectReason.INTERNAL_FAILURE))
             }
         }
     }
@@ -1008,7 +994,7 @@ internal class ObservationPipeline(
             lock.withLock {
                 rememberEventLocked(event, size)
                 fault = node.fault
-                nodeInFlight = null
+                updateAdmission { state -> state.copy(nodeInFlight = null) to Unit }
             }
         }
         // The exceptional cross-lane transfer is performed only after releasing
@@ -1072,17 +1058,11 @@ internal class ObservationPipeline(
     private fun requestClose(crashed: Boolean) {
         val wakeWorker = lock.withLock {
             if (crashed) crashClosing = true
-            val wasAccepting = accepting
-            accepting = false
-            clearWaitTimingLocked()
-            if (worker == null) {
-                queue.clear()
-                payloadBytes = 0
-                normalQueued = 0
-                nodePending = null
-                cycleAdmissions.clear()
+            updateAdmission { state ->
+                val next = state.copy(accepting = false, leaf = null, waits = emptyMap())
+                (if (worker == null) next.copy(queue = emptyList(), payloadBytes = 0L,
+                    normalQueued = 0, nodePending = null, cycles = emptyMap()) else next) to state.accepting
             }
-            wasAccepting
         }
         exporter.cancel()
         if (wakeWorker) {
