@@ -1,50 +1,25 @@
-name: Freedom CI
-
+name: T14 integrated strict UI subphase (isolated)
 on:
   push:
-    branches: [main, integration/five-candidates-20261211]
+    branches: [audit/obs-t14-integrated-20261212]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  arch-guard:
-    name: "Group 1 — Architecture boundaries"
+  baseline:
     runs-on: ubuntu-latest
-    outputs:
-      build_targets: ${{ steps.signing-mode.outputs.targets }}
     steps:
-      - name: Choose build targets without exporting signing key
-        id: signing-mode
-        env:
-          FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
-        run: |
-          if [[ -n "$FREEDOM_DEV_KEYSTORE_BASE64" ]]; then
-            echo 'targets=["app","ocr"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'targets=["paired"]' >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test architecture and evidence checks
-        run: python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v
-      - name: Architecture and test source admission
-        run: python3 tools/architecture/verify.py
-
-  test:
-    name: "Groups 2–3 — Action safety and business closures"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@v4
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses >/dev/null
@@ -52,323 +27,45 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Restore fixed PaddleOCR source and model cache
+      - name: Restore fixed PaddleOCR cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/freedom-ocr
           key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
           restore-keys: |
             ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
-      - name: Run all current module tests
-        # Re-execute each test task, while allowing compilation and resource cache hits.
-        run: gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
-      - name: Require actual registered test results
-        run: python3 tools/architecture/verify.py --gradle-results
-      - name: Verify real compiler rejects forbidden cross-module access
-        run: python3 tools/architecture/verify.py --compile-boundary-probe
-      - name: Upload Gradle test reports
+      - name: Execute actual strict UI deletion and retained app regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/obs-baseline"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/obs-baseline/source-head.txt"
+          python3 -u - <<'PY' 2>&1 | tee "$RUNNER_TEMP/obs-baseline/retirement.log"
+          import importlib.util
+          import os
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          root = Path.cwd()
+          out = Path(os.environ["RUNNER_TEMP"]) / "obs-baseline"
+          spec = importlib.util.spec_from_file_location("retirement", root / "docs/tasks/active/observation-system/verify-retirement.py")
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          with tempfile.TemporaryDirectory(prefix="t14-ui-integrated-") as tmp:
+              scratch = Path(tmp) / "worktree"
+              subprocess.run(["git", "worktree", "add", "--detach", str(scratch), "HEAD"], cwd=root, check=True)
+              try:
+                  module.verify_ui_retirement_phase(scratch)
+              finally:
+                  (out / "actual-deletion-full.patch").write_text(subprocess.check_output(["git", "diff", "HEAD"], cwd=scratch, text=True), encoding="utf-8")
+                  (out / "actual-deletion-diff.txt").write_text(subprocess.check_output(["git", "diff", "--name-status", "HEAD"], cwd=scratch, text=True), encoding="utf-8")
+                  subprocess.run(["git", "worktree", "remove", "--force", str(scratch)], cwd=root, check=True)
+          PY
+      - name: Upload isolated baseline evidence (not an APK delivery)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gradle-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            gesture/build/test-results/**
-            gesture/build/reports/tests/**
-            accessibility/build/test-results/**
-            accessibility/build/reports/tests/**
-            observation/build/test-results/**
-            observation/build/reports/tests/**
-            runtime/build/test-results/**
-            runtime/build/reports/tests/**
-            input/build/test-results/**
-            input/build/reports/tests/**
-            message/build/test-results/**
-            message/build/reports/tests/**
-            ai/build/test-results/**
-            ai/build/reports/tests/**
-            conversation/build/test-results/**
-            conversation/build/reports/tests/**
-            transactions/build/test-results/**
-            transactions/build/reports/tests/**
-            business/private-messages/build/test-results/**
-            business/private-messages/build/reports/tests/**
-            reading/build/test-results/**
-            reading/build/reports/tests/**
-            business/dynamic-browsing/build/test-results/**
-            business/dynamic-browsing/build/reports/tests/**
-            business/received-greetings/build/test-results/**
-            business/received-greetings/build/reports/tests/**
-            business/nearby-browse/build/test-results/**
-            business/nearby-browse/build/reports/tests/**
-            ocr-plugin-api/build/test-results/**
-            ocr-plugin-api/build/reports/tests/**
-            ocr/build/test-results/**
-            ocr/build/reports/tests/**
-            ocr-plugin/build/test-results/**
-            ocr-plugin/build/reports/tests/**
-            app/build/test-results/**
-            app/build/reports/tests/**
+          name: observation-strict-ui-retirement-${{ github.run_id }}
+          path: ${{ runner.temp }}/obs-baseline/
           if-no-files-found: warn
           retention-days: 14
-
-  # Independent APK builds with fixed signing; runner-local signing keeps the pair together.
-  build-paired-apks:
-    name: "Group 4 — Build debug APKs (${{ matrix.target }})"
-    needs: arch-guard
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: ${{ fromJSON(needs.arch-guard.outputs.build_targets) }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-      - name: Install Android SDK packages
-        run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Restore fixed PaddleOCR source and model cache
-        if: ${{ matrix.target != 'app' }}
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/freedom-ocr
-          key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
-          restore-keys: |
-            ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
-      - name: Restore configured development signing key
-        env:
-          FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
-        run: |
-          if [[ -z "${FREEDOM_DEV_KEYSTORE_BASE64:-}" ]]; then
-            echo "FREEDOM_STABLE_SIGNING=NOT_CONFIGURED" >> "$GITHUB_ENV"
-            echo "::warning::Fixed development signing is not configured; paired artifacts use this runner's debug key and are not guaranteed cross-run update-compatible."
-          else
-            umask 077
-            key="$RUNNER_TEMP/freedom-dev.keystore"
-            printf '%s' "$FREEDOM_DEV_KEYSTORE_BASE64" | base64 --decode > "$key"
-            digest="$(keytool -exportcert -keystore "$key" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)"
-            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-            echo "ORG_GRADLE_PROJECT_freedomDevStoreFile=$key" >> "$GITHUB_ENV"
-            echo "FREEDOM_DEV_SIGNER_SHA256=$digest" >> "$GITHUB_ENV"
-            echo "FREEDOM_STABLE_SIGNING=CONFIGURED" >> "$GITHUB_ENV"
-          fi
-      - name: Build selected debug APKs
-        env:
-          BUILD_TARGET: ${{ matrix.target }}
-          ORG_GRADLE_PROJECT_ocrPluginCatalogUrl: ${{ vars.FREEDOM_OCR_CATALOG_URL }}
-          ORG_GRADLE_PROJECT_ocrPluginVersionCode: ${{ vars.FREEDOM_OCR_VERSION_CODE }}
-          ORG_GRADLE_PROJECT_ocrPluginVersionName: ${{ vars.FREEDOM_OCR_VERSION_NAME }}
-        run: |
-          set -euo pipefail
-          for key in ORG_GRADLE_PROJECT_ocrPluginVersionCode ORG_GRADLE_PROJECT_ocrPluginVersionName; do
-            if [[ -z "${!key}" ]]; then unset "$key"; fi
-          done
-          if [[ -n "${ORG_GRADLE_PROJECT_ocrPluginCatalogUrl:-}" && "$ORG_GRADLE_PROJECT_ocrPluginCatalogUrl" != https://* ]]; then
-            echo "OCR catalog URL must be HTTPS" >&2
-            exit 1
-          fi
-          if [[ "$BUILD_TARGET" != paired && "$FREEDOM_STABLE_SIGNING" != CONFIGURED ]]; then
-            echo "Independent builds require the configured signing key" >&2
-            exit 1
-          fi
-          tasks=()
-          if [[ "$BUILD_TARGET" != ocr ]]; then
-            tasks+=( :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :received-greetings:assembleDebug :nearby-browse:assembleDebug :app:assembleDebug )
-          fi
-          if [[ "$BUILD_TARGET" != app ]]; then
-            tasks+=( :ocr-plugin:assembleDebug )
-          fi
-          gradle --no-daemon --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" "${tasks[@]}"
-      - name: Verify app graph does not include OCR SDK/model preparation
-        if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
-        shell: bash
-        run: |
-          set -o pipefail
-          gradle --no-daemon :app:assembleDebug --dry-run --console=plain | tee app-task-graph.txt
-          if grep -E 'preparePaddleOcrSdk|prepareBundledOcrModels|:ocr-plugin:' app-task-graph.txt; then
-            echo "Main app task graph unexpectedly includes plugin SDK or model tasks" >&2
-            exit 1
-          fi
-      - name: Verify merged accessibility registration
-        if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
-        run: python3 tools/architecture/verify.py --apk app/build/outputs/apk/debug/app-debug.apk
-      - name: Verify paired APK signatures and record delivery evidence
-        shell: bash
-        env:
-          BUILD_TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          mkdir -p ocr-paired-delivery
-          apksigner="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
-          for role in app plugin; do
-            if [[ "$role" == app ]]; then
-              [[ "$BUILD_TARGET" != ocr ]] || continue
-              apk=app/build/outputs/apk/debug/app-debug.apk
-            else
-              [[ "$BUILD_TARGET" != app ]] || continue
-              apk=ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
-            fi
-            info="$RUNNER_TEMP/$role-signature.txt"
-            "$apksigner" verify --verbose --print-certs "$apk" > "$info"
-            cert="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$info")"
-            [[ "$cert" =~ ^[0-9a-fA-F]{64}$ ]]
-            if [[ -n "${FREEDOM_DEV_SIGNER_SHA256:-}" ]]; then
-              [[ "${cert,,}" == "$FREEDOM_DEV_SIGNER_SHA256" ]]
-            fi
-            hash="$(sha256sum "$apk" | cut -d' ' -f1)"
-            version="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$apk" | sed -n '1p')"
-            cp "$apk" ocr-paired-delivery/
-            {
-              echo "commit=$GITHUB_SHA"
-              echo "sha256=$hash"
-              echo "signer_sha256=${cert,,}"
-              echo "stable_signing=${FREEDOM_STABLE_SIGNING:-NOT_CONFIGURED}"
-              echo "version=$version"
-            } > "ocr-paired-delivery/$role-evidence.txt"
-          done
-      - name: Stage unverified paired APKs and evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: internal-paired-apks-${{ github.run_id }}-${{ matrix.target }}
-          path: |
-            ocr-paired-delivery/*.apk
-            ocr-paired-delivery/*-evidence.txt
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
-      - name: Remove temporary development keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/freedom-dev.keystore"
-
-  # No delivery artifacts until all current required gates pass.
-  publish-apks:
-    name: "Group 4 — Publish checked APKs"
-    needs: [arch-guard, test, build-paired-apks]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download paired build output
-        uses: actions/download-artifact@v4
-        with:
-          pattern: internal-paired-apks-${{ github.run_id }}-*
-          merge-multiple: true
-          path: ocr-paired-delivery
-      - name: Verify delivery evidence and APK hashes
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd ocr-paired-delivery
-          for role in app plugin; do
-            grep -Fx "commit=$GITHUB_SHA" "$role-evidence.txt"
-          done
-          app_hash="$(sha256sum app-debug.apk | cut -d' ' -f1)"
-          plugin_hash="$(sha256sum ocr-plugin-debug.apk | cut -d' ' -f1)"
-          grep -Fx "sha256=$app_hash" app-evidence.txt
-          grep -Fx "sha256=$plugin_hash" plugin-evidence.txt
-          app_cert="$(sed -n 's/^signer_sha256=//p' app-evidence.txt)"
-          plugin_cert="$(sed -n 's/^signer_sha256=//p' plugin-evidence.txt)"
-          [[ "$app_cert" =~ ^[0-9a-f]{64}$ && "$app_cert" == "$plugin_cert" ]]
-          stable="$(sed -n 's/^stable_signing=//p' app-evidence.txt)"
-          [[ "$stable" == CONFIGURED || "$stable" == NOT_CONFIGURED ]]
-          grep -Fx "stable_signing=$stable" plugin-evidence.txt
-          {
-            echo "commit=$GITHUB_SHA"
-            echo "app_sha256=$app_hash"
-            echo "plugin_sha256=$plugin_hash"
-            echo "signer_sha256=$app_cert"
-            echo "stable_signing=$stable"
-            echo "app=$(sed -n 's/^version=//p' app-evidence.txt)"
-            echo "plugin=$(sed -n 's/^version=//p' plugin-evidence.txt)"
-          } > evidence.txt
-          cat evidence.txt
-      - name: Generate OCR candidate catalog from checked APK evidence
-        env:
-          OCR_APK_URL: ${{ vars.FREEDOM_OCR_APK_URL }}
-        run: |
-          python3 - <<'PY'
-          import json, os, pathlib, re
-          from urllib.parse import urlparse
-          root = pathlib.Path("ocr-paired-delivery")
-          evidence = dict(line.split("=", 1) for line in (root / "evidence.txt").read_text().splitlines())
-          package = re.search(r"name='([^']+)'", evidence["plugin"]).group(1)
-          version_code = int(re.search(r"versionCode='([0-9]+)'", evidence["plugin"]).group(1))
-          version_name = re.search(r"versionName='([^']+)'", evidence["plugin"]).group(1)
-          assert package == "com.freedom.ocr.plugin" and version_code > 0
-          assert re.fullmatch(r"[0-9a-f]{64}", evidence["plugin_sha256"])
-          url = os.environ.get("OCR_APK_URL", "").strip()
-          if url and (urlparse(url).scheme != "https" or not urlparse(url).hostname):
-              raise ValueError("OCR APK URL must be HTTPS")
-          # Candidate metadata only: no automatic publication and no runner-local signer promotion.
-          url = url if evidence["stable_signing"] == "CONFIGURED" else ""
-          catalog = {"schemaVersion": 1, "plugins": [{
-              "packageName": package, "pluginId": "freedom-paddle-ocr-pp-ocrv6-small",
-              "title": "Freedom OCR", "engine": "paddle-onnx", "variant": "v6-small",
-              "releases": [{"versionName": version_name, "versionCode": version_code,
-                            "apkUrl": url, "sha256": evidence["plugin_sha256"]}]
-          }]}
-          (root / "ocr-plugin-catalog.candidate.json").write_text(json.dumps(catalog, indent=2) + "\n")
-          if not url:
-              print("::warning::OCR candidate not installable online: stable signing or authorized APK URL missing")
-          PY
-      - name: Upload Freedom debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Freedom-debug-APK-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ocr-paired-delivery/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-      - name: Upload paired OCR candidate APKs and evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: Freedom-OCR-paired-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ocr-paired-delivery/*.apk
-            ocr-paired-delivery/evidence.txt
-            ocr-paired-delivery/ocr-plugin-catalog.candidate.json
-          if-no-files-found: error
-          retention-days: 14
-
-  codeql:
-    name: "Group 4 — Java and Kotlin CodeQL analysis"
-    # Temporarily disabled during Main foundation development.
-    if: ${{ false }}
-    needs: arch-guard
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      security-events: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-      - name: Install Android SDK packages
-        run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
-        with:
-          languages: java-kotlin
-          build-mode: manual
-          queries: security-extended,security-and-quality
-      - name: Compile current Main modules for CodeQL
-        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :ocr-plugin-api:compileDebugKotlin :ocr-plugin-api:compileDebugJavaWithJavac :ocr:compileDebugKotlin :ocr:compileDebugJavaWithJavac :ai:compileDebugKotlin :ai:compileDebugJavaWithJavac :conversation:compileDebugKotlin :conversation:compileDebugJavaWithJavac :transactions:compileDebugKotlin :transactions:compileDebugJavaWithJavac :private-messages:compileDebugKotlin :private-messages:compileDebugJavaWithJavac :reading:compileKotlin :reading:compileJava :dynamic-browsing:compileDebugKotlin :dynamic-browsing:compileDebugJavaWithJavac :received-greetings:compileDebugKotlin :received-greetings:compileDebugJavaWithJavac :nearby-browse:compileDebugKotlin :nearby-browse:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac :ocr-plugin:compileDebugKotlin :ocr-plugin:compileDebugJavaWithJavac
-      - name: Analyze Kotlin and Java
-        uses: github/codeql-action/analyze@v4
-        with:
-          category: "/language:java-kotlin"

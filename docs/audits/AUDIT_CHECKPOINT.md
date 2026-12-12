@@ -1,6 +1,12 @@
 # Main 检查点
 
-## 当前专项｜管理与插件管道收尾 CI 修复（PARTIAL，CI_PENDING）
+## 当前专项｜严格 T14 整合验证第一批：UI 归档入口物理删除（PARTIAL，CI_PENDING）
+
+- 固定正式整合树e78da355b31326489178350cd2040ebb2b84cbe4，CI48968868680必要作业SUCCESS、CodeQL skipped；独立验证分支audit/obs-t14-integrated-20261212，正式integration及Main不修改。旧严格探针28ca8271为2317行、当前585行，旧UI/事实接线/协议与新增测试不可直接覆盖。
+- 本轮迁回历史retire_ui严格删除函数，适配整合后悬浮窗两个归档专属空else；原五处UI生产文件中实际导出入口/资源/回调、Activity报告方法及host reportFloating物理删除，仅独立worktree。保留真实用户启动/停止、权限、OCR图片选择、状态、Toast、HOME、资源释放。原Activity混合用例只测试反射归档报告，无真实Activity行为，独立UI子阶段仅退役该用例并同步临时ledger；其余所有登记项以实际登记及报告核验，不以预估数量验收。
+- 独立CI执行严格UI反向源码检查、实际app单测和app APK；保留实际diff证据即使失败。不运行或标记完整T14_PASS；其余历史严格剥离函数和OCR pipe/本地日志/v1协议、Runtime独立断言适配待迁入；最终49架构、全部保留测试、双APK及反向残留待实际验证。生产代码、正式workflow均未修改。设备NOT_RUN。不核销。
+
+## 最近验收｜管理与插件管道收尾 CI 修复（PARTIAL，CI_PASS 48968868680）
 
 - 固定基线ad105981b394fd45aef668d8a04a1bc6b548a8a1，CI48968274121 Group1 job150612965222 实际49项中唯一ERROR：test_observation_semantic_factories_preserve_host_submission_boundary 在初次verify.observation调用缺临时夹具OcrPluginDiagnosticRelay.kt（FileNotFoundError，verify.py:770）。其后ORTSessionManager.kt也未在原copyfile清单。Groups2–3 SUCCESS，双APK与发布因Group1失败SKIPPED，不误报构建通过。授权integration/five-candidates-20261211，阅读AGENTS、第0/14/15及治理规则。
 - 根因是新增检测输入未同步原真实源码复制夹具；只在原test_module_boundaries.py该用例的copyfile清单补齐两个实际生产文件，原生产源码、verify.py、新旧变异反证与所有有效断言、工作流不改；两文件均为已有检测与变异对象，不新增测试/依赖/补偿。静态核查十一项，实际CI复验待执行；Main不操作、不推进T14、不核销。
