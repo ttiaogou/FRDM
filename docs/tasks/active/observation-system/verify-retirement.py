@@ -70,7 +70,7 @@ def retire_ocr_observation_pipe(root):
     edit(root, manager, "        nature = ocrDiagnosticNature(code, failureKind, droppedRecordsOverride ?: dropped, false),",
          "        nature = ocrDiagnosticNature(code, failureKind, faultConfirmed = false),")
     edit(root, manager,
-         "                        putString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID, requestId)\n", "")
+         "                        if (diagnosticSink != null) putString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID, requestId)\n", "")
     replace_span(root, manager, "                        val diagnosticChannel = if (binderCallStartedAt == null) null else runCatching {", "                        val result = try {")
     edit(root, manager,
          "                            diagnosticChannel?.let {\n"
@@ -256,7 +256,7 @@ def retire(root):
     replace_span(root, app, "    /** Single optional archive owner.", "    private lateinit var runtimeImpl:")
     replace_span(root, app, "    private val ocrOwner: OcrManager", "    /** One process-owned AI boundary;",
                  "    private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"
-                 "        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()) { event ->\n"
+                 "        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), uiSink = { event ->\n"
                  "            val messageGeneration = ocrMessageGeneration(event)\n"
                  "            val scope = parseFloatingScope(event.diagnosticScope, messageGeneration)\n"
                  "                ?: messageGeneration?.let { FloatingFactScope(it) }\n"
@@ -264,7 +264,7 @@ def retire(root):
                  "                event.failureKind?.name, event.nature.toSourceEventNature(),\n"
                  "                normalEvidence = event.result in setOf(\"SUCCESS\", \"EMPTY\", \"EMPTY_RESULT\") &&\n"
                  "                    event.code.startsWith(\"OCR_CLIENT_REQUEST_\"))\n"
-                 "        }\n"
+                 "        })\n"
                  "    }\n\n")
     replace_span(root, app, "    private val aiOwner: AiModelSystem", "    /** Process-owned conversation storage.",
                  "    private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"
@@ -346,6 +346,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     val parts = event.correlationId?.split('-')
     if (parts?.size != 4 || parts[0] != "message" || parts[3].toIntOrNull()?.let { it >= 0 } != true)
         return null
+    if (parts[2].toLongOrNull()?.let { it > 0 } != true) return null
     return parts[1].toLongOrNull()?.takeIf { it >= 0 }
 }
 """

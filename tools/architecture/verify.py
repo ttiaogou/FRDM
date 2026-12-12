@@ -752,6 +752,11 @@ def observation(root):
     ):
         consumer = host_code.split(before, 1)[1].split(after, 1)[0]
         assert "publishFloating(" in consumer and "runtimeHandoff = true" in consumer, f"Missing visual/observation fact split: {before}"
+    ocr_consumer = host_code.split("private val ocrOwner", 1)[1].split("private val aiOwner", 1)[0]
+    assert "uiSink = { event ->" in ocr_consumer and "diagnosticSink = observation?.let { source ->" in ocr_consumer, "OCR presentation and archive must be independently installed"
+    ocr_ui, ocr_archive = ocr_consumer.split("diagnosticSink = observation?.let { source ->", 1)
+    assert "publishFloating(" in ocr_ui and "ocrObservationRecords(" not in ocr_ui, "OCR presentation must not construct archive records"
+    assert "ocrObservationRecords(event)" in ocr_archive and "publishFloating(" not in ocr_archive, "OCR archive transport must not control presentation"
     assert "onStarted = source?.let" in host_code, "Observation-only input start must not install an empty consumer"
     assert "val source = observationOwner ?: return@createMessageTransaction" in host_code
     assert "val observation = source ?: return@forProcess" in host_code

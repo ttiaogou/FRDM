@@ -47,6 +47,33 @@ class OcrHostContractTest {
         val failure = ocrDiagnosticEventFromMessage("OCR_CLIENT_REQUEST_FINISHED requestId=r;outcome=BINDER_DIED")
         assertEquals("FAILURE", failure.result)
         assertEquals(OcrPluginFailureKind.BINDER_DIED, failure.failureKind)
+
+        val terminal = failure.copy(nature = "FAULT")
+        val visual = mutableListOf<OcrDiagnosticEvent>()
+        val archived = mutableListOf<OcrDiagnosticEvent>()
+        var constructed = 0
+        dispatchOcrSourceFact("OCR_STATE_TRANSITION", { visual += it }, null) {
+            constructed++
+            error("An archive-only factory must not execute for UI")
+        }
+        assertEquals(0, constructed)
+        dispatchOcrSourceFact(terminal.code, { visual += it }, null) { constructed++; terminal }
+        assertEquals(1, constructed)
+        assertEquals(listOf(terminal), visual)
+        dispatchOcrSourceFact(terminal.code, { error("presentation failure") }, { archived += it }) {
+            constructed++; terminal
+        }
+        assertEquals(listOf(terminal), archived)
+        dispatchOcrSourceFact(terminal.code, { visual += it }, { error("archive failure") }) {
+            constructed++; terminal
+        }
+        assertEquals(listOf(terminal, terminal), visual)
+        dispatchOcrSourceFact("OCR_STATE_TRANSITION", { visual += it }, { archived += it }) {
+            constructed++; terminal.copy(code = "OCR_STATE_TRANSITION")
+        }
+        assertEquals(2, visual.size)
+        assertEquals("OCR_STATE_TRANSITION", archived.last().code)
+        assertEquals(4, constructed)
     }
 
     @Test

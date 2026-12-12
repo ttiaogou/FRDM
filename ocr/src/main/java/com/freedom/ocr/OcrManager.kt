@@ -129,6 +129,20 @@ internal fun ocrDiagnosticNature(
     else -> "NORMAL"
 }
 
+/** Presentation consumes the recognition owner's terminal fact, not archive transport health. */
+internal fun dispatchOcrSourceFact(
+    code: String,
+    uiSink: ((OcrDiagnosticEvent) -> Unit)?,
+    diagnosticSink: ((OcrDiagnosticEvent) -> Unit)?,
+    fact: () -> OcrDiagnosticEvent
+) {
+    val visual = uiSink.takeIf { code == "OCR_CLIENT_REQUEST_FINISHED" }
+    if (visual == null && diagnosticSink == null) return
+    val event = fact()
+    visual?.let { runCatching { it(event) } }
+    diagnosticSink?.let { runCatching { it(event) } }
+}
+
 internal fun ocrDiagnosticOutcome(outcome: String): String =
     when {
         outcome == "EMPTY_RESULT" -> "EMPTY"
@@ -397,6 +411,7 @@ interface OcrManagement : OcrRecognition {
 class OcrManager private constructor(
     context: android.content.Context,
     hostVersionCode: Long,
+    private val uiSink: ((OcrDiagnosticEvent) -> Unit)?,
     private val diagnosticSink: ((OcrDiagnosticEvent) -> Unit)?
 ) : Closeable, OcrManagement {
     private val host = OcrPluginHost(context.applicationContext, hostVersionCode)
@@ -484,7 +499,7 @@ class OcrManager private constructor(
     ): InstalledOcrPlugin =
         operationLock.withLock {
             val requestId = "preflight-${requestSequence.incrementAndGet()}"
-            val origin = safeOrigin(correlationId, null)
+            val origin = if (diagnosticSink != null) safeOrigin(correlationId, null) else null
             try {
                 if (activePlugin == null) {
                     transition(origin, OcrLifecycleState.DISCOVERING, requestId, reason = "启动预检：查询 OCR 服务目录")
@@ -543,7 +558,7 @@ class OcrManager private constructor(
     ): List<OcrLineResult> {
         val receivedAt = if (diagnosticSink == null) null else SystemClock.elapsedRealtime()
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
-        val origin = safeOrigin(correlationId, if (diagnosticSink != null) {
+        val origin = safeOrigin(correlationId, if (uiSink != null || diagnosticSink != null) {
             runCatching { diagnosticScope?.invoke() }.getOrNull()
         } else null)
         emitFact(origin, "OCR_CLIENT_REQUEST_STARTED", requestId)
@@ -593,7 +608,7 @@ class OcrManager private constructor(
                     this.extras = Bundle().apply {
                         putString(PaddleOcrOptionExtraKeys.IMAGE_FORMAT, "png")
                         putInt(PaddleOcrOptionExtraKeys.IMAGE_QUALITY, 100)
-                        putString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID, requestId)
+                        if (diagnosticSink != null) putString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID, requestId)
                         putLong(OcrPluginContract.EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS, hostDeadlineElapsedMs)
                     }
                 }
@@ -968,8 +983,8 @@ class OcrManager private constructor(
                         activeCancellation = null
                     }
                 }
-                if (receivedAt != null) {
-                    val requestMs = SystemClock.elapsedRealtime() - receivedAt
+                if (receivedAt != null || uiSink != null) {
+                    val requestMs = receivedAt?.let { SystemClock.elapsedRealtime() - it }
                     emitFact(origin,
                         "OCR_CLIENT_REQUEST_FINISHED", requestId, attemptsUsed.takeIf { it > 0 },
                         result = requestOutcome, failureKind = requestFailureKind, elapsedMs = requestMs,
@@ -1012,7 +1027,7 @@ class OcrManager private constructor(
         correlationId: String?,
     ): OcrPluginDiscoveryReport {
         val requestId = "scan-${requestSequence.incrementAndGet()}"
-        val origin = safeOrigin(correlationId, null)
+        val origin = if (diagnosticSink != null) safeOrigin(correlationId, null) else null
         emitFact(origin, "OCR_MANAGEMENT_SCAN_STARTED", requestId, phase = "DISCOVERY")
         try {
             val report = host.discoverInstalledWithDiagnostics(
@@ -1303,7 +1318,7 @@ class OcrManager private constructor(
     }
 
     private fun safeOrigin(correlationId: String?, diagnosticScope: String?): Pair<String?, String?>? =
-        if (diagnosticSink == null) null else
+        if (uiSink == null && diagnosticSink == null) null else
             correlationId?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,96}")) } to diagnosticScope
 
     private fun emitFact(
@@ -1322,8 +1337,7 @@ class OcrManager private constructor(
         faultConfirmed: Boolean = false,
         waitLimitMs: Long? = null,
     ) {
-        if (diagnosticSink == null) return
-        publishDiagnostic(
+        dispatchOcrSourceFact(code, uiSink, diagnosticSink) {
             OcrDiagnosticEvent(
                 code, requestId, attempt, phase, result,
                 failureKind, elapsedMs, origin?.first, level,
@@ -1332,7 +1346,7 @@ class OcrManager private constructor(
                 nature = ocrDiagnosticNature(code, failureKind, null, faultConfirmed),
                 waitLimitMs = waitLimitMs
             )
-        )
+        }
     }
 
     private fun diagnosticReporter(origin: Pair<String?, String?>?, requestId: String): ((String) -> Unit)? =
@@ -1514,11 +1528,13 @@ class OcrManager private constructor(
         fun shared(
             context: android.content.Context,
             hostVersionCode: Long,
+            uiSink: ((OcrDiagnosticEvent) -> Unit)? = null,
             diagnosticSink: ((OcrDiagnosticEvent) -> Unit)? = null
         ): OcrManager {
             sharedInstance?.let { return it }
             return synchronized(sharedLock) {
-                sharedInstance ?: OcrManager(context.applicationContext, hostVersionCode, diagnosticSink).also { sharedInstance = it }
+                sharedInstance ?: OcrManager(context.applicationContext, hostVersionCode, uiSink, diagnosticSink)
+                    .also { sharedInstance = it }
             }
         }
     }

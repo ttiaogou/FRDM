@@ -154,24 +154,26 @@ class FreedomApplication : Application() {
 
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val observation = observationOwner
-        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()) { event: OcrDiagnosticEvent ->
-            runCatching {
-                val origin = ocrMessageOrigin(event)
-                val roundOrigin = parseRoundScope(event.diagnosticScope, origin?.generation)
-                val scope = roundOrigin?.scope ?: origin?.generation?.let { FloatingFactScope(it) }
+        OcrManager.shared(
+            this, BuildConfig.VERSION_CODE.toLong(),
+            uiSink = { event ->
+                val generation = ocrMessageIdentity(event)?.first
+                val scope = parseRoundScope(event.diagnosticScope, generation)?.scope
+                    ?: generation?.let { FloatingFactScope(it) }
                 publishFloating(scope?.copy(requestId = event.requestId), "ocr.host", event.code,
                     event.failureKind?.name, event.nature.toSourceEventNature(),
                     normalEvidence = event.result in setOf("SUCCESS", "EMPTY", "EMPTY_RESULT") &&
                         event.code.startsWith("OCR_CLIENT_REQUEST_"))
-                if (observation != null) {
+            },
+            diagnosticSink = observation?.let { source ->
+                { event ->
                     val occurredAt = System.nanoTime()
-                    ocrObservationRecords(event, roundOrigin, origin).forEach { record ->
-                        observation.submit(record, occurredAtNanos = occurredAt, runtimeHandoff = true)
+                    ocrObservationRecords(event).forEach { record ->
+                        source.submit(record, occurredAtNanos = occurredAt, runtimeHandoff = true)
                     }
                 }
             }
-            Unit
-        }
+        )
     }
 
     /** One process-owned AI boundary; neither UI nor future business constructs another store. */
@@ -568,10 +570,15 @@ private fun String.toObservationNature(): com.freedom.observation.event.Observat
 
 internal data class RoundOrigin(
     val businessId: String,
-    val scope: FloatingFactScope,
-    val correlation: ObservationCorrelation,
-    val cycle: ObservationCycle
-)
+    val generation: Long,
+    val taskId: String,
+    val transactionId: String?
+) {
+    val scope get() = FloatingFactScope(generation, taskId, transactionId)
+    val correlation get() = ObservationCorrelation(runId = "run-$generation", generation = generation,
+        taskId = taskId, transactionId = transactionId)
+    val cycle get() = ObservationCycle(businessId, taskId, ObservationCyclePhase.STEP)
+}
 
 internal fun ObservationRecord.withRoundOrigin(origin: RoundOrigin?): ObservationRecord =
     inRound(origin?.correlation, origin?.cycle)
@@ -588,23 +595,22 @@ internal fun parseRoundScope(
             (expectedTransaction != null && expectedTransaction != leaf))) return null
     val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
     if (expectedGeneration != null && expectedGeneration != generation) return null
-    val transaction = leaf ?: expectedTransaction
-    return RoundOrigin(parts[0], FloatingFactScope(generation, parts[2], transaction),
-        ObservationCorrelation(runId = "run-$generation", generation = generation, taskId = parts[2],
-            transactionId = transaction),
-        ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP))
+    return RoundOrigin(parts[0], generation, parts[2], leaf ?: expectedTransaction)
 }
 
-private fun ocrMessageOrigin(event: OcrDiagnosticEvent): ObservationCorrelation? {
+private fun ocrMessageIdentity(event: OcrDiagnosticEvent): Pair<Long, Long>? {
     // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
     val parts = event.correlationId?.split('-')
     val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
         ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
     val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
-    return if (generation != null && page != null) ObservationCorrelation(
-        runId = "run-$generation", generation = generation, pageIdentity = "page-$page"
-    ) else null
+    return if (generation != null && page != null) generation to page else null
 }
+
+private fun ocrMessageOrigin(event: OcrDiagnosticEvent): ObservationCorrelation? =
+    ocrMessageIdentity(event)?.let { (generation, page) ->
+        ObservationCorrelation(runId = "run-$generation", generation = generation, pageIdentity = "page-$page")
+    }
 
 internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> {
     val messageOrigin = ocrMessageOrigin(event)

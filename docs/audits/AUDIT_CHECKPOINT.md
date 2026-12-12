@@ -1,6 +1,14 @@
 # Main 检查点
 
-## 当前专项｜无障碍连接反馈与归档加工解耦（CI_PENDING）
+## 当前专项｜OCR 宿主终态反馈、跨进程诊断与归档消费者收敛（CI_PENDING）
+
+- 基线 6cc290a6c28e14572a5b3c3351cef2e29831c2c7，CI48949045238 SUCCESS 已核实；唯一授权候选 integration/five-candidates-20261211，Main 不操作。核对 AGENTS.md、已有适用分片、OCR manager/host/channel、插件service/relay、宿主、消息OCR调用、相关普通/反射测试及T14脚本。
+- 根因：原常驻OCR UI消费者使归档回调恒存在；即使归档不可用也建立诊断pipe、读取和转换性能extras、宿主文本诊断、生命周期投影并采集专属时间，且UI跟随归档传输异常。原唯一shared工厂分为UI终态和实际可空archive；原责任源只将真实识别终态交给UI，保持原结果/失败分类/任务身份；归档继续消费原完整责任源事实及诊断pipe，传输丢失是归档自身异常而非识别终态。实际archive缺失时不打开诊断pipe、不传诊断请求ID、不解析结果性能字段、不构造归档专属事件或采集专属耗时；宿主原共同身份校验保留，UI不构造ObservationCorrelation/Cycle。两个消费者异常隔离，无新增业务状态、门禁、重试、锁、线程、队列、IPC方法或协议字段。
+- 插件本地Android Log及现有v1结果extras保留：本地诊断确有既有日志出口，不能把宿主无消费者直接等同于插件无消费者；结果extras可能有独立协议消费者，未证明所有接收方可退役，暂不改变跨版本合同及SDK计时。插件端返回性能载体的独立消费/协议核实仍PENDING，不宣称插件所有诊断计算已消失。原识别、裁剪、超时、Binder生命周期、图片和原生资源安全不改。
+- 原OcrHostContractTest增强实际源事实分流函数反证：UI-only不执行归档专属工厂、终态原样交付、两消费者故障相互隔离、普通诊断仅归档；保留原断言，架构接线及变异反证、T14宿主剥离脚本适配。原反射manager构造器测试仅检查私有性，不固定参数；已核对当前已知相关调用点，未取得全仓独立本地反查/编译结果。CI_PENDING，真机NOT_RUN，严格T14未运行，不核销。
+- 十一项自检：根因、职责、前置、依赖、副作用、重复、预留、防御源码核对；隔离、异常、完整闭环待CI。后续AI、文本输入/消息/持久化及浮窗异常、混合保护和五候选总闭合继续，保留独立插件载体疑项。
+
+## 最近验收｜无障碍连接反馈与归档加工解耦（CI_PASS 48949045238）
 
 - dc0e61cf CI48948541370 FAILURE：架构检测、双APK构建均通过；唯一报告失败为 App 组合测试 actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked（job150550030806，RuntimeObservationContractTest.kt:1384，NoSuchMethodException）。原反射夹具仍调用已迁移的单参数 JVM install(Function1)，未跟随本轮双消费者真实入口。原位改为精确 install(Function0, Function1)，传 null UI callback 和真实 archive sink；保留原输入执行、阻塞writer、实际截图拒绝、回执及后续全部断言，不新增生产兼容层、不改变生产代码或工作流。原失败证据保留，修复提交待完整CI；此前漏查跨模块反射调用，现有该文件反射入口已复核。
 
