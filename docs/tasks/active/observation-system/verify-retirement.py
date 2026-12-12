@@ -1293,6 +1293,244 @@ def retire_input_start_and_message_archive_fields(root):
     print("Second batch: removed input-start callback and archive-only message window/row payload", flush=True)
 
 
+
+def retire_remaining_ocr_archive_payload(root):
+    manager = "ocr/src/main/java/com/freedom/ocr/OcrManager.kt"
+    edit(root, manager, "import java.time.Instant\n", "")
+    edit(root, manager, "    val elapsedMs: Long?,\n", "")
+    edit(root, manager, "    val hostFacts: Map<String, String> = emptyMap(),\n", "")
+    edit(root, manager, "    receivedRecordsOverride: Int? = null,\n", "")
+    replace_span(root, manager, '    val elapsedMs = Regex(', '    val outcome = ocrDiagnosticOutcome(',
+                 """    // Only actual bind/unbind outcomes remain relevant to presentation.
+    // Do not decode installation metadata or construct archive attribute maps.
+    val bindAccepted = if (trustedHostCallback && code == "OCR_BIND_RESULT")
+        Regex("(?:^|[; ])accepted=(true|false)(?=$|[; ])").find(message)?.groupValues?.get(1)
+    else null
+    val unbindSucceeded = if (trustedHostCallback && code == "OCR_BIND_UNBIND")
+        Regex("(?:^|[; ])success=(true|false)(?=$|[; ])").find(message)?.groupValues?.get(1)
+    else null
+""")
+    p = root / manager
+    source = p.read_text(encoding="utf-8")
+    assert source.count('hostFacts["bind_accepted"]') == 3
+    assert source.count('hostFacts["unbind_succeeded"]') == 2
+    source = source.replace('hostFacts["bind_accepted"]', 'bindAccepted').replace('hostFacts["unbind_succeeded"]', 'unbindSucceeded')
+    p.write_text(source, encoding="utf-8")
+    edit(root, manager, "        elapsedMs = elapsedMs,\n", "")
+    edit(root, manager, "        hostFacts = hostFacts,\n", "")
+    replace_span(root, manager, "/** Retain only typed host-produced facts, never raw diagnostic or plugin-provided text. */",
+                 "/** Single-use recognition identity.")
+    # Remove only observation timing. The recognition/IPC deadlines continue
+    # to use the original elapsedRealtime clock and original budget.
+    edit(root, manager, "        val receivedAt = if (diagnosticSink == null) null else SystemClock.elapsedRealtime()\n", "")
+    edit(root, manager, "                        val binderCallStartedAt = if (diagnosticSink == null) null else SystemClock.elapsedRealtime()\n", "")
+    edit(root, manager, 'result = "SUCCESS", elapsedMs = binderCallStartedAt?.let { SystemClock.elapsedRealtime() - it }',
+         'result = "SUCCESS"')
+    edit(root, manager, "failureKind = kind, elapsedMs = binderCallStartedAt?.let { SystemClock.elapsedRealtime() - it }",
+         "failureKind = kind")
+    edit(root, manager, "                if (receivedAt != null) {\n                    val requestMs = SystemClock.elapsedRealtime() - receivedAt",
+         "                if (diagnosticSink != null) {")
+    edit(root, manager, "result = requestOutcome, failureKind = requestFailureKind, elapsedMs = requestMs,",
+         "result = requestOutcome, failureKind = requestFailureKind,")
+    edit(root, manager, "        elapsedMs: Long? = null,\n", "")
+    edit(root, manager, "                failureKind, elapsedMs, origin?.first, level,",
+         "                failureKind, origin?.first, level,")
+    # Transition's clock and global sequence have no consumer after the pipe
+    # retirement. Preserve acceptance, ordering and authoritative current state.
+    machine = "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt"
+    edit(root, machine, "    val atElapsedRealtimeMs: Long,\n    val sequence: Long,\n", "")
+    edit(root, machine, "    private val nowElapsedRealtimeMs: () -> Long = System::currentTimeMillis,\n", "")
+    edit(root, machine, "    private var sequence = 0L\n", "")
+    edit(root, machine, "            val currentSequence = ++sequence\n", "")
+    edit(root, machine, "                atElapsedRealtimeMs = nowElapsedRealtimeMs(),\n                sequence = currentSequence,\n", "")
+    edit(root, machine, "状态只由 OcrManager 持有；时钟和诊断回调可注入，便于 JVM 测试。", "状态只由 OcrManager 持有；状态结果回调可注入，便于 JVM 测试。")
+    edit(root, manager, "OcrLifecycleStateMachine(nowElapsedRealtimeMs = SystemClock::elapsedRealtime)", "OcrLifecycleStateMachine()")
+
+    test = "ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt"
+    edit(root, test, "        assertEquals(11L, event.elapsedMs)\n", "")
+    edit(root, test, "        var clock = 10L\n", "")
+    edit(root, test, "OcrLifecycleStateMachine({ clock++ }, transitions::add)", "OcrLifecycleStateMachine(transitions::add)")
+    edit(root, test, "        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), transitions.map { it.sequence })\n"
+         "        assertEquals(listOf(10L, 11L, 12L, 13L, 14L), transitions.map { it.atElapsedRealtimeMs })",
+         """        assertEquals(listOf(OcrLifecycleState.DISCOVERING, OcrLifecycleState.SERVICE_READY,
+            OcrLifecycleState.OCR_RUNNING, OcrLifecycleState.OCR_SUCCESS, OcrLifecycleState.SERVICE_READY),
+            transitions.map { it.current })
+        assertEquals(listOf(OcrLifecycleState.IDLE) + transitions.dropLast(1).map { it.current },
+            transitions.map { it.previous })""")
+    edit(root, test, "        var silentClockReads = 0\n        val bindingTimeout = OcrLifecycleStateMachine({ silentClockReads++; 20L })",
+         "        val bindingTimeout = OcrLifecycleStateMachine()")
+    edit(root, test, "        assertEquals(0, silentClockReads)\n", "")
+    edit(root, test, "        assertEquals(1, silentClockReads)\n        assertEquals(6L, resumedReports.single().sequence)\n",
+         "        assertEquals(OcrLifecycleState.SERVICE_READY, resumedReports.single().previous)\n"
+         "        assertEquals(\"r4\", resumedReports.single().requestId)\n")
+    replace_span(root, test, "    @Test\n    fun managementBindFactsRetainOnlyAllowedFields()",
+                 "    @Test\n    fun bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText()",
+                 """    @Test
+    fun managementBindFactsRetainOnlyAllowedFields() {
+        val bind = ocrDiagnosticEventFromMessage("OCR_BIND_RESULT attempt=2;accepted=false;message=/private/user", trustedHostCallback = true)
+        assertEquals(2, bind.attempt)
+        assertEquals("FAILURE", bind.result)
+        assertEquals(OcrPluginFailureKind.BIND_REJECTED, bind.failureKind)
+        assertFalse(bind.toString().contains("/private/user"))
+        assertEquals("SUCCESS", ocrDiagnosticEventFromMessage("OCR_BIND_RESULT accepted=true", trustedHostCallback = true).result)
+        assertEquals("FAILURE", ocrDiagnosticEventFromMessage("OCR_BIND_UNBIND success=false", trustedHostCallback = true).result)
+        assertEquals("SUCCESS", ocrDiagnosticEventFromMessage("OCR_BIND_UNBIND success=true", trustedHostCallback = true).result)
+        assertEquals("INFO", ocrDiagnosticEventFromMessage("OCR_BIND_RESULT accepted=false").result)
+        assertEquals("INFO", ocrDiagnosticEventFromMessage("OCR_STAGE accepted=false", trustedHostCallback = true).result)
+    }
+
+""")
+    # This second case is about the removed archive projection, but preserve
+    # its source identity, sanitization and untrusted-callback negative checks.
+    p = root / test
+    source = p.read_text(encoding="utf-8")
+    start = source.index("    @Test\n    fun bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText()")
+    end = source.index("\n    }", start) + len("\n    }")
+    source = source[:start] + """    @Test
+    fun bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText() {
+        val source = ocrDiagnosticEventFromMessage(
+            "OCR_BIND_ATTEMPT attempt=2;uid=10451;versionCode=987654321;registrationGeneration=29;message=/private/ocr",
+            originalRequestId = "ocr-29", trustedHostCallback = true
+        )
+        assertEquals("ocr-29", source.requestId)
+        assertEquals(2, source.attempt)
+        assertFalse(source.toString().contains("/private/ocr"))
+        assertFalse(source.toString().contains("10451"))
+        assertFalse(source.toString().contains("987654321"))
+        assertEquals("INFO", ocrDiagnosticEventFromMessage(
+            "OCR_BIND_ATTEMPT versionCode=7;registrationGeneration=29").result)
+    }""" + source[end:]
+    p.write_text(source, encoding="utf-8")
+    print("Second batch: OCR archive map, binder/request timing, transition timestamp and sequence retired", flush=True)
+
+
+def retire_message_frame_payload(root):
+    message = "transactions/message/MessageTransaction.kt"
+    edit(root, message, "    val diagnosticScope: String,\n    val framePhase: String? = null,\n"
+         "    val frameAttempt: Int? = null,\n    val receiptSample: Int? = null,\n    val pageVersion: Long? = null",
+         "    val diagnosticScope: String")
+    edit(root, message, "        phase: String,\n        unreadCount: Int? = null,", "        unreadCount: Int? = null,")
+    edit(root, message, "        receiptSample: Int? = null\n", "        checkingReceipt: Boolean = false\n")
+    edit(root, message, "fun report(reason: String, attempt: Int, page: PageSnapshot?)", "fun report(reason: String)")
+    edit(root, message, "                        transactionId, diagnosticScope, phase, attempt, receiptSample,\n"
+         "                        page?.version))", "                        transactionId, diagnosticScope))")
+    p = root / message
+    source = p.read_text(encoding="utf-8")
+    for old, new in (
+        ('fact?.invoke("FRAME_REUSED", 0, previous.page)', 'fact?.invoke("FRAME_REUSED")'),
+        ('fact?.invoke("FRAME_AUTH_NOT_CURRENT", number, null)', 'fact?.invoke("FRAME_AUTH_NOT_CURRENT")'),
+        ('{ _: Int, reason: String -> report(reason, number, current) }', '{ _: Int, reason: String -> report(reason) }'),
+        ('fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current)', 'fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED")'),
+        ('fact?.invoke("FRAME_READY", number, current)', 'fact?.invoke("FRAME_READY")'),
+        ('fact?.invoke(rejection, number, page)', 'fact?.invoke(rejection)'),
+        ('            val number = attempt + 1\n', ''),
+        ('            var page: PageSnapshot? = null\n', ''),
+        ('                page = current\n', ''),
+        ('receiptSample == null', '!checkingReceipt'),
+        ('receiptSample != null', 'checkingReceipt'),
+        ('                val initial = frame(auth, taskId,\n                    if (existing?.state == TaskState.FAILED) "DRAFT_RECOVERY" else "INITIAL",\n                    unread, preview, replyRequested = generated != null)',
+         '                val initial = frame(auth, taskId, unread, preview, replyRequested = generated != null)'),
+        ('frame(auth, taskId, "BEFORE_INPUT", previous = expected)', 'frame(auth, taskId, previous = expected)'),
+        ('frame(auth, taskId, "BEFORE_SEND", previous = before)', 'frame(auth, taskId, previous = before)'),
+        ('verifySend(auth, ticket, "AFTER_SEND")', 'verifySend(auth, ticket)'),
+        ('verifySend(auth, ticket, "UNKNOWN_SEND_RECOVERY")', 'verifySend(auth, ticket)'),
+        ('        ticket: DispatchTicket,\n        phase: String\n', '        ticket: DispatchTicket\n'),
+        ('frame(auth, ticket.taskId, phase, receiptSample = attempt + 1)', 'frame(auth, ticket.taskId, checkingReceipt = true)'),
+    ):
+        assert source.count(old) == 1, (message, old, source.count(old))
+        source = source.replace(old, new)
+    p.write_text(source, encoding="utf-8")
+    # The private frame test still exercises the real bounded reads and target
+    # proof. The production test no longer needs an archive phase or attempt.
+    test = "transactions/test/MessageTransactionTest.kt"
+    edit(root, test, 'it.name == "frame" && it.parameterCount == 8', 'it.name == "frame" && it.parameterCount == 7')
+    edit(root, test, 'fun beforeInput() = frame.invoke(transaction, auth, "task", "BEFORE_INPUT",\n'
+         '                null, null, false, null, null)',
+         'fun beforeInput() = frame.invoke(transaction, auth, "task",\n'
+         '                null, null, false, null, false)')
+    edit(root, test, "            var frameTesting = false\n", "            var frameTesting = false\n            val provedVersions = mutableListOf<Long>()\n")
+    edit(root, test, '                    check(frameTesting) { "generation must not read a page" }\n',
+         '                    check(frameTesting) { "generation must not read a page" }\n                    provedVersions += page.version\n')
+    edit(root, test, '            assertEquals(listOf(null, 10001L, 10002L), facts.map { it.pageVersion })',
+         '            assertEquals(listOf(10001L, 10002L), provedVersions)')
+    edit(root, test, '            assertTrue(facts.all { it.outcome == null && it.framePhase == "BEFORE_INPUT" &&',
+         '            assertTrue(facts.all { it.outcome == null &&')
+    # Same three failed attempts, same stale-page gate, same immediate revocation.
+    strip_lines(root, test, lambda l: "facts.map { it.frameAttempt }" in l)
+    # Actual data-owner reuse and independently sampled page versions replace
+    # archive phase/sample assertions in the end-to-end worker tests.
+    edit(root, test, "            var revisionDuringReuse = false\n",
+         """            var revisionDuringReuse = false
+            var preWriteReuse = 0
+            var preWriteNewAlignment = 0
+            var frameVersion: Long? = null
+            val receiptVersions = mutableListOf<Long>()
+            var recoveryFrameReady = false
+""")
+    edit(root, test, "            val actions = object : PublicRuntime by runtime {\n",
+         """            val actions = object : PublicRuntime by runtime {
+                override fun refreshPage(): AccessibilityReadResult<PageSnapshot> =
+                    runtime.refreshPage().also { result ->
+                        frameVersion = when (result) {
+                            is AccessibilityReadResult.Success -> result.value.version
+                            is AccessibilityReadResult.Partial -> result.value.version
+                            else -> null
+                        }
+                    }
+""")
+    edit(root, test, "                        if (preparedThisInvocation && !revisionDuringReuse && result?.reused == true) {",
+         """                        if (preparedThisInvocation && writes.isEmpty() && sends == 0 && result != null) {
+                            if (result.reused) preWriteReuse++ else preWriteNewAlignment++
+                        }
+                        if (resumeOnly && sends == 0 && result != null) recoveryFrameReady = true
+                        if (sends > 0 && result != null &&
+                            evidence.any { it.direction == Direction.OUTGOING && it.rawText == "回" })
+                            frameVersion?.let { receiptVersions += it }
+                        if (preparedThisInvocation && !revisionDuringReuse && result?.reused == true) {""")
+    edit(root, test, "                            revisionDuringReuse = true\n                            source.display(chat(!deferGenerated, decorated = true))",
+         "                            revisionDuringReuse = true\n                            assertTrue(writes.isEmpty())\n"
+         "                            assertEquals(0, sends)\n                            source.display(chat(!deferGenerated, decorated = true))")
+    edit(root, test, '                    val preWrite = facts.filter { it.framePhase in setOf("BEFORE_INPUT", "BEFORE_SEND") }\n'
+         '                    assertTrue(preWrite.any { it.reason == "FRAME_STALE_AFTER_ALIGN" })\n'
+         '                    assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)\n'
+         '                    assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })\n'
+         '                    assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })',
+         '                    assertTrue(revisionDuringReuse)\n'
+         '                    assertTrue(preWriteReuse >= 2)\n'
+         '                    assertEquals(0, preWriteNewAlignment)\n'
+         '                    assertTrue(receiptVersions.distinct().size >= 2)')
+    edit(root, test, '                assertTrue(facts.any { it.framePhase == "BEFORE_INPUT" && it.reason == "FRAME_STALE_AFTER_ALIGN" })\n'
+         '                assertEquals(0, facts.count { it.framePhase == "BEFORE_INPUT" && it.reason == "FRAME_MESSAGES_ALIGNED" })',
+         '                assertTrue(revisionDuringReuse)\n'
+         '                assertTrue(preWriteReuse > 0)\n'
+         '                assertEquals(0, preWriteNewAlignment)')
+    edit(root, test, '            assertTrue(facts.any { it.framePhase == "DRAFT_RECOVERY" && it.reason == "FRAME_READY" })\n'
+         '            assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })',
+         '            assertTrue(recoveryFrameReady)\n            assertTrue(receiptVersions.distinct().size >= 2)')
+    print("Second batch: message phase, attempt, sample number and archive page identity retired; real receipt flag and two-version verification retained", flush=True)
+
+
+def verify_remaining_second_batch_residue(root):
+    checks = {
+        "ocr/": r"\b(?:ocrHostDiagnosticFacts|hostFacts|binderCallStartedAt|receivedRecordsOverride|atElapsedRealtimeMs|silentClockReads)\b",
+        "transactions/": r"\b(?:framePhase|frameAttempt|receiptSample)\b",
+    }
+    residues = []
+    for name in sorted(verify.tracked_paths(root)):
+        p = root / name
+        if not p.is_file() or p.suffix != ".kt":
+            continue
+        for prefix, pattern in checks.items():
+            if name.startswith(prefix):
+                for number, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                    if re.search(pattern, line):
+                        residues.append(f"{name}:{number}: {line.strip()}")
+    for entry in residues:
+        print("Second batch remaining archive residue:", entry, flush=True)
+    assert not residues, f"Second batch remaining archive residue count: {len(residues)}"
+    print("Second batch remaining archive fields reverse scan PASS", flush=True)
+
+
 def verify_second_batch_residue(root):
     forbidden = re.compile(r"\b(?:DataFactKind|DataFact|onStarted|wireDigest|transportElapsedMs|lastTransportStage|cancellationSource)\b")
     # 'onStarted' may be a real platform lifecycle elsewhere; scope it to input.
@@ -1543,7 +1781,10 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     retire_storage_reporting(root)
     retire_ai_archive_payload(root)
     retire_input_start_and_message_archive_fields(root)
+    retire_remaining_ocr_archive_payload(root)
+    retire_message_frame_payload(root)
     verify_second_batch_residue(root)
+    verify_remaining_second_batch_residue(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
 
