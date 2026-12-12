@@ -763,9 +763,11 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("submitRuntimeObservation(source, fact, platform)", "removedRuntimeProjection(source, fact, platform)"),
             ("val record = ObservationRecord.fromRuntime(", "val record = removedRuntimeMapping("),
             ("source.submit(record, fact.faultContext", "source.removedSubmit(record, fact.faultContext"),
+            ("onConnectionChanged = {", "onConnectionChanged = observation?.let { {"),
+            ("sink = observation?.let { source ->", "sink = requireNotNull(observation).let { source ->"),
             ("ObservationRecord.fromAccessibility(", "removedAccessibilityMapping("),
-            ("source.submit(\n                ObservationRecord.fromAccessibility(",
-             "source.removedSubmit(\n                ObservationRecord.fromAccessibility("),
+            ("source.submit(\n                        ObservationRecord.fromAccessibility(",
+             "source.removedSubmit(\n                        ObservationRecord.fromAccessibility("),
         ):
             self.assertIn(before, original)
             host.write_text(original.replace(before, after, 1), encoding="utf-8")

@@ -35,7 +35,10 @@ class FreedomAccessibilityService : AccessibilityService() {
             gestureHostFactory = factory
         }
 
-        internal fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) = diagnostics.install(sink)
+        internal fun installDiagnosticSink(
+            onConnectionChanged: (() -> Unit)?,
+            sink: ((AccessibilityDiagnostic) -> Unit)?
+        ) = diagnostics.install(onConnectionChanged, sink)
 
         private const val EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -169,7 +172,9 @@ class FreedomAccessibilityService : AccessibilityService() {
             scope.configurationGeneration, if (invalidationOnly) 0 else event.contentChangeTypes,
             invalidationOnly, revision
         )
-        dispatcher.dispatch(normalized) { connection.isCurrent(scope, authorization(this)) }?.let {
+        dispatcher.dispatch(normalized, reportOverflow = diagnostics.hasArchiveConsumer()) {
+            connection.isCurrent(scope, authorization(this))
+        }?.let {
             report(AccessibilityDiagnosticKind.EVENT_OVERFLOW, stats = { it })
         }
     }
@@ -199,9 +204,9 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (connection.detach(this)) {
             runCatching { gestureHost?.close() }
             gestureHost = null
-            val stats = dispatcher.stats()
+            val stats = if (diagnostics.hasArchiveConsumer()) dispatcher.stats() else null
             dispatcher.close()
-            diagnostics.emit {
+            diagnostics.emit(connectionTransition = true) {
                 AccessibilityDiagnostic(
                     AccessibilityDiagnosticKind.DISCONNECTED,
                     ending.connectionGeneration, ending.configurationGeneration, eventStats = stats
@@ -215,7 +220,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         reason: ReadRejection? = null,
         stats: (() -> EventDeliveryStats)? = null
     ) {
-        diagnostics.emit {
+        diagnostics.emit(connectionTransition = kind == AccessibilityDiagnosticKind.CONNECTED) {
             val scope = connection.snapshot()
             AccessibilityDiagnostic(
                 kind, scope.connectionGeneration, scope.configurationGeneration,

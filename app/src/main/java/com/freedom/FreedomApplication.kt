@@ -38,7 +38,6 @@ import com.freedom.business.nearbybrowse.createNearbyBrowseBusiness
 import com.freedom.transactions.profile.createProfileVisitTransaction
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.accessibility.api.AccessibilityAccess
-import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.event.ObservationCorrelation
@@ -329,39 +328,41 @@ class FreedomApplication : Application() {
             },
             archiveSink = archiveFactSink
         )
-        AccessibilityAccess.installDiagnosticSink { fact ->
-            if (fact.kind == AccessibilityDiagnosticKind.CONNECTED ||
-                fact.kind == AccessibilityDiagnosticKind.DISCONNECTED
-            ) {
+        AccessibilityAccess.installDiagnosticSink(
+            onConnectionChanged = {
                 FloatingWindowService.feedbackChanged()
                 onAccessibilityConnectionChanged?.invoke()
+            },
+            sink = observation?.let { source ->
+                { fact ->
+                    val attributes = mutableMapOf(
+                        "configuration_generation" to fact.configurationGeneration.toString(),
+                        "count" to fact.count.toString()
+                    )
+                    fact.queryOperation?.let { attributes["query_operation"] = it }
+                    fact.queryStage?.let { attributes["query_stage"] = it }
+                    fact.capturePurpose?.let { attributes["capture_purpose"] = it.name }
+                    fact.captureStage?.let { attributes["screenshot_stage"] = it.name }
+                    fact.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
+                    fact.requestedWindowId?.let { attributes["requested_window"] = "window-$it" }
+                    fact.eventStats?.let {
+                        attributes["coalesced"] = it.coalesced.toString()
+                        attributes["overflow_content"] = it.overflowContent.toString()
+                        attributes["overflow_window"] = it.overflowWindow.toString()
+                        attributes["stale_discarded"] = it.staleDiscarded.toString()
+                        attributes["observer_failures"] = it.observerFailures.toString()
+                    }
+                    source.submit(
+                        ObservationRecord.fromAccessibility(
+                            kind = fact.kind.name, reason = fact.reason?.name,
+                            correlation = ObservationCorrelation(generation = fact.connectionGeneration),
+                            attributes = attributes, faultConfirmed = fact.faultConfirmed
+                        ), runtimeHandoff = true
+                    )
+                    Unit
+                }
             }
-            val source = observation ?: return@installDiagnosticSink
-            val attributes = mutableMapOf(
-                "configuration_generation" to fact.configurationGeneration.toString(),
-                "count" to fact.count.toString()
-            )
-            fact.queryOperation?.let { attributes["query_operation"] = it }
-            fact.queryStage?.let { attributes["query_stage"] = it }
-            fact.capturePurpose?.let { attributes["capture_purpose"] = it.name }
-            fact.captureStage?.let { attributes["screenshot_stage"] = it.name }
-            fact.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
-            fact.requestedWindowId?.let { attributes["requested_window"] = "window-$it" }
-            fact.eventStats?.let {
-                attributes["coalesced"] = it.coalesced.toString()
-                attributes["overflow_content"] = it.overflowContent.toString()
-                attributes["overflow_window"] = it.overflowWindow.toString()
-                attributes["stale_discarded"] = it.staleDiscarded.toString()
-                attributes["observer_failures"] = it.observerFailures.toString()
-            }
-            source.submit(
-                ObservationRecord.fromAccessibility(
-                    kind = fact.kind.name, reason = fact.reason?.name,
-                    correlation = ObservationCorrelation(generation = fact.connectionGeneration),
-                    attributes = attributes, faultConfirmed = fact.faultConfirmed
-                ), runtimeHandoff = true
-            )
-        }
+        )
     }
 
 

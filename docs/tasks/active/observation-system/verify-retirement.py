@@ -313,14 +313,10 @@ def retire(root):
         "        runtimeImpl.installRuntimeFactSink(uiSink = { fact ->\n"
         "            publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))\n"
         "        })\n"
-        "        AccessibilityAccess.installDiagnosticSink { fact ->\n"
-        "            if (fact.kind == AccessibilityDiagnosticKind.CONNECTED ||\n"
-        "                fact.kind == AccessibilityDiagnosticKind.DISCONNECTED\n"
-        "            ) {\n"
-        "                FloatingWindowService.feedbackChanged()\n"
-        "                onAccessibilityConnectionChanged?.invoke()\n"
-        "            }\n"
-        "        }\n"
+        "        AccessibilityAccess.installDiagnosticSink(onConnectionChanged = {\n"
+        "            FloatingWindowService.feedbackChanged()\n"
+        "            onAccessibilityConnectionChanged?.invoke()\n"
+        "        })\n"
     )
     end_at = source.index(end, source.index(anchor))
     app_path.write_text(source[:source.index(anchor)] + replacement + source[end_at:], encoding="utf-8")
@@ -398,7 +394,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
          '        assert "Observation.forProcess(" in host\n'
          '        assert re.search(r"source\\.submit\\(\\s*ObservationRecord\\.fromAccessibility\\(", host), "Missing accessibility fact submission"\n'
          '    else:\n'
-         '        assert "AccessibilityDiagnosticKind.CONNECTED" in host and "AccessibilityDiagnosticKind.DISCONNECTED" in host\n'
+         '        assert "onConnectionChanged = {" in host and "onAccessibilityConnectionChanged?.invoke()" in host\n'
          '        assert "FloatingWindowService.feedbackChanged()" in host\n')
     boundary_tests = "tools/architecture/test_module_boundaries.py"
     replace_span(root, boundary_tests,
@@ -410,8 +406,8 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
         self.assertFalse((source_root / "observation").exists())
         self.assertIn("runtimeImpl.installRuntimeFactSink", host)
         self.assertIn("publishRuntimeVisual(fact", host)
-        self.assertIn("AccessibilityDiagnosticKind.CONNECTED", host)
-        self.assertIn("AccessibilityDiagnosticKind.DISCONNECTED", host)
+        self.assertIn("onConnectionChanged = {", host)
+        self.assertIn("onAccessibilityConnectionChanged?.invoke()", host)
         self.assertNotRegex(host, r"com\\.freedom\\.observation|ObservationRecord|Observation\\.forProcess")
 
 """)
@@ -516,7 +512,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
             assert not match, f"OBS dependency residue: {name}: {match.group(0)}"
     app_host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
     assert app_host.count("AccessibilityAccess.installDiagnosticSink") == 1
-    assert "AccessibilityDiagnosticKind.CONNECTED" in app_host and "AccessibilityDiagnosticKind.DISCONNECTED" in app_host
+    assert "onConnectionChanged = {" in app_host and "onAccessibilityConnectionChanged?.invoke()" in app_host
     assert "Observation" not in app_host and "observation" not in app_host, \
         [line for line in app_host.splitlines() if "Observation" in line or "observation" in line]
     print("OBS retirement reverse scan PASS", flush=True)

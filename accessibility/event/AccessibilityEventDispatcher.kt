@@ -107,6 +107,7 @@ internal class AccessibilityEventDispatcher(
     /** Nonblocking bounded offer; window events displace content noise before critical overflow. */
     fun dispatch(
         event: NormalizedAccessibilityEvent,
+        reportOverflow: Boolean = true,
         isCurrent: () -> Boolean = { true }
     ): EventDeliveryStats? {
         synchronized(lock) {
@@ -151,7 +152,8 @@ internal class AccessibilityEventDispatcher(
             }
             lock.notifyAll()
             val drops = overflowContent + overflowWindow
-            return if (drops > previousDrops && (previousDrops == 0L || drops / 64 != previousDrops / 64)) stats() else null
+            return if (reportOverflow && drops > previousDrops &&
+                (previousDrops == 0L || drops / 64 != previousDrops / 64)) stats() else null
         }
     }
 

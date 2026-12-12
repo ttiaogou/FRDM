@@ -98,32 +98,40 @@ class AccessibilityEventDispatcherTest {
     }
 
     @Test fun slowObserverCannotBlockAnotherAndOverflowPrefersWindowEvents() {
-        val dispatcher = AccessibilityEventDispatcher(capacity = 2)
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val slow = LinkedBlockingQueue<Long>()
-        val fast = LinkedBlockingQueue<Long>()
-        dispatcher.open()
-        try {
-            checkNotNull(dispatcher.subscribe(observer {
-                if (it.sequence == 1L) { entered.countDown(); await(release) }
-                slow.add(it.sequence)
-            }))
-            checkNotNull(dispatcher.subscribe(observer { fast.add(it.sequence) }))
-            dispatcher.dispatch(event(1))
-            await(entered)
-            assertEquals(1L, next(fast))
-            for (i in 2L..6L) {
-                dispatcher.dispatch(event(i, if (i <= 3L) 2048 else 32, i.toInt()))
-                assertEquals(i, next(fast))
-            }
-            val stats = dispatcher.stats()
-            assertEquals(2, stats.pending)
-            assertEquals(2L, stats.overflowContent)
-            assertEquals(1L, stats.overflowWindow)
-            release.countDown()
-            assertEquals(listOf(1L, 4L, 5L), List(3) { next(slow) })
-        } finally { release.countDown(); dispatcher.close() }
+        for (reportOverflow in listOf(false, true)) {
+            val dispatcher = AccessibilityEventDispatcher(capacity = 2)
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val slow = LinkedBlockingQueue<Long>()
+            val fast = LinkedBlockingQueue<Long>()
+            dispatcher.open()
+            try {
+                checkNotNull(dispatcher.subscribe(observer {
+                    if (it.sequence == 1L) { entered.countDown(); await(release) }
+                    slow.add(it.sequence)
+                }))
+                checkNotNull(dispatcher.subscribe(observer { fast.add(it.sequence) }))
+                dispatcher.dispatch(event(1))
+                await(entered)
+                assertEquals(1L, next(fast))
+                for (i in 2L..6L) {
+                    val overflow = dispatcher.dispatch(event(i, if (i <= 3L) 2048 else 32, i.toInt()),
+                        reportOverflow = reportOverflow)
+                    if (reportOverflow && i == 4L) {
+                        assertEquals(1L, checkNotNull(overflow).overflowContent)
+                    } else {
+                        assertNull(overflow)
+                    }
+                    assertEquals(i, next(fast))
+                }
+                val stats = dispatcher.stats()
+                assertEquals(2, stats.pending)
+                assertEquals(2L, stats.overflowContent)
+                assertEquals(1L, stats.overflowWindow)
+                release.countDown()
+                assertEquals(listOf(1L, 4L, 5L), List(3) { next(slow) })
+            } finally { release.countDown(); dispatcher.close() }
+        }
     }
 
     @Test fun canceledRunningObserverKeepsCapacityUntilItsWorkerExits() {

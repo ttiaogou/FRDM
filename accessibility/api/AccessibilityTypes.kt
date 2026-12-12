@@ -564,8 +564,11 @@ fun AccessibilityClient.readFaultScreenshot(
 
 /** Obtain the single platform contract even before the system connects the service. */
 object AccessibilityAccess {
-    /** The process host installs the existing nonblocking observation submission adapter once. */
-    fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) = FreedomAccessibilityService.installDiagnosticSink(sink)
+    /** Process-host connection presentation and optional nonblocking archive submission. */
+    fun installDiagnosticSink(
+        onConnectionChanged: (() -> Unit)? = null,
+        sink: ((AccessibilityDiagnostic) -> Unit)? = null
+    ) = FreedomAccessibilityService.installDiagnosticSink(onConnectionChanged, sink)
 
     /** Composition-only resource hook, separate from the business client. */
     fun installGestureHost(factory: (AccessibilityService, Long) -> AutoCloseable) = FreedomAccessibilityService.installGestureHost(factory)

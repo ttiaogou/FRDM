@@ -714,14 +714,16 @@ def observation(root):
     host_code = code_without_comments(host)
     assert host_code.count("Observation.forProcess(") == 1, "Only one optional process archive owner"
     archive_setup = host_code.split("val archiveFactSink:", 1)[1].split("runtimeImpl.installRuntimeFactSink(", 1)[0]
-    runtime_install = host_code.split("runtimeImpl.installRuntimeFactSink(", 1)[1].split("AccessibilityAccess.installDiagnosticSink {", 1)[0]
+    runtime_install = host_code.split("runtimeImpl.installRuntimeFactSink(", 1)[1].split("AccessibilityAccess.installDiagnosticSink(", 1)[0]
     assert "observation?.let { source ->" in archive_setup, "Runtime and segment diagnostics require a real optional archive consumer"
     assert "submitRuntimeObservation(source, fact, platform)" in archive_setup, "Missing runtime and segment archive connection"
     assert "publishRuntimeVisual(" not in archive_setup, "Archive-only diagnostics must not enter the UI consumer"
     assert "segmentSink = archiveFactSink" in runtime_install and "archiveSink = archiveFactSink" in runtime_install, "Both archive connections must share the actual optional consumer"
     assert re.search(r"uiSink\s*=\s*\{\s*fact\s*->\s*publishRuntimeVisual\(fact, SourceEventNature\.valueOf\(fact\.nature\.name\)\)\s*\}", runtime_install), "Runtime presentation must not require archive availability"
-    platform_callback = host_code.split("AccessibilityAccess.installDiagnosticSink {", 1)[1]
-    assert "FloatingWindowService.feedbackChanged()" in platform_callback and "observation ?: return@installDiagnosticSink" in platform_callback and platform_callback.index("FloatingWindowService.feedbackChanged()") < platform_callback.index("observation ?: return@installDiagnosticSink"), "Connection presentation must not require archive availability"
+    platform_callback = host_code.split("AccessibilityAccess.installDiagnosticSink(", 1)[1]
+    assert re.search(r"onConnectionChanged\s*=\s*\{\s*FloatingWindowService\.feedbackChanged\(\)\s*onAccessibilityConnectionChanged\?\.invoke\(\)\s*\}", platform_callback), "Connection presentation must not require archive availability"
+    assert "sink = observation?.let { source ->" in platform_callback, "Platform diagnostics require a real optional archive consumer"
+    platform_archive = platform_callback.split("sink = observation?.let { source ->", 1)[1]
     assert "ConversationData.forProcess(this, observationOwner?.let" in host_code, "Storage reports must have a real archive consumer"
     visual = host_code.split("private fun publishRuntimeVisual(", 1)[1].split("internal fun isRunningFromFloating", 1)[0]
     assert "fact.faultSeries" not in visual and "fact.faultBoundary" not in visual and "ObservationRecord" not in visual, "Presentation consumes source facts, not archive lifecycle metadata"
@@ -740,8 +742,8 @@ def observation(root):
     pipeline_code = code_without_comments((module / "logging/ObservationPipeline.kt").read_text(encoding="utf-8"))
     assert "nonBlockingRuntimeAdmission" not in host_code + api_text + pipeline_code, "Retired contention-rejection switch"
     assert "withAdmissionLock" not in pipeline_code and "tryLock(" not in pipeline_code, "Admission must not reject events for lock contention"
-    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", platform_callback), "Missing accessibility fact submission"
-    assert "runtimeHandoff = true" in platform_callback, "Platform producer must use deferred validation"
+    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", platform_archive), "Missing accessibility fact submission"
+    assert "runtimeHandoff = true" in platform_archive, "Platform producer must use deferred validation"
     for before, after in (
         ("private val aiOwner", "private val conversationData"),
         ("private val ocrOwner", "private val aiOwner"),

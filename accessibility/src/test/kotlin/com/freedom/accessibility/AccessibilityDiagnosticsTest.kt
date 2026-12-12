@@ -23,6 +23,27 @@ class AccessibilityDiagnosticsTest {
         diagnostics.emit { constructed++; connected }
         assertEquals(2, constructed)
         assertEquals(listOf(connected), recorded)
+
+        var notifications = 0
+        diagnostics.install(onConnectionChanged = { notifications++ })
+        assertFalse(diagnostics.hasArchiveConsumer())
+        diagnostics.emit(connectionTransition = true) { constructed++; connected }
+        diagnostics.emit { constructed++; fact(AccessibilityDiagnosticKind.QUERY_REJECTED, ReadRejection.STALE) }
+        diagnostics.emit(connectionTransition = true) { constructed++; fact(AccessibilityDiagnosticKind.DISCONNECTED) }
+        assertEquals(2, constructed)
+        assertEquals(2, notifications)
+
+        diagnostics.install(onConnectionChanged = { error("presentation failure") }) { recorded += it }
+        assertTrue(diagnostics.hasArchiveConsumer())
+        diagnostics.emit(connectionTransition = true) { constructed++; connected }
+        assertEquals(3, constructed)
+        assertEquals(listOf(connected, connected), recorded)
+        diagnostics.install(onConnectionChanged = { notifications++ }) { error("archive failure") }
+        diagnostics.emit(connectionTransition = true) { constructed++; connected }
+        assertEquals(3, notifications)
+        assertEquals(4, constructed)
+        diagnostics.emit(connectionTransition = true) { error("fact construction failure") }
+        assertEquals(4, notifications)
     }
 
     @Test fun screenshotRejectionKeepsPurposeStageCodeAndTargetWithoutDeclaringIncident() {
