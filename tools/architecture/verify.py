@@ -161,7 +161,7 @@ def execution_public_symbols(path, source):
         "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": {"InstalledOcrPlugin", "OcrPluginDiscoveryReport",
             "OcrPluginException", "OcrPluginUnavailableException"},
         "ocr/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt": {"OcrPluginInstallAction", "DownloadedOcrPluginApk",
-            "OcrPluginRelease", "OcrPluginCatalogEntry", "OcrPluginInstaller"},
+            "OcrPluginReleaseMetadata", "OcrPluginInstaller"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPerformanceDiagnostics.kt": {"OcrPerformanceDiagnostics", "OcrSlowCallObservation"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt": {"OcrPluginContract"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginDiagnosticWire.kt": {"OcrPluginDiagnosticWire"},

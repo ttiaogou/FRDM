@@ -326,7 +326,11 @@ class MainActivity : Activity() {
             uiHost?.onOcrImageSelected(if (resultCode == RESULT_OK) data?.data else null)
             return
         }
-        if (requestCode != EXPORT_REQUEST || !choosingExportPath) return
+        if (requestCode != EXPORT_REQUEST) {
+            uiHost?.onOcrSystemPackageResult(requestCode, resultCode, data)
+            return
+        }
+        if (!choosingExportPath) return
         choosingExportPath = false
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) {

@@ -557,7 +557,10 @@
         "callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor",
         "alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed",
         "interruptionDuringPhysicalWaitRetiresCallerButNotPhysicalOwner",
-        "cancelledWaitPreservesActualLateNativeAndTransportFailure"
+        "cancelledWaitPreservesActualLateNativeAndTransportFailure",
+        "pluginReleaseMetadataAcceptsOnlyTheFixedLatestFreedomOcrIdentity",
+        "pluginReleaseMetadataRejectsUnknownIdentityAndHistoricalOrAbiCatalogs",
+        "pluginReleaseMetadataCannotUseCachedOrMissingLatestFieldsAsARelease"
       ]
     },
     {

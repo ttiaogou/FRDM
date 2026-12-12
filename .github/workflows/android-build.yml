@@ -303,15 +303,16 @@ jobs:
           assert package == "com.freedom.ocr.plugin" and version_code > 0
           assert re.fullmatch(r"[0-9a-f]{64}", evidence["plugin_sha256"])
           url = os.environ.get("OCR_APK_URL", "").strip()
-          if url and (urlparse(url).scheme != "https" or not urlparse(url).hostname):
-              raise ValueError("OCR APK URL must be HTTPS")
+          if url and (urlparse(url).scheme != "https" or urlparse(url).hostname not in {
+              "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"
+          }):
+              raise ValueError("OCR APK URL must be a trusted GitHub Releases HTTPS asset")
           # Candidate metadata only: no automatic publication and no runner-local signer promotion.
           url = url if evidence["stable_signing"] == "CONFIGURED" else ""
           catalog = {"schemaVersion": 1, "plugins": [{
               "packageName": package, "pluginId": "freedom-paddle-ocr-pp-ocrv6-small",
-              "title": "Freedom OCR", "engine": "paddle-onnx", "variant": "v6-small",
-              "releases": [{"versionName": version_name, "versionCode": version_code,
-                            "apkUrl": url, "sha256": evidence["plugin_sha256"]}]
+              "versionName": version_name, "versionCode": version_code,
+              "apkUrl": url, "sha256": evidence["plugin_sha256"]
           }]}
           (root / "ocr-plugin-catalog.candidate.json").write_text(json.dumps(catalog, indent=2) + "\n")
           if not url:

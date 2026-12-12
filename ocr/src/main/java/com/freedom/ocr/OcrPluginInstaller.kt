@@ -8,8 +8,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.system.Os
-import android.system.ErrnoException
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,90 +33,53 @@ data class DownloadedOcrPluginApk(
     val versionCode: Long,
 )
 
-data class OcrPluginRelease(
-    val versionName: String,
-    val versionCode: Long,
-    val apkUrl: String?,
-    val sha256: String?,
-    val apkVariants: Map<String, Pair<String, String>>,
-) {
-    fun assetForDevice(): Pair<String, String> {
-        for (abi in Build.SUPPORTED_ABIS) apkVariants[abi]?.let { return it }
-        apkVariants["universal"]?.let { return it }
-        val url = apkUrl ?: throw OcrPluginException("插件发布清单没有提供当前设备可用的 APK")
-        val hash = sha256 ?: throw OcrPluginException("插件发布清单缺少 APK SHA-256")
-        return url to hash
-    }
-}
-
-data class OcrPluginCatalogEntry(
+data class OcrPluginReleaseMetadata(
     val packageName: String,
     val pluginId: String,
     val title: String,
-    val description: String,
-    val engine: String?,
-    val variant: String?,
-    val releases: List<OcrPluginRelease>,
-) {
-    val latestRelease: OcrPluginRelease? get() = releases.maxByOrNull { it.versionCode }
-}
+    val versionName: String,
+    val versionCode: Long,
+    val apkUrl: String,
+    val sha256: String,
+)
 
 /**
- * Freedom OCR APK catalog/installer for the dedicated package. APK bytes are cached under
- * the host app's private files directory
- * and passed to Android's normal package installer (install/uninstall are never silent).
+ * Fixed Freedom OCR release installer. A verified APK remains in private storage only while
+ * Android's package installer may still be reading it.
  */
 class OcrPluginInstaller(
     context: Context,
     private val catalogUrl: String
 ) {
     private val appContext = context.applicationContext
-    private val catalogCache = File(appContext.filesDir, CATALOG_CACHE_NAME)
     val catalogConfigured: Boolean get() = catalogUrl.isNotBlank()
 
-    fun loadCatalog(): List<OcrPluginCatalogEntry> {
+    fun loadLatestReleases(): List<OcrPluginReleaseMetadata> {
         val url = catalogUrl.trim()
-        if (url.isBlank()) {
-            return cachedCatalogOrEmpty()
-        }
+        if (url.isBlank()) return emptyList()
         require(url.startsWith("https://")) { "OCR 插件目录必须使用 HTTPS" }
-        val refreshed = runCatching { downloadText(url, MAX_CATALOG_BYTES) }
-        val content = refreshed.getOrElse { failure ->
-            val cached = cachedCatalogOrEmpty()
-            if (cached.isNotEmpty()) return cached
-            throw OcrPluginException("无法读取 OCR 插件目录：${failure.message}", failure)
-        }
-        val entries = parseCatalog(content)
-        require(entries.isNotEmpty()) { "OCR 插件目录没有可安装的插件" }
-        runCatching {
-            val temporary = File(catalogCache.parentFile, catalogCache.name + ".part")
-            temporary.writeText(content)
-            if (catalogCache.exists()) check(catalogCache.delete())
-            check(temporary.renameTo(catalogCache))
-        }
-        return entries
+        return parseOcrPluginReleaseMetadata(downloadText(url, MAX_CATALOG_BYTES))
     }
 
     /** Blocking network operation. Invoke from an IO/background thread. */
     fun downloadPluginApk(packageName: String): DownloadedOcrPluginApk {
         require(Build.VERSION.SDK_INT >= 26) { "OCR 插件要求 Android API 26 或更高版本" }
-        val entry = loadCatalog().firstOrNull { it.packageName == packageName }
+        require(packageName == FREEDOM_OCR_PACKAGE) { "仅允许安装已登记的 Freedom OCR 插件" }
+        val release = loadLatestReleases().firstOrNull { it.packageName == packageName }
             ?: throw OcrPluginException("OCR 插件目录中没有找到：$packageName")
-        val release = entry.latestRelease ?: throw OcrPluginException("该 OCR 插件没有可安装的发行版本")
         require(release.versionName.matches(Regex("[A-Za-z0-9._+-]{1,64}"))) { "插件版本号格式不合法" }
         require(release.versionCode > 0L) { "插件发行版缺少有效 versionCode" }
         requireInstallableVersion(packageName, release.versionCode)
-        val (apkUrl, expectedSha256) = release.assetForDevice()
-        require(apkUrl.startsWith("https://")) { "插件 APK 下载地址必须使用 HTTPS" }
-        require(isValidOcrPluginSha256(expectedSha256)) { "插件 APK SHA-256 格式不合法" }
+        require(release.apkUrl.startsWith("https://")) { "插件 APK 下载地址必须使用 HTTPS" }
+        require(isValidOcrPluginSha256(release.sha256)) { "插件 APK SHA-256 格式不合法" }
 
         val directory = File(appContext.filesDir, "ocr-plugin-apks").apply { mkdirs() }
         check(directory.isDirectory) { "无法创建插件 APK 缓存目录" }
-        val apkFile = File(directory, "${safeFileName(packageName)}-${release.versionName}.apk")
+        removeExpiredApks(directory)
         val candidate = File.createTempFile("ocr-plugin-", ".apk", directory)
         try {
-            downloadFile(apkUrl, candidate, MAX_PLUGIN_APK_BYTES)
-            require(matchesOcrPluginSha256(sha256(candidate), expectedSha256)) {
+            downloadFile(release.apkUrl, candidate, MAX_PLUGIN_APK_BYTES)
+            require(matchesOcrPluginSha256(sha256(candidate), release.sha256)) {
                 "OCR 插件 APK SHA-256 校验失败，已拒绝安装"
             }
             val archiveInfo = packageInfoFromArchive(candidate)
@@ -132,29 +93,23 @@ class OcrPluginInstaller(
             require(sameOcrSignerSet(currentSignerDigests(hostSigningInfo()), currentSignerDigests(archiveInfo))) {
                 "下载的 OCR 插件 APK 发布者签名与 Freedom 不匹配"
             }
-            // Do not replace a previously verified cached APK with an unverified download.
-            try {
-                Os.rename(candidate.absolutePath, apkFile.absolutePath)
-            } catch (failure: ErrnoException) {
-                throw OcrPluginException("无法原子替换已验证的 OCR 插件缓存", failure)
-            }
-            return DownloadedOcrPluginApk(apkFile, packageName, release.versionName, release.versionCode)
-        } finally {
+            return DownloadedOcrPluginApk(candidate, packageName, release.versionName, release.versionCode)
+        } catch (failure: Exception) {
             candidate.delete()
+            throw failure
         }
     }
 
     /** Starts Android's package installer. Invoke from an Activity's main thread. */
     fun requestSystemInstall(
         activity: Activity,
-        downloaded: DownloadedOcrPluginApk
+        downloaded: DownloadedOcrPluginApk,
+        requestCode: Int,
     ): OcrPluginInstallAction {
         require(Build.VERSION.SDK_INT >= 26) { "OCR 插件要求 Android API 26 或更高版本" }
         requireInstallableVersion(downloaded.packageName, downloaded.versionCode)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
-            activity.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")),
-            )
+            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
             return OcrPluginInstallAction.UnknownSourcesPermissionRequired
         }
         val uri = FileProvider.getUriForFile(
@@ -162,11 +117,13 @@ class OcrPluginInstaller(
             "${appContext.packageName}.ocr.plugin.fileprovider",
             downloaded.file,
         )
-        activity.startActivity(
-            Intent(Intent.ACTION_VIEW).apply {
+        activity.startActivityForResult(
+            Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
                 setDataAndType(uri, APK_MIME_TYPE)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(Intent.EXTRA_RETURN_RESULT, true)
             },
+            requestCode,
         )
         return OcrPluginInstallAction.InstallerOpened(downloaded.packageName, downloaded.versionName)
     }
@@ -181,64 +138,6 @@ class OcrPluginInstaller(
         if (installed != null) require(hasTrustedOcrSignature(appContext, packageName)) {
             "已安装插件签名与 Freedom 不匹配，请在系统应用设置中处理旧安装"
         }
-    }
-
-    private fun cachedCatalogOrEmpty(): List<OcrPluginCatalogEntry> =
-        if (catalogCache.isFile) runCatching { parseCatalog(catalogCache.readText()) }.getOrDefault(emptyList())
-        else emptyList()
-
-    private fun parseCatalog(content: String): List<OcrPluginCatalogEntry> {
-        val root = JSONObject(content)
-        require(root.optInt("schemaVersion", 0) == 1) { "不支持的 OCR 插件目录版本" }
-        val array = root.optJSONArray("plugins") ?: JSONArray()
-        return buildList<OcrPluginCatalogEntry> {
-            for (index in 0 until array.length()) {
-                val obj = array.optJSONObject(index) ?: continue
-                val packageName = obj.optString("packageName").trim()
-                val pluginId = obj.optString("pluginId").trim()
-                if (!isFreedomOcrPackage(packageName) || pluginId.isBlank()) continue
-                val releaseArray = obj.optJSONArray("releases") ?: JSONArray()
-                val releases = buildList {
-                    for (releaseIndex in 0 until releaseArray.length()) {
-                        val release = releaseArray.optJSONObject(releaseIndex) ?: continue
-                        val versionName = release.optString("versionName").trim()
-                        val versionCode = release.optLong("versionCode", 0L)
-                        if (versionName.isBlank() || versionCode <= 0L) continue
-                        val variants = LinkedHashMap<String, Pair<String, String>>()
-                        val variantArray = release.optJSONArray("apkVariants") ?: JSONArray()
-                        for (variantIndex in 0 until variantArray.length()) {
-                            val variant = variantArray.optJSONObject(variantIndex) ?: continue
-                            val abi = variant.optString("abi").trim()
-                            val apkUrl = variant.optString("apkUrl").trim()
-                            val hash = variant.optString("sha256").trim()
-                            if (abi.isNotBlank() && apkUrl.isNotBlank() && hash.isNotBlank()) {
-                                variants[abi] = apkUrl to hash
-                            }
-                        }
-                        add(
-                            OcrPluginRelease(
-                                versionName = versionName,
-                                versionCode = versionCode,
-                                apkUrl = release.optString("apkUrl").takeIf { it.startsWith("https://") },
-                                sha256 = release.optString("sha256").takeIf { it.isNotBlank() },
-                                apkVariants = variants,
-                            ),
-                        )
-                    }
-                }
-                add(
-                    OcrPluginCatalogEntry(
-                        packageName = packageName,
-                        pluginId = pluginId,
-                        title = obj.optString("title").ifBlank { packageName },
-                        description = obj.optString("description"),
-                        engine = obj.optString("engine").takeIf { it.isNotBlank() },
-                        variant = obj.optString("variant").takeIf { it.isNotBlank() },
-                        releases = releases,
-                    ),
-                )
-            }
-        }.also { require(it.size <= 1) { "发行目录重复声明 Freedom OCR 插件" } }
     }
 
     @Suppress("DEPRECATION")
@@ -350,7 +249,7 @@ class OcrPluginInstaller(
     private fun openConnection(rawUrl: String): HttpURLConnection {
         var target = URL(rawUrl)
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
-            require(target.protocol.equals("https", ignoreCase = true)) { "插件下载重定向到非 HTTPS 地址" }
+            require(isTrustedOcrReleaseUrl(target.toString())) { "插件下载地址或重定向目标不是受信任的 HTTPS GitHub Releases 地址" }
             val connection = (target.openConnection() as HttpURLConnection).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
@@ -384,17 +283,62 @@ class OcrPluginInstaller(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun safeFileName(value: String): String = value.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    private fun removeExpiredApks(directory: File) {
+        val expiry = System.currentTimeMillis() - APK_ORPHAN_MAX_AGE_MS
+        directory.listFiles()?.filter { it.isFile && it.lastModified() < expiry }?.forEach { it.delete() }
+    }
 
     companion object {
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
-        private const val CATALOG_CACHE_NAME = "ocr-plugin-catalog.json"
         private const val CONNECT_TIMEOUT_MS = 20_000
         private const val READ_TIMEOUT_MS = 120_000
         private const val MAX_REDIRECTS = 5
         private const val MAX_CATALOG_BYTES = 256 * 1024
+        private const val APK_ORPHAN_MAX_AGE_MS = 48L * 60L * 60L * 1000L
     }
 }
+
+private const val FREEDOM_OCR_PLUGIN_ID = "freedom-paddle-ocr-pp-ocrv6-small"
+
+internal fun parseOcrPluginReleaseMetadata(content: String): List<OcrPluginReleaseMetadata> {
+    val root = JSONObject(content)
+    require(root.optInt("schemaVersion", 0) == 1) { "不支持的 OCR 插件目录版本" }
+    val array = root.optJSONArray("plugins") ?: JSONArray()
+    return buildList<OcrPluginReleaseMetadata> {
+        for (index in 0 until array.length()) {
+            val obj = array.optJSONObject(index) ?: throw IllegalArgumentException("OCR 插件发行项格式无效")
+            val packageName = obj.optString("packageName").trim()
+            val pluginId = obj.optString("pluginId").trim()
+            require(packageName == FREEDOM_OCR_PACKAGE && pluginId == FREEDOM_OCR_PLUGIN_ID) {
+                "发行目录包含未登记的插件身份"
+            }
+            add(OcrPluginReleaseMetadata(
+                packageName = packageName,
+                pluginId = pluginId,
+                title = "Freedom OCR",
+                versionName = obj.optString("versionName").trim().also {
+                    require(it.matches(Regex("[A-Za-z0-9._+-]{1,64}"))) { "插件版本号格式不合法" }
+                },
+                versionCode = obj.optLong("versionCode", 0L).also {
+                    require(it > 0L) { "插件发行版缺少有效 versionCode" }
+                },
+                apkUrl = obj.optString("apkUrl").trim().also {
+                    require(isTrustedOcrReleaseUrl(it)) { "插件 APK 下载地址不是受信任的 HTTPS GitHub Releases 地址" }
+                },
+                sha256 = obj.optString("sha256").trim().also {
+                    require(isValidOcrPluginSha256(it)) { "插件 APK SHA-256 格式不合法" }
+                },
+            ))
+        }
+    }.also { require(it.size == 1) { "发行目录必须且只能声明一个已登记的 Freedom OCR 最新版本" } }
+}
+
+internal fun isTrustedOcrReleaseUrl(value: String): Boolean = runCatching {
+    val url = URL(value)
+    url.protocol.equals("https", ignoreCase = true) && url.host.lowercase() in setOf(
+        "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+    )
+}.getOrDefault(false)
 
 /** Empty or partially matching signer sets do not establish a companion identity. */
 internal fun sameOcrSignerSet(

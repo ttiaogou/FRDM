@@ -12,11 +12,53 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assert.assertThrows
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 class OcrHostContractTest {
+    @Test
+    fun pluginReleaseMetadataAcceptsOnlyTheFixedLatestFreedomOcrIdentity() {
+        val metadata = parseOcrPluginReleaseMetadata(
+            """{"schemaVersion":1,"plugins":[{"packageName":"com.freedom.ocr.plugin","pluginId":"freedom-paddle-ocr-pp-ocrv6-small","versionName":"1.2.3","versionCode":123,"apkUrl":"https://github.com/ttiaogou/FRDM/releases/download/ocr-v1.2.3/ocr-plugin.apk","sha256":"${"a".repeat(64)}"}]}"""
+        )
+        assertEquals(1, metadata.size)
+        assertEquals(123L, metadata.single().versionCode)
+        assertEquals("Freedom OCR", metadata.single().title)
+        assertTrue(isTrustedOcrReleaseUrl(metadata.single().apkUrl))
+        assertFalse(isTrustedOcrReleaseUrl("https://example.com/ocr.apk"))
+        assertFalse(isTrustedOcrReleaseUrl("http://github.com/ocr.apk"))
+    }
+
+    @Test
+    fun pluginReleaseMetadataCannotUseCachedOrMissingLatestFieldsAsARelease() {
+        assertThrows(IllegalArgumentException::class.java) {
+            parseOcrPluginReleaseMetadata("""{"schemaVersion":1,"plugins":[]}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseOcrPluginReleaseMetadata("""{"schemaVersion":1,"plugins":[{"packageName":"com.freedom.ocr.plugin","pluginId":"freedom-paddle-ocr-pp-ocrv6-small","versionName":"1.0","versionCode":1,"apkUrl":"","sha256":"${"a".repeat(64)}"}]}""")
+        }
+    }
+
+    @Test
+    fun pluginReleaseMetadataRejectsUnknownIdentityAndHistoricalOrAbiCatalogs() {
+        val identity = "\"packageName\":\"com.freedom.ocr.plugin\",\"pluginId\":\"freedom-paddle-ocr-pp-ocrv6-small\""
+        val version = "\"versionName\":\"1.0\",\"versionCode\":1,\"apkUrl\":\"https://github.com/ttiaogou/FRDM/releases/download/v1/plugin.apk\",\"sha256\":\"${"b".repeat(64)}\""
+        assertThrows(IllegalArgumentException::class.java) {
+            parseOcrPluginReleaseMetadata("""{"schemaVersion":1,"plugins":[{"packageName":"other","pluginId":"unknown",$version}]}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseOcrPluginReleaseMetadata("""{"schemaVersion":1,"plugins":[{$identity,"releases":[{$version}]}]}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseOcrPluginReleaseMetadata("""{"schemaVersion":1,"plugins":[{$identity,$version},{$identity,$version}]}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseOcrPluginReleaseMetadata("""{"schemaVersion":1,"plugins":[{$identity,"versionName":"1.0","versionCode":1,"apkUrl":"https://github.com/a.apk","sha256":"bad"}]}""")
+        }
+    }
+
     @Test
     fun trustedInstalledPluginCanBeUninstalledWithoutCompatibleService() {
         val p = "com.freedom.ocr.plugin"

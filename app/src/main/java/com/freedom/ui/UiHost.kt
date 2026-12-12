@@ -221,6 +221,10 @@ class UiHost(
         ocrScreens?.onImageSelected(uri)
     }
 
+    fun onOcrSystemPackageResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        ocrScreens?.onSystemPackageResult(requestCode, resultCode, data)
+    }
+
     fun onHostResumed() {
         refreshFloatingState()
         settingsMenu?.onHostResumed()
