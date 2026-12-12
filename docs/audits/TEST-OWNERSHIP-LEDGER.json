@@ -824,6 +824,7 @@
         "imageReadingRetainsOcrWhenCommentDecisionCanChange",
         "moderateAndMaximumRichnessDoNotStartAuxiliaryRecognition",
         "revokedVisitCannotSubmitQueuedAuxiliaryWork",
+        "auxiliaryDeadlineAndRevocationPreserveNativeCountsAndSuppressLateFailures",
         "expiredUnconfirmedHorizontalResultIsNotSuccessOrConfirmedFault",
         "confirmedAdjacentHorizontalResultStillCompletesAfterExpiry"
       ]

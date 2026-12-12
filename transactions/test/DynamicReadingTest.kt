@@ -831,6 +831,62 @@ class DynamicReadingTest {
         check(failures == listOf("DYNAMIC_CAPTURE_BUSY", "DYNAMIC_CAPTURE_STALE"))
     }
 
+    @Test fun auxiliaryDeadlineAndRevocationPreserveNativeCountsAndSuppressLateFailures() {
+        val h = DetailHarness("video")
+        val page = snapshot(fixture("image-comments"))
+        val nativeSample = ReadingTextSample(ScreenBounds(0, 0, 10, 10), "文字123")
+        val missing = ReadingTextSample(ScreenBounds(10, 0, 20, 10), null)
+        val body = listOf(nativeSample, missing, missing)
+        val comments = listOf(missing)
+        for (boundary in listOf("CURRENT", "EXPIRED", "REVOKED", "STALE")) {
+            var now = 100L
+            var current = true
+            var samePage = true
+            var captures = 0
+            var queued: Runnable? = null
+            val failures = mutableListOf<String>()
+            val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
+                arrayOf(CaptureRuntime::class.java)) { _, method, args ->
+                check(args[0] === h.auth && args[1] === page)
+                when (method.name) {
+                    "capturePage" -> {
+                        captures++
+                        if (captures == 1) when (boundary) {
+                            "EXPIRED" -> now = 200L
+                            "REVOKED" -> current = false
+                            "STALE" -> samePage = false
+                        }
+                        AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                    }
+                    "isPageCurrent" -> samePage
+                    else -> error("Unexpected capture method: " + method.name)
+                }
+            } as CaptureRuntime
+            val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
+                arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("No captured image may be recognized") } as OcrRecognition
+            val adapter = DynamicText(capture, ocr, elapsedMs = { now }, executor = Executor {
+                check(queued == null)
+                queued = it
+            })
+            val native = DynamicText.nativeCounts(body, comments)
+            check(native == (5 to null))
+            check(adapter.start(h.auth, page, body, comments, native, 0L, { current }, failures::add) == null)
+            check(queued == null && captures == 0)
+            val task = checkNotNull(adapter.start(h.auth, page, body, comments, native, 100L,
+                { current }, failures::add))
+            check(captures == 0)
+            checkNotNull(queued).run()
+            check(task.get() == native)
+            when (boundary) {
+                "CURRENT" -> check(captures == 3 && failures == List(3) { "DYNAMIC_CAPTURE_BUSY" })
+                "EXPIRED", "REVOKED" -> check(captures == 1 && failures.isEmpty())
+                // Page identity only filters adapter reporting; the capture
+                // provider retains ownership of source validation.
+                "STALE" -> check(captures == 3 && failures.isEmpty())
+            }
+        }
+    }
+
     @Test fun nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero() {
         val h = DetailHarness("video")
         val page = snapshot(fixture("image-comments"))

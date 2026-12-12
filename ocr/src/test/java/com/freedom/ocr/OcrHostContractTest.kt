@@ -92,6 +92,35 @@ class OcrHostContractTest {
         assertEquals(5, constructed)
         assertEquals(listOf(terminal, terminal), visual)
         assertSame(physical, archived.last())
+
+        // The same caller outcome must reach UI regardless of the presence of
+        // the archive. A later physical completion is never a second UI result.
+        for ((outcome, kind) in listOf(
+            "EMPTY" to null,
+            "SUCCESS" to null,
+            "FAILURE" to OcrPluginFailureKind.BINDER_DIED,
+            "TIMEOUT" to OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+            "CANCELLED" to OcrPluginFailureKind.REQUEST_CANCELLED,
+            "INVALIDATED" to OcrPluginFailureKind.REQUEST_INVALIDATED
+        )) {
+            val caller = terminal.copy(requestId = "caller-$outcome", result = outcome, failureKind = kind)
+            val late = physical.copy(requestId = caller.requestId)
+            val next = terminal.copy(requestId = "next-$outcome", result = "SUCCESS", failureKind = null)
+            for (withArchive in listOf(false, true)) {
+                val ui = mutableListOf<OcrDiagnosticEvent>()
+                val archive = mutableListOf<OcrDiagnosticEvent>()
+                val sink: ((OcrDiagnosticEvent) -> Unit)? = if (withArchive) ({ archive += it }) else null
+                var factories = 0
+                dispatchOcrSourceFact(caller.code, null, null) { error("No consumer") }
+                dispatchOcrSourceFact(caller.code, { ui += it }, sink) { factories++; caller }
+                dispatchOcrSourceFact(late.code, { ui += it }, sink) { factories++; late }
+                dispatchOcrSourceFact(next.code, { ui += it }, sink) { factories++; next }
+                assertEquals(listOf(caller, next), ui)
+                assertSame(caller, ui.first())
+                assertEquals(if (withArchive) listOf(caller, late, next) else emptyList<OcrDiagnosticEvent>(), archive)
+                assertEquals(if (withArchive) 3 else 2, factories)
+            }
+        }
     }
 
     @Test
