@@ -667,6 +667,168 @@ def finish_reviewed_migrations(root):
     print("Reviewed 12 conflicts and 3 dependent files match locally applied source evidence", flush=True)
 
 
+# Exact semantic deletion edits derived from the fixed current owner and locally
+# applied candidate, never the historic owner for conflicting physical execution.
+# All coordinates are zero-based half-open lines; both byte hashes are required.
+_CURRENT_OWNER_EDITS = {
+    "app/src/main/java/com/freedom/FreedomApplication.kt": (
+        "7eb14dedea29e2ea93256058aa01e2d0587cc80538efa7bd8002b7ec2ca6cdcb", "e089297c04047558938a5f1066d4bde5eddcca871665526c83c9a5bd9340cd31", [
+            (4, 18, ""),
+            (21, 22, ""),
+            (27, 28, ""),
+            (40, 46, ""),
+            (52, 54, ""),
+            (61, 62, ""),
+            (65, 86, ""),
+            (155, 176, "        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), uiSink = { event ->\n            val generation = ocrMessageGeneration(event)\n            val scope = parseFloatingScope(event.diagnosticScope, generation)\n                ?: generation?.let { FloatingFactScope(it) }\n            publishFloating(scope?.copy(requestId = event.requestId), \"ocr.host\", event.code,\n                event.failureKind?.name, event.nature.toSourceEventNature(),\n                normalEvidence = event.result in setOf(\"SUCCESS\", \"EMPTY\", \"EMPTY_RESULT\") &&\n                    event.code.startsWith(\"OCR_CLIENT_REQUEST_\"))\n        })\n"),
+            (182, 223, "        AiModelSystem.forProcess(this, uiSink = { fact ->\n            val origin = parseFloatingScope(fact.diagnosticScope)\n            publishFloating(origin?.copy(actionId = fact.requestDigest),\n                \"ai.generation\", if (fact.transportStage) \"MODEL_TRANSPORT_STAGE\" else \"MODEL_ATTEMPT\",\n                fact.code, fact.nature.toSourceEventNature(), normalEvidence = fact.normalProgressEvidence)\n"),
+            (226, 226, "    /** Process-owned conversation storage. */\n    private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n        ConversationData.forProcess(this)\n    }\n\n"),
+            (227, 270, "        TextInput(runtimeImpl, onSegmentConfirmed = { scope, requestId, _, _, _ ->\n            val origin = parseFloatingScope(scope)\n            runCatching {\n                publishFloating(origin?.copy(requestId = requestId), \"input.execution\",\n                    \"INPUT_SEGMENT_CONFIRMED\", null, SourceEventNature.NORMAL, normalEvidence = true)\n            }\n        }, onResult = { scope, requestId, _, result ->\n            val origin = parseFloatingScope(scope)\n            runCatching {\n                publishFloating(origin?.copy(requestId = requestId), \"input.execution\",\n                    \"INPUT_RESULT\", result.status.name, result.nature.toSourceEventNature(),\n                    normalEvidence = result.status == InputStatus.COMPLETE)\n            }\n        })\n"),
+            (277, 280, "                val origin = parseFloatingScope(fact.diagnosticScope, fact.generation, fact.transactionId)\n                val scope = origin ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)\n"),
+            (282, 301, ""),
+            (328, 568, "        runtimeImpl.installRuntimeFactSink(uiSink = { fact ->\n            publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))\n        })\n        AccessibilityAccess.installDiagnosticSink(onConnectionChanged = {\n            FloatingWindowService.feedbackChanged()\n            onAccessibilityConnectionChanged?.invoke()\n        })\n"),
+            (579, 604, "/** Parse the original producer identity without consulting current runtime state. */\ninternal fun parseFloatingScope(\n"),
+            (605, 606, "): FloatingFactScope? {\n"),
+            (614, 615, "    return FloatingFactScope(generation, parts[2], leaf ?: expectedTransaction)\n"),
+            (617, 619, "private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {\n"),
+            (620, 624, "    if (parts?.size != 4 || parts[0] != \"message\" || parts[3].toIntOrNull()?.let { it >= 0 } != true)\n        return null\n    if (parts[2].toLongOrNull()?.let { it > 0 } != true) return null\n    return parts[1].toLongOrNull()?.takeIf { it >= 0 }\n"),
+            (625, 665, ""),
+        ]),
+    "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": (
+        "04ca2704d73dce5cba1fc631e470af3615899a7e295e0a945d5e010da4ab5317", "ef7145853d0b8102042753baf46e1bc2ecd7424cf73c12937e17efb393522e07", [
+            (18, 19, ""),
+            (23, 24, ""),
+            (133, 134, "/** Caller terminal presentation fact; never a physical worker receipt. */\n"),
+            (135, 139, "    val requestId: String,\n"),
+            (141, 142, ""),
+            (143, 155, "    val diagnosticScope: String?,\n    val nature: String,\n) {\n    val code: String get() = \"OCR_CLIENT_REQUEST_FINISHED\"\n}\n"),
+            (156, 162, "internal fun ocrDiagnosticNature(failureKind: OcrPluginFailureKind?, faultConfirmed: Boolean): String = when {\n"),
+            (163, 170, "    failureKind in setOf(OcrPluginFailureKind.BIND_REJECTED, OcrPluginFailureKind.OCR_CLEANUP_FAILED,\n        OcrPluginFailureKind.OCR_WATCHDOG_FAILED) -> \"ANOMALY\"\n"),
+            (173, 182, "internal fun dispatchOcrSourceFact(uiSink: ((OcrDiagnosticEvent) -> Unit)?, fact: () -> OcrDiagnosticEvent) {\n    if (uiSink == null) return\n"),
+            (183, 185, "    runCatching { uiSink(event) }\n"),
+            (197, 456, ""),
+            (575, 577, "    private val uiSink: ((OcrDiagnosticEvent) -> Unit)?\n"),
+            (583, 585, ""),
+            (597, 598, "    private val stateMachine = OcrLifecycleStateMachine()\n"),
+            (612, 613, ""),
+            (615, 622, "            } catch (_: Exception) {\n"),
+            (626, 627, "                    runCatching { preflight(correlationId = null) }\n"),
+            (650, 652, ""),
+            (658, 664, ""),
+            (673, 675, ""),
+            (680, 683, "                    stateMachine.transition(OcrLifecycleState.DISCOVERING)\n"),
+            (684, 685, "                val plugin = getOrBindPlugin(recoveryDeadlineElapsedMs = deadline, checkCurrent = {\n"),
+            (695, 696, "                        stateMachine.transition(OcrLifecycleState.SERVICE_READY)\n"),
+            (700, 701, ""),
+            (713, 718, "                stateMachine.transition(state)\n"),
+            (745, 746, "        val origin = safeOrigin(correlationId, if (uiSink != null) {\n"),
+            (749, 750, ""),
+            (753, 756, ""),
+            (784, 786, "                    putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, false)\n"),
+            (800, 801, "                recognizeOwned(encoded, options, requestId, hostDeadlineElapsedMs, token)\n"),
+            (804, 805, "            if (uiSink != null) requestOutcome = if (lines.isEmpty()) \"EMPTY\" else \"SUCCESS\"\n"),
+            (807, 808, "            if (uiSink != null) {\n"),
+            (824, 829, "            dispatchOcrSourceFact(uiSink) {\n                val faultConfirmed = requestFailureKind?.let { kind ->\n"),
+            (835, 836, "                } == true\n                OcrDiagnosticEvent(requestId, requestOutcome, requestFailureKind, origin?.first, origin?.second,\n                    ocrDiagnosticNature(requestFailureKind, faultConfirmed))\n            }\n"),
+            (842, 843, ""),
+            (844, 845, ""),
+            (846, 848, "        cancellation: OcrRequestCancellation\n"),
+            (859, 861, ""),
+            (872, 873, ""),
+            (880, 886, "                        stateMachine.transition(OcrLifecycleState.DISCOVERING)\n"),
+            (889, 892, "                    val plugin = getOrBindPlugin(\n"),
+            (908, 922, "                        stateMachine.transition(OcrLifecycleState.SERVICE_READY)\n                        stateMachine.transition(OcrLifecycleState.OCR_RUNNING)\n"),
+            (938, 939, ""),
+            (952, 961, ""),
+            (963, 966, ""),
+            (973, 994, ""),
+            (997, 1011, ""),
+            (1013, 1015, ""),
+            (1063, 1070, "                                stateMachine.transition(OcrLifecycleState.OCR_EMPTY_RESULT)\n"),
+            (1071, 1078, "                                stateMachine.transition(OcrLifecycleState.OCR_SUCCESS)\n"),
+            (1089, 1115, ""),
+            (1123, 1127, ""),
+            (1128, 1132, ""),
+            (1140, 1142, "                                stateMachine.transition(physicalFailure.toLifecycleState())\n"),
+            (1146, 1149, "                                    stateMachine.transition(if (plugin == null) OcrLifecycleState.IDLE else OcrLifecycleState.SERVICE_READY)\n"),
+            (1154, 1158, ""),
+            (1168, 1173, ""),
+            (1175, 1184, "                        stateMachine.transition(nextState)\n"),
+            (1200, 1201, ""),
+            (1206, 1207, ""),
+            (1213, 1217, ""),
+            (1224, 1228, ""),
+            (1240, 1252, ""),
+            (1260, 1263, ""),
+            (1275, 1278, "            if (activeRequestId != null) stateMachine.transition(OcrLifecycleState.IDLE)\n"),
+            (1285, 1316, "    override fun discoverInstalledPluginsWithDiagnostics(correlationId: String?): OcrPluginDiscoveryReport =\n        host.discoverInstalledWithDiagnostics()\n"),
+            (1330, 1335, "        stateMachine.transition(OcrLifecycleState.IDLE)\n"),
+            (1345, 1372, "    private fun getOrBindPlugin(\n"),
+            (1397, 1398, ""),
+            (1404, 1405, ""),
+            (1406, 1407, ""),
+            (1413, 1414, "                    val verificationFailure = host.verifyCurrentProxy(cached, proxy)\n"),
+            (1415, 1416, ""),
+            (1432, 1435, ""),
+            (1437, 1438, ""),
+            (1449, 1461, "                                OcrPluginHostStage.DISCOVERY_STARTED -> stateMachine.transition(OcrLifecycleState.DISCOVERING)\n                                OcrPluginHostStage.BIND_STARTED -> stateMachine.transition(OcrLifecycleState.BINDING)\n                                OcrPluginHostStage.BIND_REJECTED -> stateMachine.transition(OcrLifecycleState.BIND_FAILED)\n"),
+            (1469, 1473, ""),
+            (1474, 1475, ""),
+            (1511, 1513, ""),
+            (1520, 1521, ""),
+            (1534, 1536, ""),
+            (1544, 1582, ""),
+            (1583, 1584, "        if (uiSink == null) null else\n"),
+            (1585, 1631, ""),
+            (1754, 1756, "            uiSink: ((OcrDiagnosticEvent) -> Unit)? = null\n"),
+            (1759, 1760, "                sharedInstance ?: OcrManager(context.applicationContext, hostVersionCode, uiSink)\n"),
+        ]),
+    "app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt": (
+        "cae6220b170b7cf8d3a6c33868d7fc9e94bcb14a4779053363113b618ca07d3e", "01705009c9a2d69514afb9c07da51db11294cee86bde3fb1583ca72d57849794", [
+            (2, 3, "import com.freedom.parseFloatingScope\n"),
+            (12, 29, ""),
+            (110, 111, "            parseFloatingScope(value, generation, transaction)\n"),
+        ]),
+    "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": (
+        "be1440099a92f568740261eb6ee777e6f06ad9188de0eb43bae74f7cbcac5482", "731efe1168c7d600cb3a7ef5bf636dbec7848cd7529a827f02801bad638cfd14", [
+            (52, 68, "/** OCR lifecycle authority. No archive-only transition projections. */\ninternal class OcrLifecycleStateMachine {\n"),
+            (73, 98, "    fun transition(next: OcrLifecycleState): Boolean = synchronized(lock) {\n        val previous = currentState\n        if (previous == next) return@synchronized true\n        if (next !in ALLOWED_TRANSITIONS.getValue(previous)) return@synchronized false\n        currentState = next\n        true\n"),
+        ]),
+    "ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt": (
+        "ded8bf0b1b52392d9094940338972a57720f16a6137e2390bf3024448a9c7c2b", "df197a8173afb67be8e5ae448ba1566fa417b834aaf4bfe2d10042bcdca12839", [
+            (4, 5, ""),
+            (50, 97, ""),
+            (105, 122, "            val caller = OcrDiagnosticEvent(\"caller-$outcome\", outcome, kind, \"original\", \"scope-original\", \"FAULT\")\n            val next = OcrDiagnosticEvent(\"next-$outcome\", \"SUCCESS\", null, \"next\", \"scope-next\", \"NORMAL\")\n            val visual = mutableListOf<OcrDiagnosticEvent>()\n            var factories = 0\n            dispatchOcrSourceFact(null) { error(\"No consumer\") }\n            dispatchOcrSourceFact({ visual += it; error(\"presentation failure\") }) { factories++; caller }\n            dispatchOcrSourceFact({ visual += it }) { factories++; next }\n            assertEquals(listOf(caller, next), visual)\n            assertSame(caller, visual.first())\n            assertEquals(\"OCR_CLIENT_REQUEST_FINISHED\", caller.code)\n            assertEquals(\"original\", visual.first().correlationId)\n            assertEquals(\"scope-original\", visual.first().diagnosticScope)\n            assertEquals(2, factories)\n"),
+            (127, 238, "        assertEquals(\"ANOMALY\", ocrDiagnosticNature(OcrPluginFailureKind.BIND_REJECTED, false))\n        assertEquals(\"ANOMALY\", ocrDiagnosticNature(OcrPluginFailureKind.OCR_CLEANUP_FAILED, false))\n        assertEquals(\"ANOMALY\", ocrDiagnosticNature(OcrPluginFailureKind.OCR_WATCHDOG_FAILED, false))\n        assertEquals(\"NORMAL\", ocrDiagnosticNature(OcrPluginFailureKind.BIND_TIMEOUT, false))\n        assertEquals(\"FAULT\", ocrDiagnosticNature(OcrPluginFailureKind.OCR_WATCHDOG_FAILED, true))\n"),
+            (499, 573, ""),
+            (735, 736, ""),
+            (737, 738, "        val state = OcrLifecycleStateMachine()\n"),
+            (740, 744, "        fun change(next: OcrLifecycleState): Boolean = state.transition(next)\n        fun assertState(next: OcrLifecycleState) {\n            assertTrue(change(next))\n"),
+            (759, 764, "            assertState(OcrLifecycleState.DISCOVERING)\n            assertState(OcrLifecycleState.SERVICE_READY)\n            assertState(OcrLifecycleState.OCR_RUNNING)\n            assertState(OcrLifecycleState.OCR_SUCCESS)\n"),
+            (772, 786, "        val state = OcrLifecycleStateMachine()\n        val sequence = listOf(OcrLifecycleState.DISCOVERING, OcrLifecycleState.SERVICE_READY,\n            OcrLifecycleState.OCR_RUNNING, OcrLifecycleState.OCR_SUCCESS, OcrLifecycleState.SERVICE_READY)\n        for (next in sequence) {\n            assertTrue(state.transition(next))\n            assertEquals(next, state.current())\n        }\n        assertTrue(state.transition(OcrLifecycleState.OCR_RUNNING))\n        assertTrue(state.transition(OcrLifecycleState.OCR_TIMEOUT))\n        assertFalse(state.transition(OcrLifecycleState.OCR_SUCCESS))\n"),
+            (787, 797, "        val bindingTimeout = OcrLifecycleStateMachine()\n        assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING))\n        assertTrue(bindingTimeout.transition(OcrLifecycleState.BINDING))\n        assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_TIMEOUT))\n        assertFalse(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY))\n        assertEquals(OcrLifecycleState.OCR_TIMEOUT, bindingTimeout.current())\n        assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING))\n        assertTrue(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY))\n"),
+            (798, 804, "        assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_RUNNING))\n        assertEquals(OcrLifecycleState.OCR_RUNNING, bindingTimeout.current())\n"),
+            (852, 914, ""),
+            (915, 921, ""),
+            (950, 953, "        // The existing v1 extras and local log retain bounded measured fields.\n"),
+            (961, 990, "        assertEquals(\"0\", extrasFields[\"decodeMs\"])\n        assertEquals(\"UNAVAILABLE\", extrasFields[\"recognitionMs\"])\n        assertEquals(extrasFields.entries.joinToString(\";\") { (label, value) -> \"$label=$value\" },\n            OcrPerformanceDiagnostics.formatFields(numbers::get, series::get))\n"),
+        ]),
+}
+_CURRENT_OWNER_CONFLICTS = ["app/src/main/java/com/freedom/FreedomApplication.kt","ocr/src/main/java/com/freedom/ocr/OcrManager.kt"]
+
+def apply_current_owner_edits(root, name):
+    import hashlib
+    before, after, edits = _CURRENT_OWNER_EDITS[name]
+    path = root / name
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before, name
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    for start, end, replacement in reversed(edits):
+        assert 0 <= start <= end <= len(lines), (name, start, end)
+        lines[start:end] = replacement.splitlines(keepends=True)
+    path.write_text("".join(lines), encoding="utf-8")
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == after, name
+
+
 def prepare_integrated_retirement(root, historical_evidence, out):
     """Migrate previously verified actual deletions, not historic source versions."""
     import hashlib
@@ -784,20 +946,51 @@ def prepare_integrated_retirement(root, historical_evidence, out):
         if p.is_file():
             (target / "merge-attempt.txt").write_bytes(p.read_bytes())
         (target / "unmerged.txt").write_bytes(git_bytes("ls-files", "-u", "--", name).stdout)
+        if name in _CURRENT_OWNER_CONFLICTS:
+            run(root, "git", "restore", "--source=HEAD", "--staged", "--worktree", "--", name)
+            apply_current_owner_edits(root, name)
+            run(root, "git", "add", "--", name)
+            resolved.append(name)
+            continue
         if name in _REVIEWED_CONFLICTS:
             resolve_reviewed_conflict(root, name)
             resolved.append(name)
             continue
         run(root, "git", "restore", "--source=HEAD", "--staged", "--worktree", "--", name)
         conflicts.append(name)
-    assert set(resolved) == set(_REVIEWED_CONFLICTS), resolved
+    assert set(resolved) == set(_REVIEWED_CONFLICTS) | set(_CURRENT_OWNER_CONFLICTS), resolved
     finish_reviewed_migrations(root)
+    for name in _CURRENT_OWNER_EDITS:
+        if name not in _CURRENT_OWNER_CONFLICTS:
+            apply_current_owner_edits(root, name)
+            if name in pending:
+                pending.remove(name)
+    manager = (root / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8")
+    for anchor in ("operationGate.acquire(0L)", "operationGate.launchOwned",
+                   "awaitOcrOperation(physical, token, hostDeadlineElapsedMs", "transfer.finish()",
+                   "callLease.close()", "ocrPhysicalFailureAfterCancellation(caught)",
+                   "reconnectVerified = true", "activeRequestGeneration != requestGeneration"):
+        assert anchor in manager, anchor
+    assert not re.search(r"\b(?:diagnosticSink|emitFact|emitDiagnostic|diagnosticReporter|OcrPluginDiagnosticChannel|pendingRecoveryRegistrationGeneration|pendingRecoveryProxyGeneration|attemptsUsed)\b", manager)
+    print("Reviewed current host and OCR owner deletion: five exact file outputs; runtime and final gates pending", flush=True)
     assert not git_bytes("ls-files", "-u").stdout
     (out / "migration-report.json").write_text(json.dumps({
         "formal_head": formal, "historical_verified_head": historical,
         "actual_historical_patch_sha256": hashlib.sha256(patch.read_bytes()).hexdigest(),
         "clean_transplants": clean, "conflicts": conflicts,
         "reviewed_conflicts_resolved": resolved,
+        "current_owner_adaptations": sorted(_CURRENT_OWNER_EDITS),
+        "ocr_exclusive_cases_pending_ledger_retirement": [
+            "pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt",
+            "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent",
+            "pluginDeadlineWirePreservesActualClocksWithoutRawContent",
+            "terminationStartWireIsEvidenceEvenWithoutNativeSignalReturn",
+            "diagnosticFactsKeepRequestIdentityAndDropRawFailureText",
+            "lateRequestDiagnosticsCannotBorrowNewCorrelation",
+            "diagnosticDrainKeepsElapsedTimeAndStopsAtTerminalFrame",
+            "diagnosticDrainReportsMissingTerminalAndRejectedFrames",
+            "managementBindFactsRetainOnlyAllowedFields",
+            "bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText"],
         "reviewed_dependent_adaptations": [
             "input/test/TextInputTest.kt", "accessibility/event/AccessibilityEventDispatcher.kt",
             "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityEventDispatcherTest.kt"],

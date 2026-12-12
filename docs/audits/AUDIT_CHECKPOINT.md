@@ -1,6 +1,14 @@
 # Main 检查点
 
-## 当前专项｜严格 T14 完整迁移：AI/消息事务实际适配（PARTIAL，MIGRATION_REVIEW_REQUIRED）
+## 当前专项｜严格 T14 完整迁移：App/OCR现行宿主剥离实际适配（PARTIAL，MIGRATION_REVIEW_REQUIRED）
+
+- 固定正式基线e78da355b31326489178350cd2040ebb2b84cbe4；独立验证分支audit/obs-t14-integrated-20261212，初始HEAD2d5ac03d822de9dd6e059e6397fe74bb1a753701，CI48973227671 baseline SUCCESS，artifact16616082677。阅读AGENTS、第0/2/3/4/11/12/13/14/15等及两治理规则。正式integration/Main不操作。
+- 本轮在已应用前轮实际候选的本地独立树解决App/OcrManager两项三方冲突，不采用历史旧物理执行体，直接对固定现行所有者做语义删除。App保留实际业务注册、UI反馈、连接通知、scope解析、消息OCR页身份校验（包括page>0），去除全部归档宿主映射、故障场景与sink；去除旧探针新增的反射重复scope测试，保留当前实际直接parser用例。Runtime接口待最终收敛。
+- OCR保留真实caller/physical分离、原始deadline、非阻塞slot、detached PNG、真实Binder lease/transfer finally、晚到故障分类和binding retirement、请求代次与校验；删除pipe/归档解析、恢复证据状态、尝试计数/物理终态报告和管理归档，保留UI caller终态、scope、实际失败分类；保留插件本地性能log/v1 extras，host明确false不请求独占归档指标。现行状态机仅保留实际状态及原合法迁移表，16处真实next state保持。OcrPluginHost等仍有可空诊断字符串接口待反向收敛，不能宣称OCR全链完全剥离。
+- OcrHostContractTest实际适配六类终态、UI异常/无消费和来源身份、真实状态迁移/late reject及原物理请求slot/取消/资源安全用例；十项仅归档wire/解析测试待统一临时ledger退役，混合性能用例完整保留本地/v1格式、零/缺失/非法/series断言。不删除正式用例；临时混合测试等效性、残留门禁和真实运行仍需最终核验。5文件本地git diff --check、指定符号反查、固定输入/输出SHA重构一致，写入原探针。CI只复现这些候选，未编译或跑回归，真机NOT_RUN，十一项静态自检仅本轮范围。
+- 累计14/16冲突解决，12已CI复现，2待复现；余Runtime生产与测试2项（需同时处理wait/driver/物理回执的archive-only调用及混合断言，不保留空入口），手工路径余7及已迁入的独立用例/剩余无消费者链/ledger全部正反校验。最终完整T14不得因单个脚本成功而宣称通过，仍需49 Python、所有保留Gradle测试、双APK Manifest/DEX与残留证据。不核销，不新增验收关口。
+
+## 最近验收｜严格 T14 完整迁移：AI/消息事务实际适配（PARTIAL，CI_PASS 48973227671）
 
 - 固定正式基线e78da355b31326489178350cd2040ebb2b84cbe4；独立验证分支audit/obs-t14-integrated-20261212，初始HEAD 9d957e82e274512f525a7ddcc444945d942de49a，CI48972293438 baseline SUCCESS，artifact16615284653。阅读AGENTS、第0/9/11/12/14/15等相关分片及两治理规则；正式integration/Main不操作。
 - 在前批本地已应用实际候选差异的独立树上解决AI 3和消息2共5个实际三方冲突。AI保留唯一UI消费者、按需源身份/阶段、真实HTTP限时、响应元数据、取消/关闭/后续请求；退役archive-only参数、时钟、字段加工。原模型scope、UI失败隔离、无消费者、实际generation/header cancellation/replacement等用例名和真实断言保留；物理不存在的archive断言退出，实际HTTP timeout 12345与流/连接释放、响应usage和身份断言保留。
