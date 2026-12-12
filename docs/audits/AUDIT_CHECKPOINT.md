@@ -1,6 +1,11 @@
 # Main 检查点
 
-## 当前专项｜五候选最终成果闭合与 Main 同步（PARTIAL，CI_PENDING）
+## 当前专项｜五候选最终成果保全：来源身份及动作证据测试补强（PARTIAL，CI_PENDING）
+
+- 固定正式整合基线 `821f6941bd06e4e11bbcbdc398000434dcff760f`，CI [48990143988](https://github.com/ttiaogou/FRDM/actions/runs/48990143988) SUCCESS；main 144cb8d5577200317901c64f8dab72d4ac5f18d0 不变。已按 AGENTS、第0/4/11/12/14/15及职责表复核。两项确认缺口集中原位补强：FloatingWindowContractTest.producerScopeRejectsConflictingIdentityWithoutArchive 恢复旧源用例空值/空串/短路径/非法业务名/负数或非数字代次/大写摘要/非法叶/额外段与根级来源断言；ObservationTest.scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget 保护实际字段分离、普通分段派发及回执的原始作用域与归档/编解码、未替代等待结束、超11字段及敏感键拒绝，补原收据敏感键及无关事件超限拒绝。保留既有用例、原有有效断言、登记671 Gradle/49 Python、生产代码、架构检测、工作流与规范；不复活旧24字段例外，不新增生产机制。上述新断言尚未经CI实跑，不能据此核销。
+- 已对公共运行/授权、手势/无障碍、消息/AI/持久化、四主业务/公共子事务、OCR请求/插件与UI生命周期主链作源码核实，未发现明确由专项合并导致的生产退化；95路径并集/35共享/67非同内容路径对账仍非逐符号闭合，未作全部保全判定。最终剩余差异语义裁决与T14独立插件本地日志、旧版IPC等效补证仍PENDING，设备NOT_RUN。不得合入main。
+
+## 最近验收｜五候选最终成果闭合与 Main 同步（PARTIAL，CI_PASS 48990143988）
 
 - 仓库 ttiaogou/FRDM；授权分支 integration/five-candidates-20261211；固定父 `e78da355b31326489178350cd2040ebb2b84cbe4` CI 48968868680 SUCCESS；最新 main `144cb8d5577200317901c64f8dab72d4ac5f18d0`，双方原分叉 84/4，main 独有四提交仅 AGENTS.md 与职责归属表。此次双父同步：AGENTS.md 完全继承 main 原 blob，不另行修改规范；职责总表/总图/权威状态/维护规则完整继承，保留整合候选全部详细职责，附近业务行合并新增职责而不重复行。已核实四主业务真实宿主注册、模块依赖、附近唯一工厂/internal、原运行/手势/观测角色。生产、测试、测试登记、架构检测和正常工作流均不修改。
 - 固定 T14 独立分支 `02d93823cea77f1bd873cc9410c33a8652786cf9` [CI 48988348227](https://github.com/ttiaogou/FRDM/actions/runs/48988348227) 实际全部必要步骤 SUCCESS：49 Python、505 Gradle、真实编译边界、双 APK/签名/Manifest/DEX 反查、证据上传；仅独立树，正式树保留 observation 和全部登记测试，设备 NOT_RUN。最终反查发现 T14 探针同时删除了正式插件独立 REQUEST_PERFORMANCE 本地日志及旧 v1 detect 默认性能 extras（OcrPluginService.kt / OcrPluginContract.kt / OcrPerformanceDiagnostics.kt），与原检查点明确保留该独立消费者的裁决不同；自动化执行通过不等于这两个合同等效验证。正式源仍保留两项，本轮不删除；严格等效反证需补证或另行裁决，不冒称 T14 已覆盖该合同。

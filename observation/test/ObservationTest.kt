@@ -4004,6 +4004,12 @@ class ObservationTest {
                 assertEquals(cycle, end.cycle)
                 assertEquals(ObservationRejectReason.INVALID_INPUT,
                     ObservationCodec.validate(end.copy(attributes = end.attributes + intent), submitting = true))
+                assertEquals(ObservationRejectReason.INVALID_INPUT,
+                    ObservationCodec.validate(end.copy(eventType = "OTHER",
+                        attributes = end.attributes + intent), submitting = true))
+                assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                    ObservationCodec.validate(end.copy(attributes = end.attributes +
+                        ("password" to "not-allowed")), submitting = true))
                 // A confirmed result needs one more observation-owned scene marker before submission.
                 assertNull(ObservationCodec.validate(end.copy(result = ObservationResult.UNKNOWN,
                     faultClass = ObservationFailureClass.UNKNOWN,
@@ -4018,6 +4024,41 @@ class ObservationTest {
                 assertEquals(scope + mapOf("wait_phase" to "CHANGED", "wait_stage" to "PLATFORM_CALLBACK_WAIT",
                     "wait_limit_ms" to "3000"), waiting.attributes)
                 assertTrue(pipeline.submit(waiting) is ObservationSubmission.Accepted)
+                // Match the actual host's segment projection, not the retired combined
+                // intent/result payload. Neither segment event ends the command's wait.
+                val segmentFields = scope + mapOf("gesture_segment_index" to "0",
+                    "gesture_segment_elapsed_ms" to "ms100", "gesture_segment_duration_ms" to "200",
+                    "gesture_plan_duration_ms" to "600")
+                val dispatched = ObservationRecord.fromRuntime("ACTION_SEGMENT_DISPATCHED", "SUCCESS", null,
+                    action, segmentFields, ObservationNature.NORMAL, null, businessId = "dynamic-browsing",
+                    generatedGestureStart = 850f to 700f, generatedGestureEnd = 150f to 702f)
+                val segmentResult = ObservationRecord.fromRuntime("ACTION_SEGMENT_RESULT", "SUCCESS", "COMPLETED",
+                    action, segmentFields + mapOf("gesture_segment_elapsed_ms" to "ms300",
+                        "gesture_segment_status" to "COMPLETED"),
+                    ObservationNature.NORMAL, null, businessId = "dynamic-browsing")
+                assertEquals(segmentFields + actual.filterKeys { it.startsWith("generated_gesture_") },
+                    dispatched.attributes)
+                assertEquals(segmentFields + mapOf("gesture_segment_elapsed_ms" to "ms300",
+                    "gesture_segment_status" to "COMPLETED"), segmentResult.attributes)
+                for (segment in listOf(dispatched, segmentResult)) {
+                    assertEquals(cycle, segment.cycle)
+                    assertNull(ObservationCodec.validate(segment, submitting = true))
+                    assertEquals(ObservationRejectReason.INVALID_INPUT,
+                        ObservationCodec.validate(segment.copy(attributes = segment.attributes +
+                            (1..(12 - segment.attributes.size)).associate { "extra_$it" to "v" }), submitting = true))
+                    assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                        ObservationCodec.validate(segment.copy(attributes = segment.attributes +
+                            ("password" to "not-allowed")), submitting = true))
+                    assertTrue(pipeline.submit(segment) is ObservationSubmission.Accepted)
+                    val stored = pipeline.recent(0, 256).single { it.eventType == segment.eventType }
+                    assertEquals(action, stored.correlation)
+                    assertEquals(segment.attributes, stored.attributes.filterKeys { it in segment.attributes })
+                    assertEquals(cycle.id, stored.attributes["obs_cycle_id"])
+                    assertFalse("wait_phase" in stored.attributes)
+                    assertFalse("fault_boundary" in stored.attributes)
+                    assertNull(stored.incident)
+                    assertEquals(stored, ObservationCodec.decode(ObservationCodec.encode(stored)))
+                }
                 elapsed.set(TimeUnit.MILLISECONDS.toNanos(1000))
                 assertTrue(pipeline.submit(end) is ObservationSubmission.Accepted)
                 elapsed.set(TimeUnit.MILLISECONDS.toNanos(4000))

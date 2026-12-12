@@ -98,7 +98,14 @@ class FloatingWindowContractTest {
         assertNull(scope("private-messages/7/$root/not-a-digest"))
         assertNull(scope("private-messages/7/not-a-digest/$leaf"))
         assertNull(scope("private-messages/-1/$root/$leaf"))
-        assertNull(scope(null))
+        // The host now owns parsing; the archive must not recreate or reinterpret these identities.
+        for (invalid in listOf(null, "", "private-messages/7", "bad scope/7/$root",
+            "private-messages/-1/$root", "private-messages/no/$root",
+            "private-messages/7/${root.uppercase()}", "private-messages/7/$root/invalid",
+            "$token/extra")) {
+            assertNull("Unexpected scope: $invalid", scope(invalid))
+        }
+        assertEquals(FloatingFactScope(7, root, null), scope("private-messages/7/$root"))
         assertEquals(FloatingFactScope(7, root, leaf), scope("private-messages/7/$root", 7, leaf))
     }
 
