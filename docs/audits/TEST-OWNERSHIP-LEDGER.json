@@ -528,6 +528,7 @@
         "bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText",
         "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
         "fixedPluginSignalsMapToTheirExactFailureKinds",
+        "pluginDeadlineWirePreservesActualClocksWithoutRawContent",
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
         "managerConstructionIsRestrictedToItsExistingSharedFactory",
         "diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics",
@@ -865,6 +866,7 @@
       "report": "app/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.RuntimeObservationContractTest",
       "cases": [
+        "ocrDeadlineEvidenceSurvivesGroupedObservationAdmission",
         "hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary",
         "producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity",
         "hostPreservesReadFailureAndLocalNodeEvidence",
