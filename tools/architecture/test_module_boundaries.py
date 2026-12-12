@@ -742,7 +742,8 @@ class ModuleBoundariesTest(unittest.TestCase):
         for path in ("settings.gradle.kts", "app/build.gradle", "app/src/main/AndroidManifest.xml",
                      verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
-                     "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt"):
+                     "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+                     "ai/api/AiModelSystem.kt", "ai/generation/AiHttp.kt"):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source_root / path, target)
@@ -752,7 +753,8 @@ class ModuleBoundariesTest(unittest.TestCase):
         for before, after in (
             ("ConversationData.forProcess(this, observationOwner?.let", "ConversationData.forProcess(this, requireNotNull(observationOwner).let"),
             ("onStarted = source?.let", "onStarted = requireNotNull(source).let"),
-            ("val observation = source ?: return@forProcess", "val observation = requireNotNull(source)"),
+            ("observation = source?.let { archive ->", "observation = requireNotNull(source).let { archive ->"),
+            ("archive.submit(it, runtimeHandoff = true)", "archive.removedSubmit(it, runtimeHandoff = true)"),
             ("val observation = source ?: return@result", "val observation = requireNotNull(source)"),
             ("val source = observationOwner ?: return@createMessageTransaction", "val source = requireNotNull(observationOwner)"),
             ("publishRuntimeVisual(fact,", "removedRuntimeVisual(fact,"),
@@ -761,7 +763,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("val archiveFactSink: ((RuntimeFact) -> Unit)? = observation?.let { source ->", "val archiveFactSink: ((RuntimeFact) -> Unit)? = requireNotNull(observation).let { source ->"),
             ("segmentSink = archiveFactSink", "segmentSink = null"),
             ("archiveSink = archiveFactSink", "archiveSink = null"),
-            ("uiSink = { fact ->", "uiSink = observation?.let { source -> { fact ->"),
+            ("uiSink = { fact ->\n                publishRuntimeVisual", "uiSink = observation?.let { source -> { fact ->\n                publishRuntimeVisual"),
+            ("uiSink = { fact ->\n                val origin = parseRoundScope", "uiSink = source?.let { { fact ->\n                val origin = parseRoundScope"),
             ("submitRuntimeObservation(source, fact, platform)", "removedRuntimeProjection(source, fact, platform)"),
             ("val record = ObservationRecord.fromRuntime(", "val record = removedRuntimeMapping("),
             ("source.submit(record, fact.faultContext", "source.removedSubmit(record, fact.faultContext"),
@@ -780,6 +783,16 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.observation(self.root)
         host.write_text(original, encoding="utf-8")
         for path, before, after in (
+            ("ai/api/AiModelSystem.kt",
+             "if (observation != null) attributes() else emptyMap()", "attributes()"),
+            ("ai/api/AiModelSystem.kt",
+             "transport.call(snapshot, payload, { validity() == null }, observation != null,",
+             "transport.call(snapshot, payload, { validity() == null }, true,"),
+            ("ai/generation/AiHttp.kt",
+             "if (observe != null && includeObservationFields) System.nanoTime()",
+             "if (observe != null) System.nanoTime()"),
+            ("ai/generation/AiHttp.kt",
+             "observe?.invoke(code, if (includeObservationFields)", "observe?.invoke(code, if (true)"),
             ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
              "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, diagnosticSink != null)",
              "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true)"),

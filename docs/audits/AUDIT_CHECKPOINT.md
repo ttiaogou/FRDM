@@ -1,6 +1,14 @@
 # Main 检查点
 
-## 当前专项｜OCR 插件性能载体按实际消费返回（CI_PENDING）
+## 当前专项｜AI 责任源、网络阶段反馈及归档加工收敛（CI_PENDING）
+
+- 基线 819e109cbd9a825ee82d250e08365016530b12b6，CI48952234359 SUCCESS 已核实；唯一授权候选 integration/five-candidates-20261211，Main 不操作。核对 AGENTS.md、AI/并发/通信/异常/工程验证规则，AI 唯一工厂、生成、HTTP、返回元数据、宿主、普通及反射夹具、架构及T14脚本。
+- 根因：原AI宿主UI与归档共用常驻消费者，导致无归档时仍计算wireDigest、上下文/消息数量、连接/读取限制展示字段、阶段和请求耗时、取消原因/最后阶段及元数据映射；网络阶段仍有实际UI进展需求，不能简单关闭全部回调。原唯一工厂改为实际可空UI/归档两个消费者，原真实源事实、共同安全摘要与原始scope保留，归档属性工厂仅实际归档存在时执行；实际HTTP阶段继续反馈，UI-only时不读归档时钟及不构造归档属性；两个回调异常相互隔离，源头事实分类保持原样（UNKNOWN不改NORMAL）。
+- AI原结果AiResult.metadata含provider/model/usage/finish/内容状态/HTTP状态/脱敏请求ID等仍为现行返回合同，保留；未证明这些公开元数据可退役，不作生产删除。连接/读取超时、readBounded安全时钟、TLS、配置/取消复核、请求协议、输入输出安全、原重试/兜底及实际回复结果不改；无新线程、锁、管理器、业务条件或补偿。归档与UI均不存在时仍保留原不安装传输回调路径。
+- 增强AiModelSystemTest既有两用例：UI-only保持相同生成及真实网络阶段、无归档时钟/属性；两消费者单独抛异常仍保持原结果及另一消费者事实；有归档字段与原阶段保护不删。App阻塞writer组合回归反射构造器迁移至实际六参数签名，原全部断言不改。现有架构检测及变异反证同步独立定位AI、runtime UI接线及网络属性；T14宿主仅UI接线适配。未本地编译、未运行最终严格T14；跨版本OCR真机、AI外部网络真机及其他设备事项仍NOT_RUN。CI_PENDING，不核销。
+- 十一项自检：根因、职责、前置、依赖、副作用、重复、预留、防御源码核对；隔离、异常及完整闭环待CI。下一独立任务文本输入、消息及持久化无消费者加工；浮窗异常、混合断言等效、最终严格T14及五候选闭合保留。
+
+## 最近验收｜OCR 插件性能载体按实际消费返回（CI_PASS 48952234359）
 
 - 基线 8f7044b7bc7f7be162b2f3122b45931d14178597、CI48950030093 SUCCESS 已核实；授权候选 integration/five-candidates-20261211，Main 不操作。阅读 AGENTS.md 及本任务适用规则；反查 shared manager、AIDL detect/recognizeText、OcrResult extras、OcrPerformanceDiagnostics、插件service/relay、SDK结果计时、宿主解析、预览消费、签名许可与v1源复用记录。
 - 裁决：性能数据有既有插件Android Log出口（含空结果）与结果extras独立传输出口；宿主只在实际归档时读取性能，业务读取真实文本、置信、bounds与quad，不依赖这些性能字段；recognizeText只消费字符串。不能以缺诊断pipe判断缺归档（pipe失败/繁忙时结果extras仍是独立证据），也不能用诊断关联ID推断旧调用者意图。

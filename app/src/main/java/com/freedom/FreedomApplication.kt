@@ -181,24 +181,31 @@ class FreedomApplication : Application() {
 
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val source = observationOwner
-        AiModelSystem.forProcess(this) { fact ->
-            val origin = parseRoundScope(fact.diagnosticScope)
-            publishFloating(origin?.scope?.copy(actionId = fact.requestDigest),
-                "ai.generation", if (fact.transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
-                fact.code, fact.nature.toSourceEventNature(),
-                normalEvidence = fact.normalProgressEvidence)
-            val observation = source ?: return@forProcess
-            val record = ObservationRecord.fromAi(
-                code = fact.code, provider = fact.provider?.name, attempt = fact.attempt,
-                elapsedMs = fact.attributes["elapsedMs"],
-                correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                nature = fact.nature.toObservationNature(),
-                transportStage = fact.transportStage
-            ).withRoundOrigin(origin)
-            ObservationRecord.groupedObservationFields(record,
-                fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
-                .forEach { observation.submit(it, runtimeHandoff = true) }
-        }
+        AiModelSystem.forProcess(
+            this,
+            uiSink = { fact ->
+                val origin = parseRoundScope(fact.diagnosticScope)
+                publishFloating(origin?.scope?.copy(actionId = fact.requestDigest),
+                    "ai.generation", if (fact.transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
+                    fact.code, fact.nature.toSourceEventNature(),
+                    normalEvidence = fact.normalProgressEvidence)
+            },
+            observation = source?.let { archive ->
+                { fact ->
+                    val origin = parseRoundScope(fact.diagnosticScope)
+                    val record = ObservationRecord.fromAi(
+                        code = fact.code, provider = fact.provider?.name, attempt = fact.attempt,
+                        elapsedMs = fact.attributes["elapsedMs"],
+                        correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
+                        nature = fact.nature.toObservationNature(),
+                        transportStage = fact.transportStage
+                    ).withRoundOrigin(origin)
+                    ObservationRecord.groupedObservationFields(record,
+                        fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
+                        .forEach { archive.submit(it, runtimeHandoff = true) }
+                }
+            }
+        )
     }
 
     /** Process-owned conversation storage. Observation consumes facts only. */

@@ -27,6 +27,7 @@ internal fun interface AiTransport {
         settings: StoredSettings,
         payload: JSONObject,
         current: () -> Boolean,
+        includeObservationFields: Boolean,
         observe: ((String, Map<String, String>) -> Unit)?
     ): WireResult
 }
@@ -38,13 +39,16 @@ internal class AiHttp(
         settings: StoredSettings,
         payload: JSONObject,
         current: () -> Boolean,
+        includeObservationFields: Boolean,
         observe: ((String, Map<String, String>) -> Unit)?
     ): WireResult {
-        val started = if (observe != null) System.nanoTime() else 0L
-        fun stage(code: String, fields: Map<String, String> = emptyMap()) {
+        val started = if (observe != null && includeObservationFields) System.nanoTime() else 0L
+        fun stage(code: String, fields: () -> Map<String, String> = { emptyMap() }) {
             runCatching {
-                observe?.invoke(code, fields + ("transportElapsedMs" to
-                    ((System.nanoTime() - started).coerceAtLeast(0L) / 1_000_000L).toString()))
+                observe?.invoke(code, if (includeObservationFields) {
+                    fields() + ("transportElapsedMs" to
+                        ((System.nanoTime() - started).coerceAtLeast(0L) / 1_000_000L).toString())
+                } else emptyMap())
             }
         }
         stage("HTTP_CALL_STARTED")
@@ -87,10 +91,12 @@ internal class AiHttp(
                         !it.contains(settings.key) &&
                         AiProtocol.redact(it) == it
                 } else null
-            if (observe != null) stage("HTTP_RESPONSE_HEADERS_RECEIVED", buildMap {
-                put("httpStatus", status.toString())
-                providerId?.let { put("providerRequestId", it) }
-            })
+            stage("HTTP_RESPONSE_HEADERS_RECEIVED") {
+                buildMap {
+                    put("httpStatus", status.toString())
+                    providerId?.let { put("providerRequestId", it) }
+                }
+            }
             if (status !in 200..299) {
                 val errorBody = try {
                     connection.errorStream?.use {

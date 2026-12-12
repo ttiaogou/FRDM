@@ -766,7 +766,16 @@ def observation(root):
     assert 'requestId, "REQUEST_PERFORMANCE",' in ocr_plugin and "OcrPluginContract.EXTRA_QUAD," in ocr_plugin, "Preserve plugin-local performance evidence and recognition geometry"
     assert "onStarted = source?.let" in host_code, "Observation-only input start must not install an empty consumer"
     assert "val source = observationOwner ?: return@createMessageTransaction" in host_code
-    assert "val observation = source ?: return@forProcess" in host_code
+    ai_consumer = host_code.split("private val aiOwner", 1)[1].split("private val conversationData", 1)[0]
+    assert "uiSink = { fact ->" in ai_consumer and "observation = source?.let { archive ->" in ai_consumer, "AI presentation and archive must be independently installed"
+    ai_ui, ai_archive = ai_consumer.split("observation = source?.let { archive ->", 1)
+    assert "publishFloating(" in ai_ui and "ObservationRecord" not in ai_ui, "AI presentation must not construct archive records"
+    assert "ObservationRecord.fromAi(" in ai_archive and "archive.submit(it, runtimeHandoff = true)" in ai_archive and "publishFloating(" not in ai_archive, "AI archive must preserve typed facts and stay independent of UI"
+    ai_model = code_without_comments((root / "ai/api/AiModelSystem.kt").read_text(encoding="utf-8"))
+    ai_http = code_without_comments((root / "ai/generation/AiHttp.kt").read_text(encoding="utf-8"))
+    assert "if (observation != null) attributes() else emptyMap()" in ai_model, "AI archive attributes must be lazy"
+    assert "transport.call(snapshot, payload, { validity() == null }, observation != null," in ai_model, "AI network diagnostic fields must follow the actual archive consumer"
+    assert "if (observe != null && includeObservationFields) System.nanoTime()" in ai_http and "observe?.invoke(code, if (includeObservationFields)" in ai_http, "AI UI-only transport progress must not compute archive fields"
     assert "val observation = source ?: return@result" in host_code
     assert "ObservationRecord.fromLifecycle(" in activity and "ObservationRecord.fromUi(" in activity
     assert "ObservationRecord(" not in host_code and "ObservationRecord(" not in activity, "Retired host-specific record construction"

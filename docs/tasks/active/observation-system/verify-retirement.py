@@ -279,13 +279,13 @@ def retire(root):
                  "    }\n\n")
     replace_span(root, app, "    private val aiOwner: AiModelSystem", "    /** Process-owned conversation storage.",
                  "    private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"
-                 "        AiModelSystem.forProcess(this) { fact ->\n"
+                 "        AiModelSystem.forProcess(this, uiSink = { fact ->\n"
                  "            val origin = parseFloatingScope(fact.diagnosticScope)\n"
                  "            publishFloating(origin?.copy(actionId = fact.requestDigest),\n"
                  "                \"ai.generation\", if (fact.transportStage) \"MODEL_TRANSPORT_STAGE\" else \"MODEL_ATTEMPT\",\n"
                  "                fact.code, fact.nature.toSourceEventNature(),\n"
                  "                normalEvidence = fact.normalProgressEvidence)\n"
-                 "        }\n"
+                 "        })\n"
                  "    }\n\n")
     replace_span(root, app, "    private val conversationData: ConversationData", "    private val textInput",
                  "    private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"

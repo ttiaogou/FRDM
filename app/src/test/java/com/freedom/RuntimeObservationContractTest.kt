@@ -1575,8 +1575,8 @@ class RuntimeObservationContractTest {
             val delay: (Long) -> Unit = { error("Successful and cancelled requests must not retry") }
             val clock: () -> Long = { 100L }
             val model = AiModelSystem::class.java.getDeclaredConstructor(repositoryType, transportType,
-                Function1::class.java, Function0::class.java, Function1::class.java)
-                .apply { isAccessible = true }.newInstance(repository, http, delay, clock, report) as AiModelSystem
+                Function1::class.java, Function0::class.java, Function1::class.java, Function1::class.java)
+                .apply { isAccessible = true }.newInstance(repository, http, delay, clock, null, report) as AiModelSystem
             val rootId = "a".repeat(64)
             val leaf = "b".repeat(64)
             val scope = "private-messages/7/$rootId/$leaf"

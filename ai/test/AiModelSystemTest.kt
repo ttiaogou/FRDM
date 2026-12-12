@@ -18,19 +18,36 @@ class AiModelSystemTest {
             return load()
         }
     }
-    private class Fixture(reportFacts: Boolean = true) {
+    private class Fixture(
+        reportFacts: Boolean = true,
+        reportUi: Boolean = false,
+        failUi: Boolean = false,
+        failArchive: Boolean = false
+    ) {
         val store = Memory()
         val payloads = mutableListOf<JSONObject>()
         val waits = mutableListOf<Long>()
         val facts = mutableListOf<AiFact>()
+        val visualFacts = mutableListOf<AiFact>()
+        val observationFields = mutableListOf<Boolean>()
+        var archiveClockReads = 0
         val replies = ArrayDeque<WireResult>()
         var onDelay: () -> Unit = {}
         var onTransport: ((String, Map<String, String>) -> Unit) -> Unit = {}
-        val system = AiModelSystem(store, AiTransport { _, payload, current, observe ->
+        val system = AiModelSystem(store, AiTransport { _, payload, current, includeObservationFields, observe ->
             assertTrue(current()); payloads += payload
+            observationFields += includeObservationFields
             observe?.let(onTransport)
             replies.removeFirst()
-        }, { waits += it; onDelay() }, { 100L }, if (reportFacts) ({ fact -> facts += fact }) else null)
+        }, { waits += it; onDelay() }, { archiveClockReads++; 100L },
+            if (reportUi) ({ fact ->
+                visualFacts += fact
+                if (failUi) error("presentation failure")
+            }) else null,
+            if (reportFacts) ({ fact ->
+                facts += fact
+                if (failArchive) error("archive failure")
+            }) else null)
         fun configure() {
             system.saveModel(ModelSettings(), KeyChange.Replace("unit-test-key"))
         }
@@ -67,6 +84,38 @@ class AiModelSystemTest {
         assertEquals(f.payloads.single().toString(), without.payloads.single().toString())
         assertTrue(without.facts.isEmpty())
         assertEquals(1, scopeReads)
+        assertEquals(0, without.archiveClockReads)
+        assertEquals(listOf(false), without.observationFields)
+
+        val uiOnly = Fixture(reportFacts = false, reportUi = true)
+        uiOnly.configure()
+        uiOnly.replies += uiOnly.reply()
+        uiOnly.onTransport = { emit -> emit("HTTP_RESPONSE_BODY_READ", mapOf("archiveOnly" to "1")) }
+        val visualDecision = uiOnly.system.generate(request) as AiResult.Decision
+        assertEquals(decision.draft, visualDecision.draft)
+        assertEquals(1, visualDecision.attempts)
+        assertEquals(listOf(false), uiOnly.observationFields)
+        assertEquals(0, uiOnly.archiveClockReads)
+        assertTrue(uiOnly.facts.isEmpty())
+        assertEquals(listOf("ATTEMPT", "HTTP_RESPONSE_BODY_READ", "REPLY"), uiOnly.visualFacts.map { it.code })
+        assertTrue(uiOnly.visualFacts.all { it.attributes.isEmpty() && it.diagnosticScope == scope })
+        assertTrue(uiOnly.visualFacts[1].transportStage)
+        assertTrue(uiOnly.visualFacts[1].normalProgressEvidence)
+        assertEquals(attempt.requestDigest, uiOnly.visualFacts.first().requestDigest)
+        assertEquals(2, scopeReads)
+
+        for ((failUi, failArchive) in listOf(true to false, false to true)) {
+            val both = Fixture(reportUi = true, failUi = failUi, failArchive = failArchive)
+            both.configure()
+            both.replies += both.reply()
+            both.onTransport = { emit -> emit("HTTP_RESPONSE_BODY_READ", mapOf("transportElapsedMs" to "12")) }
+            assertTrue(both.system.generate(request) is AiResult.Decision)
+            assertEquals(listOf(true), both.observationFields)
+            assertEquals(listOf("ATTEMPT", "HTTP_RESPONSE_BODY_READ", "REPLY"), both.facts.map { it.code })
+            assertEquals(both.facts.map { it.code }, both.visualFacts.map { it.code })
+            assertEquals("12", both.facts[1].attributes["transportElapsedMs"])
+            assertEquals("30000", both.facts.first().attributes["connectTimeoutMs"])
+        }
     }
 
     @Test fun transportFactsAndResponseMetadataSurviveCallerCancellation() {
@@ -116,7 +165,7 @@ class AiModelSystemTest {
         }
         val stages = mutableListOf<Pair<String, Map<String, String>>>()
         val transport = AiHttp { connection }
-        val result = transport.call(f.store.stored, JSONObject().put("test", "value"), { true }) { code, fields ->
+        val result = transport.call(f.store.stored, JSONObject().put("test", "value"), { true }, true) { code, fields ->
             stages += code to fields
         }
         assertTrue(result is WireResult.Body)
@@ -133,7 +182,7 @@ class AiModelSystemTest {
 
         stages.clear()
         var active = true
-        val cancelled = transport.call(f.store.stored, JSONObject(), { active }) { code, fields ->
+        val cancelled = transport.call(f.store.stored, JSONObject(), { active }, true) { code, fields ->
             stages += code to fields
             if (code == "HTTP_RESPONSE_HEADERS_RECEIVED") active = false
         }
@@ -141,11 +190,25 @@ class AiModelSystemTest {
         assertTrue(stages.any { it.first == "HTTP_RESPONSE_HEADERS_RECEIVED" })
         assertFalse(stages.any { it.first == "HTTP_RESPONSE_BODY_READ" })
 
+        stages.clear()
         disconnected = false
-        val without = transport.call(f.store.stored, JSONObject(), { true }, null)
+        val visualOnly = transport.call(f.store.stored, JSONObject(), { true }, false) { code, fields ->
+            stages += code to fields
+        } as WireResult.Body
+        assertEquals("request-123", visualOnly.metadata.providerRequestId)
+        assertTrue(disconnected)
+        assertEquals(listOf(
+            "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
+            "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
+            "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
+        ), stages.map { it.first })
+        assertTrue(stages.all { it.second.isEmpty() })
+
+        disconnected = false
+        val without = transport.call(f.store.stored, JSONObject(), { true }, false, null)
         assertTrue(without is WireResult.Body)
         assertTrue(disconnected)
-        val rejected = transport.call(f.store.stored, JSONObject(), { false }, null)
+        val rejected = transport.call(f.store.stored, JSONObject(), { false }, false, null)
         assertEquals(AiError.CANCELLED, (rejected as WireResult.Error).code)
     }
 
