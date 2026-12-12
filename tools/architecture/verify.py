@@ -760,6 +760,11 @@ def observation(root):
     ocr_manager = code_without_comments((root / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8"))
     ocr_plugin = code_without_comments((root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt").read_text(encoding="utf-8"))
     assert "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, diagnosticSink != null)" in ocr_manager, "OCR result performance must follow its archive consumer"
+    assert "val attemptsUsed = if (uiSink != null || diagnosticSink != null) AtomicInteger(0) else null" in ocr_manager, "OCR attempt statistics require an actual terminal fact consumer"
+    recovery_report = ocr_manager.split("private fun rememberVerifiedRecovery(", 1)[1].split("private fun getOrBindPlugin(", 1)[0]
+    assert "if (diagnosticSink == null) return" in recovery_report and recovery_report.index("if (diagnosticSink == null) return") < recovery_report.index("val recorded = synchronized(lock)"), "OCR recovery evidence must not acquire the binding lock without an archive"
+    assert "val recoveryCompleted = diagnosticSink != null && synchronized(lock)" in ocr_manager, "OCR completed recovery evidence requires the archive"
+    assert "if (diagnosticSink != null && requestGeneration < 0L)" in ocr_manager, "OCR pre-admission physical outcome is archive-only"
     assert "includeResultPerformance = options.extras?.getBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true) ?: true" in ocr_plugin, "Legacy OCR callers must retain the existing optional result metadata"
     assert "detectInternal(imageFd, options, includeResultPerformance = false).map { it.text.orEmpty() }" in ocr_plugin, "Text-only calls must not attach unused result performance"
     assert "if (includeResultPerformance && index == 0) extras?.putAll(performance)" in ocr_plugin, "Only requested first-row performance may be attached"

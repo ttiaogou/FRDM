@@ -1,6 +1,14 @@
 # Main 检查点
 
-## 当前专项｜混合测试正反交叉总校验（PARTIAL，CI_PENDING）
+## 当前专项｜无消费者加工语义反查：OCR宿主物理终态与恢复证据（PARTIAL，CI_PENDING）
+
+- 固定基线193eebcff85e57af05c4a01f58c86e279b9b8aa5，CI48966532748 必要作业全部SUCCESS、CodeQL skipped。授权 integration/five-candidates-20261211，Main及源分支不操作。读取AGENTS、第0/11/12/14/15分片及两治理规则。
+- 复核Runtime.factLocked共同UI事实及archive专属投影、reportWaitFact和segment消费者；AI generate/report及AiHttp阶段字段和计时；InputExecution可空真实回调；ConversationData事实安全调用惰性digest；MessageTransaction.publishFact/帧可空工厂；AccessibilityDiagnostics分流、GestureEngine可空segment。前批原位收敛和独立CI证据有效，未重做。此次为重点源端复查，不将符号扫描冒充全仓无残留证明。
+- 新增OCR双父整合后残留证据：OcrManager.recognize/recognizeOwned attemptsUsed只在调用者/物理终态事实读取，无消费不分配AtomicInteger；调用者结果分类仅终态消费者需要，物理结果/迟到取消故障的额外归档分类仅archive需要；Binder异常的额外类型映射仅archive消费，原异常传播不变。pendingRecoveryRegistrationGeneration/pendingRecoveryProxyGeneration仅用于rememberVerifiedRecovery和成功后证据匹配/清理，不参与实际恢复裁决；缺archive时直接不维护、不进入专属记录锁与成功匹配锁。实际reconnectVerified、绑定epoch、activeRequestGeneration、requestId、物理slot、deadline、状态机、物理失败退休、回执及异常全部保留；不得为剥离删除权威事实。
+- 插件OcrPluginService.detectInternal/Log.withRequest/mirror：诊断pipe无FD即不建Journal，不编码、关联或记录丢弃；EXTRA_INCLUDE_RESULT_PERFORMANCE按archive选择返回载体，旧v1调用缺偏好仍默认true，文本入口false；本地Log.i/w/e为独立消费端，performanceExtras仍供REQUEST_PERFORMANCE日志和请求的旧结果extras，不判为无消费者。真实quad、宿主deadline、native guard/termination及类型失败合同独立保留。跨版本设备和高压实测仍NOT_RUN；本地日志范围与T14最终剥离白名单须按真实消费端明确裁决，不能直接删除。
+- 原位修改OcrManager及唯一架构检测/原变异测试，新增4个变异反证，不增测试文件/用例名称、不改协议/业务/回归有效断言/CI。十一项静态自检：收敛实际归档专属加工根因，保留UI消费者、唯一权威与原恢复链，不增反向条件、补偿、依赖、状态所有者或调度。CI_PENDING、本地完整编译未执行。余下：宿主其他管理路径与插件deadline日志加工细粒度、所有剩余标量及完整T14严格剥离探针（需适配此次原位guard）、最终五候选闭合。未核销。
+
+## 最近验收｜混合测试正反交叉总校验（PARTIAL，CI_PASS 48966532748）
 
 - 固定基线3ca0b5c90f37d7d9c8f460222733504a9d930edc，CI48965738711 必要作业全部SUCCESS、CodeQL skipped。授权 integration/five-candidates-20261211；Main及源分支不操作。阅读AGENTS、第0/2/4/11/12/13/14/15分片及两治理规则。
 - 反向回读：两份原宿主文件与36c767279ee0e58324efb1cb36f3f951b55ac73f完整内容相同，RuntimeObservationContractTest blob ed359da962d2eae96e05f4272f9f5e217eb2d8ff，OcrPreviewScreensContractTest blob 49a4c1b29a367d3248f6a215b15b7b99951e6f23。共14宿主用例（原13+deadline）、15 OCR UI用例（含5纯UI）；没有退役、跳过或削弱。正向按各用例断言组核对现有独立保护，以下是严格T14迁移映射，不授权在正式树删除混合测试。

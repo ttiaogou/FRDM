@@ -743,7 +743,7 @@ class OcrManager private constructor(
             runCatching { diagnosticScope?.invoke() }.getOrNull()
         } else null)
         val token = cancellation ?: OcrRequestCancellation()
-        val attemptsUsed = AtomicInteger(0)
+        val attemptsUsed = if (uiSink != null || diagnosticSink != null) AtomicInteger(0) else null
         var ownsSlot = false
         var requestOutcome = "FAILURE"
         var requestFailureKind: OcrPluginFailureKind? = null
@@ -798,16 +798,18 @@ class OcrManager private constructor(
             }
             ownsSlot = false
             val lines = awaitOcrOperation(physical, token, hostDeadlineElapsedMs, SystemClock::elapsedRealtime)
-            requestOutcome = if (lines.isEmpty()) "EMPTY" else "SUCCESS"
+            if (attemptsUsed != null) requestOutcome = if (lines.isEmpty()) "EMPTY" else "SUCCESS"
             return lines
         } catch (failure: Exception) {
-            val kind = when (failure) {
-                is InterruptedException, is OcrRequestCancelledException -> OcrPluginFailureKind.REQUEST_CANCELLED
-                is CancellationException -> OcrPluginFailureKind.REQUEST_INVALIDATED
-                else -> failure.asOcrPluginException().failureKind
+            if (attemptsUsed != null) {
+                val kind = when (failure) {
+                    is InterruptedException, is OcrRequestCancelledException -> OcrPluginFailureKind.REQUEST_CANCELLED
+                    is CancellationException -> OcrPluginFailureKind.REQUEST_INVALIDATED
+                    else -> failure.asOcrPluginException().failureKind
+                }
+                requestFailureKind = kind
+                requestOutcome = ocrDiagnosticOutcome(kind.name)
             }
-            requestFailureKind = kind
-            requestOutcome = ocrDiagnosticOutcome(kind.name)
             if (failure is InterruptedException) {
                 token.cancel()
                 Thread.currentThread().interrupt()
@@ -817,7 +819,7 @@ class OcrManager private constructor(
         } finally {
             if (ownsSlot) operationGate.release()
             if (uiSink != null || diagnosticSink != null) emitFact(
-                origin, "OCR_CLIENT_REQUEST_FINISHED", requestId, attemptsUsed.get().takeIf { it > 0 },
+                origin, "OCR_CLIENT_REQUEST_FINISHED", requestId, attemptsUsed?.get()?.takeIf { it > 0 },
                 result = requestOutcome, failureKind = requestFailureKind,
                 elapsedMs = if (diagnosticSink != null) SystemClock.elapsedRealtime() - receivedAt else null,
                 faultConfirmed = requestFailureKind?.let { kind ->
@@ -839,7 +841,7 @@ class OcrManager private constructor(
         receivedAt: Long,
         hostDeadlineElapsedMs: Long,
         cancellation: OcrRequestCancellation,
-        attemptsUsed: AtomicInteger
+        attemptsUsed: AtomicInteger?
     ): List<OcrLineResult> {
         var requestGeneration = -1L
         fun requireCurrentRead() {
@@ -864,7 +866,7 @@ class OcrManager private constructor(
             var lastFailure: OcrPluginException? = null
 
             for (attempt in 1..MAX_REQUEST_ATTEMPTS) {
-                attemptsUsed.set(attempt)
+                attemptsUsed?.set(attempt)
                 var phase = RequestPhase.BIND
                 var requestPlugin: BoundOcrPlugin? = null
                 var requestProxy: OcrBinderSnapshot? = null
@@ -989,18 +991,20 @@ class OcrManager private constructor(
                         }
                     } catch (failure: Throwable) {
                         detectFailure = failure
-                        val kind = (failure as? Exception)?.let {
-                            when (it) {
-                                is OcrRequestCancelledException -> OcrPluginFailureKind.REQUEST_CANCELLED
-                                is CancellationException -> OcrPluginFailureKind.REQUEST_INVALIDATED
-                                else -> it.asOcrPluginException().failureKind
+                        if (diagnosticSink != null) {
+                            val kind = (failure as? Exception)?.let {
+                                when (it) {
+                                    is OcrRequestCancelledException -> OcrPluginFailureKind.REQUEST_CANCELLED
+                                    is CancellationException -> OcrPluginFailureKind.REQUEST_INVALIDATED
+                                    else -> it.asOcrPluginException().failureKind
+                                }
                             }
+                            emitFact(origin,
+                                "OCR_CLIENT_BINDER_CALL_FAILED", requestId, attempt, "BINDER_IN_FLIGHT",
+                                result = kind?.let { ocrDiagnosticOutcome(it.name) } ?: "FAILURE",
+                                failureKind = kind, elapsedMs = binderCallStartedAt?.let { SystemClock.elapsedRealtime() - it }
+                            )
                         }
-                        emitFact(origin, 
-                            "OCR_CLIENT_BINDER_CALL_FAILED", requestId, attempt, "BINDER_IN_FLIGHT",
-                            result = kind?.let { ocrDiagnosticOutcome(it.name) } ?: "FAILURE",
-                            failureKind = kind, elapsedMs = binderCallStartedAt?.let { SystemClock.elapsedRealtime() - it }
-                        )
                         throw failure
                     } finally {
                         runCatching { options.extras?.remove(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD) }
@@ -1079,7 +1083,7 @@ class OcrManager private constructor(
                         }
                         throw CancellationException("OCR_RESULT_GENERATION_RETIRED")
                     }
-                    val recoveryCompleted = synchronized(lock) {
+                    val recoveryCompleted = diagnosticSink != null && synchronized(lock) {
                         if (pendingRecoveryRegistrationGeneration == callProxy.registrationGeneration &&
                             pendingRecoveryProxyGeneration == callProxy.proxyGeneration &&
                             activePlugin === plugin &&
@@ -1090,7 +1094,7 @@ class OcrManager private constructor(
                             true
                         } else false
                     }
-                    if (recoveryCompleted && diagnosticSink != null) {
+                    if (recoveryCompleted) {
                         emitDiagnostic(origin, 
                             "OCR_BINDER_RECOVERY requestId=$requestId;attempt=$attempt;stage=ENGINE_ESTABLISHED;" +
                                 "registrationGeneration=${callProxy.registrationGeneration};proxyGeneration=${callProxy.proxyGeneration};" +
@@ -1101,8 +1105,10 @@ class OcrManager private constructor(
                                 "requestGeneration=$requestGeneration;results=${result.size};textLines=${lines.size};empty=${lines.isEmpty()}"
                         )
                     }
-                    requestFailureKind = null
-                    requestOutcome = if (lines.isEmpty()) "EMPTY" else "SUCCESS"
+                    if (diagnosticSink != null) {
+                        requestFailureKind = null
+                        requestOutcome = if (lines.isEmpty()) "EMPTY" else "SUCCESS"
+                    }
                     return lines
                 } catch (caught: Exception) {
                     val failure = when {
@@ -1116,8 +1122,10 @@ class OcrManager private constructor(
                             else -> OcrPluginFailureKind.REQUEST_INVALIDATED
                         }
                         val physicalFailure = ocrPhysicalFailureAfterCancellation(caught)
-                        requestFailureKind = physicalFailure ?: cancellationKind
-                        requestOutcome = ocrDiagnosticOutcome((physicalFailure ?: cancellationKind).name)
+                        if (diagnosticSink != null) {
+                            requestFailureKind = physicalFailure ?: cancellationKind
+                            requestOutcome = ocrDiagnosticOutcome((physicalFailure ?: cancellationKind).name)
+                        }
                         // The caller has left, but this worker still owns the serial physical slot.
                         // A real late transport/engine failure must retire the old binding, not
                         // advertise it as healthy. Never retry the cancelled input.
@@ -1154,9 +1162,11 @@ class OcrManager private constructor(
                     } else failure.asOcrPluginException()
                     lastFailure = typed
                     val alreadyTimedOut = stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT
-                    requestFailureKind = typed.failureKind
-                    requestOutcome = if (alreadyTimedOut || typed.failureKind.isOcrTimeoutKind())
-                        "TIMEOUT" else ocrDiagnosticOutcome(typed.failureKind.name)
+                    if (diagnosticSink != null) {
+                        requestFailureKind = typed.failureKind
+                        requestOutcome = if (alreadyTimedOut || typed.failureKind.isOcrTimeoutKind())
+                            "TIMEOUT" else ocrDiagnosticOutcome(typed.failureKind.name)
+                    }
                     val nextState = typed.failureKind.toLifecycleState()
                     if (!alreadyTimedOut) {
                         transition(origin, 
@@ -1226,7 +1236,7 @@ class OcrManager private constructor(
             throw lastFailure ?: OcrPluginException("OCR 请求未执行", failureKind = OcrPluginFailureKind.UNKNOWN)
         } catch (failure: Exception) {
             // Pre-admission rejection belongs to the same received request.
-            if (requestGeneration < 0L) {
+            if (diagnosticSink != null && requestGeneration < 0L) {
                 val kind = when (failure) {
                     is OcrRequestCancelledException -> OcrPluginFailureKind.REQUEST_CANCELLED
                     is CancellationException -> OcrPluginFailureKind.REQUEST_INVALIDATED
@@ -1245,7 +1255,7 @@ class OcrManager private constructor(
             }
             if (requestGeneration >= 0L) scheduleIdleUnbind()
             if (diagnosticSink != null) emitFact(origin, "OCR_CLIENT_PHYSICAL_REQUEST_FINISHED", requestId,
-                attemptsUsed.get().takeIf { it > 0 }, result = requestOutcome,
+                attemptsUsed?.get()?.takeIf { it > 0 }, result = requestOutcome,
                 failureKind = requestFailureKind, elapsedMs = SystemClock.elapsedRealtime() - receivedAt)
         }
     }
@@ -1334,6 +1344,7 @@ class OcrManager private constructor(
         attempt: Int,
         requestGeneration: Long? = null,
     ) {
+        if (diagnosticSink == null) return
         val recorded = synchronized(lock) {
             if (activePlugin !== plugin || !plugin.isProxyVerified(proxy)) false else {
                 pendingRecoveryRegistrationGeneration = proxy.registrationGeneration
@@ -1341,7 +1352,7 @@ class OcrManager private constructor(
                 true
             }
         }
-        if (recorded && diagnosticSink != null) {
+        if (recorded) {
             emitDiagnostic(origin, 
                 "OCR_BINDER_RECOVERY requestId=$requestId;attempt=$attempt;stage=BINDER_VERIFIED;" +
                     "registrationGeneration=${proxy.registrationGeneration};proxyGeneration=${proxy.proxyGeneration};" +
