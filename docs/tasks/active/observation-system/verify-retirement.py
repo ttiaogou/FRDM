@@ -1752,6 +1752,83 @@ def retire_runtime_gesture_projection(root):
 
 
 
+
+def retire_child_result_archive_projection(root):
+    # The real parent token and typed result remain on the issued child
+    # capability and in the parent's callback. Only their archive copy is gone.
+    types = "runtime/api/RuntimeTypes.kt"
+    edit(root, types, "    val parentTransactionId: String? = null,\n", "")
+    edit(root, types, "    val childResultStatus: ChildResult.Status? = null,\n", "")
+    runtime = "runtime/control/PublicRuntimeImpl.kt"
+    edit(root, runtime, "        childResultStatus: ChildResult.Status? = null,\n", "")
+    edit(root, runtime,
+         """                    (owner as? ChildAuthorization)?.parentToken?.takeIf {
+                        kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
+                            RuntimeFactKind.CHILD_RESULT_REJECTED)
+                    }?.let(::diagnosticId), childResultStatus, nature,""",
+         "                    nature,")
+    edit(root, runtime, "                owner = child, childResultStatus = result.status,\n",
+         "                owner = child,\n")
+    test = "runtime/test/RuntimeAuthorizationTest.kt"
+    p = root / test
+    source = p.read_text(encoding="utf-8")
+    case = "    @Test fun onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff()"
+    start = source.index(case)
+    end = source.index("\n    @Test fun ", start + len(case))
+    body = source[start:end]
+    old = "            val authorization = runtime.authorizeChild(root, business.version(), child) { _, _ -> }!!"
+    assert body.count(old) == 1
+    body = body.replace(old, """            val delivered = CopyOnWriteArrayList<Pair<ChildAuthorization, ChildResult>>()
+            val authorization = runtime.authorizeChild(root, business.version(), child) { owner, result ->
+                delivered += owner to result
+            }!!
+            assertEquals(root.token, authorization.parentToken)""")
+    old = "            assertEquals(granted.transactionId, childGrant.parentTransactionId)\n"
+    assert body.count(old) == 1
+    body = body.replace(old, "")
+    old = """            assertEquals(granted.transactionId, childConsumed.parentTransactionId)
+            assertEquals(ChildResult.Status.COMPLETED, childConsumed.childResultStatus)"""
+    assert body.count(old) == 1
+    body = body.replace(old, """            assertEquals(1, delivered.size)
+            assertSame(authorization, delivered.single().first)
+            assertSame(success, delivered.single().second)
+            assertEquals(ChildResult.Status.COMPLETED, delivered.single().second.status)
+            assertTrue(delivered.single().second.returnedToParent)""")
+    old = "            assertFalse(runtime.completeChild(authorization, child.version(), success))"
+    assert body.count(old) == 1
+    body = body.replace(old, old + "\n            assertTrue(delivered.isEmpty())")
+    p.write_text(source[:start] + body + source[end:], encoding="utf-8")
+    for name in sorted(verify.tracked_paths(root)):
+        f = root / name
+        if f.is_file() and f.suffix == ".kt":
+            assert not re.search(r"\b(?:parentTransactionId|childResultStatus)\b",
+                                 f.read_text(encoding="utf-8")), name
+    print("S1: retired archive-only parent digest and duplicate result status; actual issued capability and direct result callback protected", flush=True)
+
+
+def strengthen_detached_message_regression(root):
+    # The pre-send refresh may occur after editor writes. Count actual
+    # reconciliation until the first physical send, not only before writing.
+    test = "transactions/test/MessageTransactionTest.kt"
+    edit(root, test, "if (preparedThisInvocation && writes.isEmpty() && sends == 0 && result != null)",
+         "if (preparedThisInvocation && sends == 0 && result != null)")
+    edit(root, test,
+         """                if (reportFacts) {
+                    assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })
+                    assertTrue(revisionDuringReuse)
+                    assertTrue(preWriteReuse >= 2)
+                    assertEquals(0, preWriteNewAlignment)
+                    assertTrue(receiptVersions.distinct().size >= 2)""",
+         """                // Verify the actual data owner and independent receipt samples
+                // in both the UI-fact and no-fact execution paths.
+                assertTrue(preWriteReuse >= 2)
+                assertEquals(0, preWriteNewAlignment)
+                assertTrue(receiptVersions.distinct().size >= 2)
+                if (reportFacts) {
+                    assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })""")
+    print("S3: actual pre-input/pre-send reuse and distinct receipt observations protected even without a fact consumer", flush=True)
+
+
 def close_verified_semantic_gaps(root):
     # S1: the platform's obstruction remains an actual read rejection and
     # action safety input. Only the unused RuntimeFact copy is removed.
@@ -2100,6 +2177,7 @@ def final_retirement_evidence(root, app_apks, ocr_apks, scanned):
         "limitations": [
             "Case presence and successful execution alone do not prove assertion-level equivalence; review original and changed mixed tests in the diff.",
             "S1 obstruction projection and three S3 regression gaps addressed. S2 detached HOME/removeView exception disposition, remaining scalar consumers and other mixed assertions remain open; do not promote engineering T14 to semantic closure.",
+            "Additional S1 parent digest and child result duplicate removed; actual direct callback and actual message data/receipt assertions strengthened in both fact-consumer paths. Remaining scalar and mixed test verdicts are not closed.",
             "Runtime scalar source facts (round outcome, actual wait limit, parent/child identity, rejection stage and real receipt status) remain; no claim that every field is consumed by UI.",
             "Listed-symbol scan cannot prove absence of all semantically equivalent unnamed code.",
             "Real Android device behavior NOT_RUN.",
@@ -2376,6 +2454,8 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     retire_runtime_gesture_projection(root)
     retire_runtime_archive_objects(root)
     close_verified_semantic_gaps(root)
+    retire_child_result_archive_projection(root)
+    strengthen_detached_message_regression(root)
     print_mixed_host_regression_mapping(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
