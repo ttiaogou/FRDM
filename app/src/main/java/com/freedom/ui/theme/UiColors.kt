@@ -26,6 +26,7 @@ object UiColors {
     val ageInput = R.color.freedom_age_input
     val ageStroke = R.color.freedom_age_stroke
     val runWaiting = R.color.freedom_run_waiting
+    val runAttention = R.color.freedom_run_attention
     val runPressed = R.color.freedom_run_pressed
 }
 
