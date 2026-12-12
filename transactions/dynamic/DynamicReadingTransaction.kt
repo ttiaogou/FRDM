@@ -203,7 +203,7 @@ internal class DynamicReadingTransaction(
                             if (settled && status == GestureStatus.COMPLETED && unchanged) {
                                 val reason = "DYNAMIC_${p.kind.name}_NO_PROGRESS"
                                 failureReason = failureReason ?: reason
-                                runtime.reportPageFact(auth, reason, RuntimeFactNature.FAULT)
+                                runtime.reportPageFact(auth, reason, RuntimeFactNature.FAULT, actionId = p.id)
                             } else {
                                 // Missing or unexpected progress is not a confirmed fault,
                                 // but cannot be promoted to a successful detail result.

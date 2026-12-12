@@ -952,7 +952,9 @@ class RuntimeObservationContractTest {
         runtime.installRuntimeFactSink(segmentSink = { fact ->
             records.add(fact to submitRuntimeObservation(observation, fact, platform))
         }) { fact ->
-            if (fact.kind in setOf(RuntimeFactKind.ADMISSION, RuntimeFactKind.CHILD_AUTHORIZED,
+            if (fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason == "TEST_ACTION_RESULT_UNCONFIRMED") {
+                records.add(fact to submitRuntimeObservation(observation, fact, platform))
+            } else if (fact.kind in setOf(RuntimeFactKind.ADMISSION, RuntimeFactKind.CHILD_AUTHORIZED,
                     RuntimeFactKind.CHILD_RESULT_CONSUMED, RuntimeFactKind.ACTION_REQUESTED,
                     RuntimeFactKind.ACTION_DISPATCHED, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
                     RuntimeFactKind.ACTION_RESULT, RuntimeFactKind.ACTION_CHANNEL_RELEASED)) {
@@ -1078,6 +1080,8 @@ class RuntimeObservationContractTest {
             callback.onDrained(request.id)
             assertEquals(listOf(request.id), drained.toList())
             assertTrue(runtime.isCurrent(second))
+            runtime.reportPageFact(second, "TEST_ACTION_RESULT_UNCONFIRMED", RuntimeFactNature.ANOMALY,
+                actionId = request.id)
             val fresh = nestedPage.get().version
             await { nestedPage.get().version > fresh || runtime.isPageCurrent(second, nestedPage.get()) }
             val before = childPage.get().version
@@ -1100,6 +1104,10 @@ class RuntimeObservationContractTest {
             val drain = records.single { it.first.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED }
             val dispatched = records.single { it.first.kind == RuntimeFactKind.ACTION_DISPATCHED }
             val segment = records.single { it.first.kind == RuntimeFactKind.ACTION_SEGMENT_DISPATCHED }
+            val sourceIssue = records.single { it.first.reason == "TEST_ACTION_RESULT_UNCONFIRMED" }
+            assertEquals(action.first.actionId, sourceIssue.first.actionId)
+            assertEquals(action.first.transactionId, sourceIssue.first.transactionId)
+            assertEquals(RuntimeFactNature.ANOMALY, sourceIssue.first.nature)
             assertEquals(2, grants.size)
             assertEquals(2, handoffs.size)
             assertEquals(grants[0].first.transactionId, grants[1].first.parentTransactionId)
@@ -1112,7 +1120,7 @@ class RuntimeObservationContractTest {
             assertEquals("platform_callback_timeout", action.first.reason)
             assertTrue(action.first.faultConfirmed)
             assertNotNull(action.first.faultContext)
-            val ordered = listOf(grants[0], grants[1], dispatched, segment, action, drain, handoffs[0], handoffs[1])
+            val ordered = listOf(grants[0], grants[1], dispatched, segment, action, drain, sourceIssue, handoffs[0], handoffs[1])
             assertTrue(ordered.all { it.first.taskId == parent.rootTaskId &&
                 it.first.generation == parent.generation.value && it.second is ObservationSubmission.Accepted })
             val sequences = ordered.map { (it.second as ObservationSubmission.Accepted).sequence }
@@ -1124,7 +1132,7 @@ class RuntimeObservationContractTest {
             ordered.forEach { assertValidated(it.second) }
             // Association completion is not a persistence barrier. Read the actual
             // archived facts through the public export contract, keyed by event ID.
-            val expected = (listOf(action, drain, segment) + handoffs).map {
+            val expected = (listOf(action, drain, segment, sourceIssue) + handoffs).map {
                 (it.second as ObservationSubmission.Accepted).eventId
             }
             fun matches(line: String, key: String, value: String): Boolean =
@@ -1173,6 +1181,10 @@ class RuntimeObservationContractTest {
             assertTrue(event.contains("\"incident\":{") && Regex("\"incidentId\":\"[^\"]+\"").containsMatchIn(event))
             assertTrue(matches(event, "transactionId", checkNotNull(action.first.transactionId)))
             assertTrue(matches(event, "actionId", checkNotNull(action.first.actionId)))
+            val sourceIssueEvent = persisted(sourceIssue.second)
+            assertTrue(matches(sourceIssueEvent, "actionId", checkNotNull(action.first.actionId)))
+            assertTrue(matches(sourceIssueEvent, "transactionId", checkNotNull(action.first.transactionId)))
+            assertTrue(matches(sourceIssueEvent, "nature", ObservationNature.ANOMALY.name))
             val drainEvent = persisted(drain.second)
             assertTrue(matches(drainEvent, "fault_boundary", "ACTION_ENDED"))
             handoffs.forEach { (fact, submission) ->

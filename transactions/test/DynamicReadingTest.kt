@@ -259,6 +259,7 @@ class DynamicReadingTest {
         var partialDetail = false
         val faults = mutableListOf<String>()
         val confirmedFaults = mutableListOf<String>()
+        val faultActions = mutableListOf<Pair<String, String?>>()
         val requests = mutableListOf<GestureIntentRequest>()
         var swipeStatus = GestureStatus.COMPLETED
         var rejectSwipe = false
@@ -329,7 +330,10 @@ class DynamicReadingTest {
                 }
                 "reportPageFact" -> {
                     faults += args[1] as String
-                    if (args[2] == RuntimeFactNature.FAULT) confirmedFaults += args[1] as String
+                    if (args[2] == RuntimeFactNature.FAULT) {
+                        confirmedFaults += args[1] as String
+                        faultActions += (args[1] as String) to (args[3] as String?)
+                    }
                     Unit
                 }
                 "reportWaitFact" -> Unit
@@ -541,6 +545,8 @@ class DynamicReadingTest {
         val turns = h.swipes().map { it.intent as GestureIntent.HorizontalPagingSwipe }
         check(turns.size == 2 && turns[0].direction == turns[1].direction)
         check(h.confirmedFaults == listOf("DYNAMIC_HORIZONTAL_NO_PROGRESS"))
+        check(h.faultActions == listOf("DYNAMIC_HORIZONTAL_NO_PROGRESS" to h.swipes().first().id))
+        check(h.faultActions.single().second != h.swipes().last().id)
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 2)

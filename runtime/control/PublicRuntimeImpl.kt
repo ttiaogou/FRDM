@@ -322,7 +322,8 @@ class PublicRuntimeImpl(
     override fun reportPageFact(
         authorization: OperationAuthorization,
         reason: String,
-        nature: RuntimeFactNature
+        nature: RuntimeFactNature,
+        actionId: String?
     ) {
         if (!hasRuntimeFactConsumer() || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
@@ -338,7 +339,7 @@ class PublicRuntimeImpl(
                 if (nature == RuntimeFactNature.FAULT) RuntimeFactKind.PAGE_FAULT else RuntimeFactKind.PAGE_ISSUE,
                 if (nature == RuntimeFactNature.FAULT) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
                 reason, evidence = evidence, owner = authorization,
-                nature = nature
+                actionId = actionId, nature = nature
             )
         }
     }

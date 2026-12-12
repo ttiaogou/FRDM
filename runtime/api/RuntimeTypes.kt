@@ -381,7 +381,8 @@ interface PublicRuntime : PageAccess {
     fun reportPageFact(
         authorization: OperationAuthorization,
         reason: String,
-        nature: RuntimeFactNature
+        nature: RuntimeFactNature,
+        actionId: String? = null
     )
 
     /** Source-owned waiting facts only. Suppliers describe already obtained facts,

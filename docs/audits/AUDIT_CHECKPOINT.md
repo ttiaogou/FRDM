@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 当前专项｜五候选 F05动作诊断关联调用链恢复（施工候选，待验证，非核销）
+
+- F05动作诊断关联调用链原位修复候选（基线9f0342cc，CI49006659908 SUCCESS）：恢复DynamicReadingTransaction已结算且COMPLETED且无进展分支原p.id→PublicRuntime.reportPageFact可选actionId→PublicRuntimeImpl.factLocked既有脱敏→宿主及Observation归档。未改故障性质、业务结果、授权、节律、观测关联算法或状态。既有RuntimeAuthorizationTest恢复110L耗时、动作/事务/任务/代次关联及与下一动作、下一子事务隔离；DynamicReadingTest校验实际第一翻页动作而非下一动作；既有RuntimeObservationContractTest通过真实宿主投影、归档导出核对动作与事务关联及ANOMALY性质。未新增用例名称/文件，登记671+49不变；仅六个生产/测试文件及原台账本次候选修改。CI_PENDING，设备NOT_RUN，F05未核销。F03/F04及严格T14保持独立未结。
+- 前次CI49004437080失败于MessageTransactionTest.kt:555将Partial强制转Success；9f0342cc仅修测试夹具当前页准备，CI49006659908已SUCCESS，无生产修改；此CI阻塞已解除。以下保留固定eff042d6的67路径裁决作为修复前证据，F05涉及路径不在本次提前改判。
+
 ## 当前专项｜五候选 F01/F02 最终路径裁决（审计裁决完成；缺陷待施工，非核销）
 
 - 固定授权仓库 ttiaogou/FRDM、分支 integration/five-candidates-20261211；实际审计基线 `eff042d65ee8ae42a09da71703f0241f258cc293`，完整CI [49000262967](https://github.com/ttiaogou/FRDM/actions/runs/49000262967) SUCCESS；main `144cb8d5577200317901c64f8dab72d4ac5f18d0` 未变。已读 AGENTS/00及适用分片、架构职责总表/总图/权威状态、治理与回归保护规范。仅授权接口源码核查，无本地工作区/真机执行。
