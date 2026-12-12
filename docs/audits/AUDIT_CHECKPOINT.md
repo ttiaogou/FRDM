@@ -2,6 +2,8 @@
 
 ## 当前专项｜无障碍连接反馈与归档加工解耦（CI_PENDING）
 
+- dc0e61cf CI48948541370 FAILURE：架构检测、双APK构建均通过；唯一报告失败为 App 组合测试 actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked（job150550030806，RuntimeObservationContractTest.kt:1384，NoSuchMethodException）。原反射夹具仍调用已迁移的单参数 JVM install(Function1)，未跟随本轮双消费者真实入口。原位改为精确 install(Function0, Function1)，传 null UI callback 和真实 archive sink；保留原输入执行、阻塞writer、实际截图拒绝、回执及后续全部断言，不新增生产兼容层、不改变生产代码或工作流。原失败证据保留，修复提交待完整CI；此前漏查跨模块反射调用，现有该文件反射入口已复核。
+
 - 基线 6dfc4aaa6a55ef29245108c608467122f916d96e；CI48947662985 SUCCESS 已核实；唯一候选 integration/five-candidates-20261211，Main 不操作。核对 AGENTS.md、既有适用规则、实际生产调用点与测试。
 - 根因：原宿主为主页及悬浮窗连接刷新常驻安装全量 AccessibilityDiagnostic sink；即使 archive 不存在，也构造查询/截图等诊断事实、断连统计与溢出诊断快照。沿原安装入口将实际连接变化通知与可空归档消费者分离，实际连接/断连仍原时点通知 UI，原 archive 源事实先于 UI 捕获，消费异常隔离；无 archive 时诊断工厂不执行、断连不采样统计、事件溢出不生成额外快照。保留原事件计数、队列、丢弃规则、stats 权威查询、真实查询与截图返回、配置代次和授权；无新模块、线程、队列、重试或业务门禁。
 - 增强原 AccessibilityDiagnosticsTest 与 AccessibilityEventDispatcherTest 用例，分别反证 UI-only 不构造归档事实、两消费者异常互不影响及有/无溢出快照时相同事件保留和实际计数；原测试登记、断言、规则及 workflow 不删减，架构接线检测、变异测试及 T14 退役脚本同步适配。

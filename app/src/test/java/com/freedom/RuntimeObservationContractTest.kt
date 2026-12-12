@@ -1381,8 +1381,9 @@ class RuntimeObservationContractTest {
                     fact.requestedWindowId?.let { put("requested_window", "window-$it") }
                 }, fact.faultConfirmed), runtimeHandoff = true)
         }
-        diagnosticType.getDeclaredMethod("install", Function1::class.java)
-            .apply { isAccessible = true }.invoke(diagnostics, sink)
+        // Exercise the current composition entry with an archive consumer only.
+        diagnosticType.getDeclaredMethod("install", Function0::class.java, Function1::class.java)
+            .apply { isAccessible = true }.invoke(diagnostics, null, sink)
         val captureRejected = diagnosticType.getDeclaredMethod(
             "captureRejected", AccessibilityStatus::class.java, CapturePurpose::class.java,
             Int::class.javaObjectType, AccessibilityReadResult.Rejected::class.java
