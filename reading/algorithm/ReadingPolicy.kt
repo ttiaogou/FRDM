@@ -89,6 +89,26 @@ object ReadingPolicy {
         return ReadingPlan(total, schedule(total, requested, swipeDurationMs, random))
     }
 
+    /** One richer result can replace only the unconsumed portion of the original
+     * vertical plan. All returned offsets still use the original reading start. */
+    fun extendVerticalPlan(
+        richness: ContentRichness,
+        originalTotalMs: Long,
+        elapsedMs: Long,
+        consumedSlots: Int,
+        remainingSlots: Int,
+        swipeDurationMs: Long,
+        random: Random = Random.Default
+    ): ReadingPlan {
+        require(elapsedMs in 0 until originalTotalMs && consumedSlots >= 0 && remainingSlots >= 0)
+        val candidate = verticalPlan(richness, swipeDurationMs, random)
+        val total = maxOf(originalTotalMs, candidate.totalMs)
+        val count = maxOf(remainingSlots, candidate.swipes.size - consumedSlots)
+        val swipes = schedule(total - elapsedMs, count, swipeDurationMs, random)
+            .map { it.copy(startOffsetMs = it.startOffsetMs + elapsedMs) }
+        return ReadingPlan(total, swipes)
+    }
+
     fun imagePlan(
         position: ImagePosition,
         swipeDurationMs: Long,

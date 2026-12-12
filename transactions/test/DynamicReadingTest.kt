@@ -26,6 +26,9 @@ import com.freedom.runtime.api.RuntimeGeneration
 import com.freedom.runtime.api.RuntimeFactNature
 import org.junit.Test
 import java.lang.reflect.Proxy
+import java.util.concurrent.Executor
+import com.freedom.reading.ReadingContent
+import com.freedom.reading.Richness
 import kotlin.random.Random
 import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ReadingPolicy
@@ -261,6 +264,12 @@ class DynamicReadingTest {
         var rejectSwipe = false
         var invalidateDuringCapture = false
         var captureCalls = 0
+        var queuedAuxiliary: Runnable? = null
+        fun runAuxiliary() {
+            val task = checkNotNull(queuedAuxiliary)
+            queuedAuxiliary = null
+            task.run()
+        }
         lateinit var child: DynamicReadingTransaction
         lateinit var auth: ChildAuthorization
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -345,7 +354,10 @@ class DynamicReadingTest {
                 } as CaptureRuntime
                 val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
                     arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Rejected capture must not recognize") } as OcrRecognition
-                DynamicText(capture, ocr, elapsedMs = { now })
+                DynamicText(capture, ocr, elapsedMs = { now }, executor = Executor {
+                    check(queuedAuxiliary == null)
+                    queuedAuxiliary = it
+                })
             }
             child = DynamicReadingTransaction(runtime, text, ::atOrigin,
                 { page -> if (atOrigin(page)) {
@@ -651,7 +663,7 @@ class DynamicReadingTest {
             h.advance()
             h.advance()
             check(h.captureCalls == 0 && h.now == 1_000L && h.outcome == null)
-            check(h.requests.size == 1)
+            check(h.queuedAuxiliary == null && h.requests.size == 1)
         }
     }
 
@@ -663,41 +675,103 @@ class DynamicReadingTest {
         } }
         h.advance()
         h.advance()
-        check(h.captureCalls > 0 && h.now > 60_000L)
+        check(h.queuedAuxiliary != null && h.captureCalls == 0 && h.now == 1_000L)
         check(h.requests.size == 1 && h.outcome == null)
+        h.runAuxiliary()
+        check(h.captureCalls > 0 && h.now > 60_000L)
+        h.advance()
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.requests.size == 2)
+    }
+
+    private fun DetailHarness.richDetail() {
+        modifyDetail = { root -> root.transform { node ->
+            if (node.bounds == ScreenBounds(30, 174, 690, 252))
+                node.copyNode(text = "字".repeat(20)) else node
+        } }
+        val surface = checkNotNull(DynamicReadingPage.read(snapshot(modifyDetail(fixture("detail-many")))))
+        val native = DynamicText.nativeCounts(surface.body, surface.comments)
+        val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
+        val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
+        check(ReadingPolicy.assess(content).tier == Richness.RICH)
+        check(ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first,
+            commentCharacters = maximum.second)).tier == Richness.VERY_RICH)
     }
 
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {
         val h = DetailHarness("detail-many", captureDelay = 60_001L)
+        h.richDetail()
         h.advance()
         h.advance()
-        check(h.now > 60_000L && h.outcome == null && h.requests.size == 1)
-        h.now += 60_000L
+        // Original contract: auxiliary work cannot take away reading dwell.
+        // Approved change: it also cannot postpone the initial reading clock.
+        check(h.now == 1_000L && h.queuedAuxiliary != null && h.captureCalls == 0)
+        check(h.outcome == null && h.requests.size == 1)
+        h.now += 10_000L
         h.advance()
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(h.requests.size == 2)
+        h.runAuxiliary()
+        check(h.captureCalls == 0 && h.requests.size == 2)
     }
 
     @Test fun detachedReadingPreparationSurvivesContentInvalidationWithoutAuthorizingOldPage() {
-        val h = DetailHarness("detail-many", captureDelay = 60_001L)
+        val h = DetailHarness("detail-many", captureDelay = 1L)
+        h.richDetail()
         h.advance()
         h.invalidateDuringCapture = true
         h.advance()
-        check(h.captureCalls > 0 && h.requests.size == 1 && h.outcome == null)
+        check(h.queuedAuxiliary != null && h.requests.size == 1 && h.outcome == null)
+        h.runAuxiliary()
+        check(h.captureCalls > 0 && h.requests.size == 1)
         val prepared = h.captureCalls
 
-        // An unknown surface cannot use the prepared plan to issue an action.
+        // An unknown surface cannot consume auxiliary evidence to issue an action.
         h.foreignPage = true
         h.advance()
         check(h.requests.size == 1 && h.captureCalls == prepared && h.outcome == null)
 
-        // A fresh owned detail may use that same visit's existing preparation.
+        // A fresh owned detail retains its original clock, without resubmission.
         h.foreignPage = false
-        h.now += 60_000L
+        h.now += 10_000L
         h.advance()
-        check(h.captureCalls == prepared)
+        check(h.captureCalls == prepared && h.queuedAuxiliary == null)
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(h.requests.size == 2)
+    }
+
+    @Test fun moderateAndMaximumRichnessDoNotStartAuxiliaryRecognition() {
+        for (expected in listOf(Richness.SIMPLE, Richness.MODERATE, Richness.VERY_RICH)) {
+            val fixtureName = if (expected == Richness.SIMPLE) "detail-empty" else "detail-many"
+            val h = DetailHarness(fixtureName, captureDelay = 60_001L)
+            if (expected == Richness.VERY_RICH) h.modifyDetail = { root -> root.transform { node ->
+                when (node.bounds) {
+                    ScreenBounds(30, 174, 690, 252) -> node.copyNode(text = "字".repeat(300))
+                    ScreenBounds(121, 1229, 592, 1310) -> node.copyNode(text = "字".repeat(200))
+                    else -> node
+                }
+            } }
+            val surface = checkNotNull(DynamicReadingPage.read(snapshot(h.modifyDetail(fixture(fixtureName)))))
+            val native = DynamicText.nativeCounts(surface.body, surface.comments)
+            val tier = ReadingPolicy.assess(ReadingContent(native.first, native.second,
+                surface.images, surface.commentCount, surface.likes)).tier
+            check(tier == expected)
+            h.advance()
+            h.advance()
+            check(h.queuedAuxiliary == null && h.captureCalls == 0 && h.now == 1_000L)
+        }
+    }
+
+    @Test fun revokedVisitCannotSubmitQueuedAuxiliaryWork() {
+        val h = DetailHarness("detail-many", captureDelay = 1L)
+        h.richDetail()
+        h.advance()
+        h.advance()
+        check(h.queuedAuxiliary != null)
+        h.active = false
+        // No next invocation is required for the worker to check authorization.
+        h.runAuxiliary()
+        check(h.captureCalls == 0 && h.requests.size == 1 && h.outcome == null)
     }
 
     @Test fun captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops() {
@@ -718,7 +792,7 @@ class DynamicReadingTest {
         val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
             arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("No valid image was acquired") } as OcrRecognition
         check(DynamicText(capture, ocr, elapsedMs = { 0L }).count(
-            h.auth, page, missing, emptyList()) { failures += it } == (null to null))
+            h.auth, page, missing, emptyList(), deadline = 10_000L) { failures += it } == (null to null))
         check(captures == 2)
         check(failures == listOf("DYNAMIC_CAPTURE_BUSY", "DYNAMIC_CAPTURE_STALE"))
     }
@@ -732,14 +806,14 @@ class DynamicReadingTest {
         val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
             arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Native text must not recognize") } as OcrRecognition
         val adapter = DynamicText(capture, ocr, elapsedMs = { error("Native text needs no OCR deadline") })
-        check(adapter.count(h.auth, page, samples, emptyList()) { error(it) } == (5 to null))
+        check(adapter.count(h.auth, page, samples, emptyList(), deadline = 10_000L) { error(it) } == (5 to null))
         val mixed = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), "本🈷️🈚️空😊"))
-        check(adapter.count(h.auth, page, mixed, emptyList()) { error(it) } == (4 to null))
+        check(adapter.count(h.auth, page, mixed, emptyList(), deadline = 10_000L) { error(it) } == (4 to null))
         check(DynamicText.characters("😊1️⃣") == 0)
         check(DynamicText.characters("🆗") == 2)
         val unavailable = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), null))
         val failures = mutableListOf<String>()
-        check(DynamicText().count(h.auth, page, unavailable, samples) { failures += it } == (null to 5))
+        check(DynamicText().count(h.auth, page, unavailable, samples, deadline = 10_000L) { failures += it } == (null to 5))
         check(failures == listOf("DYNAMIC_CAPTURE_UNAVAILABLE"))
     }
 
