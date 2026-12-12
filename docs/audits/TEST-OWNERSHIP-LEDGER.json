@@ -27,6 +27,7 @@
         "externalDenialMeansNoPhysicalDispatch",
         "staleCoordinatesAreRejected",
         "horizontalGeometryIsRepeatableAndBounded",
+        "horizontalDistanceBandRejectsInvalidRangesAndKeepsActualGeometryBounded",
         "horizontalPagingCompilerReservesEdgesAndSamplesMiddleBand",
         "deviceCalibrationProducesBoundedNumericResult",
         "tapUsesOnlyTheInwardIntersectionAndRejectsUnsafeStroke",

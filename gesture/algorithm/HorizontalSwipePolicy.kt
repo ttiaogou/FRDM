@@ -28,23 +28,25 @@ internal object HorizontalSwipePolicy {
         val endJitter = minOf(24f, config.verticalJitterRange * 0.5f)
         val endY = random.range(maxOf(config.minY, startY - endJitter),
             minOf(config.maxY, startY + endJitter))
-        val (rawStartX, rawEndX) = when (config.direction) {
+        val distance = random.range(config.minSwipeDistance, config.maxSwipeDistance)
+        val (startX, endX) = when (config.direction) {
             HorizontalDirection.LEFT_TO_RIGHT -> {
-                val sx = random.range(config.minX, config.maxX - config.minSwipeDistance)
-                sx to random.range(sx + config.minSwipeDistance, config.maxX)
+                val sx = random.range(config.minX, config.maxX - distance)
+                sx to (sx + distance)
             }
             HorizontalDirection.RIGHT_TO_LEFT -> {
-                val sx = random.range(config.minX + config.minSwipeDistance, config.maxX)
-                sx to random.range(config.minX, sx - config.minSwipeDistance)
+                val sx = random.range(config.minX + distance, config.maxX)
+                sx to (sx - distance)
             }
         }
-        val startX = safeX(rawStartX)
-        val endX = safeX(rawEndX)
         val horizontalDistance = when (config.direction) {
             HorizontalDirection.LEFT_TO_RIGHT -> endX - startX
             HorizontalDirection.RIGHT_TO_LEFT -> startX - endX
         }
-        if (!horizontalDistance.isFinite() || horizontalDistance < config.minSwipeDistance) return null
+        if (!horizontalDistance.isFinite() ||
+            horizontalDistance !in config.minSwipeDistance..config.maxSwipeDistance ||
+            startX !in config.minX..config.maxX || endX !in config.minX..config.maxX
+        ) return null
 
         val anchors = ArrayList<GesturePoint>(config.segments + 1)
         anchors += GesturePoint(startX, startY)

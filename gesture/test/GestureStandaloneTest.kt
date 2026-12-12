@@ -327,6 +327,35 @@ class GestureStandaloneTest {
         })
     }
 
+    @Test fun horizontalDistanceBandRejectsInvalidRangesAndKeepsActualGeometryBounded() {
+        for (width in listOf(527f, 887f)) for (direction in HorizontalDirection.entries) {
+            val config = HorizontalSwipeConfig(direction, 96f, 96f + width, 100f, 1700f, 800f,
+                minSwipeDistance = width * .95f, maxSwipeDistance = width * .98f)
+            val distances = mutableListOf<Float>()
+            repeat(128) { seed ->
+                val stroke = requireNotNull(HorizontalSwipePolicy.createSwipe(config, Random(seed)))
+                val start = (stroke.commands.first() as GesturePathCommand.MoveTo).point
+                val end = (stroke.commands.last() as GesturePathCommand.CubicTo).end
+                val dx = if (direction == HorizontalDirection.LEFT_TO_RIGHT) end.x - start.x else start.x - end.x
+                assertTrue(dx in config.minSwipeDistance..config.maxSwipeDistance)
+                assertTrue(stroke.durationMs in 120L..1200L)
+                assertTrue(stroke.commands.all { command ->
+                    val points = when (command) {
+                        is GesturePathCommand.MoveTo -> listOf(command.point)
+                        is GesturePathCommand.LineTo -> listOf(command.point)
+                        is GesturePathCommand.CubicTo -> listOf(command.control1, command.control2, command.end)
+                    }
+                    points.all { it.x in config.minX..config.maxX && it.y in config.minY..config.maxY }
+                })
+                distances += dx
+            }
+            assertTrue(distances.max() > distances.min())
+            assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = 1f), Random(0)))
+            assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = width + 1f), Random(0)))
+            assertNull(HorizontalSwipePolicy.createSwipe(config.copy(maxSwipeDistance = Float.NaN), Random(0)))
+        }
+    }
+
     @Test fun horizontalPagingCompilerReservesEdgesAndSamplesMiddleBand() {
         val viewport = ScreenRect(0, 100, 1080, 1700)
         val coordinates = GestureExecutionContext(metrics.toGestureCoordinateContext())
@@ -339,6 +368,8 @@ class GestureStandaloneTest {
         }
         for (direction in HorizontalPagingDirection.entries) {
             val starts = mutableListOf<Float>()
+            val startsX = mutableListOf<Float>()
+            val distances = mutableListOf<Float>()
             repeat(96) { seed ->
                 val command = (compile(viewport, direction, seed) as GestureCommandCompilationResult.Compiled).command
                 val region = command.validationRegion
@@ -352,14 +383,33 @@ class GestureStandaloneTest {
                 assertTrue(start.y in startMinY..startMaxY)
                 assertTrue(kotlin.math.abs(end.y - start.y) <= 24.001f)
                 val dx = if (direction == HorizontalPagingDirection.LEFT) start.x - end.x else end.x - start.x
-                assertTrue(dx >= maxOf(260f, (region.right - region.left) * .80f))
+                val safeWidth = region.right - region.left
+                assertTrue(dx in maxOf(260f, safeWidth * .95f)..(safeWidth * .98f))
                 starts += start.y
+                startsX += start.x
+                distances += dx
             }
             assertTrue(starts.max() - starts.min() > 300f)
+            assertTrue(startsX.max() > startsX.min())
+            assertTrue(distances.max() > distances.min())
         }
         assertTrue(compile(ScreenRect(0, 100, 1080, 300), HorizontalPagingDirection.LEFT, 3)
             is GestureCommandCompilationResult.Rejected)
         assertTrue(compile(ScreenRect(100, 500, 300, 1300), HorizontalPagingDirection.RIGHT, 3)
+            is GestureCommandCompilationResult.Rejected)
+        // A narrower browser viewport uses its own safe width, not the full display.
+        for (bounds in listOf(ScreenRect(100, 100, 628, 1700), ScreenRect(150, 100, 417, 1700))) {
+            for (direction in HorizontalPagingDirection.entries) repeat(96) { seed ->
+                val command = (compile(bounds, direction, seed) as GestureCommandCompilationResult.Compiled).command
+                val width = command.validationRegion.right - command.validationRegion.left
+                val start = requireNotNull(command.generatedStart)
+                val end = requireNotNull(command.generatedEnd)
+                val dx = if (direction == HorizontalPagingDirection.LEFT) start.first - end.first else end.first - start.first
+                assertTrue(dx in maxOf(260f, width * .95f)..(width * .98f))
+            }
+        }
+        // A 263px safe region cannot satisfy both the 260px minimum and 98% maximum.
+        assertTrue(compile(ScreenRect(150, 500, 414, 1300), HorizontalPagingDirection.RIGHT, 3)
             is GestureCommandCompilationResult.Rejected)
     }
 

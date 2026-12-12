@@ -266,11 +266,13 @@ internal class GestureCommandCompiler(
             baseY = (startMinY + startMaxY) / 2f,
             verticalJitterRange = (startMaxY - startMinY) / 2f
         )
-        // Image paging needs a substantial displacement across the safe viewport.
-        // Preserve the independent policy's absolute minimum for narrow regions.
+        // Use the approved distance band of the actual safe region, not display width.
+        // Preserve the independent absolute minimum; reject incompatible narrow regions.
+        val safeWidth = region.right - region.left
         val stroke = HorizontalSwipePolicy.createSwipe(
             config.copy(
-                minSwipeDistance = maxOf(config.minSwipeDistance, (region.right - region.left) * 0.80f)
+                minSwipeDistance = maxOf(config.minSwipeDistance, safeWidth * 0.95f),
+                maxSwipeDistance = safeWidth * 0.98f
             ),
             random
         ) ?: return null
