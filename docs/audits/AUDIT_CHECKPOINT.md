@@ -1,5 +1,7 @@
 # Main 检查点
 
+- CI 修复：候选 `6ebc3c0fb4916a8043eae5c0b7e186a2f236826f` 的 [48926221525](https://github.com/ttiaogou/FRDM/actions/runs/48926221525) 架构及 OCR APK success，全模块回归与 App APK 同因 `:observation:compileDebugKotlin` 失败：ObservationPipeline.kt 692/1028/1030 未解析 normalLogRetired。原 ef26e651 字段为归档发布锁保护的正常日志滚动淘汰统计，并非接纳状态；迁移时误删声明而保留三个使用点。恢复原 Long 字段及初始值 0L，读取及更新沿原发布锁，不加入 AdmissionState，不改变接纳、容量、统计语义、测试断言或 workflow。其他原顶层字段已逐项核对迁移/退役归属，无同类遗漏。修复候选 CI_PENDING，回归尚未实际执行，不核销；设备 NOT_RUN。
+
 ## 专项返工｜观测事实交付与接纳隔离（候选 CI_PENDING / 设备 NOT_RUN）
 
 - 授权分支 `integration/five-candidates-20261211`，固定基线 `ef26e651b48c4796779a3055b299433664c5cd36`；上一项父子事务治理完整 CI [48921393747](https://github.com/ttiaogou/FRDM/actions/runs/48921393747) 已实际核实 success（架构、全模块回归、真实登记及编译边界、双 APK、发布；CodeQL 按配置跳过）。上一项软件验收通过，不核销其他 RUN-AUDIT-01/MAIN-OBS-001 未决。main 已由外部推进到 144cb8d5577200317901c64f8dab72d4ac5f18d0，四次仅规范/职责表更新；本项不合并、不覆盖 main。

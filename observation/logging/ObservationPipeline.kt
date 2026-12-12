@@ -163,6 +163,7 @@ internal class ObservationPipeline(
 
     private var recentBytes = 0
     private var processed = 0L
+    private var normalLogRetired = 0L
     private val sceneProcessingDrops = AtomicLong()
     private val invalidInputs = AtomicLong()
     private val internalFailures = AtomicLong()
