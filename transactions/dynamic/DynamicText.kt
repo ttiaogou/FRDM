@@ -104,11 +104,9 @@ internal class DynamicText(
                         onFailure("DYNAMIC_CAPTURE_${captured.reason.name}")
                         continue
                     }
-                    is AccessibilityReadResult.Rejected -> {
-                        val stage = captured.captureStage?.name
-                        onFailure(listOfNotNull("DYNAMIC_CAPTURE", stage, captured.reason.name).joinToString("_"))
-                        continue
-                    }
+                    // The CaptureRuntime owner already publishes the original
+                    // rejection. Do not create another page anomaly for its result.
+                    is AccessibilityReadResult.Rejected -> continue
                 }
                 try {
                     frame.use {

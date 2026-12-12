@@ -14,6 +14,62 @@ import java.util.concurrent.TimeUnit
 
 private class ScreenshotCallbackFailure(val code: Int) : RuntimeException()
 
+// AOSP uses 333 ms and rejects equality. This conservative process-wide
+// cooldown starts when the local request ends and platform dispatch has returned.
+// A caller timeout is not evidence that the old physical request completed.
+// The interval is an application policy, not a promise about every OEM implementation.
+internal class ScreenshotAdmission(private val uptime: () -> Long) {
+    private class Request {
+        var returned = false
+        var finished = false
+    }
+
+    private var active: Request? = null
+    private var releasedAt: Long? = null
+
+    @Synchronized fun acquire(): AccessibilityReadResult<Any> {
+        if (active != null)
+            return AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_IN_FLIGHT)
+        if (releasedAt?.let { uptime() - it < 334L } == true)
+            return AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_INTERVAL)
+        val request = Request()
+        active = request
+        return AccessibilityReadResult.Success(request)
+    }
+
+    /** Only a request proven not to have entered the platform may be discarded. */
+    @Synchronized fun cancelBeforeDispatch(owner: Any) {
+        if (active === owner) active = null
+    }
+
+    @Synchronized fun dispatchReturned(owner: Any) {
+        val request = active ?: return
+        if (request !== owner) return
+        request.returned = true
+        releaseIfFinished(request)
+    }
+
+    /** End this local request on a terminal callback or caller abandonment.
+     * A stale callback cannot release a newer reservation. */
+    @Synchronized fun finishLocalRequest(owner: Any) {
+        val request = active ?: return
+        if (request !== owner) return
+        request.finished = true
+        releaseIfFinished(request)
+    }
+
+    private fun releaseIfFinished(request: Request) {
+        if (!request.returned || !request.finished) return
+        releasedAt = uptime()
+        active = null
+    }
+}
+
+// Shared across service replacement. No queue, recovery task or retry is added.
+// A timed-out local request can release after dispatch returns, even if its
+// callback is lost. Physical completion remains unknown in that case.
+private val screenshotAdmission = ScreenshotAdmission(SystemClock::uptimeMillis)
+
 /** The only platform screenshot site. Returns the requested crop, not an ownership claim
  * about visible display pixels. Target identity and authorization remain caller supplied. */
 internal fun captureScreenshot(
@@ -45,27 +101,54 @@ internal fun captureScreenshot(
     } else null
     val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
     val executor = Executor { it.run() }
+    if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
+    val owner = when (val admission = screenshotAdmission.acquire()) {
+        is AccessibilityReadResult.Success -> admission.value
+        is AccessibilityReadResult.Rejected -> return admission
+        is AccessibilityReadResult.Partial -> error("Screenshot admission cannot be partial")
+    }
     val callback = object : AccessibilityService.TakeScreenshotCallback {
         override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-            if (!future.complete(result)) result.hardwareBuffer.close()
+            try {
+                if (!future.complete(result)) result.hardwareBuffer.close()
+            } finally {
+                screenshotAdmission.finishLocalRequest(owner)
+            }
         }
 
         override fun onFailure(errorCode: Int) {
-            future.completeExceptionally(ScreenshotCallbackFailure(errorCode))
+            try {
+                future.completeExceptionally(ScreenshotCallbackFailure(errorCode))
+            } finally {
+                screenshotAdmission.finishLocalRequest(owner)
+            }
         }
     }
     val requestedAt = SystemClock.uptimeMillis()
+    var dispatched = false
     val shot = try {
-        if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
-        if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(expected.windowId, executor, callback)
-        else service.takeScreenshot(Display.DEFAULT_DISPLAY, executor, callback)
+        if (!current()) {
+            screenshotAdmission.cancelBeforeDispatch(owner)
+            return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
+        }
+        dispatched = true
+        try {
+            if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(expected.windowId, executor, callback)
+            else service.takeScreenshot(Display.DEFAULT_DISPLAY, executor, callback)
+        } finally {
+            screenshotAdmission.dispatchReturned(owner)
+        }
         future.get(2, TimeUnit.SECONDS)
     } catch (_: InterruptedException) {
         if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
+        if (dispatched) screenshotAdmission.finishLocalRequest(owner)
+        else screenshotAdmission.cancelBeforeDispatch(owner)
         Thread.currentThread().interrupt()
         return fail(ReadRejection.STALE, CaptureStage.PLATFORM_REQUEST)
     } catch (error: Exception) {
         if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
+        if (dispatched) screenshotAdmission.finishLocalRequest(owner)
+        else screenshotAdmission.cancelBeforeDispatch(owner)
         val callbackFailure = (error as? java.util.concurrent.ExecutionException)?.cause as? ScreenshotCallbackFailure
         val stage = when {
             callbackFailure != null -> CaptureStage.PLATFORM_CALLBACK

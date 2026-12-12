@@ -73,6 +73,94 @@ class RuntimeObservationContractTest {
         }
     }
 
+    @Test fun hostActionResultAdmissionPreservesStatusDistinctCauseAndEndpoints() {
+        val root = Files.createTempDirectory("host-action-result-admission").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            error("Action receipt diagnostics must not query platform: " + method.name)
+        } as AccessibilityClient
+        try {
+            val outcomes = listOf(
+                Triple(GestureStatus.COMPLETED, "COMPLETED", RuntimeFactOutcome.SUCCESS),
+                Triple(GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch", RuntimeFactOutcome.FAILURE),
+                Triple(GestureStatus.CANCELLED, "CANCELLED", RuntimeFactOutcome.CANCELLED),
+                Triple(GestureStatus.FAILED, "platform_dispatch_exception", RuntimeFactOutcome.FAILURE),
+                Triple(GestureStatus.UNKNOWN, "platform_callback_timeout", RuntimeFactOutcome.UNKNOWN)
+            )
+            val receipts = outcomes.mapIndexed { index, (status, physicalReason, outcome) ->
+                val fact = RuntimeFact(RuntimeFactKind.ACTION_RESULT, outcome, 7L, status.name,
+                    "root-1", "child-1", "action-$index", 8L, 3, 1L, 1L, 42L,
+                    businessId = "dynamic-browsing", gestureStatus = status, gestureReason = physicalReason,
+                    generatedGestureStart = if (status == GestureStatus.NOT_DISPATCHED) null else 600f to 800f,
+                    generatedGestureEnd = if (status == GestureStatus.NOT_DISPATCHED) null else 92f to 807f)
+                val receipt = submitRuntimeObservation(observation, fact, platform) as ObservationSubmission.Accepted
+                assertValidated(receipt)
+                receipt.eventId to fact
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            var lines: List<String>
+            do {
+                val done = CountDownLatch(1)
+                val result = AtomicReference<ObservationExportResult>()
+                val handle = observation.export { result.set(it); done.countDown() }
+                if (!done.await(5, TimeUnit.SECONDS)) {
+                    handle.close()
+                    error("Missing export")
+                }
+                assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
+                val file = checkNotNull(result.get().file)
+                try {
+                    lines = ZipFile(file).use { zip ->
+                        zip.entries().toList().filter { it.name.endsWith("/events.jsonl") }.flatMap { entry ->
+                            zip.getInputStream(entry).bufferedReader().readLines()
+                        }
+                    }
+                } finally {
+                    assertTrue(file.delete())
+                }
+                if (receipts.all { (id, _) -> lines.any { it.contains("\"eventId\":\"$id\"") } }) break
+                Thread.sleep(5)
+            } while (System.nanoTime() < deadline)
+            for ((id, fact) in receipts) {
+                val line = lines.single { it.contains("\"eventId\":\"$id\"") }
+                fun field(name: String, value: String) {
+                    assertTrue("Missing $name=$value", line.contains("\"$name\":\"$value\""))
+                }
+                field("eventType", "ACTION_RESULT")
+                field("actionId", checkNotNull(fact.actionId))
+                field("transactionId", "child-1")
+                field("result", fact.outcome.name)
+                field("reason", checkNotNull(fact.reason))
+                field("gesture_status", checkNotNull(fact.gestureStatus).name)
+                field("wait_phase", "ENDED")
+                field("wait_end_reason", checkNotNull(fact.reason))
+                if (fact.gestureReason != fact.reason) field("gesture_reason", checkNotNull(fact.gestureReason))
+                else assertFalse(line.contains("\"gesture_reason\""))
+                if (fact.generatedGestureStart != null) {
+                    field("generated_gesture_start_px", "600.0,800.0")
+                    field("generated_gesture_end_px", "92.0,807.0")
+                } else {
+                    assertFalse(line.contains("\"generated_gesture_start_px\""))
+                    assertFalse(line.contains("\"generated_gesture_end_px\""))
+                }
+                assertFalse(line.contains("\"generated_gesture_dx_px\""))
+            }
+        } finally {
+            observation.close()
+            for (name in listOf("worker", "nodeWorker")) {
+                val worker = pipeline.javaClass.getDeclaredField(name).apply { isAccessible = true }
+                    .get(pipeline) as? Thread
+                worker?.join(5000)
+                assertFalse(worker?.isAlive == true)
+            }
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary() {
         val root = Files.createTempDirectory("host-pointer-release").toFile()
         val observation = Observation::class.java.getDeclaredConstructor(File::class.java)

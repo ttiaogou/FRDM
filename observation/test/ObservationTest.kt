@@ -737,6 +737,68 @@ class ObservationTest {
         }
     }
 
+    @Test fun runtimeActionResultFitsOriginalCapacityWithoutRedundantFacts() {
+        val root = Files.createTempDirectory("obs-action-result-budget").toFile()
+        val owner = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "leaf-1", actionId = "action-1", pageIdentity = "page-8",
+            windowIdentity = "window-3")
+        val context = mapOf("connection_generation" to "1", "configuration_generation" to "1",
+            "window_revision" to "42")
+        // Replay the former calibration producer's three extra attributes only as
+        // regression input. They are not reintroduced into the production host.
+        val formerCalibration = context + mapOf("calibration_band" to "4",
+            "generated_gesture_safe_width_px" to "527.0", "generated_gesture_duration_ms" to "520")
+        fun result(fields: Map<String, String>, action: ObservationCorrelation = owner,
+                   status: String = "COMPLETED", reason: String = status,
+                   physicalReason: String? = reason, outcome: String = "SUCCESS") =
+            ObservationRecord.fromRuntime("ACTION_RESULT", outcome, reason, action, fields,
+                ObservationNature.NORMAL, status, businessId = "dynamic-browsing",
+                gestureReason = physicalReason, generatedGestureStart = 600f to 800f,
+                generatedGestureEnd = 92f to 807f)
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                val compact = result(formerCalibration)
+                assertEquals(11, compact.attributes.size)
+                assertEquals(ObservationCyclePhase.STEP, compact.cycle?.phase)
+                // The exact former source shape must still be rejected by the unchanged limit.
+                val previous = compact.copy(attributes = compact.attributes + mapOf(
+                    "gesture_reason" to "COMPLETED", "generated_gesture_dx_px" to "-508.0"))
+                assertEquals(13, previous.attributes.size)
+                assertEquals(ObservationRejectReason.INVALID_INPUT,
+                    ObservationCodec.validate(previous, submitting = true))
+                assertNull(ObservationCodec.validate(compact, submitting = true))
+                val accepted = observation.submit(compact) as ObservationSubmission.Accepted
+                assertNull(accepted.association.join().rejection)
+                val event = observation.recent().single { it.eventId == accepted.eventId }
+                assertEquals(owner, event.correlation)
+                assertEquals(ObservationResult.SUCCESS, event.result)
+                assertEquals("COMPLETED", event.reason)
+                assertEquals("COMPLETED", event.attributes["gesture_status"])
+                assertEquals("ENDED", event.attributes["wait_phase"])
+                assertEquals("COMPLETED", event.attributes["wait_end_reason"])
+                assertEquals("600.0,800.0", event.attributes["generated_gesture_start_px"])
+                assertEquals("92.0,807.0", event.attributes["generated_gesture_end_px"])
+                assertNull(event.attributes["generated_gesture_dx_px"])
+                assertNull(event.attributes["gesture_reason"])
+                for ((key, value) in formerCalibration) assertEquals(value, event.attributes[key])
+
+                // A distinct physical cause is not interchangeable with runtime status.
+                val failed = result(context, owner.copy(actionId = "action-2"), "FAILED",
+                    "FAILED", "platform_dispatch_exception", "FAILURE")
+                assertEquals("platform_dispatch_exception", failed.attributes["gesture_reason"])
+                val failure = observation.submit(failed) as ObservationSubmission.Accepted
+                assertNull(failure.association.join().rejection)
+                assertEquals("platform_dispatch_exception", observation.recent()
+                    .single { it.eventId == failure.eventId }.attributes["gesture_reason"])
+                val absent = result(context, owner.copy(actionId = "action-3"), physicalReason = null)
+                assertNull(absent.attributes["gesture_reason"])
+                assertEquals(0L, observation.stats().invalidInputs)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults() {
         val root = Files.createTempDirectory("obs-accessibility-source-semantics").toFile()
         val scope = ObservationCorrelation(generation = 1)
@@ -3979,8 +4041,7 @@ class ObservationTest {
                 val intent = mapOf("gesture_kind" to "HORIZONTAL_PAGING", "gesture_direction" to "LEFT",
                     "requested_gesture_bounds" to "0,100,1000,1800", "requested_gesture_duration_ms" to "300")
                 val actual = mapOf("gesture_status" to "COMPLETED", "gesture_reason" to "completed",
-                    "generated_gesture_start_px" to "850.0,700.0", "generated_gesture_end_px" to "150.0,702.0",
-                    "generated_gesture_dx_px" to "-700.0")
+                    "generated_gesture_start_px" to "850.0,700.0", "generated_gesture_end_px" to "150.0,702.0")
                 fun fact(type: String, correlation: ObservationCorrelation, attributes: Map<String, String> = emptyMap()) =
                     ObservationRecord(ObservationLevel.INFO, "runtime.foundation", type, ObservationResult.SUCCESS,
                         correlation = correlation, attributes = attributes, cycle = cycle,
@@ -4073,6 +4134,11 @@ class ObservationTest {
                 val receipt = pipeline.recent(0, 256).single { it.eventType == "ACTION_RESULT" }
                 assertEquals(action, receipt.correlation)
                 assertEquals(actual, receipt.attributes.filterKeys { it in actual })
+                // The exported endpoints retain the displacement without a redundant attribute.
+                assertFalse("generated_gesture_dx_px" in receipt.attributes)
+                val startX = checkNotNull(receipt.attributes["generated_gesture_start_px"]).substringBefore(',').toFloat()
+                val endX = checkNotNull(receipt.attributes["generated_gesture_end_px"]).substringBefore(',').toFloat()
+                assertEquals(-700f, endX - startX, 0f)
                 assertEquals("ENDED", receipt.attributes["wait_phase"])
                 assertEquals(ObservationMetric("observed_operation_duration", 1000.0, "ms"), receipt.metric)
                 assertEquals(receipt, ObservationCodec.decode(ObservationCodec.encode(receipt)))
