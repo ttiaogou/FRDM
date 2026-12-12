@@ -935,6 +935,385 @@ def retire_fault_segment_gates(root):
     print("First batch gates preserve normal target proof and physical receipt/drain", flush=True)
 
 
+
+def retire_storage_reporting(root):
+    # Conversation history and durable send ownership remain business state.
+    data = "conversation/api/ConversationData.kt"
+    edit(root, data, "    private val clock: () -> Long,\n    private val observation: ((DataFact) -> Unit)? = null",
+         "    private val clock: () -> Long")
+    edit(root, data, "private constructor(context: Context, observation: ((DataFact) -> Unit)?)", "private constructor(context: Context)")
+    edit(root, data, "System::currentTimeMillis, observation)", "System::currentTimeMillis)")
+    edit(root, data, "fun forProcess(context: Context, observation: ((DataFact) -> Unit)? = null)", "fun forProcess(context: Context)")
+    edit(root, data, "ConversationData(context, observation).also", "ConversationData(context).also")
+    replace_span(root, data, "    private fun fact(", "    private fun fail(")
+    strip_lines(root, data, lambda l: l.strip().startswith(("fact(", "if (status == TaskState.COMPLETED) fact(")))
+    edit(root, data, "private fun persist(next: State, taskId: String? = null)", "private fun persist(next: State)")
+    for old, new in (
+        ("persist(s.copy(visits = s.visits + visit), visit.taskId)", "persist(s.copy(visits = s.visits + visit))"),
+        ("persist(s.copy(visits = s.visits.map { if (it === old) next else it }), visit.taskId)", "persist(s.copy(visits = s.visits.map { if (it === old) next else it }))"),
+        ("persist(s.copy(visits = s.visits.filterNot { it === old }), visit.taskId)", "persist(s.copy(visits = s.visits.filterNot { it === old }))"),
+        ("), completedVisit?.taskId)", "))"),
+        ("), visit.taskId\n", ")\n"),
+        ("persist(s.copy(tasks = s.tasks + task), request.taskId);", "persist(s.copy(tasks = s.tasks + task));"),
+        ("persist(s.copy(tasks = s.tasks.map { if (it === old) next else it }), next.request.taskId)", "persist(s.copy(tasks = s.tasks.map { if (it === old) next else it }))"),
+    ):
+        edit(root, data, old, new)
+    models = root / "conversation/api/ConversationModels.kt"
+    source = models.read_text(encoding="utf-8")
+    anchor = "enum class DataFactKind {"
+    assert source.count(anchor) == 1 and source.rstrip().endswith("val faultConfirmed: Boolean get() = kind == DataFactKind.STORAGE_FAILED\n}")
+    models.write_text(source[:source.index(anchor)].rstrip() + "\n", encoding="utf-8")
+    app = "app/src/main/java/com/freedom/FreedomApplication.kt"
+    edit(root, app, "import com.freedom.conversation.api.DataFact\n", "")
+    gate = "tools/architecture/verify.py"
+    edit(root, gate, ', "DataFactKind", "DataFact"', "")
+
+    # Preserve storage tests using actual persistent state/writes rather than
+    # the now-absent diagnostic publisher. No production test hook is added.
+    test = "conversation/test/ConversationDataTest.kt"
+    edit(root, test, "    private class Fixture(private val reportFacts: Boolean = true) {", "    private class Fixture {")
+    edit(root, test, "        val facts = mutableListOf<DataFact>()\n"
+         "        fun restart() = ConversationData(disk, { time }, if (reportFacts) ({ fact -> facts += fact }) else null)",
+         "        fun restart() = ConversationData(disk, { time })")
+    edit(root, test, "        var failAfterSave = false\n", "        var failAfterSave = false\n        var successfulWrites = 0\n")
+    edit(root, test, "            encoded = ConversationCodec.encode(state)\n", "            encoded = ConversationCodec.encode(state)\n            successfulWrites++\n")
+    replace_span(root, test, "    @Test fun storageFactsUseActualTaskAndDispatchIdentityWithoutCallerScope(",
+                 "    @Test fun visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState(",
+                 """    @Test fun storageTransitionsRetainTaskAndDispatchIdentityWithoutReporter() {
+        val f = Fixture()
+        val task = f.prepared("scoped-task")
+        val ticket = f.data.reserveDispatch(f.scope, task.request.taskId, task.claimId!!, 0, "回复", "dispatch-one")
+        assertEquals("scoped-task", ticket.taskId)
+        assertEquals("dispatch-one", ticket.dispatchId)
+        assertEquals(ticket.dispatchId, f.restart().unresolvedDispatch(f.scope, ticket.taskId)?.dispatchId)
+        assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, f.receipt()).state)
+        assertEquals(TaskState.COMPLETED, f.restart().task(f.scope, ticket.taskId)?.state)
+        val persisted = checkNotNull(f.disk.encoded).copyOf()
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { f.claim("failed-task") }
+        assertArrayEquals(persisted, checkNotNull(f.disk.encoded))
+        f.disk.failSave = false
+        assertNull(f.restart().task(f.scope, "failed-task"))
+        val independent = f.claim("independent-task")
+        assertEquals("independent-task", independent.request.taskId)
+        assertNull(f.data.unresolvedDispatch(f.scope, independent.request.taskId))
+        assertEquals(TaskState.COMPLETED, f.data.task(f.scope, ticket.taskId)?.state)
+    }
+
+""")
+    edit(root, test, '        assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, receipt).state)\n'
+         '        assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, receipt).state)\n'
+         '        assertEquals(1, f.facts.count { it.kind == DataFactKind.SEND_CONFIRMED })',
+         '        assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, receipt).state)\n'
+         '        val confirmedWrites = f.disk.successfulWrites\n'
+         '        assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, receipt).state)\n'
+         '        assertEquals(confirmedWrites, f.disk.successfulWrites)')
+    edit(root, test, '        assertEquals(hashText("task"), f.facts.single { it.kind == DataFactKind.DRAFT_PREPARED }.taskDigest)\n',
+         '        assertEquals("task", prepared.request.taskId)\n        val preparedWrites = f.disk.successfulWrites\n')
+    edit(root, test, '        assertEquals(draft, f.data.prepare(f.scope, "task", claim, draft, baseline, projection).segments.map { it.originalText })\n'
+         '        assertEquals(1, f.facts.count { it.kind == DataFactKind.DRAFT_PREPARED })',
+         '        assertEquals(draft, f.data.prepare(f.scope, "task", claim, draft, baseline, projection).segments.map { it.originalText })\n'
+         '        assertEquals(preparedWrites, f.disk.successfulWrites)')
+    edit(root, test, '        assertEquals(incoming.stableMessageId, same.rows.single().stableMessageId)\n'
+         '        assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })',
+         '        assertEquals(incoming.stableMessageId, same.rows.single().stableMessageId)\n'
+         '        assertEquals(preparedWrites, f.disk.successfulWrites)')
+    edit(root, test, '        assertEquals(same.context.map { it.stableMessageId }, shifted.context.map { it.stableMessageId })\n'
+         '        assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })',
+         '        assertEquals(same.context.map { it.stableMessageId }, shifted.context.map { it.stableMessageId })\n'
+         '        assertEquals(preparedWrites, f.disk.successfulWrites)')
+    edit(root, test, '        val repeated = MessageEvidence("batch-2", 0, "visual", hashText(raw), null, Direction.INCOMING,',
+         '        val savedWrites = f.disk.successfulWrites\n        val repeated = MessageEvidence("batch-2", 0, "visual", hashText(raw), null, Direction.INCOMING,')
+    edit(root, test, '        assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })',
+         '        assertEquals(savedWrites, f.disk.successfulWrites)')
+    # Other removed assertions only counted emitted events. The adjacent direct
+    # state, seed, rejection, and durable completion assertions remain.
+    strip_lines(root, test, lambda l: "f.facts." in l)
+    edit(root, test, '        assertEquals(draft, resumed.task.segments.map { it.originalText })',
+         '        assertEquals(draft, resumed.task.segments.map { it.originalText })\n'
+         '        assertEquals(prepared.segments.map { it.inputSeed }, resumed.task.segments.map { it.inputSeed })\n'
+         '        assertTrue(resumed.task.segments.all { it.state == SegmentState.PREPARED })')
+
+    transaction = "transactions/test/MessageTransactionTest.kt"
+    edit(root, transaction, "        var disk = stateType.getDeclaredConstructor().newInstance()\n",
+         """        var disk = stateType.getDeclaredConstructor().newInstance()
+        val tasksField = stateType.getDeclaredField("tasks").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        fun tasks(state: Any): List<ReplyTask> = tasksField.get(state) as List<ReplyTask>
+        var savedClaimCount = 0
+        var savedDraftCount = 0
+        var savedConfirmationCount = 0
+""")
+    edit(root, transaction, '                "save" -> { disk = checkNotNull(args[0]); null }',
+         """                "save" -> {
+                    val next = checkNotNull(args[0])
+                    val oldTasks = tasks(disk)
+                    for (task in tasks(next)) {
+                        val old = oldTasks.singleOrNull {
+                            it.request.scope == task.request.scope && it.request.taskId == task.request.taskId
+                        }
+                        if (task.state == TaskState.EXECUTING && task.claimId != old?.claimId)
+                            savedClaimCount++
+                        if (old?.segments.isNullOrEmpty() && task.segments.isNotEmpty())
+                            savedDraftCount++
+                        savedConfirmationCount += task.segments.count { segment ->
+                            segment.state == SegmentState.CONFIRMED &&
+                                old?.segments?.getOrNull(segment.index)?.state != SegmentState.CONFIRMED
+                        }
+                    }
+                    disk = next
+                    null
+                }""")
+    edit(root, transaction, "        val dataFacts = mutableListOf<DataFact>()\n", "")
+    edit(root, transaction, "it.parameterCount == 3 && it.parameterTypes.firstOrNull() == storageType",
+         "it.parameterCount == 2 && it.parameterTypes.firstOrNull() == storageType")
+    edit(root, transaction, "            val observe: (DataFact) -> Unit = { dataFacts += it }\n"
+         "            return constructor.newInstance(storage, clock, observe) as ConversationData",
+         "            return constructor.newInstance(storage, clock) as ConversationData")
+    p = root / transaction
+    source = p.read_text(encoding="utf-8")
+    for kind, counter, count in (("TASK_CLAIMED", "savedClaimCount", 2),
+                                 ("DRAFT_PREPARED", "savedDraftCount", 3),
+                                 ("SEND_CONFIRMED", "savedConfirmationCount", 2)):
+        old = "dataFacts.count { it.kind == DataFactKind." + kind + " }"
+        assert source.count(old) == count, (kind, source.count(old))
+        source = source.replace(old, counter)
+    p.write_text(source, encoding="utf-8")
+    ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    records = json.loads(ledger.read_text(encoding="utf-8"))
+    entry = next(e for e in records["gradle"] if e["path"] == test)
+    old = "storageFactsUseActualTaskAndDispatchIdentityWithoutCallerScope"
+    assert entry["cases"].count(old) == 1
+    entry["cases"] = ["storageTransitionsRetainTaskAndDispatchIdentityWithoutReporter" if c == old else c for c in entry["cases"]]
+    ledger.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("Second batch: removed storage fact publisher and retained actual persistence regressions", flush=True)
+
+
+def retire_ai_archive_payload(root):
+    models = "ai/api/AiModels.kt"
+    replace_span(root, models, "class AiFact(", "/** Classification owned by the AI operation",
+                 """class AiFact(
+    val requestDigest: String,
+    val code: String,
+    val diagnosticScope: String? = null,
+    val nature: String = AiFactNature.UNKNOWN,
+    val transportStage: Boolean = false,
+    val normalProgressEvidence: Boolean = false
+)
+
+""")
+    ai = "ai/api/AiModelSystem.kt"
+    edit(root, ai, "    private val now: () -> Long,\n", "")
+    edit(root, ai, "{ Thread.sleep(it) }, System::currentTimeMillis, observation)", "{ Thread.sleep(it) }, observation)")
+    edit(root, ai, "observation?.invoke(AiFact(digest(request.requestId), digest(request.taskId), null, 0,",
+         "observation?.invoke(AiFact(digest(request.requestId),")
+    replace_span(root, ai, "        var cancellationSource: String? = null", '        error("UNREACHABLE")',
+                 """        fun validity(): AiError? {
+            if (!active()) return AiError.CANCELLED
+            val live = try {
+                synchronized(lock) { repository.load() }
+            } catch (_: Exception) {
+                return AiError.CONFIG_STORAGE_FAILED
+            }
+            if (!ready(live)) return AiError.NOT_CONFIGURED
+            if (!live.model.same(snapshot.model) || live.key != snapshot.key || live.revision != snapshot.revision)
+                return AiError.CANCELLED
+            return null
+        }
+        val report = observation?.let { sink ->
+            val requestDigest = digest(request.requestId)
+            val diagnosticScope = runCatching { request.diagnosticScope?.invoke() }.getOrNull()
+            fun emit(code: String) {
+                runCatching {
+                    val transportStage = code in AI_TRANSPORT_STAGES
+                    val nature = when {
+                        code == AiError.CONFIG_STORAGE_FAILED.name -> AiFactNature.FAULT
+                        transportStage || code in AI_NORMAL_FACTS -> AiFactNature.NORMAL
+                        code in AI_ANOMALY_FACTS -> AiFactNature.ANOMALY
+                        else -> AiFactNature.UNKNOWN
+                    }
+                    sink(AiFact(requestDigest, code, diagnosticScope, nature,
+                        transportStage, code in AI_NORMAL_PROGRESS_EVIDENCE))
+                }
+            }
+            ::emit
+        }
+        fun fact(code: String) { report?.invoke(code) }
+        val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
+        for (attempt in 1..3) {
+            validity()?.let {
+                fact(it.name)
+                return AiResult.Failure(it, attempt - 1)
+            }
+            val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
+            val payload = payloadFor(mode)
+            fact("ATTEMPT")
+            val response = try {
+                transport.call(snapshot, payload, { validity() == null }, report)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                fact(AiError.CANCELLED.name)
+                return AiResult.Failure(AiError.CANCELLED, attempt)
+            } catch (_: Exception) {
+                WireResult.Error(AiError.TRANSPORT, true)
+            }
+            val invalidAfterTransport = validity()
+            val metadata = when (response) {
+                is WireResult.Body -> response.metadata
+                is WireResult.Error -> response.metadata
+            }
+            if (invalidAfterTransport != null) {
+                fact(invalidAfterTransport.name)
+                return AiResult.Failure(invalidAfterTransport, attempt)
+            }
+            when (response) {
+                is WireResult.Error -> {
+                    fact(response.code.name)
+                    if (response.code in setOf(
+                            AiError.CANCELLED, AiError.SAFETY_BLOCKED, AiError.INVALID_CONTEXT,
+                            AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED
+                        )
+                    )
+                        return AiResult.Failure(response.code, attempt, response.transient, metadata)
+                }
+                is WireResult.Body -> {
+                    val decision = AiProtocol.parseDetailed(response.text, mode).decision
+                    if (decision == null) {
+                        fact(AiError.INVALID_PROTOCOL.name)
+                    } else {
+                        if (decision.draft != null && AiProtocol.blockedDraft(decision.draft)) {
+                            fact("SAFETY_BLOCKED")
+                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt, metadata = response.metadata)
+                        }
+                        fact(decision.action.name)
+                        if (decision.action == AiAction.REPLY && !decision.draft.isNullOrBlank())
+                            return AiResult.Decision(
+                                decision.reason, decision.detail,
+                                decision.draft, response.metadata, attempt
+                            )
+                    }
+                }
+            }
+            if (attempt == 3) {
+                validity()?.let {
+                    fact(it.name)
+                    return AiResult.Failure(it, attempt)
+                }
+                fact("LOCAL_FALLBACK")
+                return AiResult.Decision(
+                    "LOCAL_FALLBACK", null, "？？？",
+                    AiMetadata(snapshot.model.provider, snapshot.model.model), attempt, localFallback = true
+                )
+            }
+            try {
+                delay(2500L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                fact(AiError.CANCELLED.name)
+                return AiResult.Failure(AiError.CANCELLED, attempt)
+            }
+        }
+""")
+    http = "ai/generation/AiHttp.kt"
+    p = root / http
+    source = p.read_text(encoding="utf-8")
+    old = "observe: ((String, Map<String, String>) -> Unit)?"
+    assert source.count(old) == 2
+    p.write_text(source.replace(old, "observe: ((String) -> Unit)?"), encoding="utf-8")
+    replace_span(root, http, "        val started = if (observe != null) System.nanoTime()", '        stage("HTTP_CALL_STARTED")',
+                 '        fun stage(code: String) { runCatching { observe?.invoke(code) } }\n')
+    replace_span(root, http, '            if (observe != null) stage("HTTP_RESPONSE_HEADERS_RECEIVED", buildMap {',
+                 "            if (status !in 200..299)", '            stage("HTTP_RESPONSE_HEADERS_RECEIVED")\n')
+    # Do not alter the actual timeout clock in readBounded, the provider
+    # response metadata, request validity, retry policy or network boundary.
+    test = "ai/test/AiModelSystemTest.kt"
+    edit(root, test, "var onTransport: ((String, Map<String, String>) -> Unit) -> Unit", "var onTransport: ((String) -> Unit) -> Unit")
+    edit(root, test, '}, { waits += it; onDelay() }, { 100L }, if (reportFacts)', '}, { waits += it; onDelay() }, if (reportFacts)')
+    edit(root, test, '            observe("HTTP_RESPONSE_HEADERS_RECEIVED", mapOf("httpStatus" to "200", "transportElapsedMs" to "12"))',
+         '            observe("HTTP_RESPONSE_HEADERS_RECEIVED")')
+    edit(root, test, '        assertEquals(3, f.facts.count { it.code == "INVALID_PROTOCOL" &&\n'
+         '            it.attributes["invalidReason"] == "JSON_SYNTAX_INVALID" })',
+         '        assertEquals(3, f.facts.count { it.code == "INVALID_PROTOCOL" })')
+    strip_lines(root, test, lambda l: ".attributes" in l or "assertNull(f.facts.single().provider)" in l)
+    edit(root, test, "        val stages = mutableListOf<Pair<String, Map<String, String>>>()", "        val stages = mutableListOf<String>()")
+    p = root / test
+    source = p.read_text(encoding="utf-8")
+    assert source.count("{ code, fields ->\n            stages += code to fields") == 2
+    source = source.replace("{ code, fields ->\n            stages += code to fields", "{ code ->\n            stages += code")
+    source = source.replace("stages.map { it.first }", "stages")
+    source = source.replace('stages.any { it.first == ', 'stages.any { it == ')
+    p.write_text(source, encoding="utf-8")
+    edit(root, test, '        assertEquals("200", stages[5].second["httpStatus"])\n'
+         '        assertEquals("request-123", stages[5].second["providerRequestId"])\n'
+         '        assertTrue(stages.all { it.second["transportElapsedMs"]!!.toLong() >= 0L })',
+         '        val body = result as WireResult.Body\n'
+         '        assertEquals(200, body.metadata.httpStatus)\n'
+         '        assertEquals("request-123", body.metadata.providerRequestId)')
+    print("Second batch: removed AI archive attributes, task digest, and transport elapsed timing; UI stage and actual result retained", flush=True)
+
+
+def retire_input_start_and_message_archive_fields(root):
+    api = "input/api/TextInput.kt"
+    edit(root, api, "    private val onResult: ((String, String, Int, InputResult) -> Unit)? = null,\n"
+         "    private val onStarted: ((String, String, Int) -> Unit)? = null",
+         "    private val onResult: ((String, String, Int, InputResult) -> Unit)? = null")
+    edit(root, api, "onSegmentConfirmed == null && onResult == null && onStarted == null", "onSegmentConfirmed == null && onResult == null")
+    edit(root, api, "            onStarted = { onStarted?.invoke(scope, requestId, text.length) },\n", "")
+    execution = "input/execution/InputExecution.kt"
+    edit(root, execution, "        onStarted: () -> Unit = {},\n", "")
+    edit(root, execution, "            runCatching { onStarted() }\n", "")
+    test = "input/test/TextInputTest.kt"
+    edit(root, test, "        var started = 0\n", "        e.beforeWrite = { assertTrue(e.reads > e.writes.size) }\n")
+    edit(root, test, "            onStarted = { assertEquals(0, e.reads); assertTrue(e.writes.isEmpty()); started++ },\n", "")
+    edit(root, test, "        assertEquals(1, started)\n", "")
+    # Window and recognition-row identity are used only for archive projection.
+    # Keep the phase/attempt evidence until the mixed worker tests can be
+    # mapped to equivalent direct assertions; do not remove actual receipt proof.
+    message = "transactions/message/MessageTransaction.kt"
+    edit(root, message, "    val pageVersion: Long? = null,\n    val windowId: Int? = null,\n    val rowIndex: Int? = null",
+         "    val pageVersion: Long? = null")
+    edit(root, message, "fun report(reason: String, attempt: Int, page: PageSnapshot?, rowIndex: Int?)",
+         "fun report(reason: String, attempt: Int, page: PageSnapshot?)")
+    edit(root, message, "                        page?.version, page?.window?.windowId, rowIndex))",
+         "                        page?.version))")
+    p = root / message
+    source = p.read_text(encoding="utf-8")
+    # Exact call-site transformations only, not message row identities used by parsing.
+    for old, new in (
+        ('fact?.invoke("FRAME_REUSED", 0, previous.page, null)', 'fact?.invoke("FRAME_REUSED", 0, previous.page)'),
+        ('fact?.invoke("FRAME_AUTH_NOT_CURRENT", number, null, null)', 'fact?.invoke("FRAME_AUTH_NOT_CURRENT", number, null)'),
+        ('{ row: Int, reason: String -> report(reason, number, current, row) }', '{ _: Int, reason: String -> report(reason, number, current) }'),
+        ('fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current, null)', 'fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current)'),
+        ('fact?.invoke("FRAME_READY", number, current, null)', 'fact?.invoke("FRAME_READY", number, current)'),
+        ('fact?.invoke(rejection, number, page, null)', 'fact?.invoke(rejection, number, page)'),
+    ):
+        assert source.count(old) == 1, old
+        source = source.replace(old, new)
+    p.write_text(source, encoding="utf-8")
+    print("Second batch: removed input-start callback and archive-only message window/row payload", flush=True)
+
+
+def verify_second_batch_residue(root):
+    forbidden = re.compile(r"\b(?:DataFactKind|DataFact|onStarted|wireDigest|transportElapsedMs|lastTransportStage|cancellationSource)\b")
+    # 'onStarted' may be a real platform lifecycle elsewhere; scope it to input.
+    findings = []
+    for name in sorted(verify.tracked_paths(root)):
+        p = root / name
+        if p.suffix != ".kt" or not p.is_file():
+            continue
+        for line_no, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            for match in forbidden.finditer(line):
+                if match.group(0) == "onStarted" and not name.startswith("input/"):
+                    continue
+                if match.group(0) in {"lastTransportStage", "cancellationSource", "wireDigest", "transportElapsedMs"} and not name.startswith("ai/"):
+                    continue
+                findings.append(f"{name}:{line_no}: {match.group(0)}")
+    for finding in findings:
+        print("Second batch residual reference:", finding, flush=True)
+    assert not findings, f"Second batch residual references: {len(findings)}"
+    print("Second batch selected archive payload reverse scan PASS", flush=True)
+
+
 def retire(root):
     # Worktree only: remove the module and real composition/diagnostic call sites.
     # Keep every non-observation owner, UI lifecycle, permission and OCR entry.
@@ -1161,6 +1540,10 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     retire_ocr_observation_pipe(root)
     retire_fault_nodes(root)
     retire_fault_capture_and_segments(root)
+    retire_storage_reporting(root)
+    retire_ai_archive_payload(root)
+    retire_input_start_and_message_archive_fields(root)
+    verify_second_batch_residue(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
 
