@@ -200,22 +200,30 @@ def retire_ocr_observation_pipe(root):
     ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def retire(root):
-    # Worktree only: remove the module and real composition/diagnostic call sites.
-    # Keep every non-observation owner, UI lifecycle, permission and OCR entry.
-    shutil.rmtree(root / "observation")
-    edit(root, "settings.gradle.kts", ', ":observation"', "")
-    edit(root, "app/build.gradle", "    implementation project(':observation')\n", "")
 
+def retire_ui(root):
+    """Delete the archive-only UI chain, not its public UI behavior."""
     activity = "app/src/main/java/com/freedom/MainActivity.kt"
     replace_span(root, activity, "    private var observation:", "    private var uiHost:")
+    edit(root, activity, "            onExport = ::exportObservation,\n", "")
+    edit(root, activity,
+         "            onUiEvent = { event, success, detail ->\n"
+         "                uiEvent(event, success, detail)\n"
+         "            },\n", "")
+    edit(root, activity,
+         '            else uiEvent("floating.permission", false, "Overlay permission not granted", cancelled = true)\n', "")
+    edit(root, activity,
+         "    override fun onPause() {\n"
+         '        lifecycleEvent("paused");\n'
+         "        super.onPause()\n"
+         "    }\n\n", "")
     strip_lines(root, activity, lambda line: line.strip().startswith((
         "observation =", "choosingExportPath =", "lifecycleEvent(", "destroyed = true",
-        'outState.putBoolean("choosing_export_path"', "exportHandle", "exportDestination"
+        'outState.putBoolean("choosing_export_path"', "exportHandle", "exportDestination",
+        'uiEvent("floating.', "// Activity recreation is not a process exit;"
     )))
-    edit(root, activity, "            onExport = ::exportObservation,", "            onExport = {},")
     replace_span(root, activity, "    private fun lifecycleEvent(", "    override fun onSaveInstanceState(")
-    replace_span(root, activity, "    private fun exportObservation(", "    private fun launchOcrImagePicker(",
+    replace_span(root, activity, "    private fun uiEvent(", "    private fun launchOcrImagePicker(",
                  """    @Deprecated("Activity result is used for the existing SAF host integration")
     override fun onActivityResult(
         requestCode: Int,
@@ -229,28 +237,76 @@ def retire(root):
     }
 
 """)
-    edit(root, activity,
-         """    private fun uiEvent(
-        event: String,
-        success: Boolean,
-        detail: String,
-        cancelled: Boolean = false
-    ) {
-        observation?.submit(ObservationRecord.fromUi(event, success, detail, cancelled), runtimeHandoff = true)
-    }""",
-         """    private fun uiEvent(
-        event: String,
-        success: Boolean,
-        detail: String,
-        cancelled: Boolean = false
-    ) = Unit""")
-    replace_span(root, activity, "    companion object", "\n}",
-                 "    companion object {\n        private const val OCR_IMAGE_REQUEST = 7302\n    }\n")
     replace_span(root, activity, "    private fun copyAndVerifyExport(", "    companion object")
+    replace_span(root, activity, "    companion object", "\n}\n",
+                 "    companion object {\n        private const val OCR_IMAGE_REQUEST = 7302\n    }\n")
     strip_lines(root, activity, lambda line:
                 line.startswith("import com.freedom.observation.") or
                 line.startswith(("import android.provider.DocumentsContract", "import java.io.File",
                                  "import java.io.FileInputStream", "import java.security.MessageDigest")))
+
+    host = "app/src/main/java/com/freedom/ui/UiHost.kt"
+    for anchor in (
+        "    onExport: () -> Unit,\n",
+        "    private val onUiEvent: (String, Boolean, String) -> Unit,\n",
+        "            onOpenExport = onExport,\n",
+        "            onUiEvent = onUiEvent\n",
+        "            onUiEvent = onUiEvent,\n",
+    ):
+        edit(root, host, anchor, "")
+
+    home = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
+    edit(root, home, "    private val onOpenExport: (() -> Unit)? = null,\n", "")
+    edit(root, home, "    private val onUiEvent: (String, Boolean, String) -> Unit\n", "")
+    edit(root, home,
+         """            val export = ImageView(context).apply {
+                setImageResource(R.drawable.ic_floating_export)
+                imageTintList = ColorStateList.valueOf(context.color(UiColors.forest))
+                contentDescription = "综合导出 ZIP，选择保存路径"
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                val horizontalPadding = (trailingWidth - context.dp(24)) / 2
+                setPadding(horizontalPadding, context.dp(12), horizontalPadding, context.dp(12))
+                isClickable = onOpenExport != null
+                onOpenExport?.let { setOnClickListener { it() } }
+            }
+            addView(export, LayoutParams(trailingWidth, context.dp(48)))""",
+         "            addView(Space(context), LayoutParams(trailingWidth, context.dp(48)))")
+    strip_lines(root, home, lambda line: line.strip().startswith('onUiEvent("target.launch'))
+    (root / "app/src/main/res/drawable/ic_floating_export.xml").unlink()
+
+    settings = "app/src/main/java/com/freedom/ui/settings/SettingsMenu.kt"
+    edit(root, settings, "    private val onUiEvent: (String, Boolean, String) -> Unit,\n", "")
+    edit(root, settings,
+         '        onUiEvent(\n'
+         '            "settings.accessibility.status", authorization != AccessibilityAuthorization.UNKNOWN,\n'
+         '            "Accessibility state \u0024{authorization.name}"\n'
+         '        )\n', "")
+    edit(root, settings,
+         '                    onUiEvent("settings.accessibility.open", false, "System accessibility settings unavailable")\n', "")
+
+    floating = "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt"
+    replace_span(root, floating, "    private fun report(", "    companion object")
+    strip_lines(root, floating, lambda line: line.strip().startswith('report("'))
+
+    # Assert the actual UI source has no no-op adapter, export state, or obsolete resource.
+    forbidden = re.compile(r"\b(?:onOpenExport|onExport|onUiEvent|uiEvent|lifecycleEvent|"
+                           r"exportObservation|choosingExportPath|exportDestination|exportHandle|"
+                           r"ic_floating_export|reportFloating|EXPORT_REQUEST)\b")
+    for name in (activity, host, home, settings, floating):
+        source = (root / name).read_text(encoding="utf-8")
+        assert not forbidden.search(source), f"UI archive-only residue: {name}"
+    assert not (root / "app/src/main/res/drawable/ic_floating_export.xml").exists()
+    print("OBS strict UI deletion: removed export resource, archive callbacks and lifecycle reporting", flush=True)
+
+
+def retire(root):
+    # Worktree only: remove the module and real composition/diagnostic call sites.
+    # Keep every non-observation owner, UI lifecycle, permission and OCR entry.
+    shutil.rmtree(root / "observation")
+    edit(root, "settings.gradle.kts", ', ":observation"', "")
+    edit(root, "app/build.gradle", "    implementation project(':observation')\n", "")
+
+    retire_ui(root)
 
     app = "app/src/main/java/com/freedom/FreedomApplication.kt"
     replace_span(root, app, "    /** Single optional archive owner.", "    private lateinit var runtimeImpl:")
@@ -362,25 +418,6 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
                                  "import com.freedom.accessibility.api.readFaultScreenshot",
                                  "import com.freedom.accessibility.api.AccessibilityFaultNodes",
                                  "import com.freedom.accessibility.api.readFaultNodes")))
-
-    floating = "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt"
-    replace_span(root, floating, "    private fun report(", "    companion object")
-    strip_lines(root, floating, lambda line:
-                line.strip().startswith('report("'))
-    home = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
-    edit(root, home,
-         """            val export = ImageView(context).apply {
-                setImageResource(R.drawable.ic_floating_export)
-                imageTintList = ColorStateList.valueOf(context.color(UiColors.forest))
-                contentDescription = "综合导出 ZIP，选择保存路径"
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                val horizontalPadding = (trailingWidth - context.dp(24)) / 2
-                setPadding(horizontalPadding, context.dp(12), horizontalPadding, context.dp(12))
-                isClickable = onOpenExport != null
-                onOpenExport?.let { setOnClickListener { it() } }
-            }
-            addView(export, LayoutParams(trailingWidth, context.dp(48)))""",
-         "            addView(Space(context), LayoutParams(trailingWidth, context.dp(48)))")
 
     # In the detached copy only, remove the assertion requiring the removed module
     # and its installation. Keep all other gates, including negative observation
