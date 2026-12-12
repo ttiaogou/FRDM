@@ -2426,6 +2426,9 @@ class RuntimeAuthorizationTest {
             val failures = listOf(
                 AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_IN_FLIGHT),
                 AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_INTERVAL),
+                AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+                    captureStage = CaptureStage.PLATFORM_TIMEOUT),
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_COMPLETION_UNKNOWN),
                 AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_COMPLETION_UNKNOWN),
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
                     captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 3)
@@ -2435,9 +2438,12 @@ class RuntimeAuthorizationTest {
                 assertEquals(failure, runtime.capturePage(lease, page, region))
             }
             val reports = facts.filter { it.reason?.startsWith("BUSINESS_CAPTURE_") == true }
-            assertEquals(4, reports.size)
+            assertEquals(6, reports.size)
             assertEquals(listOf(RuntimeFactNature.NORMAL, RuntimeFactNature.NORMAL,
-                RuntimeFactNature.ANOMALY, RuntimeFactNature.ANOMALY), reports.map { it.nature })
+                RuntimeFactNature.ANOMALY, RuntimeFactNature.NORMAL, RuntimeFactNature.NORMAL,
+                RuntimeFactNature.ANOMALY), reports.map { it.nature })
+            assertEquals("BUSINESS_CAPTURE_PLATFORM_TIMEOUT_PLATFORM_ERROR", reports[2].reason)
+            assertTrue(reports.subList(3, 5).all { it.reason == "BUSINESS_CAPTURE_PLATFORM_COMPLETION_UNKNOWN_BUSY" })
             assertEquals("BUSINESS_CAPTURE_PLATFORM_CALLBACK_PLATFORM_ERROR_CODE_3", reports.last().reason)
             assertTrue(reports.all { it.pageVersion == page.version && it.kind == RuntimeFactKind.PAGE_ISSUE })
         }

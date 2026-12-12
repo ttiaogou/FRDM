@@ -2066,11 +2066,14 @@ class PublicRuntimeImpl(
                         failure.screenshotErrorCode?.let { "CODE_" + it.toString().replace("-", "NEG_") }
                     ).joinToString("_")
                     // Associate the original proven request, never a later page or a copied capability.
-                    // A deliberate resource admission refusal is an expected
-                    // result, not a new platform failure requiring scene capture.
+                    // A resource admission refusal reports the existing state,
+                    // not a newly dispatched platform failure. This also covers
+                    // the unknown completion left by an earlier failed request;
+                    // the original failure retains its own anomaly/diagnostics.
                     val expectedBusy = failure.reason == ReadRejection.BUSY &&
                         (failure.captureStage == CaptureStage.PLATFORM_IN_FLIGHT ||
-                            failure.captureStage == CaptureStage.PLATFORM_INTERVAL)
+                            failure.captureStage == CaptureStage.PLATFORM_INTERVAL ||
+                            failure.captureStage == CaptureStage.PLATFORM_COMPLETION_UNKNOWN)
                     factLocked(RuntimeFactKind.PAGE_ISSUE, RuntimeFactOutcome.UNKNOWN, reason,
                         evidence = verifiedPage, owner = authorization,
                         nature = if (expectedBusy) RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY)
