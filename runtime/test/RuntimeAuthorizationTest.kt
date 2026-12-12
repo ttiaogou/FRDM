@@ -1068,6 +1068,181 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun childResultWaitingForDriverIsConsumedOnlyWhileItsHandoffIsCurrent() {
+        for (transition in listOf("CURRENT", "STOP", "DISCONNECT")) {
+            val source = RuntimePageObservationTest.Source()
+            val originalStatus = source.state
+            val entered = CountDownLatch(1)
+            val releaseDriver = CountDownLatch(1)
+            val driverActive = java.util.concurrent.atomic.AtomicBoolean()
+            val callbackOverlapped = java.util.concurrent.atomic.AtomicBoolean()
+            val callbacks = java.util.concurrent.atomic.AtomicInteger()
+            val childAuth = java.util.concurrent.atomic.AtomicReference<ChildAuthorization>()
+            val roots = CopyOnWriteArrayList<OperationLease>()
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            val child = Transaction("contended-child")
+            PublicRuntimeImpl(source).use { runtime ->
+                runtime.installRuntimeFactSink { facts += it }
+                val business = object : Transaction("contended-parent"), RuntimeBusiness {
+                    override fun admissionRejection(page: PageSnapshot): String? = null
+                    override fun execute(lease: OperationLease): Long? {
+                        roots += lease
+                        if (roots.size == 1) {
+                            driverActive.set(true)
+                            try {
+                                val page = checkNotNull(runtime.currentPage(lease))
+                                childAuth.set(checkNotNull(runtime.authorizeChild(lease, page.version, child) { _, _ ->
+                                    callbackOverlapped.set(driverActive.get())
+                                    callbacks.incrementAndGet()
+                                }))
+                                entered.countDown()
+                                // Keep the real driver occupied until the test releases it,
+                                // even when revocation interrupts the old invocation.
+                                try {
+                                    check(releaseDriver.await(5, TimeUnit.SECONDS))
+                                } catch (_: InterruptedException) {
+                                    check(releaseDriver.await(5, TimeUnit.SECONDS))
+                                }
+                            } finally {
+                                driverActive.set(false)
+                            }
+                        }
+                        return 30_000L
+                    }
+                }
+                assertTrue(runtime.register(business))
+                runtime.start()
+                try {
+                    assertTrue(entered.await(5, TimeUnit.SECONDS))
+                    val root = roots.single()
+                    val authorization = checkNotNull(childAuth.get())
+                    val page = checkNotNull(runtime.currentPage(authorization))
+                    val completion = FutureTask {
+                        runtime.completeChild(authorization, page.version,
+                            ChildResult(ChildResult.Status.COMPLETED, true))
+                    }
+                    val returner = Thread(completion).apply { isDaemon = true; start() }
+                    try {
+                        // Only the actual reserved handoff suspends the still-valid
+                        // child's authority; the driver has not returned yet.
+                        await { !runtime.isCurrent(authorization) }
+                        assertTrue(driverActive.get())
+                        assertFalse(completion.isDone)
+                        assertEquals(0, callbacks.get())
+                        assertEquals(1, roots.size)
+                        if (transition != "CURRENT") {
+                            val revoke = FutureTask {
+                                if (transition == "STOP") runtime.stop()
+                                else {
+                                    source.state = source.state.copy(bound = false, initialized = false,
+                                        connectionGeneration = source.state.connectionGeneration + 1)
+                                    runtime.isCurrent(authorization)
+                                }
+                            }
+                            Thread(revoke).apply { isDaemon = true; start() }
+                            // Revocation must complete while both other calls are held.
+                            revoke.get(2, TimeUnit.SECONDS)
+                            assertTrue(facts.any { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                                it.taskId == root.rootTaskId })
+                            assertFalse(runtime.isCurrent(root))
+                            assertFalse(completion.isDone)
+                            assertEquals(0, callbacks.get())
+                        }
+                    } finally {
+                        releaseDriver.countDown()
+                    }
+                    assertEquals(transition == "CURRENT", completion.get(5, TimeUnit.SECONDS))
+                    returner.join(1_000)
+                    assertFalse(callbackOverlapped.get())
+                    if (transition == "CURRENT") {
+                        assertEquals(1, callbacks.get())
+                        assertTrue(runtime.isCurrent(root))
+                        assertFalse(runtime.isCurrent(authorization))
+                        val ended = facts.indexOfFirst { it.kind == RuntimeFactKind.EXECUTION_ENDED &&
+                            it.taskId == root.rootTaskId }
+                        val consumed = facts.indexOfFirst { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED &&
+                            it.taskId == root.rootTaskId }
+                        assertTrue(ended >= 0 && consumed > ended)
+                        assertEquals(1, facts.count { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED })
+                    } else {
+                        assertEquals(0, callbacks.get())
+                        assertTrue(facts.none { it.taskId == root.rootTaskId &&
+                            it.kind in setOf(RuntimeFactKind.CHILD_RESULT_CONSUMED, RuntimeFactKind.CHILD_RESULT_REJECTED) })
+                        source.state = originalStatus
+                        runtime.stop()
+                        runtime.start()
+                        await { roots.any { it !== root } }
+                        val next = roots.first { it !== root }
+                        assertNotEquals(root.generation, next.generation)
+                        assertTrue(runtime.isCurrent(next))
+                        assertFalse(runtime.isCurrent(authorization))
+                        assertEquals(0, callbacks.get())
+                    }
+                } finally {
+                    releaseDriver.countDown()
+                }
+            }
+        }
+    }
+
+    @Test fun inlineNestedChildResultFailureRetainsLeafAndAllowsConfirmedReturn() {
+        val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val rootResults = CopyOnWriteArrayList<ChildAuthorization>()
+        val nestedResults = CopyOnWriteArrayList<ChildAuthorization>()
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val finished = CountDownLatch(1)
+        val child = Transaction("inline-child")
+        val nested = Transaction("inline-nested")
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installRuntimeFactSink { facts += it }
+            val business = object : Transaction("inline-root"), RuntimeBusiness {
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    if (calls.incrementAndGet() != 1) return 30_000L
+                    val rootPage = checkNotNull(runtime.currentPage(lease))
+                    val first = checkNotNull(runtime.authorizeChild(lease, rootPage.version, child) { owner, _ ->
+                        rootResults += owner
+                    })
+                    val childPage = checkNotNull(runtime.currentPage(first))
+                    val second = checkNotNull(runtime.authorizeChild(first, childPage.version, nested) { owner, _ ->
+                        if (attempts.incrementAndGet() == 1) error("parent consumer failed")
+                        nestedResults += owner
+                    })
+                    val result = ChildResult(ChildResult.Status.COMPLETED, true)
+                    val nestedPage = checkNotNull(runtime.currentPage(second))
+                    assertFalse(runtime.completeChild(second, nestedPage.version, result))
+                    assertTrue(runtime.isCurrent(second))
+                    assertFalse(runtime.isCurrent(first))
+                    assertTrue(rootResults.isEmpty())
+                    assertTrue(nestedResults.isEmpty())
+                    assertTrue(runtime.completeChild(second, nestedPage.version, result))
+                    assertTrue(runtime.isCurrent(first))
+                    assertFalse(runtime.isCurrent(second))
+                    assertEquals(listOf(second), nestedResults)
+                    assertTrue(rootResults.isEmpty())
+                    val returned = checkNotNull(runtime.currentPage(first))
+                    assertTrue(runtime.completeChild(first, returned.version, result))
+                    assertTrue(runtime.isCurrent(lease))
+                    assertEquals(listOf(first), rootResults)
+                    finished.countDown()
+                    return 30_000L
+                }
+            }
+            assertTrue(runtime.register(business))
+            runtime.start()
+            assertTrue(finished.await(5, TimeUnit.SECONDS))
+            assertEquals(2, attempts.get())
+            val rejected = facts.single { it.kind == RuntimeFactKind.CHILD_RESULT_REJECTED }
+            assertEquals("PARENT_CONSUMER_FAILED", rejected.reason)
+            assertEquals(RuntimeFactNature.FAULT, rejected.nature)
+            assertEquals(2, facts.count { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED })
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION &&
+                it.outcome == RuntimeFactOutcome.SUCCESS })
+        }
+    }
+
     @Test fun onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff() {
         val source = RuntimePageObservationTest.Source()
         var listener: GestureListener? = null

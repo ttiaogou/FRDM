@@ -1,5 +1,13 @@
 # Main 检查点
 
+## 专项返工｜父子事务执行与结果消费（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 唯一授权分支 `integration/five-candidates-20261211`；基线 `789ef6b78c4492c2ecb685b95bac26829c662136`，完整 CI [48917277552](https://github.com/ttiaogou/FRDM/actions/runs/48917277552) success；Main 未修改。读取 AGENTS.md、00/01/02/04/11/13/14/15、架构治理及业务回归规则；核对既有检查点、台账、职责及测试登记。原回归 CI [48896010325](https://github.com/ttiaogou/FRDM/actions/runs/48896010325) runtime 77项中1项失败（childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes，L1053）；a3f1d228 引入 driverGate 以保护真实父执行和直接结果消费者互斥。
+- 根因：原 `completeChild` 在 authority lock 内保留 returning 后，等待 driverGate，未在获得 gate 后复核该 reservation 即调用旧 frame.onResult；停止、服务撤权、代次变更可在等待期间清除原归属。后置身份复核不能撤销已发生的回调副作用。原 driver 在取得 gate 前记录 EXECUTION_STARTED，可能为最终未进入 execute 的候选步骤留下开始事实；gate 释放早于执行槽清理。四主业务的父回调均消费原 flight/visit，Conversation/Profile/PersonalDynamic 的嵌套回调消费原子事务实例，生产子完成在原业务调用链内同步发生。原有效并发交接用例要求外部合法完成与实际执行串行，不能直接删 gate 或改为无差别拒绝。
+- 改动：仅 PublicRuntimeImpl 现有 gate/returning/执行槽。复用 driverGate.withLock 将实际执行准入、开始事实、execute、结束事实及既有 finally 槽清理置于同一既有边界；移除原重复的 gate 内 stillActive 检查，执行准入移至实际进入边界时。completeChild 保留原 reservation/页面结果证明，取得 gate 后以原 generation、平台 scope 对账及精确 frame/returning 复核是否仍可消费，失效直接返回 false，未调用 callback 不报告消费者故障。实际 callback 不持 authority lock，停止/撤权不获取 gate；已进入的回调保持原契约，结束后原身份复核方可交接，不能强行撤回已发生副作用。无新状态、锁、线程、队列、补偿、业务准入、时间参数、物理门禁或模块依赖，不改各业务及子事务算法。
+- 新增 A03 两项真实 runtime 回归：`childResultWaitingForDriverIsConsumedOnlyWhileItsHandoffIsCurrent` 用实际在途 driver 及 latch 验证合法等待消费、停止、服务撤权及重启隔离，实际停止/撤权须在 driver 未释放时返回，拒绝迟到 callback，验证结束事实在消费之前；`inlineNestedChildResultFailureRetainsLeafAndAllowsConfirmedReturn` 验证原 driver 内联嵌套完成可重入、消费异常仍保留叶权及后续合法交接。保留所有既有断言。测试归属登记同步；本地无完整 Gradle/Android 环境，未执行新增用例或宣称通过，候选远端 CI_PENDING。11项自检：根因/职责/隔离/前置/依赖/副作用/异常/闭环/重复/预留/防御的源码裁决见上述链路；实际反证及最终结论待 CI，设备 NOT_RUN。
+- 恢复点：先核实本专项候选的实际 CI、两条新增反证及原 A03/业务回归；失败只修复本调用链。不扩大到观测接纳、手势诊断或物理剥离，不核销 RUN-AUDIT-01/MAIN-OBS-001 等未结问题，不合入 main。
+
 ## 五候选整合 Task10｜最终物理剥离探针（T14 PASS，完整 CI PASS；设备待验）
 
 - Task9 完成：`PublicRuntimeImpl.installObservationSink` 实际向现有浮窗 UI 和归档共同投递运行事实；已将入口、字段及生产/测试/架构引用迁为 `installRuntimeFactSink`，不改事实、权限、锁、顺序或消费者。提交 `f84222f4026bf8d9e18f0a762fdd4661ca0d15dc` 已推送；CI [48914549703](https://github.com/ttiaogou/FRDM/actions/runs/48914549703) completed/success。

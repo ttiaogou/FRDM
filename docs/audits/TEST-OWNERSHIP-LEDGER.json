@@ -332,6 +332,8 @@
         "unresolvedCompetingEntranceCannotGrantOrCompleteHandoff",
         "nestedChildReturnsOnlyToItsDirectParentWithoutReadmission",
         "childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes",
+        "childResultWaitingForDriverIsConsumedOnlyWhileItsHandoffIsCurrent",
+        "inlineNestedChildResultFailureRetainsLeafAndAllowsConfirmedReturn",
         "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff",
         "roundCompletionIsExplicitAndOnlyReportedForCurrentLease",
         "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",

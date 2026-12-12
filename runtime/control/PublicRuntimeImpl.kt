@@ -16,6 +16,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** One runtime page supply, independent of business identity. */
 class PublicRuntimeImpl(
@@ -32,8 +33,9 @@ class PublicRuntimeImpl(
     // Only the tick worker schedules work. Blocking transaction calls must not occupy
     // that worker, which also reconciles service changes and cancels physical actions.
     private val execution = Executors.newSingleThreadExecutor()
-    // A parent invocation and its child-result consumer share one execution boundary.
-    // Reentrant calls are required because child transactions may complete inline.
+    // The actual parent invocation (including slot cleanup) and direct result
+    // consumer share one boundary outside the authority lock. Inline child
+    // completion uses the same reentrant boundary.
     private val driverGate = ReentrantLock()
     private var executing: OperationLease? = null
     private var executionThread: Thread? = null
@@ -668,115 +670,107 @@ class PublicRuntimeImpl(
             deferredRetry = null
             scheduleLocked(1000)
             execution.execute {
-                var nextDelay: Long? = null
-                // The actual driver call, not a scheduler poll or business completion.
-                // Its original leaf is kept even if the call grants a child or is revoked.
-                var invocationOwner: OperationAuthorization? = null
-                var invocationId: String? = null
-                var invocationReturned = false
-                var interruptionOutcome: RuntimeFactOutcome? = null
-                try {
-                    val active = synchronized(lock) {
-                        executionThread = Thread.currentThread()
-                        (currentRun(expected) && lease === issued && returning == null).also { active ->
-                            if (active && runtimeFactSink != null) {
-                                invocationOwner = currentAuthorizationLocked()
-                                invocationOwner?.let { owner ->
-                                    invocationId = diagnosticId(UUID.randomUUID().toString())
-                                    factLocked(RuntimeFactKind.EXECUTION_STARTED, RuntimeFactOutcome.UNKNOWN,
-                                        "DRIVER_INVOCATION_STARTED", owner = owner,
-                                        waitRequestId = invocationId)
+                driverGate.withLock {
+                    var nextDelay: Long? = null
+                    // The actual driver call, not a scheduler poll or business completion.
+                    // Its original leaf is kept even if the call grants a child or is revoked.
+                    var invocationOwner: OperationAuthorization? = null
+                    var invocationId: String? = null
+                    var invocationReturned = false
+                    var interruptionOutcome: RuntimeFactOutcome? = null
+                    try {
+                        val active = synchronized(lock) {
+                            executionThread = Thread.currentThread()
+                            (currentRun(expected) && lease === issued && returning == null).also { active ->
+                                if (active && runtimeFactSink != null) {
+                                    invocationOwner = currentAuthorizationLocked()
+                                    invocationOwner?.let { owner ->
+                                        invocationId = diagnosticId(UUID.randomUUID().toString())
+                                        factLocked(RuntimeFactKind.EXECUTION_STARTED, RuntimeFactOutcome.UNKNOWN,
+                                            "DRIVER_INVOCATION_STARTED", owner = owner,
+                                            waitRequestId = invocationId)
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (active) {
-                        driverGate.lock()
-                        try {
-                            val stillActive = synchronized(lock) {
-                                currentRun(expected) && lease === issued && returning == null
-                            }
-                            if (stillActive) {
-                                nextDelay = business.execute(issued)
-                                invocationReturned = true
-                            }
-                        } finally {
-                            driverGate.unlock()
+                        if (active) {
+                            nextDelay = business.execute(issued)
+                            invocationReturned = true
                         }
-                    }
-                } catch (_: InterruptedException) {
-                    synchronized(lock) {
-                        // Revocation deliberately interrupts the old driver. Consume that
-                        // cancellation here, not as an uncaught process-level exception.
-                        interruptionOutcome = if (!currentRun(expected) || lease !== issued) {
-                            RuntimeFactOutcome.CANCELLED
-                        } else {
-                            factLocked(
-                                RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                                "BUSINESS_STEP_INTERRUPTED", owner = invocationOwner ?: issued,
-                                nature = RuntimeFactNature.FAULT
-                            )
-                            RuntimeFactOutcome.FAILURE
-                        }
-                    }
-                } catch (_: RuntimeException) {
-                    synchronized(lock) {
-                        if (currentRun(expected) && lease === issued) {
-                            factLocked(
-                                RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                                "BUSINESS_STEP_FAILED", owner = issued, nature = RuntimeFactNature.FAULT
-                            )
-                        }
-                    }
-                } finally {
-                    synchronized(lock) {
-                        invocationOwner?.let { owner ->
-                            factLocked(RuntimeFactKind.EXECUTION_ENDED,
-                                interruptionOutcome ?: if (invocationReturned) RuntimeFactOutcome.SUCCESS
-                                else RuntimeFactOutcome.UNKNOWN,
-                                when (interruptionOutcome) {
-                                    RuntimeFactOutcome.CANCELLED -> "DRIVER_INVOCATION_CANCELLED"
-                                    RuntimeFactOutcome.FAILURE -> "DRIVER_INVOCATION_INTERRUPTED"
-                                    else -> if (invocationReturned) "DRIVER_INVOCATION_RETURNED" else "DRIVER_INVOCATION_ABORTED"
-                                },
-                                owner = owner, evidence = currentEvidenceLocked()?.takeIf { currentAuthorizationLocked() === owner },
-                                waitRequestId = invocationId)
-                        }
-                        executionThread = null
-                        executing = null
-                        val remaining = deferredRetry?.takeIf {
-                            it === undispatchedRetry && ownsLocked(it.owner) &&
-                                (currentEvidenceLocked() == null || it.window == currentEvidenceLocked()?.window)
-                        }?.let(::remainingRetryMillis) ?: 0L
-                        deferredRetry = null
-                        if (currentRun(expected)) {
-                            // A fresh page means no outstanding page-change wakeup is needed.
-                            // Replace the in-flight heartbeat with the normal step cadence.
-                            if (currentEvidenceLocked() != null) {
-                                pending?.cancel(false)
-                                pending = null
-                                scheduleEpoch++
-                            }
-                            val delay = nextDelay
-                            if (lease !== issued) {
-                                retry = 0
-                                scheduleLocked(0)
-                            } else if (remaining > 0L) {
-                                // Only the step that actually retried the blocked intent is deferred.
-                                scheduleLocked(maxOf(remaining, delay?.coerceIn(0L, retryDelays.last()) ?: 0L))
-                            } else if (delay != null) {
-                                retry = 0
-                                scheduleLocked(delay.coerceIn(0L, retryDelays.last()))
+                    } catch (_: InterruptedException) {
+                        synchronized(lock) {
+                            // Revocation deliberately interrupts the old driver. Consume that
+                            // cancellation here, not as an uncaught process-level exception.
+                            interruptionOutcome = if (!currentRun(expected) || lease !== issued) {
+                                RuntimeFactOutcome.CANCELLED
                             } else {
-                                scheduleRetryLocked()
+                                factLocked(
+                                    RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                                    "BUSINESS_STEP_INTERRUPTED", owner = invocationOwner ?: issued,
+                                    nature = RuntimeFactNature.FAULT
+                                )
+                                RuntimeFactOutcome.FAILURE
                             }
-                        } else if (running) {
-                            scheduleLocked(0)
                         }
+                    } catch (_: RuntimeException) {
+                        synchronized(lock) {
+                            if (currentRun(expected) && lease === issued) {
+                                factLocked(
+                                    RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                                    "BUSINESS_STEP_FAILED", owner = issued, nature = RuntimeFactNature.FAULT
+                                )
+                            }
+                        }
+                    } finally {
+                        synchronized(lock) {
+                            invocationOwner?.let { owner ->
+                                factLocked(RuntimeFactKind.EXECUTION_ENDED,
+                                    interruptionOutcome ?: if (invocationReturned) RuntimeFactOutcome.SUCCESS
+                                    else RuntimeFactOutcome.UNKNOWN,
+                                    when (interruptionOutcome) {
+                                        RuntimeFactOutcome.CANCELLED -> "DRIVER_INVOCATION_CANCELLED"
+                                        RuntimeFactOutcome.FAILURE -> "DRIVER_INVOCATION_INTERRUPTED"
+                                        else -> if (invocationReturned) "DRIVER_INVOCATION_RETURNED" else "DRIVER_INVOCATION_ABORTED"
+                                    },
+                                    owner = owner, evidence = currentEvidenceLocked()?.takeIf { currentAuthorizationLocked() === owner },
+                                    waitRequestId = invocationId)
+                            }
+                            executionThread = null
+                            executing = null
+                            val remaining = deferredRetry?.takeIf {
+                                it === undispatchedRetry && ownsLocked(it.owner) &&
+                                    (currentEvidenceLocked() == null || it.window == currentEvidenceLocked()?.window)
+                            }?.let(::remainingRetryMillis) ?: 0L
+                            deferredRetry = null
+                            if (currentRun(expected)) {
+                                // A fresh page means no outstanding page-change wakeup is needed.
+                                // Replace the in-flight heartbeat with the normal step cadence.
+                                if (currentEvidenceLocked() != null) {
+                                    pending?.cancel(false)
+                                    pending = null
+                                    scheduleEpoch++
+                                }
+                                val delay = nextDelay
+                                if (lease !== issued) {
+                                    retry = 0
+                                    scheduleLocked(0)
+                                } else if (remaining > 0L) {
+                                    // Only the step that actually retried the blocked intent is deferred.
+                                    scheduleLocked(maxOf(remaining, delay?.coerceIn(0L, retryDelays.last()) ?: 0L))
+                                } else if (delay != null) {
+                                    retry = 0
+                                    scheduleLocked(delay.coerceIn(0L, retryDelays.last()))
+                                } else {
+                                    scheduleRetryLocked()
+                                }
+                            } else if (running) {
+                                scheduleLocked(0)
+                            }
+                        }
+                        // Restore interruption after the existing cleanup and diagnostic closure.
+                        // The executor isolates the flag before running its next invocation.
+                        if (interruptionOutcome != null) Thread.currentThread().interrupt()
                     }
-                    // Restore interruption after the existing cleanup and diagnostic closure.
-                    // The executor isolates the flag before running its next invocation.
-                    if (interruptionOutcome != null) Thread.currentThread().interrupt()
                 }
             }
         }
@@ -1578,13 +1572,18 @@ class PublicRuntimeImpl(
             ) return false
             children.last().also { returning = it }
         }
-        // No execution is allowed during result consumption. Callback failure is explicit:
-        // the child remains the owner, and the parent is not prematurely resumed.
-        driverGate.lock()
-        val consumed = try {
+        // Waiting for the actual driver to return does not hold the authority
+        // lock. Revalidate this reserved handoff at the point of consumption:
+        // stop, a new generation or a revoked scope may have cleared it.
+        val consumed = driverGate.withLock {
+            synchronized(lock) {
+                if (!currentRun(child.generation)) return false
+                reconcileLocked(accessibility.status())
+                if (returning !== frame || children.lastOrNull() !== frame) return false
+            }
+            // Callback failure leaves the child as owner. Neither the callback
+            // nor the gate grants a new authorization.
             runCatching { frame.onResult(child, result) }.isSuccess
-        } finally {
-            driverGate.unlock()
         }
         val delivery = synchronized(lock) {
             if (!running || generation != child.generation.value) return false
