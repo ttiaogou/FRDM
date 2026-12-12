@@ -681,11 +681,21 @@ def retire_fault_capture_and_segments(root):
                            r"gestureSegmentSink|gestureSegment|actionSegmentObserver|segmentSink|segmentFact|"
                            r"ACTION_SEGMENT_DISPATCHED|ACTION_SEGMENT_RESULT|ACTION_POINTER_RELEASE_DISPATCHED|"
                            r"ACTION_POINTER_RELEASE_RESULT|faultContext)\b")
-    for name in verify.tracked_paths(root):
+    # Collect every match before failing, so no consumer is hidden behind the
+    # first failure. Include test code; the forbidden set is unchanged.
+    residues = []
+    scanned = 0
+    for name in sorted(verify.tracked_paths(root)):
         f = root / name
         if f.suffix == ".kt" and f.is_file():
-            match = forbidden.search(f.read_text(encoding="utf-8"))
-            assert not match, f"First batch observation-only residue: {name}: {match.group(0) if match else ''}"
+            scanned += 1
+            for line_no, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                for match in forbidden.finditer(line):
+                    residues.append(f"{name}:{line_no}: {match.group(0)}")
+    print(f"First batch complete reverse scan: {scanned} Kotlin files, {len(residues)} residual references", flush=True)
+    for residue in residues:
+        print("First batch observation-only residue:", residue, flush=True)
+    assert not residues, f"First batch has {len(residues)} observation-only residual references"
     print("OBS strict first batch: fault nodes/screenshots, historical context and segment diagnostics removed", flush=True)
 
 
@@ -815,6 +825,14 @@ def retire_fault_segment_tests(root):
         source = re.sub(r"(?m)^[ \t]*assert(?:NotNull|Null)\([^\n]*\.faultContext\)\n", "", source)
         source = re.sub(r"(?m)^[ \t]*assert(?:False|Null)\([^\n]*(?:\.gestureSegment|\.onSegmentFact)[^\n]*\)\n", "", source)
         p.write_text(source, encoding="utf-8")
+
+    # The public transaction's real fault classification, root task ownership,
+    # and successful return to the parent do not require a capture payload.
+    public_test = "transactions/test/PublicTransactionTest.kt"
+    edit(root, public_test,
+         "                assertEquals(root.rootTaskId, it.taskId)\n                assertNotNull(it.faultContext)\n",
+         "                assertEquals(root.rootTaskId, it.taskId)\n")
+    print("Retained public transaction fault classification, task identity and parent completion; retired only capture payload assertion", flush=True)
 
     gesture = "gesture/test/GestureStandaloneTest.kt"
     p = root / gesture
