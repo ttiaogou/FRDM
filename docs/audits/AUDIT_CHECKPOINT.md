@@ -1,6 +1,13 @@
 # Main 检查点
 
-## 当前专项｜严格 T14 完整迁移：无障碍/输入/存储冲突实际适配（PARTIAL，MIGRATION_REVIEW_REQUIRED）
+## 当前专项｜严格 T14 完整迁移：AI/消息事务实际适配（PARTIAL，MIGRATION_REVIEW_REQUIRED）
+
+- 固定正式基线e78da355b31326489178350cd2040ebb2b84cbe4；独立验证分支audit/obs-t14-integrated-20261212，初始HEAD 9d957e82e274512f525a7ddcc444945d942de49a，CI48972293438 baseline SUCCESS，artifact16615284653。阅读AGENTS、第0/9/11/12/14/15等相关分片及两治理规则；正式integration/Main不操作。
+- 在前批本地已应用实际候选差异的独立树上解决AI 3和消息2共5个实际三方冲突。AI保留唯一UI消费者、按需源身份/阶段、真实HTTP限时、响应元数据、取消/关闭/后续请求；退役archive-only参数、时钟、字段加工。原模型scope、UI失败隔离、无消费者、实际generation/header cancellation/replacement等用例名和真实断言保留；物理不存在的archive断言退出，实际HTTP timeout 12345与流/连接释放、响应usage和身份断言保留。
+- 消息保留唯一uiSink和现行progress分类、生成/固定发送与父事务授权/回执；退役专属帧参数和archive observer，原有测试改为实际frame read/target proof、持久化写次数、真实发送/父事务结果，已有fixed/no composer用例及partial composer用例保留，UI失败不阻塞；合并同一物理无archive场景的重复fixture调用，不删测试用例。OCR实际调用仍为不应触发的throwing fixture。5文件本地实际git diff --check和指定符号反查通过，固定输入/输出SHA写入原脚本供远端复现，未执行编译/回归，十一项自检仅静态，不宣称等效验收。
+- 当前累计12/16冲突已解决（7已CI复现，5待复现），3依赖适配；余4（App host、Runtime production/test、OCR manager），另8手工路径与新增独立测试/门禁/ledger全量交叉适配；最终需在完整剥离树运行49 Python、全部保留Gradle测试及双APK Manifest/DEX。设备NOT_RUN，不核销。本轮不是另设验收关口。
+
+## 最近验收｜严格 T14 完整迁移：无障碍/输入/存储冲突实际适配（PARTIAL，CI_PASS 48972293438）
 
 - 固定正式基线e78da355，独立验证分支audit/obs-t14-integrated-20261212；初始HEAD a9a24a380395306a7dc40ca59626f56878f8c3a6，CI48971097085 SUCCESS，artifact16615955387已下载，报告33无冲突候选、14特定适配、16实际冲突、8必须语义核对路径。完整文本快照与实际candidate.patch在本地独立git验证树成功git apply --check并应用；阅读AGENTS、相关分片及两治理规则。
 - 本轮本地实际解决7个冲突（AccessibilityTypes/Diagnostics/Service/DiagnosticsTest、TextInput/InputExecution、ConversationDataTest），适配另3个依赖文件（AccessibilityEventDispatcher及其测试、TextInputTest）。无障碍保留现行直接连接变化回调与实际正常查询/截图返回，退役archive对象和overflow快照返回，保留实际队列/投递/统计和异常隔离；独立回调测试保留无消费者、通知、异常和再次安装，2个独占归档用例退出需最终临时ledger同步；真实截图拒绝对象边界仍待最终交叉核查。输入保留可空progress回调、分段/等待/真实读回与重复进入，只删start回调及测试参数。存储保留实际3次写入、幂等重复确认、失败磁盘不变和重启状态的新增独立用例，删除已物理不存在的reporter夹具和事实数；历史替代用例保留，临时ledger待统一同步。

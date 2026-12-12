@@ -377,6 +377,16 @@ def verify_ui_retirement_phase(root):
 
 # Reviewed against actual migration artifact 16615955387, not inferred from case names.
 _REVIEWED_CONFLICTS = {
+    "ai/api/AiModelSystem.kt":
+        ("124856945182922660df4268db53d25ad0c4d39ff777bfe3c31e49efad190952", (2,) * 9, "2d438106e0aca2938c92691f2794137bc61c1b88977181b75b4eeb911db51766"),
+    "ai/generation/AiHttp.kt":
+        ("c21afc807d90cc172152e84fedd4635816b577fe1096d5bb9d3c54ebcb2a747f", (2,) * 3, "56c5fb6611f780e56e3ab12c6fa2352709725c5ebe337bcfa913475751ba3c57"),
+    "ai/test/AiModelSystemTest.kt":
+        ("b2619e600100a4a9fd2d6de7a4b2960ede979d41d57928e749265a56325f771d", (2,) * 4, "17b117dcf45ddda5aecf54d04406d1eb921ba635f4bc1a295e6ad76bb28b61b2"),
+    "transactions/message/MessageTransaction.kt":
+        ("005b1097ce727fb9d8c97aa8fbc43ce16c079e6d108e564499bec54618de48e1", (2,), "89161426c449408046ffa9121a25c2e521f5fce4998f01b7f0515cc32920d1ce"),
+    "transactions/test/MessageTransactionTest.kt":
+        ("c521590b5dda4e1198988ae3e6ad5e7692379244d8c60d81a88c5deece28dfcd", (2,), "d17e7c8fd5018665719d9cc360d23149d3f40c7b9a60b10620f817e32f0bf49e"),
     "accessibility/api/AccessibilityTypes.kt":
         ("50a296d90d582454a645f2aaa749843c8f9c3befd4d66e6bab49c668d585f02c", (1,), "58a3eeb4127c4156558ea5b4ec8536bce663ac21e7d860512ce397061fb81422"),
     "accessibility/service/AccessibilityDiagnostics.kt":
@@ -485,6 +495,116 @@ class AccessibilityDiagnosticsTest {
     elif name == "conversation/test/ConversationDataTest.kt":
         edit(root, name, "        val f = Fixture(reportFacts = false)", "        val f = Fixture()")
         edit(root, name, "        assertTrue(f.facts.isEmpty())\n", "")
+    elif name == "ai/api/AiModelSystem.kt":
+        edit(root, name, "private val observation: ((AiFact) -> Unit)?", "private val uiSink: ((AiFact) -> Unit)?")
+        edit(root, name, "private constructor(context: Context, observation: ((AiFact) -> Unit)?)",
+             "private constructor(context: Context, uiSink: ((AiFact) -> Unit)?)")
+        edit(root, name, "{ Thread.sleep(it) }, observation)", "{ Thread.sleep(it) }, uiSink)")
+        edit(root, name, "            uiSink: ((AiFact) -> Unit)? = null,\n            observation: ((AiFact) -> Unit)? = null",
+             "            uiSink: ((AiFact) -> Unit)? = null")
+        edit(root, name, "AiModelSystem(context, uiSink, observation)", "AiModelSystem(context, uiSink)")
+        replace_span(root, name, "    private fun publish(fact: AiFact) {", "    override fun generate(request: AiRequest): AiResult {")
+        edit(root, name, "observation?.invoke(AiFact(digest(request.requestId),", "uiSink?.invoke(AiFact(digest(request.requestId),")
+        edit(root, name, "val report = if (uiSink != null || observation != null) {", "val report = uiSink?.let { sink ->")
+    elif name == "ai/test/AiModelSystemTest.kt":
+        edit(root, name, """    private class Fixture(
+        reportFacts: Boolean = true,
+        reportUi: Boolean = false,
+        failUi: Boolean = false,
+        failArchive: Boolean = false
+    ) {
+""", """    private class Fixture(
+        reportUi: Boolean = true,
+        failUi: Boolean = false
+    ) {
+""")
+        edit(root, name, "        val visualFacts = mutableListOf<AiFact>()\n        val observationFields = mutableListOf<Boolean>()\n        var archiveClockReads = 0\n", "")
+        edit(root, name, "            observationFields += includeObservationFields\n", "")
+        edit(root, name, "        }, { waits += it; onDelay() }, if (reportFacts) ({ fact -> facts += fact }) else null)",
+             """        }, { waits += it; onDelay() }, if (reportUi) ({ fact ->
+            facts += fact
+            if (failUi) error("presentation failure")
+        }) else null)""")
+        edit(root, name, "val without = Fixture(reportFacts = false)", "val without = Fixture(reportUi = false)")
+        edit(root, name, "        assertEquals(0, without.archiveClockReads)\n        assertEquals(listOf(false), without.observationFields)\n", "")
+        replace_span(root, name, "        val uiOnly = Fixture(reportFacts = false, reportUi = true)",
+                     "    @Test fun transportFactsAndResponseMetadataSurviveCallerCancellation()",
+                     """        val uiOnly = Fixture(failUi = true)
+        uiOnly.configure()
+        uiOnly.replies += uiOnly.reply()
+        uiOnly.onTransport = { emit -> emit("HTTP_RESPONSE_BODY_READ") }
+        val visualDecision = uiOnly.system.generate(request) as AiResult.Decision
+        assertEquals(decision.draft, visualDecision.draft)
+        assertEquals(1, visualDecision.attempts)
+        assertEquals(listOf("ATTEMPT", "HTTP_RESPONSE_BODY_READ", "REPLY"), uiOnly.facts.map { it.code })
+        assertTrue(uiOnly.facts.all { it.diagnosticScope == scope })
+        assertTrue(uiOnly.facts[1].transportStage)
+        assertTrue(uiOnly.facts[1].normalProgressEvidence)
+        assertEquals(attempt.requestDigest, uiOnly.facts.first().requestDigest)
+        assertEquals(2, scopeReads)
+    }
+
+""")
+        edit(root, name, "val visualOnly = transport.call(f.store.stored, JSONObject(), { true }, false) { code, fields ->\n            stages += code to fields",
+             "val visualOnly = transport.call(f.store.stored, JSONObject(), { true }) { code ->\n            stages += code")
+        edit(root, name, "), stages.map { it.first })\n        assertTrue(stages.all { it.second.isEmpty() })", "), stages)")
+        edit(root, name, "transport.call(f.store.stored, JSONObject(), { true }, false, null)", "transport.call(f.store.stored, JSONObject(), { true }, null)")
+        edit(root, name, "transport.call(f.store.stored, JSONObject(), { false }, false, null)", "transport.call(f.store.stored, JSONObject(), { false }, null)")
+        edit(root, name, '                { error("Archive clock must not be read") },\n                if (withUi) ({ fact -> visual += fact }) else null, null)',
+             "                if (withUi) ({ fact -> visual += fact }) else null)")
+        text = path.read_text(encoding="utf-8")
+        assert text.count("            assertTrue(visual.all { it.attributes.isEmpty() })\n") == 2
+        path.write_text(text.replace("            assertTrue(visual.all { it.attributes.isEmpty() })\n", ""), encoding="utf-8")
+    elif name == "transactions/message/MessageTransaction.kt":
+        edit(root, name, "    uiSink: ((MessageFact) -> Unit)? = null,\n    observe: ((MessageFact) -> Unit)? = null\n): MessageTransaction = MessageTransactionImpl(runtime, capture, input, ai, data, ocr, target, uiSink, observe)",
+             "    uiSink: ((MessageFact) -> Unit)? = null\n): MessageTransaction = MessageTransactionImpl(runtime, capture, input, ai, data, ocr, target, uiSink)")
+        edit(root, name, "    private val uiSink: ((MessageFact) -> Unit)? = null,\n    private val observe: ((MessageFact) -> Unit)? = null",
+             "    private val uiSink: ((MessageFact) -> Unit)? = null")
+        edit(root, name, "        if (visual == null && observe == null) return\n        val fact = create()\n        visual?.let { runCatching { it(fact) } }\n        observe?.let { runCatching { it(fact) } }",
+             "        if (visual == null) return\n        runCatching { visual(create()) }")
+        edit(root, name, "        val fact = if (uiSink != null || observe != null) {", "        val fact = if (uiSink != null) {")
+        edit(root, name, "                    sink(MessageFact(null, reason, taskDigest, auth.generation.value,\n                        transactionId, diagnosticScope))",
+             "                    publishFact(null, reason) { MessageFact(null, reason, taskDigest, auth.generation.value,\n                        transactionId, diagnosticScope) }")
+    elif name == "transactions/test/MessageTransactionTest.kt":
+        edit(root, name, "            val facts = mutableListOf<MessageFact>()\n            var frameTesting = false", "            var frameTesting = false")
+        edit(root, name, "            ) { facts += it }", "            )")
+        edit(root, name, """            assertEquals(listOf("FRAME_READ_NOT_TARGET", "FRAME_TARGET_UNPROVEN", "FRAME_NOT_LATEST"),
+                facts.map { it.reason })
+            assertEquals(listOf(10001L, 10002L), provedVersions)
+            assertTrue(facts.all { it.outcome == null &&
+                it.taskDigest == messageHash("task") && it.transactionId == messageHash(auth.token) })""",
+             "            assertEquals(listOf(10001L, 10002L), provedVersions)")
+        edit(root, name, """            facts.clear()
+            repeat(3) { reads.add(AccessibilityReadResult.Success(before)) }
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertEquals(List(3) { "FRAME_STALE_BEFORE_PARSE" }, facts.map { it.reason })""",
+             """            repeat(3) { reads.add(AccessibilityReadResult.Success(before)) }
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertEquals(listOf(10001L, 10002L) + List(3) { before.version }, provedVersions)""")
+        edit(root, name, """            facts.clear()
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertEquals(listOf("FRAME_AUTH_NOT_CURRENT"), facts.map { it.reason })""",
+             """            val proofsBeforeStop = provedVersions.toList()
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertEquals(proofsBeforeStop, provedVersions)""")
+        edit(root, name, """        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false, reportUi = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportUi = true)""",
+             "        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportUi = true)")
+        edit(root, name, "            reportFacts = false, fixedMode = true)", "            fixedMode = true)")
+        edit(root, name, "        reportFacts: Boolean = true,\n        reportUi: Boolean = false,", "        reportUi: Boolean = false,")
+        edit(root, name, "            val facts = mutableListOf<MessageFact>()\n            val visualFacts = mutableListOf<MessageFact>()", "            val visualFacts = mutableListOf<MessageFact>()")
+        edit(root, name, "                    }) else null,\n                    observe = if (reportFacts) ({ fact -> facts += fact }) else null)", "                    }) else null)")
+        edit(root, name, "                assertTrue(facts.isEmpty())\n                assertTrue(visualFacts.isEmpty())\n                assertTrue(dataFacts.isEmpty())", "                assertTrue(visualFacts.isEmpty())")
+        replace_span(root, name, "\n                if (reportFacts) {", "                if (reportUi) {",
+                     "\n                assertTrue(preWriteReuse >= 2)\n                assertEquals(0, preWriteNewAlignment)\n                assertTrue(receiptVersions.distinct().size >= 2)\n")
+        replace_span(root, name, "\n                    if (reportFacts) {", "                } else {\n                    assertTrue(visualFacts.isEmpty())", "\n")
+        edit(root, name, "            assertTrue(facts.any { it.outcome == MessageOutcome.ALREADY_COMPLETED && it.normalProgressEvidence })",
+             "            assertEquals(MessageOutcome.ALREADY_COMPLETED, consumed.last().second.outcome)")
     assert hashlib.sha256(path.read_bytes()).hexdigest() == after, name
     run(root, "git", "add", "--", name)
 
@@ -540,7 +660,11 @@ def finish_reviewed_migrations(root):
             assert "onStarted" not in source, name
         if name.startswith("conversation/"):
             assert not re.search(r"\bDataFact\b|f\.facts|reportFacts", source), name
-    print("Reviewed 7 conflicts and 3 dependent files match locally applied source evidence", flush=True)
+        if name.startswith("ai/"):
+            assert not re.search(r"\b(?:includeObservationFields|observationFields|archiveClockReads|failArchive|reportFacts|wireDigest|transportElapsedMs|lastTransportStage|cancellationSource|observation)\b|\.attributes\b", source), name
+        if name.startswith("transactions/"):
+            assert not re.search(r"\b(?:DataFact|dataFacts|reportFacts|framePhase|frameAttempt|receiptSample)\b", source), name
+    print("Reviewed 12 conflicts and 3 dependent files match locally applied source evidence", flush=True)
 
 
 def prepare_integrated_retirement(root, historical_evidence, out):
