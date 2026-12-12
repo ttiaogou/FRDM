@@ -448,7 +448,8 @@ private fun requireOcrCallerCurrent(
     deadlineElapsedMs: Long,
     nowElapsedMs: () -> Long
 ) {
-    if (cancellation.isCancelled || Thread.currentThread().isInterrupted) throw OcrRequestCancelledException()
+    if (Thread.currentThread().isInterrupted) cancellation.cancel()
+    if (cancellation.isCancelled) throw OcrRequestCancelledException()
     if (nowElapsedMs() >= deadlineElapsedMs) {
         throw OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
     }
@@ -563,12 +564,7 @@ class OcrManager private constructor(
             }
             val worker = Thread({
                 try {
-                    // The existing 400 ms activation settle remains inside the single slot.
-                    preflightWithPermit(requestId, settleMs = 400L)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                } catch (_: Exception) {
-                    // Preflight reports its own terminal outcome.
+                    runCatching { preflight(correlationId = requestId) }
                 } finally {
                     synchronized(lock) {
                         if (backgroundPreflightThread === Thread.currentThread()) {
@@ -589,10 +585,9 @@ class OcrManager private constructor(
      * Must be called from a worker thread; the Android ServiceConnection callback is delivered on
      * the main thread and this method waits for it.
      */
-    override fun preflight(correlationId: String?): InstalledOcrPlugin =
-        preflightWithPermit(correlationId)
-
-    private fun preflightWithPermit(correlationId: String?, settleMs: Long = 0L): InstalledOcrPlugin {
+    override fun preflight(correlationId: String?): InstalledOcrPlugin {
+        // Preserve the original startup-only activation settle inside the serial slot.
+        val startup = synchronized(lock) { backgroundPreflightThread === Thread.currentThread() }
         val requestId = "preflight-${requestSequence.incrementAndGet()}"
         val origin = safeOrigin(correlationId, null)
         val deadline = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS
@@ -609,7 +604,16 @@ class OcrManager private constructor(
             throw failure
         }
         try {
-            if (settleMs > 0L) Thread.sleep(settleMs)
+            if (startup) {
+                try {
+                    Thread.sleep(400L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    emitFact(origin, "OCR_PREFLIGHT_FINISHED", requestId, phase = "BIND",
+                        result = "CANCELLED", failureKind = OcrPluginFailureKind.REQUEST_CANCELLED)
+                    throw OcrRequestCancelledException()
+                }
+            }
             try {
                 if (activePlugin == null) {
                     transition(origin, OcrLifecycleState.DISCOVERING, requestId, reason = "启动预检：查询 OCR 服务目录")
@@ -1162,10 +1166,10 @@ class OcrManager private constructor(
                     activeCancellation = null
                 }
             }
+            if (requestGeneration >= 0L) scheduleIdleUnbind()
             emitFact(origin, "OCR_CLIENT_PHYSICAL_REQUEST_FINISHED", requestId,
                 attemptsUsed.get().takeIf { it > 0 }, result = requestOutcome,
                 failureKind = requestFailureKind, elapsedMs = SystemClock.elapsedRealtime() - receivedAt)
-            if (requestGeneration >= 0L) scheduleIdleUnbind()
         }
     }
 

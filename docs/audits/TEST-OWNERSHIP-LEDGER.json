@@ -531,6 +531,7 @@
         "pluginDeadlineWirePreservesActualClocksWithoutRawContent",
         "callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest",
         "callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor",
+        "alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed",
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
         "managerConstructionIsRestrictedToItsExistingSharedFactory",
         "diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics",

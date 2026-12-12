@@ -207,6 +207,41 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val exit = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            check(exit.await(5, TimeUnit.SECONDS))
+            "late"
+        }
+        val token = OcrRequestCancellation().apply { claim() }
+        val outcome = AtomicReference<Throwable?>()
+        val interrupted = java.util.concurrent.atomic.AtomicBoolean()
+        val caller = Thread {
+            Thread.currentThread().interrupt()
+            val clock = { System.nanoTime() / 1_000_000L }
+            outcome.set(runCatching { awaitOcrOperation(physical, token, clock() + 5_000L, clock) }.exceptionOrNull())
+            interrupted.set(Thread.currentThread().isInterrupted)
+        }
+        try {
+            caller.start()
+            caller.join(2_000L)
+            assertFalse(caller.isAlive)
+            assertTrue(outcome.get() is OcrRequestCancelledException)
+            assertTrue(token.isCancelled)
+            assertTrue(interrupted.get())
+            assertFalse(gate.acquire(0L))
+        } finally {
+            exit.countDown()
+            caller.join(5_000L)
+        }
+        assertEquals("late", physical.get(5, TimeUnit.SECONDS))
+        assertTrue(gate.acquire(0L))
+        gate.release()
+    }
+
+    @Test
     fun cancellationTokenCannotRetireAnotherCallerOrItsSuccessor() {
         val activeBusiness = OcrRequestCancellation().apply { claim() }
         val queuedUi = OcrRequestCancellation()
