@@ -1751,6 +1751,153 @@ def retire_runtime_gesture_projection(root):
     print("Third batch: archive gesture projection retired; actual request and child receipt checked", flush=True)
 
 
+
+def close_verified_semantic_gaps(root):
+    # S1: the platform's obstruction remains an actual read rejection and
+    # action safety input. Only the unused RuntimeFact copy is removed.
+    types = "runtime/api/RuntimeTypes.kt"
+    edit(root, types, "import com.freedom.accessibility.api.WindowObstruction\n", "")
+    edit(root, types, "    val obstruction: WindowObstruction? = null,\n", "")
+    runtime = "runtime/control/PublicRuntimeImpl.kt"
+    p = root / runtime
+    source = p.read_text(encoding="utf-8")
+    anchor = "        obstruction: WindowObstruction? = null,\n"
+    assert source.count(anchor) == 2
+    p.write_text(source.replace(anchor, ""), encoding="utf-8")
+    edit(root, runtime, "                    roundOutcome, obstruction,\n", "                    roundOutcome,\n")
+    edit(root, runtime, "        obstruction = obstruction,\n", "")
+    edit(root, runtime, "fun denied(action: PendingAction, reason: String, obstruction: WindowObstruction? = null,\n",
+         "fun denied(action: PendingAction, reason: String,\n")
+    edit(root, runtime, 'RuntimeFactOutcome.FAILURE, "${phase}_$reason", obstruction, faultConfirmed',
+         'RuntimeFactOutcome.FAILURE, "${phase}_$reason", faultConfirmed')
+    edit(root, runtime, "}, rejected?.obstruction, faultConfirmed = queryFault)",
+         "}, faultConfirmed = queryFault)")
+    # Previous strict deletion left the segment-observer comment on the
+    # unrelated drain handler. Remove only that stale description.
+    edit(root, runtime,
+         "    /** Optional evidence of the physical adapter retains the original immutable\n"
+         "     * action identity, never acquires authority, and never releases the action slot. */\n",
+         "")
+    api = (root / "accessibility/api/AccessibilityTypes.kt").read_text(encoding="utf-8")
+    assert "val obstruction: WindowObstruction?" in api
+    assert "accessibility.validateActionWindow(" in (root / runtime).read_text(encoding="utf-8")
+    assert "actual path intersects obstruction" in (root / "runtime/test/RuntimeAuthorizationTest.kt").read_text(encoding="utf-8")
+    for name in (types, runtime):
+        assert not re.search(r"\bobstruction\b", (root / name).read_text(encoding="utf-8")), name
+    print("S1: removed unused runtime obstruction projection; real platform rejection and physical guard retained", flush=True)
+
+    # S3: restore the actual network deadline assertions lost when the
+    # archive-only timeout attributes were deleted.
+    ai = "ai/test/AiModelSystemTest.kt"
+    edit(root, ai, "        assertTrue(result is WireResult.Body)\n        assertTrue(disconnected)\n",
+         "        assertTrue(result is WireResult.Body)\n        assertTrue(disconnected)\n"
+         "        assertEquals(30_000, connection.connectTimeout)\n"
+         "        assertEquals(30_000, connection.readTimeout)\n")
+    edit(root, ai,
+         "        disconnected = false\n        val without = transport.call(f.store.stored, JSONObject(), { true }, null)\n"
+         "        assertTrue(without is WireResult.Body)\n        assertTrue(disconnected)\n",
+         "        disconnected = false\n        connection.connectTimeout = 0\n        connection.readTimeout = 0\n"
+         "        val without = transport.call(f.store.stored, JSONObject(), { true }, null)\n"
+         "        assertTrue(without is WireResult.Body)\n        assertTrue(disconnected)\n"
+         "        assertEquals(30_000, connection.connectTimeout)\n"
+         "        assertEquals(30_000, connection.readTimeout)\n")
+
+    # In the original host, ocrMessageOrigin required both a valid generation
+    # and a positive page version. The detached UI projection must not accept
+    # a malformed page token merely because the archive no longer needs it.
+    app = "app/src/main/java/com/freedom/FreedomApplication.kt"
+    edit(root, app, "    return parts[1].toLongOrNull()?.takeIf { it >= 0 }\n}\n",
+         "    if (parts[2].toLongOrNull()?.let { it > 0 } != true) return null\n"
+         "    return parts[1].toLongOrNull()?.takeIf { it >= 0 }\n}\n")
+    preview = "app/src/test/java/com/freedom/ui/ocr/OcrPreviewScreensContractTest.kt"
+    edit(root, preview, "class OcrPreviewScreensContractTest {\n",
+         """class OcrPreviewScreensContractTest {
+    @Test
+    fun messageOriginRequiresValidPageIdentityWithoutArchive() {
+        val parser = Class.forName("com.freedom.FreedomApplicationKt").declaredMethods.single {
+            it.name == "ocrMessageGeneration" && it.parameterCount == 1
+        }.apply { isAccessible = true }
+        fun generation(correlation: String?): Long? {
+            val event = com.freedom.ocr.OcrDiagnosticEvent(
+                code = "OCR_CLIENT_REQUEST_FINISHED", requestId = "ocr-7",
+                attempt = 2, phase = "BIND", result = "SUCCESS", failureKind = null,
+                correlationId = correlation, level = "INFO"
+            )
+            return parser.invoke(null, event) as Long?
+        }
+        assertEquals(7L, generation("message-7-24-2"))
+        assertEquals(0L, generation("message-0-1-0"))
+        for (invalid in listOf(null, "ocr-ui-run-7", "message-7-0-2",
+            "message-7-invalid-2", "message-7-24-invalid", "message-7-24-2-extra",
+            "message-7-9223372036854775808-2")) {
+            assertNull(generation(invalid))
+        }
+    }
+
+""")
+    # Preserve the actual combined lifecycle/registration portion of the
+    # removed OCR app-host test, in the existing real-owner contract suite.
+    # The removed blocked archive writer and its export assertions are not
+    # simulated by a substitute writer.
+    ocr = "ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt"
+    edit(root, ocr, "class OcrHostContractTest {\n",
+         """class OcrHostContractTest {
+    @Test
+    fun lifecycleTimeoutReleasesBindingOnceAndAllowsNextRequestWithoutArchive() {
+        val transitions = mutableListOf<OcrLifecycleTransition>()
+        val state = OcrLifecycleStateMachine(transitions::add)
+        var unbinds = 0
+        val registration = OcrBindingRegistration { unbinds++ }
+        fun change(next: OcrLifecycleState, request: String = "ocr-test") =
+            state.transition(next, request, reason = "TEST_TRANSITION")
+        try {
+            registration.initialize(registration::close) { Unit }
+            assertTrue(change(OcrLifecycleState.DISCOVERING))
+            assertTrue(change(OcrLifecycleState.BINDING))
+            assertTrue(change(OcrLifecycleState.SERVICE_READY))
+            assertTrue(change(OcrLifecycleState.OCR_RUNNING))
+            assertTrue(change(OcrLifecycleState.OCR_TIMEOUT))
+            assertFalse(change(OcrLifecycleState.SERVICE_READY))
+            assertFalse(change(OcrLifecycleState.OCR_SUCCESS))
+            assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
+            assertTrue(change(OcrLifecycleState.IDLE))
+            registration.close()
+            registration.close()
+            assertEquals(1, unbinds)
+            assertTrue(change(OcrLifecycleState.DISCOVERING, "ocr-next"))
+            assertEquals(listOf(OcrLifecycleState.DISCOVERING, OcrLifecycleState.BINDING,
+                OcrLifecycleState.SERVICE_READY, OcrLifecycleState.OCR_RUNNING,
+                OcrLifecycleState.OCR_TIMEOUT, OcrLifecycleState.IDLE,
+                OcrLifecycleState.DISCOVERING), transitions.map { it.current })
+            assertEquals("ocr-next", transitions.last().requestId)
+            assertTrue(transitions.dropLast(1).all { it.requestId == "ocr-test" })
+            assertEquals(OcrLifecycleState.DISCOVERING, state.current())
+        } finally {
+            registration.close()
+        }
+        assertEquals(1, unbinds)
+    }
+
+""")
+    ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    records = json.loads(ledger.read_text(encoding="utf-8"))
+    for name, case in (
+        (preview, "messageOriginRequiresValidPageIdentityWithoutArchive"),
+        (ocr, "lifecycleTimeoutReleasesBindingOnceAndAllowsNextRequestWithoutArchive"),
+    ):
+        entry = next(e for e in records["gradle"] if e["path"] == name)
+        assert case not in entry["cases"]
+        entry["cases"].insert(0, case)
+    ledger.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("S3: real AI deadlines, actual OCR UI origin validation, and combined OCR timeout/release regression restored", flush=True)
+    # S2 is deliberately not faked by runCatching or a parallel logger.
+    # An optional archive cannot be replaced with new user-facing behavior,
+    # unsafe exception propagation, or silent resource failure. The original
+    # production reporting remains; the detached HOME/removeView exception
+    # policy requires a separate explicit semantic verdict.
+    print("S2 OPEN: detached HOME launch and removeViewImmediate failure disposition; no new logger or fallback", flush=True)
+
+
 def print_mixed_host_regression_mapping(root):
     # A case name match proves presence, not full assertion equivalence.
     # Retain the mapping as evidence to be reviewed, not a closure verdict.
@@ -1952,6 +2099,7 @@ def final_retirement_evidence(root, app_apks, ocr_apks, scanned):
         },
         "limitations": [
             "Case presence and successful execution alone do not prove assertion-level equivalence; review original and changed mixed tests in the diff.",
+            "S1 obstruction projection and three S3 regression gaps addressed. S2 detached HOME/removeView exception disposition, remaining scalar consumers and other mixed assertions remain open; do not promote engineering T14 to semantic closure.",
             "Runtime scalar source facts (round outcome, actual wait limit, parent/child identity, rejection stage and real receipt status) remain; no claim that every field is consumed by UI.",
             "Listed-symbol scan cannot prove absence of all semantically equivalent unnamed code.",
             "Real Android device behavior NOT_RUN.",
@@ -2227,6 +2375,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     preserve_host_ui_scope_protection(root)
     retire_runtime_gesture_projection(root)
     retire_runtime_archive_objects(root)
+    close_verified_semantic_gaps(root)
     print_mixed_host_regression_mapping(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
