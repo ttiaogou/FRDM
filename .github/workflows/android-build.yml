@@ -80,6 +80,11 @@ jobs:
               scratch = Path(tmp) / "worktree"
               subprocess.run(["git", "worktree", "add", "--detach", str(scratch), "HEAD"], cwd=root, check=True)
               try:
+                  # The temporary runner contains the forbidden symbol list as evidence
+                  # instrumentation. Validate the actual integration workflow instead.
+                  original_workflow = subprocess.check_output(
+                      ["git", "show", "266e24ff1b6e8d69604ad232d4caab4a2a2624de:.github/workflows/android-build.yml"], cwd=root)
+                  (scratch / ".github/workflows/android-build.yml").write_bytes(original_workflow)
                   module.retire(scratch)
               finally:
                   # Preserve actual removals and the state reached even if an old
