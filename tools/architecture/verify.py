@@ -504,7 +504,7 @@ def accessibility_entrypoints(root, paths):
         if path not in {GESTURE_HOST, RUNTIME_HOST}:
             assert not re.search(r"\bAndroidGestureSystem\b", source), f"Gesture factory bypass: {path}"
         if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
-            assert not re.search(r"\b(?:bindGestureHost|gestureGuard|installObservationSink|observationSceneContext)\b", source), f"Runtime host boundary bypass: {path}"
+            assert not re.search(r"\b(?:bindGestureHost|gestureGuard|installRuntimeFactSink|observationSceneContext)\b", source), f"Runtime host boundary bypass: {path}"
         if path not in {ACC_QUERY, ACC_CAPTURE}:
             assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
         if path == ACC_CAPTURE:
@@ -710,11 +710,11 @@ def observation(root):
     assert "setDefaultUncaughtExceptionHandler" not in activity and "observation.close()" not in activity, "Observation lifetime must not belong to Activity"
     assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     host = (root / RUNTIME_HOST).read_text(encoding="utf-8")
-    assert "runtimeImpl.installObservationSink" in host and '"runtime.foundation"' in host
+    assert "runtimeImpl.installRuntimeFactSink" in host and '"runtime.foundation"' in host
     host_code = code_without_comments(host)
     assert host_code.count("Observation.forProcess(") == 1, "Only one optional process archive owner"
-    runtime_callback = host_code.split("runtimeImpl.installObservationSink {", 1)[1].split("AccessibilityAccess.installDiagnosticSink {", 1)[0]
-    assert "publishRuntimeVisual(" in runtime_callback and "observation ?: return@installObservationSink" in runtime_callback and runtime_callback.index("publishRuntimeVisual(") < runtime_callback.index("observation ?: return@installObservationSink"), "Runtime presentation must not require archive availability"
+    runtime_callback = host_code.split("runtimeImpl.installRuntimeFactSink {", 1)[1].split("AccessibilityAccess.installDiagnosticSink {", 1)[0]
+    assert "publishRuntimeVisual(" in runtime_callback and "observation ?: return@installRuntimeFactSink" in runtime_callback and runtime_callback.index("publishRuntimeVisual(") < runtime_callback.index("observation ?: return@installRuntimeFactSink"), "Runtime presentation must not require archive availability"
     platform_callback = host_code.split("AccessibilityAccess.installDiagnosticSink {", 1)[1]
     assert "FloatingWindowService.feedbackChanged()" in platform_callback and "observation ?: return@installDiagnosticSink" in platform_callback and platform_callback.index("FloatingWindowService.feedbackChanged()") < platform_callback.index("observation ?: return@installDiagnosticSink"), "Connection presentation must not require archive availability"
     assert "ConversationData.forProcess(this, observationOwner?.let" in host_code, "Storage reports must have a real archive consumer"

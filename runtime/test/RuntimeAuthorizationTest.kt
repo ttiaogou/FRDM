@@ -99,7 +99,7 @@ class RuntimeAuthorizationTest {
         val grants = CopyOnWriteArrayList<OperationLease>()
         val ready = java.util.concurrent.atomic.AtomicBoolean(false)
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val business = object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
                 override fun admissionRejection(page: PageSnapshot): String? =
@@ -182,7 +182,7 @@ class RuntimeAuthorizationTest {
         val budgetReasons = listOf(ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
             ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD)
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val business = Business("root")
             runtime.register(business)
             source.failure = ReadRejection.BUDGET_TIME
@@ -250,7 +250,7 @@ class RuntimeAuthorizationTest {
         val calls = java.util.concurrent.atomic.AtomicInteger()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val business = object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
                 override fun admissionRejection(page: PageSnapshot): String? = null
@@ -318,7 +318,7 @@ class RuntimeAuthorizationTest {
             val newInterrupted = CopyOnWriteArrayList<Boolean>()
             val facts = CopyOnWriteArrayList<RuntimeFact>()
             PublicRuntimeImpl(source).use { runtime ->
-                runtime.installObservationSink { facts += it }
+                runtime.installRuntimeFactSink { facts += it }
                 val first = object : Transaction("first"), RuntimeBusiness {
                     override val automatic = true
                     override fun admissionRejection(page: PageSnapshot): String? =
@@ -392,7 +392,7 @@ class RuntimeAuthorizationTest {
         val leases = CopyOnWriteArrayList<OperationLease>()
         val flags = CopyOnWriteArrayList<Boolean>()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val business = object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
                 override fun admissionRejection(page: PageSnapshot): String? = null
@@ -478,7 +478,7 @@ class RuntimeAuthorizationTest {
             val reports = CopyOnWriteArrayList<OperationLease>()
             val facts = CopyOnWriteArrayList<RuntimeFact>()
             PublicRuntimeImpl(source).use { runtime ->
-                runtime.installObservationSink { facts += it }
+                runtime.installRuntimeFactSink { facts += it }
                 val first = object : Transaction("first"), RuntimeBusiness {
                     override val automatic = false
                     override fun admissionRejection(page: PageSnapshot): String? =
@@ -614,7 +614,7 @@ class RuntimeAuthorizationTest {
             val facts = CopyOnWriteArrayList<RuntimeFact>()
             val reported = CopyOnWriteArrayList<OperationLease>()
             PublicRuntimeImpl(source).use { runtime ->
-                runtime.installObservationSink { facts += it }
+                runtime.installRuntimeFactSink { facts += it }
                 val first = object : Transaction("first"), RuntimeBusiness {
                     override val automatic = false
                     override fun admissionRejection(page: PageSnapshot): String? =
@@ -662,7 +662,7 @@ class RuntimeAuthorizationTest {
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         val calls = java.util.concurrent.atomic.AtomicInteger()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val first = Business("first") { it.nodes.viewId == "first-page" }
             val failing = object : Transaction("failing"), RuntimeBusiness {
                 override val automatic = false
@@ -727,7 +727,7 @@ class RuntimeAuthorizationTest {
                 source.rootId = "first-page"
                 val facts = CopyOnWriteArrayList<RuntimeFact>()
                 PublicRuntimeImpl(source).use { runtime ->
-                    runtime.installObservationSink { facts += it }
+                    runtime.installRuntimeFactSink { facts += it }
                     val first = object : Transaction("first"), RuntimeBusiness {
                         override val automatic = false
                         override fun execute(lease: OperationLease): Long? = null
@@ -779,7 +779,7 @@ class RuntimeAuthorizationTest {
         val calls = java.util.concurrent.atomic.AtomicInteger()
         var listener: GestureListener? = null
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
                 override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
                     listener = callback
@@ -842,7 +842,7 @@ class RuntimeAuthorizationTest {
             override fun close() = Unit
         }
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.bindGestureHost(source.state.connectionGeneration, engine)
             val first = Business("first") { it.nodes.viewId == "first-page" }
             val second = Business("second") { it.nodes.viewId == "second-page" }
@@ -1009,7 +1009,7 @@ class RuntimeAuthorizationTest {
             override val needsPageText = true
         }
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val business = object : Transaction("returning-root"), RuntimeBusiness {
                 override fun admissionRejection(page: PageSnapshot): String? = null
                 override fun execute(lease: OperationLease): Long? {
@@ -1081,7 +1081,7 @@ class RuntimeAuthorizationTest {
         }
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { fact ->
+            runtime.installRuntimeFactSink { fact ->
                 facts += fact
                 // The observation consumer cannot abort a valid authority transfer.
                 if (fact.kind == RuntimeFactKind.CHILD_AUTHORIZED) error("observation unavailable")
@@ -1273,7 +1273,7 @@ class RuntimeAuthorizationTest {
         val source = RuntimePageObservationTest.Source()
         PublicRuntimeImpl(source).use { runtime ->
             val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts.add(it) }
+            runtime.installRuntimeFactSink { facts.add(it) }
             val business = Business("root")
             runtime.register(business)
             runtime.start()
@@ -1296,7 +1296,7 @@ class RuntimeAuthorizationTest {
             val facts = CopyOnWriteArrayList<RuntimeFact>()
             var listener: GestureListener? = null
             PublicRuntimeImpl(source).use { runtime ->
-                runtime.installObservationSink { facts += it }
+                runtime.installRuntimeFactSink { facts += it }
                 runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
                     override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
                         listener = callback
@@ -1416,7 +1416,7 @@ class RuntimeAuthorizationTest {
                 guard.execute { EditorOutcome.Text(actual) }
             }
             PublicRuntimeImpl(source).use { runtime ->
-                runtime.installObservationSink { facts += it }
+                runtime.installRuntimeFactSink { facts += it }
                 runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
                     override fun submit(request: GestureIntentRequest, callback: GestureListener) = true
                     override fun cancel(id: String) = true
@@ -1565,7 +1565,7 @@ class RuntimeAuthorizationTest {
         source.editorCall = { _, _ -> EditorOutcome.Rejected(EditorOutcome.Reason.BUSY, blocked) }
         PublicRuntimeImpl(gateway).use { runtime ->
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
                 override fun submit(request: GestureIntentRequest, callback: GestureListener) = true
                 override fun cancel(id: String) = true
@@ -1664,7 +1664,7 @@ class RuntimeAuthorizationTest {
         val cancelled = CopyOnWriteArrayList<String>()
         var listener: GestureListener? = null
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { fact ->
+            runtime.installRuntimeFactSink { fact ->
                 facts += fact
                 if (fact.kind == RuntimeFactKind.ACTION_GUARD_DENIED) error("observation unavailable")
             }
@@ -1994,7 +1994,7 @@ class RuntimeAuthorizationTest {
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         var called = 0
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val business = Business("capture")
             runtime.register(business); runtime.start()
             await { business.pages.isNotEmpty() }
@@ -2035,7 +2035,7 @@ class RuntimeAuthorizationTest {
         val source = RuntimePageObservationTest.Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val business = Business("fault-scene")
             runtime.register(business)
             runtime.start()

@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 五候选整合 Task9｜观测源端残留与剥离探针（施工中）
+
+- 基于 Task8 已推送/CI通过的 `dca68438a19130a71ade40fd6d1a44579ed1669d`。定向复核发现 `PublicRuntimeImpl` 的 `installObservationSink` 同时送达现有浮窗 UI 与归档，名称错误表达了 Observation 所有权；已将入口/字段及全部生产、测试、架构引用改为 `installRuntimeFactSink`，不改事实、权限、锁、执行顺序或消费者行为。当前本地架构检查、`git diff --check`、accessibility/runtime/transactions/observation/app 单元测试通过；完整远端 CI 待提交。
+- Task10 detached 删除探针发现旧锚点无法匹配当前 MainActivity/FreedomApplication，并会一并删掉 UI 事实消费者。已更新脚本的隔离转换：保留运行事实、OCR/AI/输入/消息的既有 FloatingRunFeedback 回调和无障碍连接 UI 更新；仅移除归档消费、导出入口及归档专属适配。隔离脚本仍在增量验证，尚未宣称最终物理剥离、全模块回归、双 APK 或 DEX 检查通过。
+- 当前恢复点：Task9 脚本仍需通过当前 HEAD 的 detached 验证并经完整 CI；随后运行 Task10 最终物理剥离、全注册模块回归、主/OCR APK及DEX反向检查，记录最终 SHA CI。手势 continuation、真实设备、OCR跨进程设备行为均按任务书条件记录 NOT_RUN；不合入 Main。
+
 ## 五候选整合分支连续施工恢复点（2026-12-11）
 
 - 唯一授权分支 `integration/five-candidates-20261211`；任务基线 `79c78539f39b64ae8d8c4e313fd79d992d9a06ae`。Task1 的回归修复提交 `73b7c26a9703a7b5304309dbdde10d18cf93e7b2`、检查点提交 `be36ceb7af4acaa355f4d0e54c4d46ed0b9246f9` 已推送；完整 CI `48890517715` success（架构、全模块测试与真实编译反证、app/OCR APK 构建签名及交付检查均通过，CodeQL 按工作流配置 skipped）。根因为 UNKNOWN_EVENT 测试夹具默认 ANOMALY 导致真实拒绝，以及测试错误地把已存在 Incident 关联当成本事件 FAULT；只迁移了这两项测试断言，保留 Incident、页面上下文和真实性质合同。

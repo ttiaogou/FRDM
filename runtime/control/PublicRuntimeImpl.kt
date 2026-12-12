@@ -22,7 +22,7 @@ class PublicRuntimeImpl(
     private val accessibility: AccessibilityClient
 ) : RuntimeControl, PublicRuntime, EditorRuntime, CaptureRuntime, AutoCloseable {
     private val lock = Any()
-    @Volatile private var observationSink: ((RuntimeFact) -> Unit)? = null
+    @Volatile private var runtimeFactSink: ((RuntimeFact) -> Unit)? = null
     private val factIssuer = Any()
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
     private val worker = ScheduledThreadPoolExecutor(1).apply {
@@ -154,11 +154,11 @@ class PublicRuntimeImpl(
     private var lastUnavailable: Triple<ReadRejection, String?, String?>? = null
     private val retryDelays = longArrayOf(500, 1000, 2000, 5000, 10000, 30000)
 
-    /** Composition only. The sink must be nonblocking; failures cannot govern the runtime. */
-    fun installObservationSink(sink: (RuntimeFact) -> Unit) =
+    /** Composition only. The fact sink must be nonblocking; failures cannot govern the runtime. */
+    fun installRuntimeFactSink(sink: (RuntimeFact) -> Unit) =
         synchronized(lock) {
-            check(!closed && observationSink == null && !running) { "Observation sink must be installed once before start" }
-            observationSink = sink
+            check(!closed && runtimeFactSink == null && !running) { "Runtime fact sink must be installed once before start" }
+            runtimeFactSink = sink
         }
 
     // Only called at existing authority transitions. No new queue, persistence, or decision state.
@@ -184,7 +184,7 @@ class PublicRuntimeImpl(
         queryStage: String? = null,
         pageReadBoundary: String? = null
     ) {
-        val sink = observationSink ?: return
+        val sink = runtimeFactSink ?: return
         runCatching {
             // A historical report without proven platform evidence is still a real fact,
             // but must not be associated with an unrelated new page.
@@ -284,7 +284,7 @@ class PublicRuntimeImpl(
         reason: String,
         nature: RuntimeFactNature
     ) {
-        if (observationSink == null || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
+        if (runtimeFactSink == null || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
             val issuer = when (authorization) {
                 is OperationLease -> authorization.factIssuer
@@ -312,7 +312,7 @@ class PublicRuntimeImpl(
         waitLimitMs: Long?,
         actionId: String?
     ) {
-        if (observationSink == null) return
+        if (runtimeFactSink == null) return
         if (kind != RuntimeFactKind.WAIT_STARTED && kind != RuntimeFactKind.WAIT_ENDED) return
         val id = runCatching(waitId).getOrNull() ?: return
         val (reason, outcome) = runCatching(result).getOrNull() ?: return
@@ -679,7 +679,7 @@ class PublicRuntimeImpl(
                     val active = synchronized(lock) {
                         executionThread = Thread.currentThread()
                         (currentRun(expected) && lease === issued && returning == null).also { active ->
-                            if (active && observationSink != null) {
+                            if (active && runtimeFactSink != null) {
                                 invocationOwner = currentAuthorizationLocked()
                                 invocationOwner?.let { owner ->
                                     invocationId = diagnosticId(UUID.randomUUID().toString())
@@ -2315,10 +2315,10 @@ class PublicRuntimeImpl(
     }
 
     /** Passive dispatch evidence retains the immutable action identity and bypasses the
-     * authority lock; the installed observation sink is explicitly nonblocking. */
+     * authority lock; the installed runtime fact sink is explicitly nonblocking. */
     private fun handleActionSegmentFact(action: PendingAction, id: String, fact: GestureSegmentFact) {
         if (id != action.request.id) return
-        val sink = observationSink ?: return
+        val sink = runtimeFactSink ?: return
         val intent = action.request.intent
         val bounds = when (intent) {
             is GestureIntent.Tap -> intent.targetBounds

@@ -144,7 +144,7 @@ class RuntimePageObservationTest {
         PublicRuntimeImpl(source).use { runtime ->
             val consumer = Consumer("reader")
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(consumer)
             runtime.start()
             await { consumer.pages.isNotEmpty() }
@@ -289,7 +289,7 @@ class RuntimePageObservationTest {
             val reasons = CopyOnWriteArrayList<ReadRejection>()
             val consumer = Consumer("reader", unavailable = { reasons += it })
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(consumer)
             runtime.start()
             await { consumer.pages.isNotEmpty() }
@@ -364,7 +364,7 @@ class RuntimePageObservationTest {
             }
             PublicRuntimeImpl(gateway).use { runtime ->
                 val facts = CopyOnWriteArrayList<RuntimeFact>()
-                runtime.installObservationSink { facts += it }
+                runtime.installRuntimeFactSink { facts += it }
                 val consumer = Consumer("reader")
                 runtime.register(consumer)
                 runtime.start()
@@ -409,7 +409,7 @@ class RuntimePageObservationTest {
         }
         PublicRuntimeImpl(gateway).use { runtime ->
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
@@ -454,7 +454,7 @@ class RuntimePageObservationTest {
         }
         PublicRuntimeImpl(gateway).use { runtime ->
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
@@ -481,7 +481,7 @@ class RuntimePageObservationTest {
         }
         PublicRuntimeImpl(gateway).use { runtime ->
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { if (Thread.currentThread() === caller) facts += it }
+            runtime.installRuntimeFactSink { if (Thread.currentThread() === caller) facts += it }
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
@@ -520,7 +520,7 @@ class RuntimePageObservationTest {
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
             val consumer = Consumer("reader")
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(consumer)
             runtime.start()
             await { consumer.pages.isNotEmpty() }
@@ -642,7 +642,7 @@ class RuntimePageObservationTest {
         val pages = CopyOnWriteArrayList<PageSnapshot>()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(object : RuntimeBusiness {
                 override val id = "wake-reader"
                 override fun admissionRejection(page: PageSnapshot): String? = null
@@ -899,7 +899,7 @@ class RuntimePageObservationTest {
         val seen = CountDownLatch(1)
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(object : RuntimeBusiness {
                 override val id = "local-work"
                 // This fixture has no proof for a partial entrance. A missing
@@ -951,7 +951,7 @@ class RuntimePageObservationTest {
                 if (countdown.decrementAndGet() == 0) failure else source.activeWindow()
         }
         PublicRuntimeImpl(gateway).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
@@ -1021,7 +1021,7 @@ class RuntimePageObservationTest {
             }
         }
         PublicRuntimeImpl(gateway).use { runtime ->
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(object : RuntimeBusiness {
                 override val id = "local-step"
                 override fun admissionRejection(page: PageSnapshot): String? = null
@@ -1192,7 +1192,7 @@ class RuntimePageObservationTest {
         }
         PublicRuntimeImpl(gateway).use { runtime ->
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(business("first", "first-anchor"))
             runtime.register(business("second", "second-anchor"))
             runtime.start()
@@ -1426,7 +1426,7 @@ class RuntimePageObservationTest {
         }
         PublicRuntimeImpl(gateway).use { runtime ->
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
@@ -1577,7 +1577,7 @@ class RuntimePageObservationTest {
         }
         PublicRuntimeImpl(gateway).use { runtime ->
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
@@ -2076,7 +2076,7 @@ class RuntimePageObservationTest {
                 override fun execute(lease: OperationLease): Long? = null
                 override fun onPage(snapshot: PageSnapshot) { destinationPages += snapshot }
             }
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(original)
             runtime.register(destination)
             runtime.start()
@@ -2161,7 +2161,7 @@ class RuntimePageObservationTest {
                 override fun execute(lease: OperationLease): Long? = null
                 override fun onPage(snapshot: PageSnapshot) { destinationPages += snapshot }
             }
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             runtime.register(original)
             runtime.register(destination)
             val initial = runtime.start()
@@ -2276,7 +2276,7 @@ class RuntimePageObservationTest {
         source.state = source.state.copy(bound = false)
         PublicRuntimeImpl(source).use { runtime ->
             val facts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val beforeWindows = source.activeWindowQueries.get()
             val beforeNodes = source.reads.get()
             val beforeStatus = source.statusReads.get()

@@ -313,7 +313,7 @@ class PublicTransactionTest {
         PublicRuntimeImpl(source).use { runtime ->
             val lease = AtomicReference<OperationLease?>()
             val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val business = object : RuntimeBusiness {
                 override val id = "reader"
                 override fun admissionRejection(page: PageSnapshot): String? = null
@@ -480,7 +480,7 @@ class PublicTransactionTest {
         }
         PublicRuntimeImpl(source).use { runtime ->
             val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installObservationSink { facts += it }
+            runtime.installRuntimeFactSink { facts += it }
             val nav = Navigation(runtime)
             val requests = mutableListOf<GestureIntentRequest>()
             val api = object : GestureApi {

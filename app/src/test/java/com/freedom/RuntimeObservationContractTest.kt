@@ -228,7 +228,7 @@ class RuntimeObservationContractTest {
         // Use the production record mapping for actual runtime declarations,
         // rather than reproducing the archive policy in the integration fixture.
         val mapped = ConcurrentLinkedQueue<ObservationRecord>()
-        runtime.installObservationSink { fact ->
+        runtime.installRuntimeFactSink { fact ->
             if (fact.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.STOPPED,
                     RuntimeFactKind.PAGE_UNAVAILABLE, RuntimeFactKind.PAGE_AVAILABLE,
                     RuntimeFactKind.EXECUTION_STARTED)) {
@@ -366,7 +366,7 @@ class RuntimeObservationContractTest {
         } as AccessibilityClient
         val runtime = PublicRuntimeImpl(platform)
         val receipts = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
-        runtime.installObservationSink { fact ->
+        runtime.installRuntimeFactSink { fact ->
             if (fact.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.STOPPED,
                     RuntimeFactKind.ADMISSION, RuntimeFactKind.OWNERSHIP_RELEASED,
                     RuntimeFactKind.EXECUTION_STARTED)) {
@@ -522,7 +522,7 @@ class RuntimeObservationContractTest {
         val oldExecuted = CountDownLatch(1)
         val newExecuted = CountDownLatch(1)
         val receipts = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
-        runtime.installObservationSink { fact ->
+        runtime.installRuntimeFactSink { fact ->
             if (fact.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.STOPPED,
                     RuntimeFactKind.ADMISSION, RuntimeFactKind.OWNERSHIP_RELEASED,
                     RuntimeFactKind.EXECUTION_STARTED, RuntimeFactKind.PAGE_ISSUE)) {
@@ -697,7 +697,7 @@ class RuntimeObservationContractTest {
             while (!condition() && System.nanoTime() < deadline) Thread.sleep(5)
             assertTrue("Expected actual runtime progress", condition())
         }
-        runtime.installObservationSink { fact ->
+        runtime.installRuntimeFactSink { fact ->
             if (fact.kind in setOf(RuntimeFactKind.ADMISSION, RuntimeFactKind.CHILD_AUTHORIZED,
                     RuntimeFactKind.CHILD_RESULT_CONSUMED, RuntimeFactKind.ACTION_REQUESTED,
                     RuntimeFactKind.ACTION_DISPATCHED, RuntimeFactKind.ACTION_SEGMENT_DISPATCHED,

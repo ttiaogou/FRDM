@@ -314,12 +314,12 @@ class FreedomApplication : Application() {
             platform.readFaultScreenshot(AccessibilityFaultContext(occurredAtNanos = at))
                 .toObservationScene(null)
         }
-        runtimeImpl.installObservationSink { fact ->
+        runtimeImpl.installRuntimeFactSink { fact ->
             if (fact.kind !in setOf(RuntimeFactKind.ACTION_SEGMENT_DISPATCHED,
                     RuntimeFactKind.ACTION_SEGMENT_RESULT)) {
                 publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
             }
-            val source = observation ?: return@installObservationSink
+            val source = observation ?: return@installRuntimeFactSink
             val occurredAt = System.nanoTime()
             val attributes = mutableMapOf<String, String>()
             fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
