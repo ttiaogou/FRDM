@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 当前专项｜五候选观测独立物理剥离闭环（候选，待隔离验证）
+
+- 观测独立物理剥离F03/F04/T14集中施工候选：基线6508abcb，F05-A/B CI49007324698 SUCCESS。原585行验证脚本的旧OCR锚点和未完整迁移问题改为固定旧基线1124868a、实际剥离补丁artifact16622413114（SHA256 f071e0f0a6b5f57f215144a43a60c1523c70874c29439286951ca27d68590908）、历史树2c709502及当前15个变更路径逐项验证；仅隔离worktree实际删除观测和专属线。保留独立OCR插件REQUEST_PERFORMANCE、v1全部性能字段/默认true、文本入口false、首行载体及几何，宿主无归档显式false且不解析。原混合性能测试保留独立断言，剥离测试登记候选506 Gradle/49 Python；正式671+49不变；F05真实动作/事务身份、当前CI修复和新增scope负例保留；110ms仅归档断言留正式树。旧证据输入须保留，历史artifact有期限，尚无新的完整CI或设备证明，不提前核销。
+- 正式生产及测试、正常CI工作流不改；只在独立验证分支运行T14。实际工程通过后再核销；真机NOT_RUN。
+
 ## 当前专项｜五候选 F05动作诊断关联调用链恢复（施工候选，待验证，非核销）
 
 - F05动作诊断关联调用链原位修复候选（基线9f0342cc，CI49006659908 SUCCESS）：恢复DynamicReadingTransaction已结算且COMPLETED且无进展分支原p.id→PublicRuntime.reportPageFact可选actionId→PublicRuntimeImpl.factLocked既有脱敏→宿主及Observation归档。未改故障性质、业务结果、授权、节律、观测关联算法或状态。既有RuntimeAuthorizationTest恢复110L耗时、动作/事务/任务/代次关联及与下一动作、下一子事务隔离；DynamicReadingTest校验实际第一翻页动作而非下一动作；既有RuntimeObservationContractTest通过真实宿主投影、归档导出核对动作与事务关联及ANOMALY性质。未新增用例名称/文件，登记671+49不变；仅六个生产/测试文件及原台账本次候选修改。CI_PENDING，设备NOT_RUN，F05未核销。F03/F04及严格T14保持独立未结。
