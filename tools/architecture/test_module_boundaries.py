@@ -743,6 +743,8 @@ class ModuleBoundariesTest(unittest.TestCase):
                      verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
                      "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+                     "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt",
+                     "ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt",
                      "ai/api/AiModelSystem.kt", "ai/generation/AiHttp.kt",
                      "transactions/message/MessageTransaction.kt",
                      "input/api/TextInput.kt", "input/execution/InputExecution.kt"):

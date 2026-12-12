@@ -1,6 +1,11 @@
 # Main 检查点
 
-## 当前专项｜无消费者加工语义反查：管理与插件管道收尾（PARTIAL，CI_PENDING）
+## 当前专项｜管理与插件管道收尾 CI 修复（PARTIAL，CI_PENDING）
+
+- 固定基线ad105981b394fd45aef668d8a04a1bc6b548a8a1，CI48968274121 Group1 job150612965222 实际49项中唯一ERROR：test_observation_semantic_factories_preserve_host_submission_boundary 在初次verify.observation调用缺临时夹具OcrPluginDiagnosticRelay.kt（FileNotFoundError，verify.py:770）。其后ORTSessionManager.kt也未在原copyfile清单。Groups2–3 SUCCESS，双APK与发布因Group1失败SKIPPED，不误报构建通过。授权integration/five-candidates-20261211，阅读AGENTS、第0/14/15及治理规则。
+- 根因是新增检测输入未同步原真实源码复制夹具；只在原test_module_boundaries.py该用例的copyfile清单补齐两个实际生产文件，原生产源码、verify.py、新旧变异反证与所有有效断言、工作流不改；两文件均为已有检测与变异对象，不新增测试/依赖/补偿。静态核查十一项，实际CI复验待执行；Main不操作、不推进T14、不核销。
+
+## 最近施工｜无消费者加工语义反查：管理与插件管道收尾（PARTIAL，CI_FAILED 48968274121）
 
 - 固定基线189215d7bd5177cd5aad6f9ef581891414a57f3a，CI48967503306 必要作业全部SUCCESS、CodeQL skipped。授权 integration/five-candidates-20261211；Main及源分支不操作。读取AGENTS、第0/1/11/12/13/14/15分片及两治理规则。
 - 管理反查：OcrManager.startBackgroundPreflight启动ID仅用于归档激活事实及预检诊断correlation；discoverInstalledWithDiagnostics扫描ID仅归档，真实报告attempt/candidates/eligible/failures仍服务管理UI和错误传播。两者无归档不分配ID或做终态额外分类；预检失败和HOST阶段事实加工按归档消费者执行，保留实际启动、预检串行槽、绑定回调驱动状态、超时、异常传播及资源释放。preflight/recognize/close的原真实生命周期请求身份不移除。OcrPluginHost.probePlugin的发现/验证/绑定、失败报告和状态回调仍有实际管理/运行消费者；可空onDiagnostic字符串插值及serviceFacts按safe-call惰性，未删。
