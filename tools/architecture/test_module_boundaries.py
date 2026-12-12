@@ -34,6 +34,18 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertIn('<package android:name="com.freedom.ocr.plugin" />', manifest)
         self.assertIn("manager.hasHealthyConnection()", ui)
 
+    def test_ocr_keeps_healthy_binding_and_retains_async_diagnostic_handler(self):
+        manager = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8")
+        self.assertNotIn("scheduleIdleUnbind", manager)
+        self.assertNotIn("IDLE_UNBIND_DELAY_MS", manager)
+        self.assertNotIn("idleUnbindRunnable", manager)
+        self.assertNotIn("OCR Binder 空闲释放", manager)
+        self.assertIn("private val idleHandler = Handler(Looper.getMainLooper())", manager)
+        self.assertIn("diagnosticChannel?.finishAsync(idleHandler)", manager)
+        self.assertIn("fun startBackgroundPreflight(activity: Activity)", manager)
+        self.assertIn("override fun close()", manager)
+        self.assertIn("releaseBinding()", manager)
+
     def test_whole_module_graph_rejects_new_edges_and_scope_changes(self):
         modules = verify.MODULE_DEPENDENCIES
         for name, dependencies in modules.items():

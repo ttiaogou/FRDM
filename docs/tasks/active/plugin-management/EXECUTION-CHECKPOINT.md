@@ -6,7 +6,8 @@
 - 基线：`25f3abcf775ea1cc28f3a19dd287ee74f1b34eec`
 - 候选分支：`codex/plg-main-20261212`
 - S01 提交：`b26f060c3f06616522f343cdb0fd8456562de9d5`
-- 当前 HEAD：S02 完成前为上述 S01 提交；S02 SHA 在下一阶段检查点回填
+- S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
+- 当前 HEAD：S03 提交前为上述 S02 提交；S03 SHA 在下一阶段检查点回填
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -39,4 +40,13 @@
 
 ## 后续阶段记录
 
-PLG-S03—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
+## PLG-S03｜启动唤醒与持续连接
+
+- 退役 `scheduleIdleUnbind()`、`idleUnbindRunnable`、五分钟常量、所有调度/撤销调用及“空闲释放”诊断。完成识别或启动预检后不再定时解绑健康 Binder。
+- 保留 `idleHandler`，它仍用于现有诊断管道 `finishAsync(idleHandler)`；保留首次前台启动的 `startBackgroundPreflight`、显式唤醒 Activity、预检握手及原有 400ms settle 行为；保留 `close()` 和真实失败/失效路径的 `releaseBinding()`。
+- 验证：`:ocr:testDebugUnitTest` 42/42、`:app:testDebugUnitTest` 46/46、`:app:compileDebugKotlin` PASS；架构 Python 51/51 PASS；`tools/architecture/verify.py` PASS；旧定时器符号定向反查无生产引用，`git diff --check` PASS。
+- NOT_RUN：真机冷启动/强杀/重启唤醒、空闲超过 5 分钟后连接保持、Activity 进出、系统更新/卸载及服务结束后的真实 Binder 生命周期。
+- 下一施工位置：PLG-S04，整合唯一有限连接恢复、退役旧请求重放和独立重复预算，保持失败请求最多实际调用一次。
+- 不重复实施：S01 发行安装契约，S02 固定组件绑定/管理查询拆分，S03 空闲解绑完整退役及唤醒保护。
+
+PLG-S04—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。

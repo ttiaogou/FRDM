@@ -588,7 +588,6 @@ class OcrManager private constructor(
     /** Serializes startup preflight and OCR requests so one request cannot invalidate another's state. */
     private val operationGate = OcrOperationGate()
     private val idleHandler = Handler(Looper.getMainLooper())
-    private var idleUnbindRunnable: Runnable? = null
     private var backgroundPreflightStarted = false
     private var backgroundPreflightThread: Thread? = null
     private val requestSequence = AtomicLong(0L)
@@ -692,7 +691,6 @@ class OcrManager private constructor(
                             throw OcrPluginException("OCR 预检连接已失效", failureKind = OcrPluginFailureKind.SERVICE_DISCONNECTED)
                         }
                         transition(origin, OcrLifecycleState.SERVICE_READY, requestId, packageName = plugin.descriptor.packageName, reason = "Binder 已连接且 PluginInfo 已验证")
-                        scheduleIdleUnbind()
                     }
                 }
                 val descriptor = plugin.descriptor
@@ -1255,7 +1253,6 @@ class OcrManager private constructor(
                     activeCancellation = null
                 }
             }
-            if (requestGeneration >= 0L) scheduleIdleUnbind()
             if (diagnosticSink != null) emitFact(origin, "OCR_CLIENT_PHYSICAL_REQUEST_FINISHED", requestId,
                 attemptsUsed?.get()?.takeIf { it > 0 }, result = requestOutcome,
                 failureKind = requestFailureKind, elapsedMs = SystemClock.elapsedRealtime() - receivedAt)
@@ -1297,8 +1294,6 @@ class OcrManager private constructor(
         synchronized(lock) {
             backgroundPreflightStarted = true
             backgroundPreflightThread?.interrupt()
-            idleUnbindRunnable?.let(idleHandler::removeCallbacks)
-            idleUnbindRunnable = null
         }
         releaseBinding()
         transition(
@@ -1354,8 +1349,6 @@ class OcrManager private constructor(
                 throw OcrRequestInvalidatedException()
             }
             synchronized(lock) {
-                idleUnbindRunnable?.let(idleHandler::removeCallbacks)
-                idleUnbindRunnable = null
                 bindingEpoch to activePlugin
             }
         }
@@ -1468,36 +1461,8 @@ class OcrManager private constructor(
         return selected
     }
 
-    private fun scheduleIdleUnbind() {
-        synchronized(lock) {
-            idleUnbindRunnable?.let(idleHandler::removeCallbacks)
-            val taskRef = AtomicReference<Runnable?>()
-            val task = Runnable {
-                val previous = synchronized(lock) idleUnbind@{
-                    if (idleUnbindRunnable !== taskRef.get()) return@idleUnbind null
-                    bindingEpoch++
-                    pendingRecoveryRegistrationGeneration = null
-                    pendingRecoveryProxyGeneration = null
-                    activePlugin.also {
-                        activePlugin = null;
-                        idleUnbindRunnable = null
-                    }
-                }
-                if (previous != null) {
-                    runCatching { previous.close() }
-                    if (diagnosticSink != null) emitDiagnostic(null, "OCR Binder 空闲释放：package=${previous.descriptor.packageName};idleMs=$IDLE_UNBIND_DELAY_MS")
-                }
-            }
-            taskRef.set(task)
-            idleUnbindRunnable = task
-            idleHandler.postDelayed(task, IDLE_UNBIND_DELAY_MS)
-        }
-    }
-
     /** Caller holds the connection lock; close the detached registration outside the lock. */
     private fun retireBindingLocked(): BoundOcrPlugin? {
-        idleUnbindRunnable?.let(idleHandler::removeCallbacks)
-        idleUnbindRunnable = null
         bindingEpoch++
         pendingRecoveryRegistrationGeneration = null
         pendingRecoveryProxyGeneration = null
@@ -1708,7 +1673,6 @@ class OcrManager private constructor(
     private enum class RequestPhase { BIND, RECOGNIZE }
 
     companion object {
-        private const val IDLE_UNBIND_DELAY_MS = 5 * 60_000L
         private const val REQUEST_RETRY_DELAY_MS = 500L
         private const val MAX_REQUEST_ATTEMPTS = 2
         private val sharedLock = Any()
