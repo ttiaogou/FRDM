@@ -1255,8 +1255,12 @@ class RuntimeAuthorizationTest {
             override fun close() = Unit
         }
         val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val uiFacts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
-            runtime.installRuntimeFactSink(segmentSink = { facts += it }) { fact ->
+            runtime.installRuntimeFactSink(segmentSink = { facts += it }, uiSink = { fact ->
+                uiFacts += fact
+                if (fact.kind == RuntimeFactKind.ACTION_RESULT) error("presentation unavailable")
+            }) { fact ->
                 facts += fact
                 // The observation consumer cannot abort a valid authority transfer.
                 if (fact.kind == RuntimeFactKind.CHILD_AUTHORIZED) error("observation unavailable")
@@ -1350,6 +1354,18 @@ class RuntimeAuthorizationTest {
             assertEquals("dispatch facts: $dispatchFacts", 1, dispatchFacts.size)
             val dispatched = dispatchFacts.first()
             val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
+            val visualReceipt = uiFacts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
+            val visualChild = uiFacts.first { it.kind == RuntimeFactKind.CHILD_AUTHORIZED }
+            assertEquals(childGrant.transactionId, visualChild.transactionId)
+            assertEquals(receipt.actionId, visualReceipt.actionId)
+            assertEquals(receipt.transactionId, visualReceipt.transactionId)
+            assertEquals(receipt.nature, visualReceipt.nature)
+            assertNull(visualChild.parentTransactionId)
+            assertNull(visualReceipt.gestureBounds)
+            assertNull(visualReceipt.generatedGestureStart)
+            assertFalse(uiFacts.any { it.kind == RuntimeFactKind.ACTION_SEGMENT_DISPATCHED ||
+                it.kind == RuntimeFactKind.ACTION_SEGMENT_RESULT ||
+                it.kind == RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED })
             assertEquals(submitted.actionId, dispatched.actionId)
             assertEquals(submitted.transactionId, dispatched.transactionId)
             for (fact in listOf(submitted, dispatched, receipt)) {
@@ -1787,7 +1803,7 @@ class RuntimeAuthorizationTest {
         var listener: GestureListener? = null
         PublicRuntimeImpl(source).use { runtime ->
             val uiFacts = CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installRuntimeFactSink { uiFacts += it }
+            runtime.installRuntimeFactSink(uiSink = { uiFacts += it })
             runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
                 override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
                     listener = callback
@@ -1809,6 +1825,19 @@ class RuntimeAuthorizationTest {
             val originalVersion = business.version()
             assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, originalVersion, request, locateTarget = fixtureActionTarget(source.rootId, rect)))
             assertNull("UI-only consumer must not install physical diagnostics", listener!!.onSegmentFact)
+            var waitEvaluations = 0
+            runtime.reportWaitFact(root, { waitEvaluations++; "unused-wait" },
+                RuntimeFactKind.WAIT_STARTED, { waitEvaluations++; "TEST_WAIT" to RuntimeFactOutcome.UNKNOWN },
+                waitObject = "TEST", waitLimitMs = 3100L)
+            assertEquals(0, waitEvaluations)
+            listener!!.onReceiptWaitStarted(request.id, 3100L)
+            runtime.reportPageFact(root, "UI_ONLY_TEST_FAULT", RuntimeFactNature.FAULT)
+            val uiFault = uiFacts.last { it.reason == "UI_ONLY_TEST_FAULT" }
+            assertEquals(RuntimeFactNature.FAULT, uiFault.nature)
+            assertEquals(root.rootTaskId, uiFault.taskId)
+            assertNotNull(uiFault.transactionId)
+            assertNotNull(uiFault.connectionGeneration)
+            assertNull(uiFault.faultContext)
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertFalse(guard.dispatchIfAllowed(request, trajectory, 1) { error("unstarted continuation") })
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true })
@@ -1834,7 +1863,17 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.isCurrent(root))
             assertTrue(uiFacts.any { it.kind == RuntimeFactKind.ACTION_RESULT })
             assertTrue(uiFacts.any { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED })
-            assertFalse(uiFacts.any { it.gestureSegment != null })
+            assertFalse(uiFacts.any { it.kind == RuntimeFactKind.WAIT_STARTED ||
+                it.kind == RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED })
+            assertNotNull(uiFacts.first { it.kind == RuntimeFactKind.ACTION_RESULT }.actionId)
+            assertTrue(uiFacts.all { it.pageSnapshot == null && it.unknownEvent == null &&
+                it.faultContext == null && it.parentTransactionId == null && it.obstruction == null &&
+                it.roundOutcome == null && it.childResultStatus == null &&
+                it.waitObject == null && it.waitLimitMs == null &&
+                it.gestureKind == null && it.gestureDirection == null && it.gestureBounds == null &&
+                it.gestureDurationMs == null && it.gestureStatus == null &&
+                it.gestureReason == null && it.generatedGestureStart == null && it.generatedGestureEnd == null &&
+                it.queryStage == null && it.pageReadBoundary == null && it.gestureSegment == null })
         }
     }
 

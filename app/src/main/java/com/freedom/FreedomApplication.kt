@@ -316,18 +316,19 @@ class FreedomApplication : Application() {
             platform.readFaultScreenshot(AccessibilityFaultContext(occurredAtNanos = at))
                 .toObservationScene(null)
         }
-        runtimeImpl.installRuntimeFactSink(
-            segmentSink = observation?.let { source ->
-                { fact: RuntimeFact ->
-                    submitRuntimeObservation(source, fact, platform)
-                    Unit
-                }
+        val archiveFactSink: ((RuntimeFact) -> Unit)? = observation?.let { source ->
+            { fact ->
+                submitRuntimeObservation(source, fact, platform)
+                Unit
             }
-        ) { fact ->
-            publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
-            val source = observation ?: return@installRuntimeFactSink
-            submitRuntimeObservation(source, fact, platform)
         }
+        runtimeImpl.installRuntimeFactSink(
+            segmentSink = archiveFactSink,
+            uiSink = { fact ->
+                publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
+            },
+            archiveSink = archiveFactSink
+        )
         AccessibilityAccess.installDiagnosticSink { fact ->
             if (fact.kind == AccessibilityDiagnosticKind.CONNECTED ||
                 fact.kind == AccessibilityDiagnosticKind.DISCONNECTED

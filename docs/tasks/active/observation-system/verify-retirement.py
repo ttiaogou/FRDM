@@ -309,11 +309,10 @@ def retire(root):
     assert source.count(anchor) == 1
     end = "    }\n\n\n}"
     assert source.count(end) == 1
-    installer = "installRuntimeFactSink" if "installRuntimeFactSink" in source else "installObservationSink"
     replacement = (
-        f"        runtimeImpl.{installer} {{ fact ->\n"
+        "        runtimeImpl.installRuntimeFactSink(uiSink = { fact ->\n"
         "            publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))\n"
-        "        }\n"
+        "        })\n"
         "        AccessibilityAccess.installDiagnosticSink { fact ->\n"
         "            if (fact.kind == AccessibilityDiagnosticKind.CONNECTED ||\n"
         "                fact.kind == AccessibilityDiagnosticKind.DISCONNECTED\n"

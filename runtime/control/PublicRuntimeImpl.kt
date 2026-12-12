@@ -23,7 +23,8 @@ class PublicRuntimeImpl(
     private val accessibility: AccessibilityClient
 ) : RuntimeControl, PublicRuntime, EditorRuntime, CaptureRuntime, AutoCloseable {
     private val lock = Any()
-    @Volatile private var runtimeFactSink: ((RuntimeFact) -> Unit)? = null
+    @Volatile private var runtimeUiFactSink: ((RuntimeFact) -> Unit)? = null
+    @Volatile private var runtimeArchiveFactSink: ((RuntimeFact) -> Unit)? = null
     @Volatile private var gestureSegmentSink: ((RuntimeFact) -> Unit)? = null
     private val factIssuer = Any()
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
@@ -160,12 +161,17 @@ class PublicRuntimeImpl(
     /** Composition only. The fact sink must be nonblocking; failures cannot govern the runtime. */
     fun installRuntimeFactSink(
         segmentSink: ((RuntimeFact) -> Unit)? = null,
-        sink: (RuntimeFact) -> Unit
+        uiSink: ((RuntimeFact) -> Unit)? = null,
+        archiveSink: ((RuntimeFact) -> Unit)? = null
     ) = synchronized(lock) {
-        check(!closed && runtimeFactSink == null && !running) { "Runtime fact sink must be installed once before start" }
+        check(!closed && runtimeUiFactSink == null && runtimeArchiveFactSink == null &&
+            gestureSegmentSink == null && !running) { "Runtime fact sinks must be installed once before start" }
         gestureSegmentSink = segmentSink
-        runtimeFactSink = sink
+        runtimeUiFactSink = uiSink
+        runtimeArchiveFactSink = archiveSink
     }
+
+    private fun hasRuntimeFactConsumer() = runtimeUiFactSink != null || runtimeArchiveFactSink != null
 
     // Only called at existing authority transitions. No new queue, persistence, or decision state.
     private fun factLocked(
@@ -190,7 +196,15 @@ class PublicRuntimeImpl(
         queryStage: String? = null,
         pageReadBoundary: String? = null
     ) {
-        val sink = runtimeFactSink ?: return
+        // Wait/driver diagnostics have no presentation effect or business consumer.
+        val uiSink = when (kind) {
+            RuntimeFactKind.WAIT_STARTED, RuntimeFactKind.WAIT_ENDED,
+            RuntimeFactKind.EXECUTION_STARTED, RuntimeFactKind.EXECUTION_ENDED,
+            RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED -> null
+            else -> runtimeUiFactSink
+        }
+        val archiveSink = runtimeArchiveFactSink
+        if (uiSink == null && archiveSink == null) return
         runCatching {
             // A historical report without proven platform evidence is still a real fact,
             // but must not be associated with an unrelated new page.
@@ -206,18 +220,41 @@ class PublicRuntimeImpl(
                 nature == RuntimeFactNature.FAULT -> fallback
                 else -> null
             }
+            // Shared identity is projected once. Presentation must receive it even
+            // if archive-only evidence construction or delivery fails.
+            val fact = RuntimeFact(
+                kind = kind, outcome = outcome, generation = run, reason = reason,
+                taskId = taskId, transactionId = diagnosticId(owner?.token),
+                actionId = diagnosticId(actionId),
+                pageVersion = null, windowId = null,
+                connectionGeneration = evidence?.connectionGeneration ?: scope?.connectionGeneration
+                    ?: fallback?.connectionGeneration,
+                configurationGeneration = evidence?.configurationGeneration ?: scope?.configurationGeneration
+                    ?: fallback?.configurationGeneration,
+                windowRevision = null,
+                nature = nature, waitRequestId = waitRequestId
+            )
+            // Capture the original source time/owner before invoking either consumer.
+            val occurredAt = if (archiveSink != null &&
+                (nature == RuntimeFactNature.FAULT || unknownEvent != null)) System.nanoTime() else null
+            val archiveBusinessId = if (archiveSink != null)
+                owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId
+            else null
+            uiSink?.let { runCatching { it(fact) } }
+            if (archiveSink == null) return@runCatching
+
             val exactPage = evidence?.takeIf { value ->
                 scope != null && value.generation.value == run &&
                     value.connectionGeneration == scope.connectionGeneration &&
                     value.configurationGeneration == scope.configurationGeneration &&
                     value.windowRevision == scope.windowRevision
             }?.version
-            val context = if (nature == RuntimeFactNature.FAULT || unknownEvent != null) AccessibilityFaultContext(
+            val context = if (occurredAt != null) AccessibilityFaultContext(
                 scope, evidence?.window?.takeIf { window ->
                     scope != null && scope.target?.packageName == window.packageName &&
                         evidence.connectionGeneration == scope.connectionGeneration &&
                         evidence.configurationGeneration == scope.configurationGeneration
-                }, System.nanoTime(), exactPage
+                }, occurredAt, exactPage
             ) else null
             val intent = gestureRequest?.intent
             val region = when (intent) {
@@ -230,25 +267,22 @@ class PublicRuntimeImpl(
                 is GestureIntent.CalibrationSwipe -> intent.region
                 null -> null
             }
-            sink(
-                RuntimeFact(
-                    kind, outcome, run, reason, taskId, diagnosticId(owner?.token),
-                    diagnosticId(actionId), evidence?.version, evidence?.window?.windowId,
-                    evidence?.connectionGeneration ?: scope?.connectionGeneration
-                        ?: fallback?.connectionGeneration,
-                    evidence?.configurationGeneration ?: scope?.configurationGeneration
-                        ?: fallback?.configurationGeneration,
-                    evidence?.windowRevision ?: scope?.windowRevision
+            archiveSink(
+                fact.copy(
+                    pageVersion = evidence?.version, windowId = evidence?.window?.windowId,
+                    windowRevision = evidence?.windowRevision ?: scope?.windowRevision
                         ?: fallback?.windowRevision?.takeIf { it >= 0 },
-                    context, owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId,
-                    roundOutcome, obstruction,
-                    (owner as? ChildAuthorization)?.parentToken?.takeIf {
+                    faultContext = context,
+                    businessId = archiveBusinessId,
+                    roundOutcome = roundOutcome, obstruction = obstruction,
+                    parentTransactionId = (owner as? ChildAuthorization)?.parentToken?.takeIf {
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
                             RuntimeFactKind.CHILD_RESULT_REJECTED)
-                    }?.let(::diagnosticId), childResultStatus, nature,
-                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null ||
+                    }?.let(::diagnosticId),
+                    childResultStatus = childResultStatus,
+                    pageSnapshot = evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null ||
                         (context != null && exactPage == it?.version) },
-                    waitRequestId = waitRequestId, waitObject = waitObject, waitLimitMs = waitLimitMs,
+                    waitObject = waitObject, waitLimitMs = waitLimitMs,
                     unknownEvent = unknownEvent,
                     gestureKind = when (intent) {
                         is GestureIntent.Tap -> "TAP"
@@ -290,7 +324,7 @@ class PublicRuntimeImpl(
         reason: String,
         nature: RuntimeFactNature
     ) {
-        if (runtimeFactSink == null || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
+        if (!hasRuntimeFactConsumer() || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
             val issuer = when (authorization) {
                 is OperationLease -> authorization.factIssuer
@@ -318,7 +352,7 @@ class PublicRuntimeImpl(
         waitLimitMs: Long?,
         actionId: String?
     ) {
-        if (runtimeFactSink == null) return
+        if (runtimeArchiveFactSink == null) return
         if (kind != RuntimeFactKind.WAIT_STARTED && kind != RuntimeFactKind.WAIT_ENDED) return
         val id = runCatching(waitId).getOrNull() ?: return
         val (reason, outcome) = runCatching(result).getOrNull() ?: return
@@ -383,12 +417,9 @@ class PublicRuntimeImpl(
                 RuntimeFactKind.ACTION_SUBMISSION, RuntimeFactOutcome.FAILURE, reason.name,
                 evidence = currentEvidenceLocked()?.takeIf { it.generation == authorization.generation && it.version == pageVersion },
                 owner = authorization,
-                taskId = diagnosticId(
-                    lease
-                        ?.takeIf {
-                            it === authorization || children.any { frame -> frame.authorization === authorization }
-                        }?.token
-                ),
+                taskId = lease?.takeIf {
+                    it === authorization || children.any { frame -> frame.authorization === authorization }
+                }?.rootTaskId,
                 actionId = request.id, gestureRequest = request
             )
             ActionResult.Rejected(reason)
@@ -686,9 +717,9 @@ class PublicRuntimeImpl(
                         val active = synchronized(lock) {
                             executionThread = Thread.currentThread()
                             (currentRun(expected) && lease === issued && returning == null).also { active ->
-                                if (active && runtimeFactSink != null) {
+                                if (active && hasRuntimeFactConsumer()) {
                                     invocationOwner = currentAuthorizationLocked()
-                                    invocationOwner?.let { owner ->
+                                    if (runtimeArchiveFactSink != null) invocationOwner?.let { owner ->
                                         invocationId = diagnosticId(UUID.randomUUID().toString())
                                         factLocked(RuntimeFactKind.EXECUTION_STARTED, RuntimeFactOutcome.UNKNOWN,
                                             "DRIVER_INVOCATION_STARTED", owner = owner,
@@ -727,7 +758,7 @@ class PublicRuntimeImpl(
                         }
                     } finally {
                         synchronized(lock) {
-                            invocationOwner?.let { owner ->
+                            if (invocationId != null) invocationOwner?.let { owner ->
                                 factLocked(RuntimeFactKind.EXECUTION_ENDED,
                                     interruptionOutcome ?: if (invocationReturned) RuntimeFactOutcome.SUCCESS
                                     else RuntimeFactOutcome.UNKNOWN,
@@ -2204,6 +2235,7 @@ class PublicRuntimeImpl(
                     override fun onResult(result: GestureResult) = handleActionResult(reservation, result)
 
                     override fun onReceiptWaitStarted(id: String, limitMs: Long) {
+                        if (runtimeArchiveFactSink == null) return
                         synchronized(lock) {
                             if (pendingAction === reservation && id == reservation.request.id &&
                                 !reservation.reported && limitMs > 0L
