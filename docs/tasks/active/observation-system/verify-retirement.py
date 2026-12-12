@@ -1754,6 +1754,245 @@ def retire_runtime_gesture_projection(root):
 
 
 
+
+def retire_redundant_runtime_identity_and_status(root):
+    types = "runtime/api/RuntimeTypes.kt"
+    edit(root, types, "    val gestureStatus: com.freedom.gesture.api.GestureStatus? = null,\n", "")
+    edit(root, types, "    val businessId: String? = null,\n", "")
+    runtime = "runtime/control/PublicRuntimeImpl.kt"
+    edit(root, runtime, "        gestureResult: GestureResult? = null,\n", "")
+    edit(root, runtime, "                    gestureStatus = gestureResult?.status,\n", "")
+    edit(root, runtime, "        waitLimitMs = waitLimitMs, gestureResult = gestureResult\n",
+         "        waitLimitMs = waitLimitMs\n")
+    edit(root, runtime, "                    owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId,\n", "")
+    # Keep the actual operation's result classification in actionFactLocked,
+    # and the authority's real businessId on the issued capability.
+    test = "runtime/test/RuntimeAuthorizationTest.kt"
+    edit(root, test, "            assertNull(submitted.gestureStatus)\n", "")
+    edit(root, test, "            assertEquals(GestureStatus.COMPLETED, receipt.gestureStatus)\n", "")
+    edit(root, test, "            assertEquals(GestureStatus.UNKNOWN, unknownReceipt.gestureStatus)\n", "")
+    edit(root, test,
+         """            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED,
+                generatedStart = 17.5f to 18f, generatedEnd = 19f to 18.25f))
+""",
+         """            assertTrue(child.receipts.isEmpty())
+            val completedResult = GestureResult(request.id, GestureStatus.COMPLETED,
+                generatedStart = 17.5f to 18f, generatedEnd = 19f to 18.25f)
+            listener!!.onResult(completedResult)
+""")
+    edit(root, test, "            assertEquals(GestureStatus.COMPLETED, child.receipts.single().result.status)\n",
+         "            assertSame(completedResult, child.receipts.single().result)\n"
+         "            assertEquals(GestureStatus.COMPLETED, child.receipts.single().result.status)\n")
+    edit(root, test,
+         """            listener!!.onResult(GestureResult(unknownRequest.id, GestureStatus.UNKNOWN,
+                "platform_callback_timeout", faultConfirmed = true))
+""",
+         """            val unknownResult = GestureResult(unknownRequest.id, GestureStatus.UNKNOWN,
+                "platform_callback_timeout", faultConfirmed = true)
+            listener!!.onResult(unknownResult)
+""")
+    edit(root, test, "            assertEquals(GestureStatus.UNKNOWN, nextChild.receipts.single().result.status)\n",
+         "            assertSame(unknownResult, nextChild.receipts.single().result)\n"
+         "            assertEquals(GestureStatus.UNKNOWN, nextChild.receipts.single().result.status)\n"
+         '            assertEquals("platform_callback_timeout", nextChild.receipts.single().result.reason)\n'
+         "            assertTrue(nextChild.receipts.single().result.faultConfirmed)\n")
+    edit(root, test, "            assertNull(fault.businessId)\n", "")
+    edit(root, test, "                        assertEquals(root.businessId, fault.businessId)\n",
+         "                        assertEquals(first.id, root.businessId)\n")
+    edit(root, test, "            assertEquals(business.id, end.businessId)\n",
+         "            assertEquals(business.id, root.businessId)\n            assertFalse(runtime.isCurrent(root))\n")
+    for name in sorted(verify.tracked_paths(root)):
+        f = root / name
+        if f.is_file() and f.suffix == ".kt":
+            assert not re.search(r"\bgestureStatus\b", f.read_text(encoding="utf-8")), name
+    assert "gestureResult?.status == GestureStatus.FAILED" in (root / runtime).read_text(encoding="utf-8")
+    print("S1: duplicate gesture result status and archive business identity retired; exact actual receipts, fault status and operation owner retained", flush=True)
+
+
+def strengthen_removed_host_business_contracts(root):
+    # These were business portions of the removed mixed host tests, not
+    # archive writer behaviour. Use the original component owner and port.
+    input_test = "input/test/TextInputTest.kt"
+    edit(root, input_test,
+         """        val confirmed = mutableListOf<Pair<Int, Int>>()
+        val r = input(e).enter("editor", "", "你好朋友",
+""",
+         """        val confirmed = mutableListOf<Pair<Int, Int>>()
+        val waits = mutableListOf<Long>()
+        val execution = input(e, 500) { waits += it }
+        val r = execution.enter("editor", "", "你好朋友",
+""")
+    edit(root, input_test,
+         """        assertEquals(InputFactNature.NORMAL, r.nature)
+    }
+    @Test fun invalidDwellDoesNotWriteAndConcurrentEntryIsRejected()""",
+         """        assertEquals(InputFactNature.NORMAL, r.nature)
+        assertTrue(e.writes.size > 1)
+        assertEquals(List(e.writes.size) { 500L }, waits)
+        // Same execution owner, a fresh empty editor and no fact callback.
+        // A completed run (even when its consumer threw) must release its slot.
+        e.content = ""
+        e.writes.clear()
+        e.reads = 0
+        waits.clear()
+        val next = execution.enter("editor", "", "你好朋友")
+        status(InputStatus.COMPLETE, next)
+        assertEquals("你好朋友", e.content)
+        assertEquals(e.content.length, next.confirmedUtf16Length)
+        assertEquals(e.writes.size, next.attemptedSegments)
+        assertEquals(e.writes.size + 1, e.reads)
+        assertEquals(List(e.writes.size) { 500L }, waits)
+        assertFalse(next.lastWriteUnverified)
+    }
+    @Test fun invalidDwellDoesNotWriteAndConcurrentEntryIsRejected()""")
+
+    data = "conversation/test/ConversationDataTest.kt"
+    edit(root, data,
+         """        val task = f.prepared("scoped-task")
+        val ticket = f.data.reserveDispatch(f.scope, task.request.taskId, task.claimId!!, 0, "回复", "dispatch-one")
+""",
+         """        val claimed = f.claim("scoped-task")
+        val before = f.disk.successfulWrites
+        val task = f.data.prepare(f.scope, claimed.request.taskId, claimed.claimId!!, listOf("回复"))
+        assertEquals(TaskState.EXECUTING, task.state)
+        assertEquals(listOf("回复"), f.restart().task(f.scope, task.request.taskId)!!.segments.map { it.originalText })
+        assertEquals(before + 1, f.disk.successfulWrites)
+        val ticket = f.data.reserveDispatch(f.scope, task.request.taskId, task.claimId!!, 0, "回复", "dispatch-one")
+        assertEquals(before + 2, f.disk.successfulWrites)
+        assertEquals(TaskState.SEND_UNKNOWN, f.restart().task(f.scope, task.request.taskId)?.state)
+""")
+    edit(root, data,
+         """        assertEquals(TaskState.COMPLETED, f.restart().task(f.scope, ticket.taskId)?.state)
+        val persisted = checkNotNull(f.disk.encoded).copyOf()
+""",
+         """        assertEquals(TaskState.COMPLETED, f.restart().task(f.scope, ticket.taskId)?.state)
+        assertEquals(before + 3, f.disk.successfulWrites)
+        val persisted = checkNotNull(f.disk.encoded).copyOf()
+""")
+    edit(root, data,
+         """        assertArrayEquals(persisted, checkNotNull(f.disk.encoded))
+        f.disk.failSave = false
+""",
+         """        assertArrayEquals(persisted, checkNotNull(f.disk.encoded))
+        assertEquals(before + 3, f.disk.successfulWrites)
+        f.disk.failSave = false
+""")
+
+    ai = "ai/test/AiModelSystemTest.kt"
+    # Actual model + actual HTTP protocol, retaining the original synthetic
+    # HTTPS transport fixture. No new production port or reflection hook.
+    edit(root, ai, "    @Test fun catalogAndPromptPreserveAllSixDimensions() {",
+         '''    @Test fun actualHttpGenerationAndCancellationRetainBusinessResultsWithoutArchive() {
+        val f = Fixture()
+        f.configure()
+        for (report in listOf(true, false)) {
+            var active = true
+            var cancelAtHeaders = false
+            var calls = 0
+            var disconnects = 0
+            val facts = mutableListOf<AiFact>()
+            val draft = """{"action":"REPLY","reason":"NORMAL","draft":"挺开心的"}"""
+            val response = JSONObject().put("choices", org.json.JSONArray().put(
+                JSONObject().put("finish_reason", "stop")
+                    .put("message", JSONObject().put("content", draft))))
+                .put("usage", JSONObject().put("prompt_tokens", 4).put("completion_tokens", 3)).toString()
+            val http = AiHttp { url ->
+                calls++
+                object : javax.net.ssl.HttpsURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() { disconnects++ }
+                    override fun usingProxy() = false
+                    override fun getCipherSuite() = "test"
+                    override fun getLocalCertificates(): Array<java.security.cert.Certificate>? = null
+                    override fun getServerCertificates(): Array<java.security.cert.Certificate>? = null
+                    override fun getOutputStream() = java.io.ByteArrayOutputStream()
+                    override fun getResponseCode(): Int {
+                        if (cancelAtHeaders) active = false
+                        return 200
+                    }
+                    override fun getHeaderField(name: String?) = if (name == "x-request-id") "request-123" else null
+                    override fun getInputStream() = response.byteInputStream()
+                }
+            }
+            val model = AiModelSystem(f.store, http,
+                { error("Successful and cancelled requests must not retry") },
+                if (report) ({ fact -> facts += fact }) else null)
+            val scope = "private-messages/7/" + "a".repeat(64) + "/" + "b".repeat(64)
+            fun request(id: String) = AiRequest(id, "task-$id",
+                listOf(AiMessage(AiRole.USER, "今天开心吗")), diagnosticScope = { scope }) { active }
+            val result = model.generate(request("success")) as AiResult.Decision
+            assertEquals("挺开心的", result.draft)
+            assertEquals(1, result.attempts)
+            assertFalse(result.localFallback)
+            assertEquals("request-123", result.metadata.providerRequestId)
+            assertEquals(AiUsage(4, 3), result.metadata.usage)
+            assertEquals(1, calls)
+            assertEquals(1, disconnects)
+            if (report) {
+                assertEquals(listOf("ATTEMPT", "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED",
+                    "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED",
+                    "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ", "REPLY"),
+                    facts.map { it.code })
+            } else assertTrue(facts.isEmpty())
+            cancelAtHeaders = true
+            val cancelled = model.generate(request("cancel")) as AiResult.Failure
+            assertEquals(AiError.CANCELLED, cancelled.code)
+            assertEquals(1, cancelled.attempts)
+            assertEquals(2, calls)
+            assertEquals(2, disconnects)
+            if (report) {
+                val groups = facts.groupBy { it.requestDigest }
+                assertEquals(2, groups.size)
+                val cancelledFacts = groups.values.single { it.last().code == "CANCELLED" }
+                assertTrue(cancelledFacts.any { it.code == "HTTP_RESPONSE_HEADERS_RECEIVED" })
+                assertFalse(cancelledFacts.any { it.code == "REPLY" || it.code == "HTTP_RESPONSE_BODY_READ" })
+                assertTrue(facts.all { it.diagnosticScope == scope })
+            } else assertTrue(facts.isEmpty())
+        }
+    }
+
+    @Test fun catalogAndPromptPreserveAllSixDimensions() {''')
+
+    # Check actual parent consumption, not merely its returned status.
+    message = "transactions/test/MessageTransactionTest.kt"
+    edit(root, message, "                val (_, completed) = invoke(data, visit.taskId, false)\n",
+         "                val (completedAuth, completed) = invoke(data, visit.taskId, false)\n")
+    edit(root, message,
+         """                assertEquals(MessageOutcome.SENT, completed.outcome)
+                assertTrue(completed.returnedToParent)
+                assertEquals(ChildResult.Status.COMPLETED, consumed.single().first.status)
+""",
+         """                assertEquals(MessageOutcome.SENT, completed.outcome)
+                assertEquals(1, completed.confirmedSegments)
+                assertTrue(completed.returnedToParent)
+                assertFalse(runtime.isCurrent(completedAuth))
+                assertTrue(runtime.isCurrent(parent))
+                assertEquals(ChildResult.Status.COMPLETED, consumed.single().first.status)
+                assertSame(completed, consumed.single().second)
+""")
+    edit(root, message,
+         """            assertEquals(MessageOutcome.SENT, completed.outcome)
+            assertTrue(completed.returnedToParent)
+            assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
+""",
+         """            assertEquals(MessageOutcome.SENT, completed.outcome)
+            assertEquals(1, completed.confirmedSegments)
+            assertTrue(completed.returnedToParent)
+            assertFalse(runtime.isCurrent(newAuth))
+            assertTrue(runtime.isCurrent(parent))
+            assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
+            assertSame(completed, consumed.last().second)
+""")
+    ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    records = json.loads(ledger.read_text(encoding="utf-8"))
+    entry = next(e for e in records["gradle"] if e["path"] == ai)
+    case = "actualHttpGenerationAndCancellationRetainBusinessResultsWithoutArchive"
+    assert case not in entry["cases"]
+    entry["cases"].insert(entry["cases"].index("catalogAndPromptPreserveAllSixDimensions"), case)
+    ledger.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("S3: original host input second-run/dwell, exact storage writes, actual model+HTTP success/cancel and message parent receipt assertions restored", flush=True)
+
+
 def retire_message_rejection_archive_processing(root):
     message = "transactions/message/MessageTransaction.kt"
     # The detached consumer accepts only positive frame progress. Do not
@@ -2156,7 +2395,7 @@ def print_mixed_host_regression_mapping(root):
         "actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked": {
             "input/test/TextInputTest.kt": ["observationCallbackCannotChangeVerifiedInputResult", "requiresActualReadbackEvenWhenWriteAccepted", "stopsOnRevocationBeforeOrAfterWrite"]},
         "actualAiGenerationAndCancellationDoNotAwaitObservationValidation": {
-            "ai/test/AiModelSystemTest.kt": ["transportFactsAndResponseMetadataSurviveCallerCancellation", "httpTransportReportsOnlyReachedStages", "cancelledOrChangedContextStopsRetry"]},
+            "ai/test/AiModelSystemTest.kt": ["transportFactsAndResponseMetadataSurviveCallerCancellation", "httpTransportReportsOnlyReachedStages", "cancelledOrChangedContextStopsRetry", "actualHttpGenerationAndCancellationRetainBusinessResultsWithoutArchive"]},
         "actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation": {
             "transactions/test/MessageTransactionTest.kt": ["generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment", "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt", "originalDraftResumesThroughActualWorkerAndParentReceiptAfterRestart"]},
         "actualActivityReportMethodsReturnWhileObservationWriterIsBlocked": {},
@@ -2335,6 +2574,7 @@ def final_retirement_evidence(root, app_apks, ocr_apks, scanned):
             "S1 obstruction projection and three S3 regression gaps addressed. S2 detached HOME/removeView exception disposition, remaining scalar consumers and other mixed assertions remain open; do not promote engineering T14 to semantic closure.",
             "Additional S1 parent digest and child result duplicate removed; actual direct callback and actual message data/receipt assertions strengthened in both fact-consumer paths. Remaining scalar and mixed test verdicts are not closed.",
             "Message frame/recognition rejection-only strings and callbacks removed from detached source; original negative cases migrated to direct results, actual read/recognition counts and positive UI evidence. S2 remains open; full mixed assertion equivalence and remaining runtime scalars not yet closed.",
+            "Duplicate gestureStatus/businessId runtime projections removed. Original host actual input, storage, HTTP generation and direct message consumption assertions restored at actual owners. S2 exception disposition and remaining mixed negative composer/read/physical boundaries and runtime scalar audit remain open.",
             "Runtime scalar source facts (round outcome, actual wait limit, parent/child identity, rejection stage and real receipt status) remain; no claim that every field is consumed by UI.",
             "Listed-symbol scan cannot prove absence of all semantically equivalent unnamed code.",
             "Real Android device behavior NOT_RUN.",
@@ -2614,6 +2854,8 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     retire_child_result_archive_projection(root)
     strengthen_detached_message_regression(root)
     retire_message_rejection_archive_processing(root)
+    retire_redundant_runtime_identity_and_status(root)
+    strengthen_removed_host_business_contracts(root)
     print_mixed_host_regression_mapping(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
