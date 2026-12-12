@@ -42,9 +42,18 @@ data class OcrLineResult(
 )
 
 /** Exact typed Binder signals; never infer failure categories from arbitrary exception text. */
+internal fun ocrPluginFailureKindFromRemoteSignal(message: String?): OcrPluginFailureKind? =
+    OcrPluginFailureKind.BUSY_DEFERRED.takeIf {
+        message?.trimEnd()?.endsWith(OcrPluginContract.REQUEST_BUSY_SIGNAL) == true
+    }
+
 internal fun ocrPluginFailureKindFromSignal(failure: Exception): OcrPluginFailureKind? {
-    if (failure !is IllegalStateException) return null
-    return when (failure.message) {
+    if (failure is RemoteException) {
+        // Binder marshals the service's IllegalStateException with its remote stack-frame text.
+        return ocrPluginFailureKindFromRemoteSignal(failure.message)
+    }
+    val message = (failure as? IllegalStateException)?.message ?: return null
+    return when (message) {
         OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL -> OcrPluginFailureKind.OCR_TIMEOUT
         OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL -> OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED
         OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL -> OcrPluginFailureKind.OCR_NO_PROGRESS
@@ -54,6 +63,7 @@ internal fun ocrPluginFailureKindFromSignal(failure: Exception): OcrPluginFailur
         OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL -> OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT
         OcrPluginContract.WATCHDOG_FAILURE_SIGNAL -> OcrPluginFailureKind.OCR_WATCHDOG_FAILED
         OcrPluginContract.INPUT_INVALID_SIGNAL -> OcrPluginFailureKind.OCR_INPUT_INVALID
+        OcrPluginContract.REQUEST_BUSY_SIGNAL -> OcrPluginFailureKind.BUSY_DEFERRED
         else -> null
     }
 }
@@ -76,6 +86,9 @@ private fun Exception.asOcrPluginException(): OcrPluginException {
         this,
         OcrPluginFailureKind.BINDER_DIED,
     )
+    ocrPluginFailureKindFromSignal(this)?.let { kind ->
+        return OcrPluginException("OCR 插件返回稳定运行信号：$kind", this, kind)
+    }
     if (this is RemoteException) return OcrPluginException(
         "OCR 插件远程调用结果未知：${message ?: javaClass.simpleName}",
         this,
@@ -86,9 +99,6 @@ private fun Exception.asOcrPluginException(): OcrPluginException {
         this,
         OcrPluginFailureKind.PERMISSION_DENIED,
     )
-    ocrPluginFailureKindFromSignal(this)?.let { kind ->
-        return OcrPluginException("OCR 插件返回稳定故障信号：$kind", this, kind)
-    }
     if (this is IllegalArgumentException) return OcrPluginException(
         "OCR 输入或传输参数不合法：${message ?: javaClass.simpleName}",
         this,
@@ -1205,16 +1215,13 @@ class OcrManager private constructor(
      * caller's Binder. The existing physical operation slot and call lease remain held until exit.
      */
     override fun cancelRequest(cancellation: OcrRequestCancellation) {
-        val retired = synchronized(activeRequestLock) {
+        synchronized(activeRequestLock) {
             if (!cancellation.cancelAgainst(activeCancellation)) return
             activeRequestGeneration++
-            val previous = synchronized(lock) { retireBindingLocked() }
             activeRequestId?.let { requestId ->
                 transition(null, OcrLifecycleState.IDLE, requestId, reason = "OCR_REQUEST_CANCELLED")
             }
-            previous
         }
-        runCatching { retired?.close() }
     }
 
     override fun installedPluginVersionCode(packageName: String): Long? = host.installedVersionCode(packageName)

@@ -8,7 +8,7 @@
 - S01 提交：`b26f060c3f06616522f343cdb0fd8456562de9d5`
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
 - S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
-- 当前 HEAD：S03 提交，S04 正在施工
+- 当前 HEAD：S04 提交 `44f99929414c823109dd046ef8e036f47cde6d92`；S05 正在施工
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -48,9 +48,20 @@
 - 恢复优先等待并验证 Android 已建立的新 Binder；否则关闭失效注册并使用现有 `OcrPluginHost.bindPlugin()` 的有界绑定流程。预算常量保持原值：最多 2 次、每次连接等待最多 8 秒、重试间隔 400ms；Host 请求总预算沿用 `MAX_HOST_REQUEST_BUDGET_MS`。永久条件不进入重复重绑。成功以真实 Binder/PluginInfo 重新核验为准，不等新的识别成功。
 - 恢复中没有健康 Binder 时的新请求返回 `BUSY_DEFERRED`，不排队；恢复完成/失败后后续新请求可独立尝试。模型、原生推理、图片传输等非连接故障不会仅因请求失败而释放健康 Binder。旧连接代次、关闭、请求取消与恢复任务身份继续隔离。
 - 更新测试登记：OCR 宿主 43/43、App 46/46；`:ocr:testDebugUnitTest :app:testDebugUnitTest :app:compileDebugKotlin` PASS。架构 Python 51/51 PASS，`tools/architecture/verify.py` PASS，TEST-OWNERSHIP-LEDGER JSON 和 `git diff --check` PASS。
-- 尚待提交；完成后本地提交 SHA 回填后续检查点。NOT_RUN：Android 真机空闲断线、在途断线、Binder death、达到恢复上限及后续新调用恢复矩阵。
+- 提交：`44f99929414c823109dd046ef8e036f47cde6d92`。NOT_RUN：Android 真机空闲断线、在途断线、Binder death、达到恢复上限及后续新调用恢复矩阵。
 - 下一施工位置：PLG-S05，核查宿主与插件两侧请求准入、取消及真实执行槽所有权；不重复施工 S04 的连接恢复。
 - 不重复实施：S01 固定发行契约，S02 固定服务查询/身份核验，S03 启动唤醒保护及空闲解绑完整退役。
+
+## PLG-S05｜非等待单请求准入、取消及资源安全
+
+- 宿主识别入口复用既有 `OcrOperationGate.acquire(0L)` 非等待准入（已由 S04 物理执行槽与无重放闭环保护）；本阶段未增加第二个宿主调度机制。
+- 插件 `OcrPluginService.detectInternal()` 和 `recognizeText()` 现在共用单一原子请求槽。并发 Binder 请求在读 FD/解码前返回稳定 `REQUEST_BUSY_SIGNAL`；拒绝路径关闭其接收的 `ParcelFileDescriptor`。已准入请求在图片解码、识别及 Bitmap 清理全部结束后才释放槽。退役 `synchronized(imageRequestLock)` 隐式等待队列。
+- 宿主将精确插件 BUSY 信号映射为 `BUSY_DEFERRED`，包括 Binder 封装后的末尾稳定信号；该结果不改变连接状态、不触发恢复或故障分类。任意错误文本不会匹配该信号。
+- `cancelRequest()` 仍使该请求代次失效并唤醒调用者，但不退休健康 Binder。物理线程仍持有原操作槽和 Binder call lease，直到同步跨进程调用真实返回；取消不能释放被占用槽并启动并发推理，迟到结果仍被丢弃。真实物理连接故障在现有责任路径处理。
+- 验证：`:ocr-plugin:testDebugUnitTest` 39/39（含原生恢复保护 22 与插件运行保护 17）；`:ocr:testDebugUnitTest` 43/43；`:app:testDebugUnitTest` 46/46；`:app:compileDebugKotlin` PASS。架构 Python 51/51 PASS，`tools/architecture/verify.py` PASS；ledger JSON 和 `git diff --check` PASS。架构突变测试覆盖移除非等待准入、取消退休 Binder、BUSY 错误映射和插件槽/释放路径。
+- 尚待提交。NOT_RUN：真实并发 Binder 调用、取消中仍在执行原生推理、取消后连接保持及资源 FD 设备检查。同步 AIDL 执行期间普通调用者取消不保证远端立即停止，槽继续占用到远端实际返回。
+- 下一施工位置：PLG-S06，拆分并核对安装事实、连接事实、单次识别结果及协议兼容性；复用当前唯一连接所有者，不建立平行状态机。
+- 不重复实施：S01 安装发布契约，S02 固定服务身份与唯一连接拥有者，S03 持续健康连接，S04 有限恢复与失败请求不重放。
 
 ## PLG-S03｜启动唤醒与持续连接
 

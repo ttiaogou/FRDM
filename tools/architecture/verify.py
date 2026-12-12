@@ -777,6 +777,20 @@ def observation(root):
         assert "retireProxy(binder" in ocr_host_code and "OcrPluginFailureKind.BINDER_DIED" in ocr_host_code, "Binder death must reach the connection owner"
         assert "OCR_BIND_RECOVERY_MAX_ATTEMPTS = 2" in ocr_host_code and "OCR_BIND_CONNECT_TIMEOUT_SECONDS = 8L" in ocr_host_code and "OCR_BIND_RETRY_DELAY_MS = 400L" in ocr_host_code, "Keep the existing finite bind recovery contract"
     assert "if (diagnosticSink != null && requestGeneration < 0L)" in ocr_manager, "OCR pre-admission physical outcome is archive-only"
+    assert "if (!operationGate.acquire(0L))" in ocr_manager, "Host OCR admission must reject busy calls without waiting"
+    cancel_source = ocr_manager.split("override fun cancelRequest(", 1)[1].split("override fun installedPluginVersionCode(", 1)[0]
+    assert "retireBindingLocked" not in cancel_source and "releaseBinding()" not in cancel_source, "Request cancellation must retain a healthy process Binder"
+    assert "OcrPluginContract.REQUEST_BUSY_SIGNAL -> OcrPluginFailureKind.BUSY_DEFERRED" in ocr_manager, "Plugin busy must remain a non-fault request result"
+    request_slot = ocr_plugin.split("internal class OcrPluginRequestSlot", 1)[1].split("class OcrPluginService", 1)[0]
+    assert "AtomicBoolean(false)" in request_slot and "compareAndSet(false, true)" in request_slot, "Plugin OCR requests need immediate single-slot admission"
+    detect_request = ocr_plugin.split("private fun detectInternal(", 1)[1].split("override fun onBind(", 1)[0]
+    assert "if (!requestSlot.tryEnter()) {" in detect_request, "Busy plugin calls must not wait or decode input"
+    busy_rejection_start = detect_request.index("if (!requestSlot.tryEnter()) {")
+    busy_rejection_end = detect_request.index("OcrImageFdDecoder.decode", busy_rejection_start)
+    busy_rejection = detect_request[busy_rejection_start:busy_rejection_end]
+    assert "runCatching { imageFd.close() }" in busy_rejection and "throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)" in busy_rejection, "Busy plugin calls must release their incoming FD and return immediately"
+    assert "requestSlot.leave()" in detect_request and "finally" in detect_request, "Plugin OCR slot must release only after physical request cleanup"
+    assert "synchronized(imageRequestLock)" not in ocr_plugin, "Plugin OCR requests must not queue on a monitor"
     assert 'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR startup diagnostic identity requires an archive"
     assert "discoverInstalledPluginsWithDiagnostics" not in ocr_manager, "Management must not run a temporary Binder scan"
     assert "OCR_MANAGEMENT_SCAN_STARTED" not in ocr_manager and "OCR_MANAGEMENT_SCAN_FINISHED" not in ocr_manager, "Retired OCR management scan events"

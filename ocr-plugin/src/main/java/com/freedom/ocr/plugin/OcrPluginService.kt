@@ -32,10 +32,22 @@ import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocr.api.OcrPerformanceDiagnostics
 import com.freedom.ocr.api.OcrResult
 import com.freedom.ocr.api.PaddleOcrPluginCapabilityKeys
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import com.paddle.ocr.model.OCRResult as PaddleResult
+
+/** AIDL requests never queue behind image decode or native inference. */
+internal class OcrPluginRequestSlot {
+    private val occupied = AtomicBoolean(false)
+
+    fun tryEnter(): Boolean = occupied.compareAndSet(false, true)
+
+    fun leave() {
+        check(occupied.compareAndSet(true, false)) { "OCR request slot was not owned" }
+    }
+}
 
 /**
  * Standalone OCR process. Its only exported OCR protocol is the shared Freedom v1 AIDL.
@@ -49,8 +61,8 @@ class OcrPluginService : Service() {
     private val lifecycleGeneration = AtomicLong(0L)
     private val lifecycleReleaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Limit live decoded images without holding the engine lifecycle lock during FD reads.
-    private val imageRequestLock = Any()
+    // Busy is a result, never a Binder-thread queue for decoded images or native inference.
+    private val requestSlot = OcrPluginRequestSlot()
     private val requestSequence = AtomicLong(0L)
 
     private val binder = object : IOcrPlugin.Stub() {
@@ -74,13 +86,17 @@ class OcrPluginService : Service() {
             imageFd: ParcelFileDescriptor,
             options: OcrOptions,
             includeResultPerformance: Boolean,
-        ): MutableList<OcrResult> =
-            synchronized(imageRequestLock) {
+        ): MutableList<OcrResult> {
+            if (!requestSlot.tryEnter()) {
+                runCatching { imageFd.close() }
+                throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)
+            }
+            try {
                 val requestId = options.extras
                     ?.getString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID)
                     ?.takeIf { it.isNotBlank() }
                     ?: nextRequestId("aidl")
-                Log.withRequest(requestId, options.extras) {
+                return Log.withRequest(requestId, options.extras) {
                     val requestStartedAt = SystemClock.elapsedRealtime()
                     logStage(requestId, "REQUEST_RECEIVED", "cpuThreads=${options.cpuThreadNum};detLongSize=${options.detLongSize}")
                     val decodeStartedAt = SystemClock.elapsedRealtime()
@@ -135,7 +151,10 @@ class OcrPluginService : Service() {
                         logStage(requestId, "BITMAP_RELEASED")
                     }
                 }
+            } finally {
+                requestSlot.leave()
             }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? {

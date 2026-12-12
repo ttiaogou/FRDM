@@ -633,11 +633,17 @@ class OcrHostContractTest {
             OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
             OcrPluginContract.WATCHDOG_FAILURE_SIGNAL to OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
             OcrPluginContract.INPUT_INVALID_SIGNAL to OcrPluginFailureKind.OCR_INPUT_INVALID,
+            OcrPluginContract.REQUEST_BUSY_SIGNAL to OcrPluginFailureKind.BUSY_DEFERRED,
         )
         cases.forEach { (signal, expected) ->
             assertEquals(signal, expected, ocrPluginFailureKindFromSignal(IllegalStateException(signal)))
         }
         assertNull(ocrPluginFailureKindFromSignal(IllegalStateException("unregistered plugin error")))
+        assertEquals(
+            OcrPluginFailureKind.BUSY_DEFERRED,
+            ocrPluginFailureKindFromRemoteSignal("Remote exception: ${OcrPluginContract.REQUEST_BUSY_SIGNAL}\n"),
+        )
+        assertNull(ocrPluginFailureKindFromRemoteSignal("Remote exception: ${OcrPluginContract.REQUEST_BUSY_SIGNAL} with extra text"))
     }
 
     @Test

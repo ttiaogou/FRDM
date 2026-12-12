@@ -851,6 +851,14 @@ class ModuleBoundariesTest(unittest.TestCase):
              "if (diagnosticSink != null && requestGeneration < 0L)",
              "if (requestGeneration < 0L)"),
             ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
+             "if (!operationGate.acquire(0L))", "if (!operationGate.acquire(1L))"),
+            ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
+             "activeRequestGeneration++\n            activeRequestId?.let",
+             "activeRequestGeneration++\n            retireBindingLocked()\n            activeRequestId?.let"),
+            ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
+             "OcrPluginContract.REQUEST_BUSY_SIGNAL -> OcrPluginFailureKind.BUSY_DEFERRED",
+             "OcrPluginContract.REQUEST_BUSY_SIGNAL -> OcrPluginFailureKind.UNKNOWN"),
+            ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
              'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null',
              'val requestId = "startup-${requestSequence.incrementAndGet()}"'),
             ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
@@ -871,6 +879,10 @@ class ModuleBoundariesTest(unittest.TestCase):
              'requestId, "REQUEST_PERFORMANCE",', 'requestId, "REMOVED_PERFORMANCE",'),
             ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
              "OcrPluginContract.EXTRA_QUAD,", '"removed_quad",'),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "if (!requestSlot.tryEnter()) {", "if (false) {"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "requestSlot.leave()", "requestSlot.release()"),
         ):
             target = self.root / path
             source = target.read_text(encoding="utf-8")

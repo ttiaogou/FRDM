@@ -500,6 +500,7 @@
             "modelVersionThreadsAndOtherConfigStillInvalidateEngineKey",
             "bundledModelReusesValidFilesAndRepairsSameSizeCorruption",
             "nativeTerminationStartDoesNotBuildPipeMessageWithoutRequestJournal",
+            "pluginRequestSlotRejectsBusyCallsWithoutBlockingOrReleasingCurrentOwner",
             "incompleteOrWrongBundledUpdateDoesNotReplaceInstalledModel",
             "interruptedModelPromotionRestoresValidPreviousFiles",
             "lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun",

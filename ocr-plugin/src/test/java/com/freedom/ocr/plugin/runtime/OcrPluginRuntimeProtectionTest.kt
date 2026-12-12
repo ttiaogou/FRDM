@@ -1,6 +1,7 @@
 package com.freedom.ocr.plugin.runtime
 
 import org.junit.Test
+import com.freedom.ocr.plugin.OcrPluginRequestSlot
 import com.freedom.ocr.plugin.model.BundledModelFile
 import com.freedom.ocr.plugin.model.prepareBundledModel
 import java.io.File
@@ -23,6 +24,16 @@ import com.paddle.ocr.engine.OcrInferenceTimeout
 
 /** Native OCR deadlines and cache lifetimes in the existing plugin module. */
 class OcrPluginRuntimeProtectionTest {
+
+    @Test
+    fun pluginRequestSlotRejectsBusyCallsWithoutBlockingOrReleasingCurrentOwner() {
+        val slot = OcrPluginRequestSlot()
+        assertTrue(slot.tryEnter())
+        assertFalse(slot.tryEnter())
+        slot.leave()
+        assertTrue(slot.tryEnter())
+        slot.leave()
+    }
 
     private fun bundledSpec(path: String, text: String) = BundledModelFile(
         path, text.toByteArray().size.toLong(),
