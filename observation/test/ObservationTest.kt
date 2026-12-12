@@ -116,8 +116,9 @@ class ObservationTest {
             inputEnd,
             ObservationRecord.fromMessage(null, "FRAME_READY",
                 owner.copy(pageIdentity = "page-24", windowIdentity = "window-3"),
-                "BEFORE_INPUT", 1, null, 2).inRound(scope),
-            ObservationRecord.fromMessage("SENT", "SEND_CONFIRMED", owner, null, null, null, null).inRound(scope),
+                "BEFORE_INPUT", 1, null, 2, normalProgressEvidence = true).inRound(scope),
+            ObservationRecord.fromMessage("SENT", "SEND_CONFIRMED", owner, null, null, null, null,
+                normalProgressEvidence = true).inRound(scope),
             ObservationRecord.fromRuntime("OWNERSHIP_RELEASED", "SUCCESS", null, owner, emptyMap(),
                 ObservationNature.NORMAL, null, businessId = "private-messages", roundOutcome = "COMPLETE"),
             ObservationRecord.fromStorage("CAPACITY_REACHED", ObservationCorrelation(taskId = "storage-task"), false),
@@ -533,22 +534,25 @@ class ObservationTest {
             Observation(root, FakeClock(), startWorker = false).use { observation ->
                 for (reason in listOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
                     "OCR_REUSED", "OCR_REUSED_PARTIAL", "FRAME_UNAVAILABLE")) {
-                    val receipt = observation.submit(ObservationRecord.fromMessage(null, reason, scope, "READY", 1, 2, 3))
+                    val normalProgressEvidence = reason != "FRAME_UNAVAILABLE"
+                    val receipt = observation.submit(ObservationRecord.fromMessage(null, reason, scope, "READY", 1, 2, 3,
+                        normalProgressEvidence))
                         as ObservationSubmission.Accepted
                     val event = observation.recent().single { it.eventId == receipt.eventId }
                     assertEquals("FRAME_EVIDENCE", event.eventType)
                     assertEquals(scope, event.correlation)
                     assertEquals(ObservationLevel.INFO, event.level)
-                    assertEquals(if (reason == "FRAME_UNAVAILABLE") ObservationResult.UNKNOWN else ObservationResult.SUCCESS, event.result)
+                    assertEquals(if (normalProgressEvidence) ObservationResult.SUCCESS else ObservationResult.UNKNOWN, event.result)
                     assertEquals(mapOf("frame_phase" to "READY", "frame_attempt" to "1", "receipt_sample" to "2", "row_index" to "3"), event.attributes)
                     assertEquals(ObservationNature.NORMAL, event.nature)
                 }
                 for (outcome in listOf("SENT", "ALREADY_COMPLETED", "NO_REPLY", "FAILED", "RETRYABLE", "CANCELLED",
                     "SEND_UNKNOWN", "IN_PROGRESS", "IDENTITY_UNAVAILABLE")) {
-                    val receipt = observation.submit(ObservationRecord.fromMessage(outcome, "RESULT", scope, "READY", 1, 2, 3))
+                    val success = outcome in setOf("SENT", "ALREADY_COMPLETED")
+                    val receipt = observation.submit(ObservationRecord.fromMessage(outcome, "RESULT", scope, "READY", 1, 2, 3,
+                        success))
                         as ObservationSubmission.Accepted
                     val event = observation.recent().single { it.eventId == receipt.eventId }
-                    val success = outcome in setOf("SENT", "ALREADY_COMPLETED")
                     assertEquals(outcome, event.eventType)
                     assertEquals(scope.copy(pageIdentity = null, windowIdentity = null), event.correlation)
                     assertTrue(event.attributes.isEmpty())
@@ -1830,7 +1834,7 @@ class ObservationTest {
         val inputProgress = ObservationRecord.fromInput(scope, "input-test", 6, 3, 1, false)
         val inputEnd = ObservationRecord.fromInput(scope, "input-test", 6, 6, 2, false, "COMPLETE")
         val message = ObservationRecord.fromMessage(null, "FRAME_READY", owner.copy(pageIdentity = "page-24"),
-            "BEFORE_INPUT", 1, null, 2).inRound(scope)
+            "BEFORE_INPUT", 1, null, 2, normalProgressEvidence = true).inRound(scope)
         val ui = ObservationRecord.fromUi("export.path", false, "No destination selected", cancelled = true)
         val lifecycle = ObservationRecord.fromLifecycle("started")
         val floating = ObservationRecord.fromFloating("permission.denied", false, "OVERLAY_PERMISSION_REQUIRED")

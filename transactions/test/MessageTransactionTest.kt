@@ -280,6 +280,19 @@ class MessageTransactionTest {
     }
 
     @Test fun actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt() {
+        val rootDigest = "a".repeat(64)
+        val leafDigest = "b".repeat(64)
+        fun fact(outcome: MessageOutcome?, reason: String) = MessageFact(
+            outcome, reason, rootDigest, 7, leafDigest,
+            "private-messages/7/$rootDigest/$leafDigest"
+        )
+        val frameEvidence = listOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED",
+            "FRAME_MESSAGES_ALIGNED", "OCR_REUSED", "OCR_REUSED_PARTIAL")
+        assertTrue(frameEvidence.all { fact(null, it).normalProgressEvidence })
+        assertFalse(fact(null, "FRAME_STALE_AFTER_ALIGN").normalProgressEvidence)
+        assertTrue(fact(MessageOutcome.SENT, "SEND_CONFIRMED").normalProgressEvidence)
+        assertTrue(fact(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION").normalProgressEvidence)
+        assertFalse(fact(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED").normalProgressEvidence)
         verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, partialFields = true)
     }
 
@@ -558,6 +571,8 @@ class MessageTransactionTest {
                     assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)
                     assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })
                     assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+                    assertTrue(facts.filter { it.reason == "FRAME_MESSAGES_REUSED" }.all { it.normalProgressEvidence })
+                    assertTrue(facts.any { it.outcome == MessageOutcome.SENT && it.normalProgressEvidence })
                 } else {
                     assertTrue(facts.isEmpty())
                 }
@@ -624,6 +639,7 @@ class MessageTransactionTest {
             assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
             assertTrue(facts.any { it.framePhase == "DRAFT_RECOVERY" && it.reason == "FRAME_READY" })
             assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+            assertTrue(facts.any { it.outcome == MessageOutcome.ALREADY_COMPLETED && it.normalProgressEvidence })
         }
     }
 

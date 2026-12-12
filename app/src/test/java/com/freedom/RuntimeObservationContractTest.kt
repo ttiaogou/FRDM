@@ -1535,7 +1535,8 @@ class RuntimeObservationContractTest {
                                 taskId = fact.taskDigest, transactionId = fact.transactionId,
                                 pageIdentity = fact.pageVersion?.let { "page-$it" },
                                 windowIdentity = fact.windowId?.let { "window-$it" }),
-                            fact.framePhase, fact.frameAttempt, fact.receiptSample, fact.rowIndex)
+                            fact.framePhase, fact.frameAttempt, fact.receiptSample, fact.rowIndex,
+                            fact.normalProgressEvidence)
                             .withRoundOrigin(parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)),
                             pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
                     }

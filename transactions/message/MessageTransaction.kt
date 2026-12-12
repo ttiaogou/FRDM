@@ -83,6 +83,11 @@ class MessageResult(
     val returnedToParent: Boolean = false
 )
 
+private val MESSAGE_FRAME_PROGRESS_EVIDENCE = setOf(
+    "FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
+    "OCR_REUSED", "OCR_REUSED_PARTIAL"
+)
+
 class MessageFact(
     val outcome: MessageOutcome?,
     val reason: String,
@@ -96,7 +101,11 @@ class MessageFact(
     val pageVersion: Long? = null,
     val windowId: Int? = null,
     val rowIndex: Int? = null
-)
+) {
+    val normalProgressEvidence: Boolean
+        get() = if (outcome == null) reason in MESSAGE_FRAME_PROGRESS_EVIDENCE
+        else outcome == MessageOutcome.SENT || outcome == MessageOutcome.ALREADY_COMPLETED
+}
 
 internal fun messageHash(text: String) =
     MessageDigest

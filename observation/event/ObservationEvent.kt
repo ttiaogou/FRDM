@@ -432,14 +432,13 @@ data class ObservationRecord(
             framePhase: String?,
             frameAttempt: Int?,
             receiptSample: Int?,
-            rowIndex: Int?
+            rowIndex: Int?,
+            normalProgressEvidence: Boolean
         ): ObservationRecord {
             if (outcome == null) {
                 return ObservationRecord(
                     ObservationLevel.INFO, "message.transaction", "FRAME_EVIDENCE",
-                    if (reason in setOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED",
-                            "FRAME_MESSAGES_ALIGNED", "OCR_REUSED", "OCR_REUSED_PARTIAL"))
-                        ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                    if (normalProgressEvidence) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
                     reason = reason, correlation = correlation,
                     attributes = buildMap {
                         framePhase?.let { put("frame_phase", it) }
@@ -450,18 +449,17 @@ data class ObservationRecord(
                     nonSensitiveContentConfirmed = true, nonFaultNature = ObservationNature.NORMAL
                 )
             }
-            val successful = outcome in setOf("SENT", "ALREADY_COMPLETED")
             // A carried transaction outcome is not a second fault declaration,
             // and SEND_UNKNOWN is not itself a new unknown page event.
             return ObservationRecord(
                 when {
-                    successful -> ObservationLevel.INFO
+                    normalProgressEvidence -> ObservationLevel.INFO
                     outcome == "SEND_UNKNOWN" -> ObservationLevel.ERROR
                     else -> ObservationLevel.WARN
                 },
                 "message.transaction", outcome,
                 when {
-                    successful -> ObservationResult.SUCCESS
+                    normalProgressEvidence -> ObservationResult.SUCCESS
                     outcome == "CANCELLED" -> ObservationResult.CANCELLED
                     outcome == "FAILED" -> ObservationResult.FAILURE
                     else -> ObservationResult.UNKNOWN

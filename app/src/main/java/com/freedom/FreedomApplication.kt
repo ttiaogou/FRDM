@@ -260,13 +260,10 @@ class FreedomApplication : Application() {
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
         createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
             val outcome = fact.outcome
-            val successfulFrame = fact.reason in setOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
-                "OCR_REUSED", "OCR_REUSED_PARTIAL")
-            val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
             val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
             val scope = origin?.scope
                 ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)
-            if (successful || outcome == null && successfulFrame)
+            if (fact.normalProgressEvidence)
                 publishFloating(scope, "message.transaction", outcome?.name ?: "FRAME_EVIDENCE",
                     fact.reason, SourceEventNature.NORMAL, normalEvidence = true)
             val source = observationOwner ?: return@createMessageTransaction
@@ -279,7 +276,8 @@ class FreedomApplication : Application() {
                         windowIdentity = fact.windowId?.let { "window-" + it }
                     ),
                     framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
-                    receiptSample = fact.receiptSample, rowIndex = fact.rowIndex
+                    receiptSample = fact.receiptSample, rowIndex = fact.rowIndex,
+                    normalProgressEvidence = fact.normalProgressEvidence
                 ).withRoundOrigin(origin), runtimeHandoff = true
             )
         }
