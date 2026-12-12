@@ -30,6 +30,7 @@ jobs:
           grep -Fx 'retired_tree=78080ac902b09fb0cb9986d8b0b12d0b6afd2291' "$root/corrected/t14-evidence/source-evidence.txt"
           find "$root" -type f ! -name '*.xml' ! -name '*.patch' ! -path '*/t14-evidence/*' -delete
           git add -f "$root"
-          git diff --cached --check -- ':!*.patch' ':!*.xml' ':!*.log'
+          # Original evidence includes whitespace from Gradle; preserve bytes, not style-normalize.
+          git diff --cached --name-only | awk -v prefix="$root/" 'index($0,prefix)!=1 { exit 1 }'
           git -c user.name='FRDM evidence archive' -c user.email='actions@users.noreply.github.com' commit -m 'Archive verified T14 evidence and formal regression reports (NOT PRODUCTION)'
           git push origin HEAD:refs/heads/audit/obs-t14-evidence-20261212
