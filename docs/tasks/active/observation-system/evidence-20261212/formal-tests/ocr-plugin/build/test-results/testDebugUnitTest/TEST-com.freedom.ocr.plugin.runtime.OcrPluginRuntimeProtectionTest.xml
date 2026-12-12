@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:03:07" hostname="runnervm5g69j" time="0.268">
+  <properties/>
+  <testcase name="successfulOrRetiredRequestCannotCancelItsSuccessor" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.004"/>
+  <testcase name="failedRequestRetirementStopsWatchdog" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.001"/>
+  <testcase name="nativeTerminationStartDoesNotBuildPipeMessageWithoutRequestJournal" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.001"/>
+  <testcase name="coldLoadHasIndependentBudgetAndDoesNotConsumeHotInferenceBudget" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.007"/>
+  <testcase name="blockedNativeTerminationCannotBlockIndependentHardRecovery" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.01"/>
+  <testcase name="modelVersionThreadsAndOtherConfigStillInvalidateEngineKey" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.003"/>
+  <testcase name="lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.001"/>
+  <testcase name="oneImageSharesBudgetAcrossDetectionAndRecognition" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.005"/>
+  <testcase name="failedReleaseEscalatesImmediatelyAndCannotPublishSuccess" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.001"/>
+  <testcase name="bundledModelReusesValidFilesAndRepairsSameSizeCorruption" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.082"/>
+  <testcase name="incompleteOrWrongBundledUpdateDoesNotReplaceInstalledModel" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.141"/>
+  <testcase name="actualExitAndCleanupRetireOldWatchdog" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.001"/>
+  <testcase name="requestLimitRetainsOriginalPrecedence" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.0"/>
+  <testcase name="interruptedModelPromotionRestoresValidPreviousFiles" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.004"/>
+  <testcase name="differentImageSizesReuseTheSameEngineKey" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.001"/>
+  <testcase name="lateSuccessCannotPublishEvenIfWatchdogWasDelayed" classname="com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

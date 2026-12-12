@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.input.TextInputTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:18:18" hostname="runnervm5g69j" time="0.854">
+  <properties/>
+  <testcase name="unknownReadAfterAcceptedWriteDeclaresFaultButInitialUnavailableDoesNot" classname="com.freedom.input.TextInputTest" time="0.117"/>
+  <testcase name="refusesUnownedDraftAndInvalidRequests" classname="com.freedom.input.TextInputTest" time="0.009"/>
+  <testcase name="targetLossAndUnknownWriteNeverTriggerAnotherWrite" classname="com.freedom.input.TextInputTest" time="0.011"/>
+  <testcase name="postWriteBusyStopsInputWithoutAnotherWrite" classname="com.freedom.input.TextInputTest" time="0.005"/>
+  <testcase name="observationCallbackCannotChangeVerifiedInputResult" classname="com.freedom.input.TextInputTest" time="0.006"/>
+  <testcase name="oneGraphemeStillWaitsAndReads" classname="com.freedom.input.TextInputTest" time="0.006"/>
+  <testcase name="detectsUserEditAtFinalCompareAndDuringDwell" classname="com.freedom.input.TextInputTest" time="0.001"/>
+  <testcase name="invalidDwellDoesNotWriteAndConcurrentEntryIsRejected" classname="com.freedom.input.TextInputTest" time="0.007"/>
+  <testcase name="nextWriteStillRejectsUserEditAfterPreviousReadback" classname="com.freedom.input.TextInputTest" time="0.0"/>
+  <testcase name="inputRefreshPreservesSourceFailureWithoutInventingTargetLoss" classname="com.freedom.input.TextInputTest" time="0.022"/>
+  <testcase name="confirmsEveryCumulativeWriteAndFinalText" classname="com.freedom.input.TextInputTest" time="0.004"/>
+  <testcase name="preservesExtendedGraphemeClusters" classname="com.freedom.input.TextInputTest" time="0.006"/>
+  <testcase name="requiresActualReadbackEvenWhenWriteAccepted" classname="com.freedom.input.TextInputTest" time="0.002"/>
+  <testcase name="stopsOnRevocationBeforeOrAfterWrite" classname="com.freedom.input.TextInputTest" time="0.008"/>
+  <testcase name="distinguishesKnownPartialAndSupportsExactExplicitResume" classname="com.freedom.input.TextInputTest" time="0.012"/>
+  <testcase name="packsOneToThreeGraphemesWithoutWholeMultiCharacterWrite" classname="com.freedom.input.TextInputTest" time="0.626"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

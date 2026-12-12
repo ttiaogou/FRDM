@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.ai.AiModelSystemTest" tests="22" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:57:44" hostname="runnervm5g69j" time="0.507">
+  <properties/>
+  <testcase name="allRemoteFailureCategoriesShareThreeAttemptBudget" classname="com.freedom.ai.AiModelSystemTest" time="0.115"/>
+  <testcase name="settingsLoadFailureDoesNotBecomeDefaults" classname="com.freedom.ai.AiModelSystemTest" time="0.001"/>
+  <testcase name="invalidOutputCodesAreSpecificAndContainNoModelText" classname="com.freedom.ai.AiModelSystemTest" time="0.008"/>
+  <testcase name="catalogAndPromptPreserveAllSixDimensions" classname="com.freedom.ai.AiModelSystemTest" time="0.101"/>
+  <testcase name="threeInvalidSubmissionsReturnLocalFallback" classname="com.freedom.ai.AiModelSystemTest" time="0.002"/>
+  <testcase name="modelFactsRetainTheExplicitOriginWithoutChangingGeneration" classname="com.freedom.ai.AiModelSystemTest" time="0.011"/>
+  <testcase name="historicalSensitiveRowsNeverReachEitherProviderOrRetryPayload" classname="com.freedom.ai.AiModelSystemTest" time="0.011"/>
+  <testcase name="httpTransportReportsOnlyReachedStages" classname="com.freedom.ai.AiModelSystemTest" time="0.159"/>
+  <testcase name="providersKeepDistinctWireProtocolsAndRedact" classname="com.freedom.ai.AiModelSystemTest" time="0.002"/>
+  <testcase name="remoteNoReplyRetriesButLocalSafetyVetoNeverDoes" classname="com.freedom.ai.AiModelSystemTest" time="0.011"/>
+  <testcase name="responseDistinguishesContentAndReasoning" classname="com.freedom.ai.AiModelSystemTest" time="0.004"/>
+  <testcase name="parserAdmittedTextIsNotReinterpretedAndPrivacyChecksRemainAtProviderBoundary" classname="com.freedom.ai.AiModelSystemTest" time="0.011"/>
+  <testcase name="invalidLatestMessageAndMalformedTransportNeverReachNetwork" classname="com.freedom.ai.AiModelSystemTest" time="0.001"/>
+  <testcase name="transportFactsAndResponseMetadataSurviveCallerCancellation" classname="com.freedom.ai.AiModelSystemTest" time="0.002"/>
+  <testcase name="keySaveEnablesAndClearStopsNetwork" classname="com.freedom.ai.AiModelSystemTest" time="0.0"/>
+  <testcase name="actualGenerationAndHeaderCancellationReleaseConnectionWithoutArchive" classname="com.freedom.ai.AiModelSystemTest" time="0.016"/>
+  <testcase name="strictAndSimpleFormatsHaveExactContracts" classname="com.freedom.ai.AiModelSystemTest" time="0.001"/>
+  <testcase name="configurationRejectsUnsafeEndpointsAndSeparatesKeys" classname="com.freedom.ai.AiModelSystemTest" time="0.001"/>
+  <testcase name="personalizationSaveReachesNextGeneration" classname="com.freedom.ai.AiModelSystemTest" time="0.007"/>
+  <testcase name="legacyDeniedKeysDoNotSilentlyEnableCloudRequests" classname="com.freedom.ai.AiModelSystemTest" time="0.002"/>
+  <testcase name="oneTechnicalFallbackUsesSameContextAndExactDelay" classname="com.freedom.ai.AiModelSystemTest" time="0.0"/>
+  <testcase name="cancelledOrChangedContextStopsRetry" classname="com.freedom.ai.AiModelSystemTest" time="0.006"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.ocr.OcrHostContractTest" tests="39" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:02:50" hostname="runnervm5g69j" time="0.415">
+  <properties/>
+  <testcase name="pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt" classname="com.freedom.ocr.OcrHostContractTest" time="0.02"/>
+  <testcase name="packageVersionHashAndSignerIdentityChecksRejectMismatches" classname="com.freedom.ocr.OcrHostContractTest" time="0.021"/>
+  <testcase name="diagnosticFactsKeepRequestIdentityAndDropRawFailureText" classname="com.freedom.ocr.OcrHostContractTest" time="0.048"/>
+  <testcase name="lifecycleTimeoutReleasesBindingAndAdmitsNewRequestWithoutDiagnosticConsumer" classname="com.freedom.ocr.OcrHostContractTest" time="0.011"/>
+  <testcase name="pluginDeadlineWirePreservesActualClocksWithoutRawContent" classname="com.freedom.ocr.OcrHostContractTest" time="0.037"/>
+  <testcase name="callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor" classname="com.freedom.ocr.OcrHostContractTest" time="0.018"/>
+  <testcase name="v1AdmissionRequiresExplicitProtocolAndRejectsIncompatibleVersion" classname="com.freedom.ocr.OcrHostContractTest" time="0.005"/>
+  <testcase name="packageRevisionRejectsSameVersionReinstallAndRemovedPlugin" classname="com.freedom.ocr.OcrHostContractTest" time="0.001"/>
+  <testcase name="actualUniversalApkFitsBoundedDownloadAndVersionsCannotDowngrade" classname="com.freedom.ocr.OcrHostContractTest" time="0.001"/>
+  <testcase name="lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout" classname="com.freedom.ocr.OcrHostContractTest" time="0.005"/>
+  <testcase name="diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics" classname="com.freedom.ocr.OcrHostContractTest" time="0.044"/>
+  <testcase name="diagnosticNatureIsProducedWithTheOcrFactAndDoesNotPromoteOtherFailures" classname="com.freedom.ocr.OcrHostContractTest" time="0.008"/>
+  <testcase name="failedAndSuccessfulBindingRegistrationsUnbindExactlyOnce" classname="com.freedom.ocr.OcrHostContractTest" time="0.005"/>
+  <testcase name="emptyResultWirePreservesBoundedStageMetricsWithoutRawContent" classname="com.freedom.ocr.OcrHostContractTest" time="0.001"/>
+  <testcase name="interruptionDuringPhysicalWaitRetiresCallerButNotPhysicalOwner" classname="com.freedom.ocr.OcrHostContractTest" time="0.02"/>
+  <testcase name="failureRecoverySeparatesRetryFreshInputCancellationAndDeferral" classname="com.freedom.ocr.OcrHostContractTest" time="0.003"/>
+  <testcase name="diagnosticDrainReportsMissingTerminalAndRejectedFrames" classname="com.freedom.ocr.OcrHostContractTest" time="0.006"/>
+  <testcase name="cancelledWaitPreservesActualLateNativeAndTransportFailure" classname="com.freedom.ocr.OcrHostContractTest" time="0.004"/>
+  <testcase name="managerConstructionIsRestrictedToItsExistingSharedFactory" classname="com.freedom.ocr.OcrHostContractTest" time="0.012"/>
+  <testcase name="callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest" classname="com.freedom.ocr.OcrHostContractTest" time="0.06"/>
+  <testcase name="singlePluginDiscoveryReportsDistinctFailureBoundaries" classname="com.freedom.ocr.OcrHostContractTest" time="0.001"/>
+  <testcase name="onlyDedicatedFreedomOcrPackageAndServiceAreAdmitted" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <testcase name="managementBindFactsRetainOnlyAllowedFields" classname="com.freedom.ocr.OcrHostContractTest" time="0.014"/>
+  <testcase name="imageAndRecognitionInputBudgetsRejectMalformedOrOversizedValues" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <testcase name="trustedInstalledPluginCanBeUninstalledWithoutCompatibleService" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <testcase name="onlyExactPluginSignalsReceiveTypedFailureKinds" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <testcase name="disabledSystemComponentsAreNotEligible" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <testcase name="terminationStartWireIsEvidenceEvenWithoutNativeSignalReturn" classname="com.freedom.ocr.OcrHostContractTest" time="0.001"/>
+  <testcase name="terminalBindingRetirementCanReleaseWhileInitializationIsWaitingWithoutDoubleUnbind" classname="com.freedom.ocr.OcrHostContractTest" time="0.018"/>
+  <testcase name="lateRequestDiagnosticsCannotBorrowNewCorrelation" classname="com.freedom.ocr.OcrHostContractTest" time="0.001"/>
+  <testcase name="diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics" classname="com.freedom.ocr.OcrHostContractTest" time="0.01"/>
+  <testcase name="diagnosticDrainKeepsElapsedTimeAndStopsAtTerminalFrame" classname="com.freedom.ocr.OcrHostContractTest" time="0.002"/>
+  <testcase name="alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed" classname="com.freedom.ocr.OcrHostContractTest" time="0.002"/>
+  <testcase name="fixedPluginSignalsMapToTheirExactFailureKinds" classname="com.freedom.ocr.OcrHostContractTest" time="0.001"/>
+  <testcase name="bindingAndRetryWaitsNeverExceedRemainingHostBudget" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <testcase name="compatibilityRequiresSupportedEngineHostVersionAndBothRecognitionCapabilities" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <testcase name="bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText" classname="com.freedom.ocr.OcrHostContractTest" time="0.005"/>
+  <testcase name="cancellationTokenCannotRetireAnotherCallerOrItsSuccessor" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <testcase name="api23Through25AreRejectedBeforePluginPlatformCalls" classname="com.freedom.ocr.OcrHostContractTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

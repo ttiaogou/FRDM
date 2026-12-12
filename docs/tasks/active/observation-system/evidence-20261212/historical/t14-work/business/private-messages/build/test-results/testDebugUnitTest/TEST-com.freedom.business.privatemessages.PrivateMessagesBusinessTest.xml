@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" tests="27" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:58:05" hostname="runnervm5g69j" time="0.835">
+  <properties/>
+  <testcase name="admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.081"/>
+  <testcase name="historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.014"/>
+  <testcase name="directionEvidenceNeverProvesHistoricalCoverage" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.017"/>
+  <testcase name="lowerClippedRowUsesOnlyVisibleUnreadEvidenceForDirection" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.011"/>
+  <testcase name="readBoundaryImmediatelyReversesEvenAtStartup" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.002"/>
+  <testcase name="partialInboxAdmissionConsumesOnlyProvenRelevantFields" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.02"/>
+  <testcase name="sameNicknameDifferentRowsAreNotCollapsedAndAmbiguityIsNotCompletion" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.012"/>
+  <testcase name="coverageCapacityDoesNotFreezeTraversalOrRetireAbsentVisit" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.626"/>
+  <testcase name="listScrollRegionExcludesLiveFloatingControl" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <testcase name="nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.003"/>
+  <testcase name="upperClippedRowDoesNotBlockBoundaryAndIsProcessedWhenExposed" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.002"/>
+  <testcase name="drainedUnknownScrollUsesFreshEvidenceWithoutBlindReplay" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.004"/>
+  <testcase name="admissionRejectionExplainsActualStructureWithoutRelaxingRules" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.004"/>
+  <testcase name="emptyOrSystemOnlyViewportCanContinueButCannotClearHistoryWithoutCoverage" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <testcase name="topRequiresIndependentEvidenceAndUnresolvedRowsBlockCompletion" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.006"/>
+  <testcase name="unreadCountUsesOwnedBadgeAndFireCannotCreateUnread" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.002"/>
+  <testcase name="ownedRedPointAndLargeCountAreUnreadWithoutASelectionCapacityGate" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <testcase name="returnedSelectionContinuesUpwardWhenVisibleContentChanges" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.002"/>
+  <testcase name="listAvatarBelongsToItsOwnCompleteSelectedRow" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <testcase name="drainedScrollNoProgressConfirmsFaultOnlyForCompletedReceipt" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.005"/>
+  <testcase name="completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <testcase name="unknownResourceNamesNeitherCreateNorVetoOwnedUnreadEvidence" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <testcase name="completedRoundWaitsForChangedRowsOrBoundedRecheck" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.004"/>
+  <testcase name="completeLargeInboxIsNotTruncatedAgainByTheBusiness" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.002"/>
+  <testcase name="physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <testcase name="localUnavailableRowsDoNotBlockOtherRowsOrNextViewport" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <testcase name="unreadDirectionDoesNotDependOnRowIdentityOrActionability" classname="com.freedom.business.privatemessages.PrivateMessagesBusinessTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

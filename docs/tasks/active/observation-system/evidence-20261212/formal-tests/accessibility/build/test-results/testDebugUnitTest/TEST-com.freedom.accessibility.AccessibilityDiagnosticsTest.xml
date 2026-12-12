@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.accessibility.AccessibilityDiagnosticsTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:02:44" hostname="runnervm5g69j" time="0.027">
+  <properties/>
+  <testcase name="repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact" classname="com.freedom.accessibility.AccessibilityDiagnosticsTest" time="0.006"/>
+  <testcase name="screenshotRejectionKeepsPurposeStageCodeAndTargetWithoutDeclaringIncident" classname="com.freedom.accessibility.AccessibilityDiagnosticsTest" time="0.008"/>
+  <testcase name="missingOrFailingObservationSinkDoesNotInterruptPlatformFacts" classname="com.freedom.accessibility.AccessibilityDiagnosticsTest" time="0.01"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

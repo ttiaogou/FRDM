@@ -1,0 +1,677 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :gesture:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :accessibility:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :runtime:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :input:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :accessibility:preBuild UP-TO-DATE
+> Task :accessibility:preDebugBuild UP-TO-DATE
+> Task :runtime:preBuild UP-TO-DATE
+> Task :input:preBuild UP-TO-DATE
+> Task :runtime:preDebugBuild UP-TO-DATE
+> Task :input:preDebugBuild UP-TO-DATE
+> Task :gesture:preBuild UP-TO-DATE
+> Task :gesture:preDebugBuild UP-TO-DATE
+> Task :runtime:generateDebugResValues FROM-CACHE
+> Task :gesture:generateDebugResValues FROM-CACHE
+> Task :accessibility:generateDebugResValues FROM-CACHE
+> Task :input:generateDebugResValues FROM-CACHE
+> Task :runtime:generateDebugResources FROM-CACHE
+> Task :accessibility:generateDebugResources FROM-CACHE
+> Task :gesture:generateDebugResources FROM-CACHE
+> Task :input:generateDebugResources FROM-CACHE
+> Task :gesture:javaPreCompileDebug FROM-CACHE
+> Task :gesture:preDebugUnitTestBuild UP-TO-DATE
+> Task :gesture:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :message:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :message:preBuild UP-TO-DATE
+> Task :message:preDebugBuild UP-TO-DATE
+> Task :input:packageDebugResources FROM-CACHE
+> Task :runtime:packageDebugResources FROM-CACHE
+> Task :accessibility:packageDebugResources FROM-CACHE
+> Task :message:generateDebugResValues FROM-CACHE
+> Task :gesture:packageDebugResources FROM-CACHE
+> Task :runtime:parseDebugLocalResources FROM-CACHE
+> Task :gesture:parseDebugLocalResources FROM-CACHE
+> Task :input:parseDebugLocalResources FROM-CACHE
+> Task :accessibility:parseDebugLocalResources FROM-CACHE
+> Task :accessibility:generateDebugRFile FROM-CACHE
+> Task :runtime:generateDebugRFile FROM-CACHE
+> Task :gesture:generateDebugRFile FROM-CACHE
+> Task :input:generateDebugRFile FROM-CACHE
+> Task :input:javaPreCompileDebug FROM-CACHE
+> Task :input:preDebugUnitTestBuild UP-TO-DATE
+> Task :runtime:javaPreCompileDebug FROM-CACHE
+> Task :runtime:preDebugUnitTestBuild UP-TO-DATE
+> Task :runtime:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :input:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :input:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :runtime:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :ocr:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :ocr:preBuild UP-TO-DATE
+> Task :ocr:preDebugBuild UP-TO-DATE
+> Task :message:generateDebugResources FROM-CACHE
+> Task :ocr:generateDebugResValues FROM-CACHE
+> Task :ocr:generateDebugResources FROM-CACHE
+> Task :message:packageDebugResources FROM-CACHE
+> Task :message:parseDebugLocalResources FROM-CACHE
+> Task :ocr:packageDebugResources FROM-CACHE
+> Task :message:generateDebugRFile FROM-CACHE
+> Task :ocr-plugin-api:preBuild UP-TO-DATE
+> Task :ocr-plugin-api:preDebugBuild UP-TO-DATE
+> Task :ocr:parseDebugLocalResources FROM-CACHE
+> Task :ocr:generateDebugRFile FROM-CACHE
+> Task :ocr:javaPreCompileDebug FROM-CACHE
+> Task :message:javaPreCompileDebug FROM-CACHE
+> Task :message:preDebugUnitTestBuild UP-TO-DATE
+> Task :message:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :ocr:preDebugUnitTestBuild UP-TO-DATE
+> Task :ocr:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :ocr-plugin-api:compileDebugAidl FROM-CACHE
+> Task :ocr-plugin-api:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :ocr-plugin-api:generateDebugResValues FROM-CACHE
+> Task :ocr-plugin-api:generateDebugResources FROM-CACHE
+> Task :ocr-plugin-api:packageDebugResources FROM-CACHE
+> Task :ocr-plugin-api:parseDebugLocalResources FROM-CACHE
+> Task :ocr-plugin-api:generateDebugRFile FROM-CACHE
+
+> Task :ocr-plugin:prepareBundledOcrModels
+Bundled OCR model: models/ppocrv6_small/det/inference.onnx (9880512 bytes; cache verified)
+Bundled OCR model: models/ppocrv6_small/rec/inference.onnx (21159378 bytes; cache verified)
+Bundled OCR model: models/ppocrv6_small/rec/inference.yml (150579 bytes; cache verified)
+
+> Task :message:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :ocr:generateDebugUnitTestStubRFile FROM-CACHE
+
+> Task :ocr-plugin:preparePaddleOcrSdk
+PaddleOCR SDK cache: hit (dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf)
+
+> Task :ocr-plugin:preBuild
+> Task :ocr-plugin:preDebugBuild
+> Task :ocr-plugin:compileDebugAidl NO-SOURCE
+> Task :ocr-plugin:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :ocr-plugin:generateDebugBuildConfig FROM-CACHE
+> Task :ocr-plugin:generateDebugResValues FROM-CACHE
+> Task :accessibility:javaPreCompileDebug FROM-CACHE
+> Task :accessibility:preDebugUnitTestBuild UP-TO-DATE
+> Task :accessibility:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :accessibility:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :gesture:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :ocr-plugin-api:javaPreCompileDebug FROM-CACHE
+> Task :ocr-plugin-api:writeDebugAarMetadata
+> Task :ocr-plugin:checkDebugAarMetadata
+> Task :ocr-plugin:mapDebugSourceSetPaths
+> Task :ocr-plugin:generateDebugResources FROM-CACHE
+> Task :ocr-plugin:mergeDebugResources FROM-CACHE
+> Task :ocr-plugin:packageDebugResources FROM-CACHE
+> Task :ocr-plugin:parseDebugLocalResources FROM-CACHE
+> Task :ocr-plugin:createDebugCompatibleScreenManifests
+> Task :ocr-plugin:extractDeepLinksDebug FROM-CACHE
+> Task :ocr-plugin-api:extractDeepLinksDebug FROM-CACHE
+> Task :ocr-plugin-api:processDebugManifest FROM-CACHE
+> Task :ocr-plugin:processDebugMainManifest FROM-CACHE
+> Task :ocr-plugin:processDebugManifest FROM-CACHE
+> Task :ocr-plugin:processDebugManifestForPackage FROM-CACHE
+> Task :ocr-plugin-api:compileDebugLibraryResources FROM-CACHE
+> Task :ocr-plugin:processDebugResources FROM-CACHE
+> Task :ocr-plugin:javaPreCompileDebug FROM-CACHE
+> Task :ocr-plugin:preDebugUnitTestBuild
+> Task :ocr-plugin:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :ai:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :ai:preBuild UP-TO-DATE
+> Task :ai:preDebugBuild UP-TO-DATE
+> Task :ai:generateDebugResValues FROM-CACHE
+> Task :ai:generateDebugResources FROM-CACHE
+> Task :ai:packageDebugResources FROM-CACHE
+> Task :ai:parseDebugLocalResources FROM-CACHE
+> Task :ai:generateDebugRFile FROM-CACHE
+
+> Task :ocr-plugin-api:compileDebugKotlin
+e: The daemon has terminated unexpectedly on startup attempt #1 with error code: 0. The daemon process output:
+    1. Kotlin compile daemon is ready
+
+> Task :ocr-plugin-api:compileDebugJavaWithJavac
+> Task :ocr-plugin-api:bundleLibCompileToJarDebug
+> Task :ai:compileDebugKotlin
+> Task :ocr-plugin-api:bundleLibRuntimeToJarDebug
+> Task :ocr-plugin-api:processDebugJavaRes
+
+> Task :accessibility:compileDebugKotlin
+w: file:///home/runner/work/_temp/t14-work/accessibility/capture/NodeCapture.kt:51:54 'fun getBoundsInParent(p0: Rect!): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/capture/NodeCapture.kt:104:23 'fun recycle(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/query/WindowQuery.kt:88:18 'fun recycle(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/query/WindowQuery.kt:115:22 'fun recycle(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/query/WindowQuery.kt:234:27 'fun recycle(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/query/WindowQuery.kt:298:22 'fun recycle(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/query/WindowQuery.kt:395:41 'fun recycle(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/query/WindowQuery.kt:443:42 'fun recycle(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/query/WindowQuery.kt:446:22 'fun recycle(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/accessibility/screenshot/ScreenshotCapture.kt:41:41 'fun getRealMetrics(p0: DisplayMetrics!): Unit' is deprecated. Deprecated in Java.
+
+> Task :accessibility:compileDebugJavaWithJavac NO-SOURCE
+> Task :accessibility:bundleLibRuntimeToJarDebug
+> Task :accessibility:bundleLibCompileToJarDebug
+> Task :gesture:compileDebugKotlin
+> Task :accessibility:compileDebugUnitTestKotlin
+> Task :accessibility:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :accessibility:processDebugJavaRes
+> Task :accessibility:processDebugUnitTestJavaRes
+> Task :ocr:compileDebugKotlin
+> Task :ocr:compileDebugJavaWithJavac NO-SOURCE
+> Task :ocr:bundleLibCompileToJarDebug
+> Task :ocr:bundleLibRuntimeToJarDebug
+> Task :ocr:processDebugJavaRes
+> Task :accessibility:testDebugUnitTest
+> Task :ai:javaPreCompileDebug FROM-CACHE
+> Task :ai:compileDebugJavaWithJavac NO-SOURCE
+> Task :ai:bundleLibRuntimeToJarDebug
+> Task :ai:bundleLibCompileToJarDebug
+> Task :ai:preDebugUnitTestBuild UP-TO-DATE
+> Task :ai:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :gesture:compileDebugJavaWithJavac NO-SOURCE
+> Task :gesture:bundleLibRuntimeToJarDebug
+> Task :gesture:bundleLibCompileToJarDebug
+
+> Task :ocr-plugin:compileDebugKotlin
+w: file:///home/runner/work/_temp/t14-work/ocr-plugin/src/main/java/com/paddle/ocr/util/OpenCVUtils.kt:36:37 'static field CPU_ABI: String!' is deprecated. Deprecated in Java.
+
+> Task :ocr:compileDebugUnitTestKotlin
+> Task :gesture:processDebugJavaRes
+> Task :ocr:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :ocr:processDebugUnitTestJavaRes
+> Task :ocr:testDebugUnitTest
+
+> Task :gesture:compileDebugUnitTestKotlin
+w: file:///home/runner/work/_temp/t14-work/gesture/test/GestureStandaloneTest.kt:519:26 Java type mismatch: inferred type is 'kotlin.Any?', but 'kotlin.Any' was expected.
+
+> Task :gesture:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :ai:compileDebugUnitTestKotlin
+> Task :ai:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :gesture:processDebugUnitTestJavaRes
+> Task :ocr-plugin:compileDebugJavaWithJavac
+> Task :ai:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :ai:processDebugJavaRes
+> Task :ocr-plugin:bundleDebugClassesToRuntimeJar
+> Task :ocr-plugin:bundleDebugClassesToCompileJar
+> Task :ocr-plugin:processDebugJavaRes
+> Task :ai:processDebugUnitTestJavaRes
+> Task :ai:testDebugUnitTest
+> Task :conversation:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :conversation:preBuild UP-TO-DATE
+> Task :conversation:preDebugBuild UP-TO-DATE
+> Task :conversation:generateDebugResValues FROM-CACHE
+> Task :conversation:generateDebugResources FROM-CACHE
+> Task :conversation:packageDebugResources FROM-CACHE
+> Task :conversation:parseDebugLocalResources FROM-CACHE
+> Task :conversation:generateDebugRFile FROM-CACHE
+> Task :ocr-plugin:compileDebugUnitTestKotlin
+> Task :ocr-plugin:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :ocr-plugin:processDebugUnitTestJavaRes
+> Task :ocr-plugin:testDebugUnitTest
+> Task :conversation:javaPreCompileDebug FROM-CACHE
+> Task :conversation:preDebugUnitTestBuild UP-TO-DATE
+> Task :conversation:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :conversation:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :reading:checkKotlinGradlePluginConfigurationErrors SKIPPED
+
+> Task :runtime:compileDebugKotlin
+w: file:///home/runner/work/_temp/t14-work/runtime/api/RuntimeTypes.kt:143:27 Non-public primary constructor is exposed via the generated 'copy()' method of the 'data' class.
+
+The generated 'copy()' will change its visibility in future releases.
+
+To suppress the warning do one of the following:
+- Annotate the data class with the '@ConsistentCopyVisibility' annotation.
+- Use the '-Xconsistent-data-class-copy-visibility' compiler flag.
+- Annotate the data class with the '@ExposedCopyVisibility' annotation 
+  (Discouraged, but can be used to keep binary compatibility).
+
+To learn more, see the documentation of the '@ConsistentCopyVisibility' and '@ExposedCopyVisibility' annotations.
+
+This will become an error in Kotlin 2.1.
+w: file:///home/runner/work/_temp/t14-work/runtime/api/RuntimeTypes.kt:153:31 Non-public primary constructor is exposed via the generated 'copy()' method of the 'data' class.
+
+The generated 'copy()' will change its visibility in future releases.
+
+To suppress the warning do one of the following:
+- Annotate the data class with the '@ConsistentCopyVisibility' annotation.
+- Use the '-Xconsistent-data-class-copy-visibility' compiler flag.
+- Annotate the data class with the '@ExposedCopyVisibility' annotation 
+  (Discouraged, but can be used to keep binary compatibility).
+
+To learn more, see the documentation of the '@ConsistentCopyVisibility' and '@ExposedCopyVisibility' annotations.
+
+This will become an error in Kotlin 2.1.
+
+> Task :runtime:compileDebugJavaWithJavac NO-SOURCE
+> Task :runtime:bundleLibRuntimeToJarDebug
+> Task :runtime:bundleLibCompileToJarDebug
+> Task :conversation:compileDebugKotlin
+> Task :reading:compileKotlin
+> Task :runtime:processDebugJavaRes
+> Task :gesture:testDebugUnitTest
+> Task :conversation:compileDebugJavaWithJavac NO-SOURCE
+> Task :conversation:bundleLibRuntimeToJarDebug
+> Task :conversation:bundleLibCompileToJarDebug
+> Task :input:compileDebugKotlin
+> Task :input:compileDebugJavaWithJavac NO-SOURCE
+> Task :input:bundleLibRuntimeToJarDebug
+> Task :input:bundleLibCompileToJarDebug
+> Task :input:compileDebugUnitTestKotlin
+> Task :input:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :input:processDebugJavaRes
+> Task :input:processDebugUnitTestJavaRes
+> Task :conversation:compileDebugUnitTestKotlin
+> Task :conversation:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :conversation:processDebugJavaRes
+> Task :conversation:processDebugUnitTestJavaRes
+> Task :input:testDebugUnitTest
+> Task :reading:compileJava NO-SOURCE
+> Task :reading:processResources NO-SOURCE
+> Task :reading:classes UP-TO-DATE
+> Task :reading:jar
+> Task :transactions:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :transactions:preBuild UP-TO-DATE
+> Task :transactions:preDebugBuild UP-TO-DATE
+> Task :transactions:generateDebugResValues FROM-CACHE
+> Task :transactions:generateDebugResources FROM-CACHE
+> Task :transactions:packageDebugResources FROM-CACHE
+> Task :transactions:parseDebugLocalResources FROM-CACHE
+> Task :transactions:generateDebugRFile FROM-CACHE
+> Task :transactions:javaPreCompileDebug FROM-CACHE
+> Task :transactions:preDebugUnitTestBuild UP-TO-DATE
+> Task :transactions:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :transactions:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :private-messages:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :private-messages:preBuild UP-TO-DATE
+> Task :private-messages:preDebugBuild UP-TO-DATE
+> Task :private-messages:generateDebugResValues FROM-CACHE
+> Task :private-messages:generateDebugResources FROM-CACHE
+> Task :private-messages:packageDebugResources FROM-CACHE
+> Task :private-messages:parseDebugLocalResources FROM-CACHE
+> Task :private-messages:generateDebugRFile FROM-CACHE
+> Task :private-messages:javaPreCompileDebug FROM-CACHE
+> Task :private-messages:preDebugUnitTestBuild UP-TO-DATE
+> Task :private-messages:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :private-messages:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :message:compileDebugKotlin
+> Task :message:compileDebugJavaWithJavac NO-SOURCE
+> Task :message:bundleLibRuntimeToJarDebug
+> Task :message:bundleLibCompileToJarDebug
+> Task :reading:compileTestKotlin
+> Task :message:processDebugJavaRes
+> Task :conversation:testDebugUnitTest
+> Task :reading:compileTestJava NO-SOURCE
+> Task :reading:processTestResources NO-SOURCE
+> Task :reading:testClasses UP-TO-DATE
+> Task :reading:test
+> Task :dynamic-browsing:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :dynamic-browsing:preBuild UP-TO-DATE
+> Task :dynamic-browsing:preDebugBuild UP-TO-DATE
+> Task :dynamic-browsing:generateDebugResValues FROM-CACHE
+> Task :dynamic-browsing:generateDebugResources FROM-CACHE
+> Task :dynamic-browsing:packageDebugResources FROM-CACHE
+> Task :dynamic-browsing:parseDebugLocalResources FROM-CACHE
+> Task :dynamic-browsing:generateDebugRFile FROM-CACHE
+> Task :dynamic-browsing:javaPreCompileDebug FROM-CACHE
+> Task :dynamic-browsing:preDebugUnitTestBuild UP-TO-DATE
+> Task :dynamic-browsing:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :dynamic-browsing:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :received-greetings:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :received-greetings:preBuild UP-TO-DATE
+> Task :received-greetings:preDebugBuild UP-TO-DATE
+> Task :received-greetings:generateDebugResValues FROM-CACHE
+> Task :received-greetings:generateDebugResources FROM-CACHE
+> Task :received-greetings:packageDebugResources FROM-CACHE
+> Task :received-greetings:parseDebugLocalResources FROM-CACHE
+> Task :received-greetings:generateDebugRFile FROM-CACHE
+> Task :received-greetings:javaPreCompileDebug FROM-CACHE
+> Task :received-greetings:preDebugUnitTestBuild UP-TO-DATE
+> Task :received-greetings:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :received-greetings:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :nearby-browse:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :nearby-browse:preBuild UP-TO-DATE
+> Task :nearby-browse:preDebugBuild UP-TO-DATE
+> Task :nearby-browse:generateDebugResValues FROM-CACHE
+> Task :nearby-browse:generateDebugResources FROM-CACHE
+> Task :nearby-browse:packageDebugResources FROM-CACHE
+> Task :nearby-browse:parseDebugLocalResources FROM-CACHE
+> Task :nearby-browse:generateDebugRFile FROM-CACHE
+> Task :nearby-browse:javaPreCompileDebug FROM-CACHE
+> Task :nearby-browse:preDebugUnitTestBuild UP-TO-DATE
+> Task :nearby-browse:generateDebugUnitTestStubRFile FROM-CACHE
+> Task :nearby-browse:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig FROM-CACHE
+> Task :accessibility:compileDebugLibraryResources FROM-CACHE
+> Task :ai:compileDebugLibraryResources FROM-CACHE
+> Task :accessibility:writeDebugAarMetadata
+> Task :ai:writeDebugAarMetadata
+> Task :conversation:writeDebugAarMetadata
+> Task :dynamic-browsing:writeDebugAarMetadata
+> Task :gesture:writeDebugAarMetadata
+> Task :input:writeDebugAarMetadata
+> Task :message:writeDebugAarMetadata
+> Task :nearby-browse:writeDebugAarMetadata
+> Task :ocr:writeDebugAarMetadata
+> Task :private-messages:writeDebugAarMetadata
+> Task :received-greetings:writeDebugAarMetadata
+> Task :runtime:writeDebugAarMetadata
+> Task :transactions:writeDebugAarMetadata
+> Task :app:checkDebugAarMetadata
+> Task :app:generateDebugResValues FROM-CACHE
+> Task :app:mapDebugSourceSetPaths
+> Task :app:generateDebugResources
+> Task :message:compileDebugUnitTestKotlin
+> Task :message:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :message:processDebugUnitTestJavaRes
+> Task :app:mergeDebugResources
+> Task :app:packageDebugResources
+> Task :message:testDebugUnitTest
+> Task :app:parseDebugLocalResources
+> Task :accessibility:extractDeepLinksDebug FROM-CACHE
+> Task :app:createDebugCompatibleScreenManifests
+> Task :ai:extractDeepLinksDebug FROM-CACHE
+> Task :accessibility:processDebugManifest FROM-CACHE
+> Task :ai:processDebugManifest FROM-CACHE
+> Task :app:extractDeepLinksDebug FROM-CACHE
+> Task :dynamic-browsing:extractDeepLinksDebug FROM-CACHE
+> Task :conversation:extractDeepLinksDebug FROM-CACHE
+> Task :conversation:processDebugManifest FROM-CACHE
+> Task :gesture:extractDeepLinksDebug FROM-CACHE
+> Task :dynamic-browsing:processDebugManifest FROM-CACHE
+> Task :input:extractDeepLinksDebug FROM-CACHE
+> Task :gesture:processDebugManifest FROM-CACHE
+> Task :message:extractDeepLinksDebug FROM-CACHE
+> Task :input:processDebugManifest FROM-CACHE
+> Task :message:processDebugManifest FROM-CACHE
+> Task :ocr:extractDeepLinksDebug FROM-CACHE
+> Task :nearby-browse:extractDeepLinksDebug FROM-CACHE
+> Task :ocr:processDebugManifest FROM-CACHE
+> Task :private-messages:extractDeepLinksDebug FROM-CACHE
+> Task :nearby-browse:processDebugManifest FROM-CACHE
+> Task :private-messages:processDebugManifest FROM-CACHE
+> Task :runtime:extractDeepLinksDebug FROM-CACHE
+> Task :received-greetings:extractDeepLinksDebug FROM-CACHE
+> Task :runtime:processDebugManifest FROM-CACHE
+> Task :transactions:extractDeepLinksDebug FROM-CACHE
+> Task :received-greetings:processDebugManifest FROM-CACHE
+> Task :transactions:processDebugManifest FROM-CACHE
+> Task :conversation:compileDebugLibraryResources FROM-CACHE
+> Task :dynamic-browsing:compileDebugLibraryResources FROM-CACHE
+> Task :gesture:compileDebugLibraryResources FROM-CACHE
+> Task :input:compileDebugLibraryResources FROM-CACHE
+> Task :message:compileDebugLibraryResources FROM-CACHE
+> Task :nearby-browse:compileDebugLibraryResources FROM-CACHE
+> Task :ocr:compileDebugLibraryResources FROM-CACHE
+> Task :private-messages:compileDebugLibraryResources FROM-CACHE
+> Task :received-greetings:compileDebugLibraryResources FROM-CACHE
+> Task :runtime:compileDebugLibraryResources FROM-CACHE
+> Task :transactions:compileDebugLibraryResources FROM-CACHE
+> Task :accessibility:mergeDebugShaders
+> Task :accessibility:compileDebugShaders NO-SOURCE
+> Task :accessibility:generateDebugAssets UP-TO-DATE
+> Task :accessibility:packageDebugAssets
+> Task :ai:mergeDebugShaders
+> Task :ai:compileDebugShaders NO-SOURCE
+> Task :ai:generateDebugAssets UP-TO-DATE
+> Task :ai:packageDebugAssets
+> Task :conversation:mergeDebugShaders
+> Task :conversation:compileDebugShaders NO-SOURCE
+> Task :conversation:generateDebugAssets UP-TO-DATE
+> Task :conversation:packageDebugAssets
+> Task :dynamic-browsing:mergeDebugShaders
+> Task :dynamic-browsing:compileDebugShaders NO-SOURCE
+> Task :dynamic-browsing:generateDebugAssets UP-TO-DATE
+> Task :dynamic-browsing:packageDebugAssets
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest FROM-CACHE
+> Task :app:processDebugManifestForPackage FROM-CACHE
+> Task :gesture:mergeDebugShaders
+
+> Task :runtime:compileDebugUnitTestKotlin
+w: file:///home/runner/work/_temp/t14-work/runtime/test/RuntimePageObservationTest.kt:98:29 Java type mismatch: inferred type is 'kotlin.Any?', but 'kotlin.Any' was expected.
+
+> Task :gesture:compileDebugShaders NO-SOURCE
+> Task :gesture:generateDebugAssets UP-TO-DATE
+> Task :gesture:packageDebugAssets
+> Task :input:mergeDebugShaders
+> Task :input:compileDebugShaders NO-SOURCE
+> Task :input:generateDebugAssets UP-TO-DATE
+> Task :input:packageDebugAssets
+> Task :message:mergeDebugShaders
+> Task :message:compileDebugShaders NO-SOURCE
+> Task :message:generateDebugAssets UP-TO-DATE
+> Task :runtime:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :message:packageDebugAssets
+> Task :runtime:processDebugUnitTestJavaRes
+> Task :app:javaPreCompileDebug FROM-CACHE
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:mergeDebugShaders
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :nearby-browse:mergeDebugShaders
+> Task :nearby-browse:compileDebugShaders NO-SOURCE
+> Task :nearby-browse:generateDebugAssets UP-TO-DATE
+> Task :nearby-browse:packageDebugAssets
+> Task :ocr:mergeDebugShaders
+> Task :ocr:compileDebugShaders NO-SOURCE
+> Task :ocr:generateDebugAssets UP-TO-DATE
+> Task :ocr:packageDebugAssets
+> Task :ocr-plugin-api:mergeDebugShaders
+> Task :ocr-plugin-api:compileDebugShaders NO-SOURCE
+> Task :ocr-plugin-api:generateDebugAssets UP-TO-DATE
+> Task :ocr-plugin-api:packageDebugAssets
+> Task :private-messages:mergeDebugShaders
+> Task :private-messages:compileDebugShaders NO-SOURCE
+> Task :private-messages:generateDebugAssets UP-TO-DATE
+> Task :private-messages:packageDebugAssets
+> Task :received-greetings:mergeDebugShaders
+> Task :received-greetings:compileDebugShaders NO-SOURCE
+> Task :received-greetings:generateDebugAssets UP-TO-DATE
+> Task :received-greetings:packageDebugAssets
+> Task :transactions:mergeDebugShaders
+> Task :transactions:compileDebugShaders NO-SOURCE
+> Task :transactions:generateDebugAssets UP-TO-DATE
+> Task :transactions:packageDebugAssets
+> Task :app:processDebugResources
+> Task :transactions:compileDebugKotlin
+> Task :transactions:compileDebugJavaWithJavac NO-SOURCE
+> Task :transactions:bundleLibRuntimeToJarDebug
+> Task :transactions:bundleLibCompileToJarDebug
+> Task :transactions:processDebugJavaRes
+> Task :private-messages:compileDebugKotlin
+> Task :private-messages:compileDebugJavaWithJavac NO-SOURCE
+> Task :private-messages:bundleLibRuntimeToJarDebug
+> Task :private-messages:bundleLibCompileToJarDebug
+> Task :dynamic-browsing:compileDebugKotlin
+> Task :private-messages:processDebugJavaRes
+> Task :dynamic-browsing:compileDebugJavaWithJavac NO-SOURCE
+> Task :dynamic-browsing:bundleLibRuntimeToJarDebug
+> Task :dynamic-browsing:bundleLibCompileToJarDebug
+> Task :private-messages:compileDebugUnitTestKotlin
+> Task :private-messages:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :private-messages:processDebugUnitTestJavaRes
+> Task :dynamic-browsing:compileDebugUnitTestKotlin
+> Task :dynamic-browsing:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :dynamic-browsing:processDebugJavaRes
+> Task :dynamic-browsing:processDebugUnitTestJavaRes
+> Task :private-messages:testDebugUnitTest
+
+> Task :transactions:compileDebugUnitTestKotlin
+w: file:///home/runner/work/_temp/t14-work/transactions/test/MessageTransactionTest.kt:162:45 Java type mismatch: inferred type is 'T?', but 'T' was expected.
+
+> Task :transactions:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :transactions:processDebugUnitTestJavaRes
+> Task :received-greetings:compileDebugKotlin
+> Task :received-greetings:compileDebugJavaWithJavac NO-SOURCE
+> Task :received-greetings:bundleLibRuntimeToJarDebug
+> Task :received-greetings:bundleLibCompileToJarDebug
+> Task :received-greetings:compileDebugUnitTestKotlin
+> Task :received-greetings:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :received-greetings:processDebugJavaRes
+> Task :received-greetings:processDebugUnitTestJavaRes
+> Task :dynamic-browsing:testDebugUnitTest
+> Task :nearby-browse:compileDebugKotlin
+> Task :nearby-browse:compileDebugJavaWithJavac NO-SOURCE
+> Task :nearby-browse:bundleLibRuntimeToJarDebug
+> Task :nearby-browse:bundleLibCompileToJarDebug
+> Task :runtime:testDebugUnitTest
+> Task :nearby-browse:processDebugJavaRes
+> Task :nearby-browse:compileDebugUnitTestKotlin
+> Task :nearby-browse:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :nearby-browse:processDebugUnitTestJavaRes
+> Task :nearby-browse:testDebugUnitTest
+> Task :runtime:mergeDebugShaders
+> Task :runtime:compileDebugShaders NO-SOURCE
+> Task :runtime:generateDebugAssets UP-TO-DATE
+> Task :runtime:packageDebugAssets
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :received-greetings:testDebugUnitTest
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:25:60 'static field SOFT_INPUT_ADJUST_RESIZE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:44:16 'var statusBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:45:16 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:47:20 'var isStatusBarContrastEnforced: Boolean' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:51:20 'var navigationBarDividerColor: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:57:20 'fun setDecorFitsSystemWindows(p0: Boolean): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:59:30 'var systemUiVisibility: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:59:68 'var systemUiVisibility: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:60:22 'static field SYSTEM_UI_FLAG_LAYOUT_STABLE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:60:59 'static field SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:61:22 'static field SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:71:29 'static field SYSTEM_UI_FLAG_LIGHT_STATUS_BAR: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:71:69 'static field SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:72:44 'var systemUiVisibility: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:74:51 'var systemUiVisibility: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/MainActivity.kt:144:43 'fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/UiHost.kt:53:34 'val systemWindowInsetLeft: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/UiHost.kt:54:34 'val systemWindowInsetTop: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/UiHost.kt:55:34 'val systemWindowInsetRight: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/UiHost.kt:56:34 'val systemWindowInsetBottom: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/UiHost.kt:58:24 'fun consumeSystemWindowInsets(): WindowInsets' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/aimodel/AiModelPage.kt:293:61 'static field SOFT_INPUT_ADJUST_RESIZE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/components/UiKit.kt:165:57 'static field SOFT_INPUT_ADJUST_RESIZE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt:135:44 'constructor(p0: Int, p1: CharSequence!, p2: PendingIntent?): Notification.Action.Builder' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt:139:62 'val defaultDisplay: Display!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt:139:77 'fun getRealSize(p0: Point!): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/home/HomePage.kt:528:61 'static field SOFT_INPUT_ADJUST_RESIZE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/_temp/t14-work/app/src/main/java/com/freedom/ui/home/HomePage.kt:578:61 'static field SOFT_INPUT_ADJUST_RESIZE: Int' is deprecated. Deprecated in Java.
+
+> Task :app:compileDebugJavaWithJavac
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:processDebugJavaRes
+> Task :app:compileDebugUnitTestKotlin
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:processDebugUnitTestJavaRes
+> Task :app:testDebugUnitTest
+> Task :app:desugarDebugFileDependencies
+> Task :private-messages:bundleLibRuntimeToDirDebug
+> Task :dynamic-browsing:bundleLibRuntimeToDirDebug
+> Task :received-greetings:bundleLibRuntimeToDirDebug
+> Task :app:dexBuilderDebug
+> Task :nearby-browse:bundleLibRuntimeToDirDebug
+> Task :input:bundleLibRuntimeToDirDebug
+> Task :runtime:bundleLibRuntimeToDirDebug
+> Task :transactions:testDebugUnitTest
+> Task :message:bundleLibRuntimeToDirDebug
+> Task :accessibility:bundleLibRuntimeToDirDebug
+> Task :ai:bundleLibRuntimeToDirDebug
+> Task :conversation:bundleLibRuntimeToDirDebug
+> Task :gesture:bundleLibRuntimeToDirDebug
+> Task :ocr:bundleLibRuntimeToDirDebug
+> Task :ocr-plugin-api:bundleLibRuntimeToDirDebug
+> Task :accessibility:mergeDebugJniLibFolders
+> Task :accessibility:mergeDebugNativeLibs NO-SOURCE
+> Task :accessibility:copyDebugJniLibsProjectOnly
+> Task :ai:mergeDebugJniLibFolders
+> Task :ai:mergeDebugNativeLibs NO-SOURCE
+> Task :ai:copyDebugJniLibsProjectOnly
+> Task :conversation:mergeDebugJniLibFolders
+> Task :conversation:mergeDebugNativeLibs NO-SOURCE
+> Task :conversation:copyDebugJniLibsProjectOnly
+> Task :dynamic-browsing:mergeDebugJniLibFolders
+> Task :dynamic-browsing:mergeDebugNativeLibs NO-SOURCE
+> Task :dynamic-browsing:copyDebugJniLibsProjectOnly
+> Task :gesture:mergeDebugJniLibFolders
+> Task :gesture:mergeDebugNativeLibs NO-SOURCE
+> Task :gesture:copyDebugJniLibsProjectOnly
+> Task :input:mergeDebugJniLibFolders
+> Task :input:mergeDebugNativeLibs NO-SOURCE
+> Task :input:copyDebugJniLibsProjectOnly
+> Task :message:mergeDebugJniLibFolders
+> Task :message:mergeDebugNativeLibs NO-SOURCE
+> Task :message:copyDebugJniLibsProjectOnly
+> Task :nearby-browse:mergeDebugJniLibFolders
+> Task :nearby-browse:mergeDebugNativeLibs NO-SOURCE
+> Task :nearby-browse:copyDebugJniLibsProjectOnly
+> Task :ocr:mergeDebugJniLibFolders
+> Task :ocr:mergeDebugNativeLibs NO-SOURCE
+> Task :ocr:copyDebugJniLibsProjectOnly
+> Task :ocr-plugin-api:mergeDebugJniLibFolders
+> Task :ocr-plugin-api:mergeDebugNativeLibs NO-SOURCE
+> Task :ocr-plugin-api:copyDebugJniLibsProjectOnly
+> Task :private-messages:mergeDebugJniLibFolders
+> Task :private-messages:mergeDebugNativeLibs NO-SOURCE
+> Task :private-messages:copyDebugJniLibsProjectOnly
+> Task :received-greetings:mergeDebugJniLibFolders
+> Task :received-greetings:mergeDebugNativeLibs NO-SOURCE
+> Task :received-greetings:copyDebugJniLibsProjectOnly
+> Task :runtime:mergeDebugJniLibFolders
+> Task :runtime:mergeDebugNativeLibs NO-SOURCE
+> Task :runtime:copyDebugJniLibsProjectOnly
+> Task :ocr-plugin:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :ocr-plugin:mergeDebugShaders
+> Task :ocr-plugin:compileDebugShaders NO-SOURCE
+> Task :ocr-plugin:generateDebugAssets UP-TO-DATE
+> Task :ocr-plugin:mergeDebugAssets
+> Task :ocr-plugin:desugarDebugFileDependencies FROM-CACHE
+> Task :app:mergeDebugGlobalSynthetics
+> Task :ocr-plugin:dexBuilderDebug
+> Task :app:mergeDebugJavaResource
+> Task :ocr-plugin:compressDebugAssets
+> Task :app:checkDebugDuplicateClasses
+> Task :app:mergeProjectDexDebug
+> Task :app:mergeDebugJniLibFolders
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:mergeExtDexDebug
+> Task :ocr-plugin:mergeDebugGlobalSynthetics FROM-CACHE
+> Task :ocr-plugin:mergeDebugJniLibFolders
+> Task :ocr-plugin:checkDebugDuplicateClasses
+> Task :ocr-plugin:mergeDebugJavaResource
+> Task :ocr-plugin:mergeLibDexDebug
+> Task :ocr-plugin:mergeProjectDexDebug
+> Task :ocr-plugin:validateSigningDebug
+> Task :ocr-plugin:mergeDebugNativeLibs
+> Task :ocr-plugin:writeDebugAppMetadata
+> Task :ocr-plugin:writeDebugSigningConfigVersions
+
+> Task :ocr-plugin:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libc++_shared.so, libonnxruntime.so, libonnxruntime4j_jni.so, libopencv_java4.so.
+
+> Task :ocr-plugin:mergeExtDexDebug
+> Task :ocr-plugin:packageDebug
+> Task :ocr-plugin:createDebugApkListingFileRedirect
+> Task :ocr-plugin:assembleDebug
+> Task :transactions:mergeDebugJniLibFolders
+> Task :transactions:mergeDebugNativeLibs NO-SOURCE
+> Task :transactions:copyDebugJniLibsProjectOnly
+> Task :transactions:bundleLibRuntimeToDirDebug
+> Task :app:mergeDebugNativeLibs NO-SOURCE
+> Task :app:stripDebugDebugSymbols NO-SOURCE
+> Task :app:mergeLibDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/gradle-1797099433697.json
+
+BUILD SUCCESSFUL in 2m 42s
+423 actionable tasks: 248 executed, 175 from cache

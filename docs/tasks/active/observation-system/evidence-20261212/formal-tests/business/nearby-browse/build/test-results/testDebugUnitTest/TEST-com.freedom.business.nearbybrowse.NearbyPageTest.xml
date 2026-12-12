@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.business.nearbybrowse.NearbyPageTest" tests="17" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:03:38" hostname="runnervm5g69j" time="0.198">
+  <properties/>
+  <testcase name="otherMainTabsAndMissingListCannotAdmit" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.059"/>
+  <testcase name="currentOuterListControlsForwardScrollWithoutChangingAdmission" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.017"/>
+  <testcase name="popupCloseDoesNotOwnTheRoundDeadline" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.034"/>
+  <testcase name="settledFailedSwipeDoesNotVetoCurrentProfile" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.041"/>
+  <testcase name="nearbyEntryIgnoresRowsAndAdvertisement" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.001"/>
+  <testcase name="oneSwipeOneChildAndRealReturnBeforeNextSwipe" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.003"/>
+  <testcase name="popupGeometryRestrictsOnlyVerifiedLocalRegions" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.003"/>
+  <testcase name="incompleteOrForeignEvidenceCannotAdmit" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.009"/>
+  <testcase name="popupCloseFailureAllowsSafeVisitAfterPhysicalDrain" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.006"/>
+  <testcase name="noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.003"/>
+  <testcase name="advertisementRequiresIndependentCloseAndActualDisappearance" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.001"/>
+  <testcase name="totalStayExpiresInsideChildWithoutAbortingIt" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.003"/>
+  <testcase name="unavailableForwardSwipeAllowsCurrentProfile" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.002"/>
+  <testcase name="positivePersonStructureKeepsEntireProfileBody" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.003"/>
+  <testcase name="expiryWhileSwipePendingPreventsNewProfileAuthorization" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.003"/>
+  <testcase name="coldStartOnPersonalPagesCannotAdmit" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.002"/>
+  <testcase name="popupDisappearanceOrUnavailableCloseAllowsScroll" classname="com.freedom.business.nearbybrowse.NearbyPageTest" time="0.003"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

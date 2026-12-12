@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.transactions.dynamic.DynamicReadingTest" tests="41" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:03:33" hostname="runnervm5g69j" time="36.822">
+  <properties/>
+  <testcase name="personalUnknownOrTransientParentDoesNotEndVisit" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="4.074"/>
+  <testcase name="videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.385"/>
+  <testcase name="personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.346"/>
+  <testcase name="personalListUsesOnlyAvailableActionWithoutAddingSlots" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="2.459"/>
+  <testcase name="commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.616"/>
+  <testcase name="detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.005"/>
+  <testcase name="unchangedImageDoesNotInvalidateLaterScheduledTurns" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.525"/>
+  <testcase name="personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.249"/>
+  <testcase name="personalListBudgetIsLogarithmic" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.0"/>
+  <testcase name="imageReadingRetainsOcrWhenCommentDecisionCanChange" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.688"/>
+  <testcase name="personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.0"/>
+  <testcase name="revokedVisitCannotSubmitQueuedAuxiliaryWork" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.012"/>
+  <testcase name="persistentDetailEntryAbsenceReturnsOnlyConfirmedParent" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.895"/>
+  <testcase name="changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.857"/>
+  <testcase name="moderateAndMaximumRichnessDoNotStartAuxiliaryRecognition" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.022"/>
+  <testcase name="imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.179"/>
+  <testcase name="personalTabCountAndTerminalMarkersAreScopedToTheActualList" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.009"/>
+  <testcase name="completedEntryWithoutArrivalPreservesActualFailureReason" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.517"/>
+  <testcase name="actualDynamicChildUsesCurrentPartialSourceThroughRuntime" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.028"/>
+  <testcase name="commentEntryDifferentFirstImageCannotConfirmOriginalImageNoProgress" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.526"/>
+  <testcase name="personalListSeparatesFilteredIdentityFromRawGeometryCoverage" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.005"/>
+  <testcase name="captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.002"/>
+  <testcase name="commentEntryNoProgressRequiresCompletedReceiptAndSameImage" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.928"/>
+  <testcase name="ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.006"/>
+  <testcase name="confirmedPersonalListExpiresWithoutLocalListGeometry" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.382"/>
+  <testcase name="personalListUsesActualActionBudgetNearExpiry" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="3.023"/>
+  <testcase name="imageCommentAndVideoContainersUseTheirOwnControls" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.006"/>
+  <testcase name="nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.008"/>
+  <testcase name="richImageOpensCommentOnceAndReturnsDirectlyFromOverlay" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.208"/>
+  <testcase name="auxiliaryDeadlineAndRevocationPreserveNativeCountsAndSuppressLateFailures" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.004"/>
+  <testcase name="settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.596"/>
+  <testcase name="personalEntryMissingControlRechecksAndReturnsLocalFailure" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="2.43"/>
+  <testcase name="fieldLimitedDetailConsumesOwnGeometryAndRejectsMissingRelevantEvidence" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.138"/>
+  <testcase name="personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="2.38"/>
+  <testcase name="confirmedAdjacentHorizontalResultStillCompletesAfterExpiry" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.664"/>
+  <testcase name="expiredUnconfirmedHorizontalResultIsNotSuccessOrConfirmedFault" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.571"/>
+  <testcase name="imageReadingDoesNotWaitForOcrWhenCommentDecisionCannotChange" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.004"/>
+  <testcase name="imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.677"/>
+  <testcase name="detachedReadingPreparationSurvivesContentInvalidationWithoutAuthorizingOldPage" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.681"/>
+  <testcase name="undispatchedReadingActionRetainsCurrentTimeSlot" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="1.158"/>
+  <testcase name="ocrPreparationDoesNotConsumeApprovedReadingInterval" classname="com.freedom.transactions.dynamic.DynamicReadingTest" time="0.552"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

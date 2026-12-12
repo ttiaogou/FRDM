@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.conversation.ConversationDataTest" tests="41" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:18:20" hostname="runnervm5g69j" time="1.716">
+  <properties/>
+  <testcase name="orderedSegmentsDoNotAdvanceUntilConfirmedAndKnownFailureResumesOnlyRemainder" classname="com.freedom.conversation.ConversationDataTest" time="0.161"/>
+  <testcase name="contextKeepsThirtyQualifiedTextsAndNeverPromotesPartialOrSystemRows" classname="com.freedom.conversation.ConversationDataTest" time="0.205"/>
+  <testcase name="versionOneUnknownReservationDoesNotInventABaseline" classname="com.freedom.conversation.ConversationDataTest" time="0.005"/>
+  <testcase name="repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct" classname="com.freedom.conversation.ConversationDataTest" time="0.034"/>
+  <testcase name="preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration" classname="com.freedom.conversation.ConversationDataTest" time="0.018"/>
+  <testcase name="claimRejectsStaleOrUnqualifiedTriggerAndAllowsNewSameTextMessage" classname="com.freedom.conversation.ConversationDataTest" time="0.01"/>
+  <testcase name="admittedProjectionDoesNotRejudgeQualityConfidenceOrCharacters" classname="com.freedom.conversation.ConversationDataTest" time="0.006"/>
+  <testcase name="roundCodecReadsLegacyV7AndProtectsReferencedCompletedTaskUntilVisitRetired" classname="com.freedom.conversation.ConversationDataTest" time="0.01"/>
+  <testcase name="encryptedCodecRetainsOnlyUnconfirmedOriginalsAndContinuationAcrossRestart" classname="com.freedom.conversation.ConversationDataTest" time="0.027"/>
+  <testcase name="reservationPersistsBeforeDispatchAndUnknownSurvivesRestart" classname="com.freedom.conversation.ConversationDataTest" time="0.003"/>
+  <testcase name="admittedPartialProjectionSurvivesRestartWithoutPromotingRawQuality" classname="com.freedom.conversation.ConversationDataTest" time="0.008"/>
+  <testcase name="preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt" classname="com.freedom.conversation.ConversationDataTest" time="0.0"/>
+  <testcase name="identityLookupPreservesSameNameAmbiguityAndUpdatesById" classname="com.freedom.conversation.ConversationDataTest" time="0.001"/>
+  <testcase name="explicitLatestIncomingRowReconcilesWithoutInventingAnUnreadCount" classname="com.freedom.conversation.ConversationDataTest" time="0.008"/>
+  <testcase name="directConversationUsesPeerIdentityWithoutLoginAndPreservesLegacyPartition" classname="com.freedom.conversation.ConversationDataTest" time="0.002"/>
+  <testcase name="capacityRefusesNewWorkWithoutEvictingUnknownAndReceiptHashIsScoped" classname="com.freedom.conversation.ConversationDataTest" time="0.084"/>
+  <testcase name="scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors" classname="com.freedom.conversation.ConversationDataTest" time="0.006"/>
+  <testcase name="failedDraftWriteDoesNotReportPreparedOrPermitUnstoredDispatch" classname="com.freedom.conversation.ConversationDataTest" time="0.003"/>
+  <testcase name="largeVerifiedBatchAndSendBaselinesSurviveRestartWithoutDroppingRows" classname="com.freedom.conversation.ConversationDataTest" time="0.928"/>
+  <testcase name="uncertainCommitIsReloadedWithoutReplayingPotentialDispatch" classname="com.freedom.conversation.ConversationDataTest" time="0.011"/>
+  <testcase name="receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision" classname="com.freedom.conversation.ConversationDataTest" time="0.005"/>
+  <testcase name="alignedHistoryDeterminesNewOccurrencesDespiteBadgeAndPreviewMismatch" classname="com.freedom.conversation.ConversationDataTest" time="0.01"/>
+  <testcase name="storageCommitAndReceiptPreserveDurableStateWithoutReporter" classname="com.freedom.conversation.ConversationDataTest" time="0.005"/>
+  <testcase name="storageTransitionsRetainTaskAndDispatchIdentityWithoutReporter" classname="com.freedom.conversation.ConversationDataTest" time="0.002"/>
+  <testcase name="taskClaimsAreAtomicAndContentRevisionCannotCreateSecondTask" classname="com.freedom.conversation.ConversationDataTest" time="0.017"/>
+  <testcase name="mergedCodecPreservesBothLegacyV8LayoutsAndCombinedV9Records" classname="com.freedom.conversation.ConversationDataTest" time="0.01"/>
+  <testcase name="unknownUnreadVisitPersistsAndVersionSixExactCountsStillDecode" classname="com.freedom.conversation.ConversationDataTest" time="0.008"/>
+  <testcase name="codecRoundTripRetainsEvidenceAndRejectsTruncatedTrailingOrOversizedData" classname="com.freedom.conversation.ConversationDataTest" time="0.018"/>
+  <testcase name="dispatchBaselineSurvivesRestartAndCannotConfirmAnOldMessage" classname="com.freedom.conversation.ConversationDataTest" time="0.006"/>
+  <testcase name="writeFailureDoesNotPublishAndCorruptionDoesNotBecomeEmptyHistory" classname="com.freedom.conversation.ConversationDataTest" time="0.006"/>
+  <testcase name="currentRowsWinAndHistoryRequiresChronologicalEvidence" classname="com.freedom.conversation.ConversationDataTest" time="0.002"/>
+  <testcase name="identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart" classname="com.freedom.conversation.ConversationDataTest" time="0.005"/>
+  <testcase name="firstContactCountSelectsIncomingAcrossOutgoingAndShortVisibleRange" classname="com.freedom.conversation.ConversationDataTest" time="0.008"/>
+  <testcase name="latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent" classname="com.freedom.conversation.ConversationDataTest" time="0.016"/>
+  <testcase name="roundCheckpointAndCompletedVisitCommitAtomicallyAcrossRestartAndLostAcknowledgement" classname="com.freedom.conversation.ConversationDataTest" time="0.013"/>
+  <testcase name="historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted" classname="com.freedom.conversation.ConversationDataTest" time="0.007"/>
+  <testcase name="visitWriteFailureDoesNotAuthorizeAnUnpersistedIntent" classname="com.freedom.conversation.ConversationDataTest" time="0.003"/>
+  <testcase name="legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission" classname="com.freedom.conversation.ConversationDataTest" time="0.001"/>
+  <testcase name="identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites" classname="com.freedom.conversation.ConversationDataTest" time="0.002"/>
+  <testcase name="visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState" classname="com.freedom.conversation.ConversationDataTest" time="0.004"/>
+  <testcase name="visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates" classname="com.freedom.conversation.ConversationDataTest" time="0.004"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

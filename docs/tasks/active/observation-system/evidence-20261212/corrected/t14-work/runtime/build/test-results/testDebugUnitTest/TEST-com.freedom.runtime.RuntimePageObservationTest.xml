@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.runtime.RuntimePageObservationTest" tests="39" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:18:40" hostname="runnervm5g69j" time="11.303">
+  <properties/>
+  <testcase name="localRefreshBudgetDoesNotWithdrawCurrentEvidence" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.018"/>
+  <testcase name="faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.014"/>
+  <testcase name="invalidatedHandoffCandidateDoesNotStartRoundClosureOrDeliverSuccess" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.095"/>
+  <testcase name="stoppedHandoffDrainsWithoutPublishingLateCandidateIntoNewRun" classname="com.freedom.runtime.RuntimePageObservationTest" time="1.053"/>
+  <testcase name="ownerAndJoinerRejectCompletePageInvalidatedDuringNotification" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.09"/>
+  <testcase name="finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.003"/>
+  <testcase name="joinedRefreshRejectsCaptureInvalidatedByNewRevision" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.028"/>
+  <testcase name="unknownTruncationCannotBecomeBudgetFailureOrCurrentAuthority" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.014"/>
+  <testcase name="finalWindowQueryLocalFailurePreservesCurrentEvidenceAndSourceReason" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.016"/>
+  <testcase name="contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.018"/>
+  <testcase name="admittedDriverCanConsumeLocalWorkWithoutFreshPageButCannotAuthorizeFromOldEvidence" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.118"/>
+  <testcase name="finalWindowMismatchWithdrawsEarlierObservationEvenWithoutContentEvent" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.014"/>
+  <testcase name="failedReadInvalidatesOldPageAndRecoversFromEvent" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.243"/>
+  <testcase name="initialPlatformFailureDoesNotAdmitAndRestartExecutesOnlyNewGenerationWithoutArchive" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.012"/>
+  <testcase name="capturePreservesRejectedQueryDetailsAtEveryReadBoundary" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.221"/>
+  <testcase name="unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.535"/>
+  <testcase name="automaticInputReadbackSharesScheduledCaptureAfterEditorResize" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.115"/>
+  <testcase name="sharedWaitDeadlineIsDistinctFromPlatformDeadline" classname="com.freedom.runtime.RuntimePageObservationTest" time="4.517"/>
+  <testcase name="installedPartialEditorRetainsExactAuthorityAndRawCandidateCoverage" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.024"/>
+  <testcase name="admittedLocalStepRunsWhileScheduledObservationIsBlocked" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.118"/>
+  <testcase name="timedOutSlotFaultRequiresMatchingExistingPageAuthority" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.015"/>
+  <testcase name="runIntentReadDoesNotQueryPlatformOrGrantAdmission" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.127"/>
+  <testcase name="activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.11"/>
+  <testcase name="authorityHandoffReusesCurrentObservationWithoutNewReadOrOldOwnerPermission" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.028"/>
+  <testcase name="finalWindowQueryActualLossWithdrawsEvidenceAndPreservesSourceReason" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.014"/>
+  <testcase name="stableLocalTargetOmissionDoesNotWithdrawAcceptedPageOrGrantPartialAuthority" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.015"/>
+  <testcase name="coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.37"/>
+  <testcase name="singleBusinessPassiveObservationDoesNotWaitForActiveDriver" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.109"/>
+  <testcase name="reconciledStatusDoesNotConsumeNewPageWakeup" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.37"/>
+  <testcase name="partialChildPageUsesLeafProofAndRejectsUnresolvedCompetingEntrance" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.015"/>
+  <testcase name="sharedNodeEvidenceAndOwnedDistribution" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.126"/>
+  <testcase name="contentChangeBeforeNodeReadDoesNotInvalidateNewlySampledEvidence" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.015"/>
+  <testcase name="contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.012"/>
+  <testcase name="sharedWaitEndsOnStopOrPlatformScopeLossWithoutReleasingCapture" classname="com.freedom.runtime.RuntimePageObservationTest" time="1.048"/>
+  <testcase name="reconnectionReplacesSubscriptionAndRejectsOldLease" classname="com.freedom.runtime.RuntimePageObservationTest" time="1.513"/>
+  <testcase name="handoffCandidateIsReadOnlyUntilOldLeaseIsRevoked" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.018"/>
+  <testcase name="partialEntranceUsesActualRequiredIdCoverageWithoutPromotingUnknown" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.014"/>
+  <testcase name="refreshKeepsCurrentEvidenceUntilSuccessfulReplacement" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.024"/>
+  <testcase name="sharedPartialDeliveryPreservesContentChangesButRejectsRealScopeLoss" classname="com.freedom.runtime.RuntimePageObservationTest" time="0.079"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

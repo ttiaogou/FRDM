@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.reading.ReadingPolicyTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:57:54" hostname="runnervm5g69j" time="0.468">
+  <properties/>
+  <testcase name="imageBoundsAndUniqueReadingCount" classname="com.freedom.reading.ReadingPolicyTest" time="0.144"/>
+  <testcase name="richerReadingPlanRetainsOriginalClockAndNeverReplaysConsumedSlots" classname="com.freedom.reading.ReadingPolicyTest" time="0.007"/>
+  <testcase name="richnessBoundariesAndSaturation" classname="com.freedom.reading.ReadingPolicyTest" time="0.001"/>
+  <testcase name="commentDecisionUsesSameScore" classname="com.freedom.reading.ReadingPolicyTest" time="0.0"/>
+  <testcase name="listActionWeightsApplyWhenBothFitWithoutForcedAlternation" classname="com.freedom.reading.ReadingPolicyTest" time="0.038"/>
+  <testcase name="listActionPlanUsesCallerBudgetAndRemainsFinite" classname="com.freedom.reading.ReadingPolicyTest" time="0.039"/>
+  <testcase name="listPlanBoundsEveryReadingGapAtFifteenSeconds" classname="com.freedom.reading.ReadingPolicyTest" time="0.212"/>
+  <testcase name="verticalBudgetAndRandomTiming" classname="com.freedom.reading.ReadingPolicyTest" time="0.016"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

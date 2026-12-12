@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.business.dynamicbrowsing.DynamicFeedTest" tests="18" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:58:05" hostname="runnervm5g69j" time="4.499">
+  <properties/>
+  <testcase name="incidentViewportReplayUsesAvailableCardAfterSettledSwipe" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.321"/>
+  <testcase name="admissionDoesNotRequireTextCardsOrScrollability" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.108"/>
+  <testcase name="unscrollableFeedSelectsLegalCardAtSwipeSlot" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.025"/>
+  <testcase name="scheduledClicksRequireReturnAndMayRevisitSameVisibleCard" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.027"/>
+  <testcase name="completedVisitDoesNotImmediatelyReadmit" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="2.83"/>
+  <testcase name="positiveRegionsExcludeIndependentControlsAndScaleWithEvidence" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.011"/>
+  <testcase name="realFeedAndMixedRowsUsePositiveStructure" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.007"/>
+  <testcase name="authorizedScrollWaitsForReceiptAndFreshViewport" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.01"/>
+  <testcase name="selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.004"/>
+  <testcase name="incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.004"/>
+  <testcase name="homeIdentityDoesNotDependOnNavigationOrListUsability" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.004"/>
+  <testcase name="settledScrollUsesCurrentUnchangedViewportForNextSlot" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.005"/>
+  <testcase name="rootAuthorizesVideoChildReturnsAndCompletesRound" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="1.101"/>
+  <testcase name="nonDynamicRowsUseSwipeAtClickSlot" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.014"/>
+  <testcase name="nearbyNavigationUsesCurrentUnobstructedTab" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.004"/>
+  <testcase name="expiredRootWaitsForPhysicalDrainButNotFeedProgress" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.006"/>
+  <testcase name="temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.007"/>
+  <testcase name="substitutedSwipeDoesNotExceedOriginalRoundBudget" classname="com.freedom.business.dynamicbrowsing.DynamicFeedTest" time="0.007"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

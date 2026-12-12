@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.ui.floating.FloatingWindowContractTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:04:50" hostname="runnervm5g69j" time="0.01">
+  <properties/>
+  <testcase name="presentationUsesBindingAndOnlyCurrentRunNormalEvidence" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.001"/>
+  <testcase name="verticalPlacementRespectsInsetsAndSmallScreens" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.001"/>
+  <testcase name="wakeClickCountsAsFirstAndSecondStopsWithin600Millis" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.001"/>
+  <testcase name="seriesAndActionClosuresRequireExactSourceAndScope" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.001"/>
+  <testcase name="allNonNormalNaturesHoldAttentionUntilTheirOwnScopeEnds" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.0"/>
+  <testcase name="idleTuckKeepsOnlyVisibleWidthAtEitherEdge" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.0"/>
+  <testcase name="unscopedAndOverflowAttentionAreRetainedUntilStop" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.002"/>
+  <testcase name="platformHomeAndReleaseFailuresStayLocalAndAreNeverRetried" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.001"/>
+  <testcase name="producerScopeRejectsConflictingIdentityWithoutArchive" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.001"/>
+  <testcase name="lateClickStartsNewPairAndDragOrCancelClearsPair" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.001"/>
+  <testcase name="fullButtonRestoresToTheSameEdge" classname="com.freedom.ui.floating.FloatingWindowContractTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

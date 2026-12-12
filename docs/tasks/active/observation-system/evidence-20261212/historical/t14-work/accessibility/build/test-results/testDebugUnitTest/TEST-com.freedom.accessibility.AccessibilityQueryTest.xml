@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.accessibility.AccessibilityQueryTest" tests="22" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:57:38" hostname="runnervm5g69j" time="0.464">
+  <properties/>
+  <testcase name="depthAndMonotonicTimeLimitsRejectFurtherTraversal" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.005"/>
+  <testcase name="editorHintIsNotDraftAndUnavailableTextIsNotInvented" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.001"/>
+  <testcase name="directChildOmissionReasonsStayLocalDespiteEarlierAggregateLimit" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.006"/>
+  <testcase name="faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.0"/>
+  <testcase name="captureRetainsPurposeSpecificTargetRevisionContract" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.0"/>
+  <testcase name="businessTreeUsesEnclosingDeadlineAndRetainsStructuralBudget" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.031"/>
+  <testcase name="snapshotChildrenAreDetachedAndCannotBeMutated" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.001"/>
+  <testcase name="individualFieldReadPreservesLimitsAndDistinguishesOmissionFromNull" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.001"/>
+  <testcase name="singleWindowReadRequiresUnchangedTargetAndActualRoot" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.0"/>
+  <testcase name="interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.016"/>
+  <testcase name="directChildCoverageIsIndependentOfDescendantAndFieldLimits" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.0"/>
+  <testcase name="nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.0"/>
+  <testcase name="deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.166"/>
+  <testcase name="foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.0"/>
+  <testcase name="completedPartialResultIsNotReclassifiedWhenCallerResumesAfterDeadline" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.005"/>
+  <testcase name="scopeProofDistinguishesExistenceAbsenceUniquenessAndUnknownReasons" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.031"/>
+  <testcase name="missingNodeAndNormalEmptyValueRemainDistinct" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.004"/>
+  <testcase name="exactNodeBudgetIsCompleteButExtraAttemptIsExplicitlyPartial" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.001"/>
+  <testcase name="fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.009"/>
+  <testcase name="blockedObservationDoesNotOccupyActionQueryLaneAndActionLaneStaysExclusive" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.161"/>
+  <testcase name="onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.003"/>
+  <testcase name="concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure" classname="com.freedom.accessibility.AccessibilityQueryTest" time="0.012"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.transactions.navigation.PublicTransactionTest" tests="17" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:04:32" hostname="runnervm5g69j" time="7.331">
+  <properties/>
+  <testcase name="onlyExplicitNotDispatchedReopensAnActionStep" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.0"/>
+  <testcase name="returnControlsRequirePageContextAndUniqueClickableTarget" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.001"/>
+  <testcase name="selectedRowGeometryDoesNotRequireUnrelatedText" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.002"/>
+  <testcase name="profileEntryUsesOwnedListAvatarWithoutConversationMessages" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.002"/>
+  <testcase name="completedReturnWithoutProgressReportsFaultAndRetainsRecovery" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="2.422"/>
+  <testcase name="cachedEntryCannotReplaceAnAlreadyBoundContact" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.002"/>
+  <testcase name="completeLargePageRetainsNavigationAndComposerEvidence" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.003"/>
+  <testcase name="inboxWorkspaceIgnoresOnlyProvenExcludedBranchOmissions" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.001"/>
+  <testcase name="chatIdentityIsIndependentOfComposerAndActualLatestEvidence" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.003"/>
+  <testcase name="ambiguousSubmissionKeepsActionReservedUntilVerifiedReturnRecovery" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.0"/>
+  <testcase name="navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.013"/>
+  <testcase name="navigationReadPreservesLastActualFailureWithoutPromotingPartial" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="2.404"/>
+  <testcase name="pageTreePreservesOnlyProvenExcludedDescendantOmissions" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.0"/>
+  <testcase name="profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.001"/>
+  <testcase name="capturedProfileIdentityAndDynamicCompletionRemainIndependent" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.0"/>
+  <testcase name="profileIdRequiresRealLabelOrObservedNameIconHierarchy" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="0.002"/>
+  <testcase name="unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl" classname="com.freedom.transactions.navigation.PublicTransactionTest" time="2.474"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

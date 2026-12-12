@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.ui.ocr.OcrPreviewScreensContractTest" tests="15" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:04:50" hostname="runnervm5g69j" time="0.199">
+  <properties/>
+  <testcase name="structuredOcrDiagnosticIsVisibleThroughExistingObservationExport" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.022"/>
+  <testcase name="renderedResultsIncludeTextConfidenceAndCoordinates" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.005"/>
+  <testcase name="lateImageOrRecognitionResultCannotCrossUiGeneration" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.0"/>
+  <testcase name="observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.0"/>
+  <testcase name="completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.007"/>
+  <testcase name="imageSamplingKeepsDimensionsAndBitmapBudgetBounded" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.001"/>
+  <testcase name="installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.003"/>
+  <testcase name="messageOcrEvidenceCorrelatesExactOriginatingPageWithoutAttributingManagementCalls" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.001"/>
+  <testcase name="ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.095"/>
+  <testcase name="successfulEmptyOcrResultRemainsDistinctFromFailure" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.0"/>
+  <testcase name="ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.038"/>
+  <testcase name="invalidImageBoundsAreRejectedBeforeDecode" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.0"/>
+  <testcase name="observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.001"/>
+  <testcase name="managementBindFactsAreAcceptedByExistingObservation" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.001"/>
+  <testcase name="restoredBindingFactsSurviveExistingScopedObservationAndExport" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.019"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.ui.ocr.OcrPreviewScreensContractTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:58:22" hostname="runnervm5g69j" time="0.026">
+  <properties/>
+  <testcase name="renderedResultsIncludeTextConfidenceAndCoordinates" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.018"/>
+  <testcase name="lateImageOrRecognitionResultCannotCrossUiGeneration" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.0"/>
+  <testcase name="imageSamplingKeepsDimensionsAndBitmapBudgetBounded" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.0"/>
+  <testcase name="installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.004"/>
+  <testcase name="successfulEmptyOcrResultRemainsDistinctFromFailure" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.0"/>
+  <testcase name="invalidImageBoundsAreRejectedBeforeDecode" classname="com.freedom.ui.ocr.OcrPreviewScreensContractTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

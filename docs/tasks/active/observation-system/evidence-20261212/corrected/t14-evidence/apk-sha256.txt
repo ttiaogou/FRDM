@@ -1,0 +1,2 @@
+2c8dfdb56390b47611f2078cd1fa4e7eec878267f37599be45247e471f0c1785  app/build/outputs/apk/debug/app-debug.apk
+832bd54e152e98129cd4b61bbd88c7cd7b2390d22ade515458fb42c22ea92a30  ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.business.receivedgreetings.GreetingListTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:18:50" hostname="runnervm5g69j" time="8.196">
+  <properties/>
+  <testcase name="normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="1.51"/>
+  <testcase name="skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="0.686"/>
+  <testcase name="enabledConditionsAreInclusiveAndUnknownNeverBecomesZero" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="0.012"/>
+  <testcase name="realListBindsSameRowAndDoesNotUseRecommendationCardsOrSummaryCount" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="0.069"/>
+  <testcase name="interruptedRoundRestoresOriginalFivePersonTargetAndCountsRemainingTwo" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="0.682"/>
+  <testcase name="pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="1.189"/>
+  <testcase name="historicalRowsAreReadAndActivityDoesNotUseGreetingClock" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="0.025"/>
+  <testcase name="normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="3.418"/>
+  <testcase name="changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="0.007"/>
+  <testcase name="durableCountLostAcknowledgementReloadsWithoutOpeningAnotherConversation" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="0.577"/>
+  <testcase name="numericBadgeAndConflictingMarkersKeepSharedUnreadMeaning" classname="com.freedom.business.receivedgreetings.GreetingListTest" time="0.018"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

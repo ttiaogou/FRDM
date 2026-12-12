@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.runtime.RuntimeAuthorizationTest" tests="39" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:57:53" hostname="runnervm5g69j" time="8.923">
+  <properties/>
+  <testcase name="undispatchedAutomaticActionsUseBoundedRetryDespiteWindowEvents" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="1.591"/>
+  <testcase name="handoffRoundExceptionReportsFaultButNullAndDeferredAreNormal" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.378"/>
+  <testcase name="differentMainPageRevokesRootAndChildButUnknownPageDoesNot" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.147"/>
+  <testcase name="continuationRejectsTopologyChangeDuringFinalValidation" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.028"/>
+  <testcase name="finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.02"/>
+  <testcase name="coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.02"/>
+  <testcase name="interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.303"/>
+  <testcase name="onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.115"/>
+  <testcase name="blockedEditorDispatchDoesNotHoldRuntimeLockOrAdmitNewAction" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.089"/>
+  <testcase name="inlineNestedChildResultFailureRetainsLeafAndAllowsConfirmedReturn" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.015"/>
+  <testcase name="explicitFaultSceneCapturesChangedRevisionWithoutClaimingOriginalPage" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.019"/>
+  <testcase name="handoffReportsFinishedRoundOnlyForCurrentRootWithoutOutstandingChild" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.152"/>
+  <testcase name="continuousDispatchDefersPageReadsUntilResult" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.283"/>
+  <testcase name="unresolvedCompetingEntranceCannotGrantOrCompleteHandoff" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.037"/>
+  <testcase name="closingNavigationRetainsOnlyDeclaredContinuationAndCompletesOnFreshDestination" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.047"/>
+  <testcase name="screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.02"/>
+  <testcase name="actionChannelReleaseExceptionIsReportedAfterPhysicalDrainWithoutRetry" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.022"/>
+  <testcase name="stoppedOrRevokedChildrenCannotReturnOrReacquire" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.019"/>
+  <testcase name="childResultWaitingForDriverIsConsumedOnlyWhileItsHandoffIsCurrent" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.17"/>
+  <testcase name="nestedReturnWaitsForUnknownActionPhysicalDrainWithoutArchive" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.029"/>
+  <testcase name="blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.823"/>
+  <testcase name="automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="1.534"/>
+  <testcase name="firstDispatchUsesFreshTargetEvidenceInsteadOfOriginalContentRevision" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.122"/>
+  <testcase name="closingNavigationDoesNotHoldUnrelatedPageOrSurviveStop" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.04"/>
+  <testcase name="automaticAdmissionWaitingIsNotAFaultAndAuthorizedFaultStillCaptures" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.229"/>
+  <testcase name="sameLeafMayChooseDifferentActionDuringUndispatchedBackoff" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.51"/>
+  <testcase name="reservedSendRechecksActualDraftThroughReadOnlyEditorOperation" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.045"/>
+  <testcase name="reservedActionDoesNotWithdrawPageFactButActualDispatchAndWriteChannelRemainProtected" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.025"/>
+  <testcase name="timedOutQuerySlotFaultDoesNotChangeGestureOrEditorRejection" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.021"/>
+  <testcase name="establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.04"/>
+  <testcase name="automaticAdmissionEvaluatesEachBusinessOnlyOnce" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.016"/>
+  <testcase name="conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.045"/>
+  <testcase name="unexpectedDriverInterruptionIsReportedAndCurrentLeaseCanRetry" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.518"/>
+  <testcase name="handoffAdmissionExceptionReportsFaultWithoutChangingOtherMatches" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.014"/>
+  <testcase name="editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.043"/>
+  <testcase name="roundCompletionIsExplicitAndOnlyReportedForCurrentLease" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.02"/>
+  <testcase name="childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.388"/>
+  <testcase name="nestedChildReturnsOnlyToItsDirectParentWithoutReadmission" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.018"/>
+  <testcase name="budgetWaitingBeforeAdmissionAndActualFaultEvidenceAfterAdmission" classname="com.freedom.runtime.RuntimeAuthorizationTest" time="0.954"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

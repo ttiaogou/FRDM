@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.transactions.message.MessageTransactionTest" tests="17" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:58:42" hostname="runnervm5g69j" time="17.872">
+  <properties/>
+  <testcase name="composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.001"/>
+  <testcase name="passwordOrMultipleEditorsAndWrongWindowNeverQualify" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.0"/>
+  <testcase name="fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer" classname="com.freedom.transactions.message.MessageTransactionTest" time="1.25"/>
+  <testcase name="directionUncertaintyCutsOffOnlyUnprovenPrefix" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.006"/>
+  <testcase name="generationUsesCurrentAuthorizationNotCurrentConversationPage" classname="com.freedom.transactions.message.MessageTransactionTest" time="2.283"/>
+  <testcase name="changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.003"/>
+  <testcase name="sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.001"/>
+  <testcase name="actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.003"/>
+  <testcase name="numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.001"/>
+  <testcase name="unverifiedIncomingMediaAndWrongTextCannotConfirmSend" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.001"/>
+  <testcase name="actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt" classname="com.freedom.transactions.message.MessageTransactionTest" time="2.005"/>
+  <testcase name="verifiedOcrWrapOnlyJoinsIndependentCompleteLines" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.002"/>
+  <testcase name="sendConfirmationRequiresNewStableOutgoingAfterExactTail" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.0"/>
+  <testcase name="latestReliablePartialTextCanReplyDespiteEarlierUnreadMediaOrUnqualifiedContent" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.001"/>
+  <testcase name="originalDraftResumesThroughActualWorkerAndParentReceiptAfterRestart" classname="com.freedom.transactions.message.MessageTransactionTest" time="2.624"/>
+  <testcase name="generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment" classname="com.freedom.transactions.message.MessageTransactionTest" time="9.691"/>
+  <testcase name="actualComposerRequiresUniqueSiblingButtonWithCorrectTypeAndBounds" classname="com.freedom.transactions.message.MessageTransactionTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

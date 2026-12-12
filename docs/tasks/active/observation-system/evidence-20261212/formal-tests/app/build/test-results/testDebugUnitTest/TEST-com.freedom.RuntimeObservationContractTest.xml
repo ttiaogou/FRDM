@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.RuntimeObservationContractTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:04:48" hostname="runnervm5g69j" time="2.06">
+  <properties/>
+  <testcase name="runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation" classname="com.freedom.RuntimeObservationContractTest" time="0.151"/>
+  <testcase name="ocrDeadlineEvidenceSurvivesGroupedObservationAdmission" classname="com.freedom.RuntimeObservationContractTest" time="0.013"/>
+  <testcase name="producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity" classname="com.freedom.RuntimeObservationContractTest" time="0.001"/>
+  <testcase name="actualActivityReportMethodsReturnWhileObservationWriterIsBlocked" classname="com.freedom.RuntimeObservationContractTest" time="0.08"/>
+  <testcase name="runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation" classname="com.freedom.RuntimeObservationContractTest" time="0.06"/>
+  <testcase name="runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart" classname="com.freedom.RuntimeObservationContractTest" time="0.024"/>
+  <testcase name="runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock" classname="com.freedom.RuntimeObservationContractTest" time="0.031"/>
+  <testcase name="hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary" classname="com.freedom.RuntimeObservationContractTest" time="0.026"/>
+  <testcase name="storageCommitAndReceiptDoNotAwaitObservationValidation" classname="com.freedom.RuntimeObservationContractTest" time="0.023"/>
+  <testcase name="actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked" classname="com.freedom.RuntimeObservationContractTest" time="0.024"/>
+  <testcase name="hostPreservesReadFailureAndLocalNodeEvidence" classname="com.freedom.RuntimeObservationContractTest" time="0.023"/>
+  <testcase name="actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation" classname="com.freedom.RuntimeObservationContractTest" time="1.393"/>
+  <testcase name="runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation" classname="com.freedom.RuntimeObservationContractTest" time="0.065"/>
+  <testcase name="actualAiGenerationAndCancellationDoNotAwaitObservationValidation" classname="com.freedom.RuntimeObservationContractTest" time="0.142"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

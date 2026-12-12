@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.application.gesture.GestureStandaloneTest" tests="21" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:57:42" hostname="runnervm5g69j" time="7.557">
+  <properties/>
+  <testcase name="boundedWaitsRejectInvalidProfiles" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.012"/>
+  <testcase name="displayChangeDuringAuthorizationRejectsOldPhysicalCommand" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.091"/>
+  <testcase name="cancelledVisualizationDoesNotConfirmFaultOrDispatch" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.005"/>
+  <testcase name="staleCoordinatesAreRejected" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.007"/>
+  <testcase name="trajectoryBoundsIncludeControlPointsAndEveryStroke" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.0"/>
+  <testcase name="horizontalPagingCompilerReservesEdgesAndSamplesMiddleBand" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.084"/>
+  <testcase name="queuedCancellationAndPlatformReceiptKeepExecutionSerial" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.026"/>
+  <testcase name="publicCallCompletesWithSameVisualAndPhysicalCommand" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.008"/>
+  <testcase name="horizontalGeometryIsRepeatableAndBounded" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.0"/>
+  <testcase name="retainedPointerReleaseEvidenceDoesNotReplaceCommandReceiptOrDrain" classname="com.freedom.application.gesture.GestureStandaloneTest" time="3.57"/>
+  <testcase name="tapUsesOnlyTheInwardIntersectionAndRejectsUnsafeStroke" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.0"/>
+  <testcase name="compiledTapAndSwipeStayInsideCallerSafeRectangles" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.087"/>
+  <testcase name="unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.013"/>
+  <testcase name="continuationGuardRejectsSkippedAndDuplicatePhysicalSegments" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.017"/>
+  <testcase name="visualizationFailureAndTimeoutAreNotDispatchedFaults" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.018"/>
+  <testcase name="interruptedContinuationWithoutSegmentConsumerRetainsSlotUntilTerminalReceipt" classname="com.freedom.application.gesture.GestureStandaloneTest" time="3.574"/>
+  <testcase name="verticalSwipeKeepsDirectionAndContinuousPointer" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.001"/>
+  <testcase name="externalDenialMeansNoPhysicalDispatch" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.004"/>
+  <testcase name="noVisualizationMeansNoPhysicalDispatch" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.004"/>
+  <testcase name="blockedAuthorizationAllowsCancellationAndDisposalBeforePhysicalDispatch" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.023"/>
+  <testcase name="deviceCalibrationProducesBoundedNumericResult" classname="com.freedom.application.gesture.GestureStandaloneTest" time="0.005"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

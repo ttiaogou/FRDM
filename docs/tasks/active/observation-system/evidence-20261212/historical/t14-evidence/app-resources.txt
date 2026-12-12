@@ -1,0 +1,1200 @@
+Package Groups (1)
+Package Group 0 id=0x7f packageCount=1 name=com.freedom
+  Package 0 id=0x7f name=com.freedom
+    type 0 configCount=1 entryCount=18
+      spec resource 0x7f010000 com.freedom:attr/alpha: flags=0x00000000
+      spec resource 0x7f010001 com.freedom:attr/font: flags=0x00000000
+      spec resource 0x7f010002 com.freedom:attr/fontProviderAuthority: flags=0x00000000
+      spec resource 0x7f010003 com.freedom:attr/fontProviderCerts: flags=0x00000000
+      spec resource 0x7f010004 com.freedom:attr/fontProviderFallbackQuery: flags=0x00000000
+      spec resource 0x7f010005 com.freedom:attr/fontProviderFetchStrategy: flags=0x00000000
+      spec resource 0x7f010006 com.freedom:attr/fontProviderFetchTimeout: flags=0x00000000
+      spec resource 0x7f010007 com.freedom:attr/fontProviderPackage: flags=0x00000000
+      spec resource 0x7f010008 com.freedom:attr/fontProviderQuery: flags=0x00000000
+      spec resource 0x7f010009 com.freedom:attr/fontProviderSystemFontFamily: flags=0x00000000
+      spec resource 0x7f01000a com.freedom:attr/fontStyle: flags=0x00000000
+      spec resource 0x7f01000b com.freedom:attr/fontVariationSettings: flags=0x00000000
+      spec resource 0x7f01000c com.freedom:attr/fontWeight: flags=0x00000000
+      spec resource 0x7f01000d com.freedom:attr/lStar: flags=0x00000000
+      spec resource 0x7f01000e com.freedom:attr/nestedScrollViewStyle: flags=0x00000000
+      spec resource 0x7f01000f com.freedom:attr/queryPatterns: flags=0x00000000
+      spec resource 0x7f010010 com.freedom:attr/shortcutMatchRequired: flags=0x00000000
+      spec resource 0x7f010011 com.freedom:attr/ttcIndex: flags=0x00000000
+      config (default):
+        resource 0x7f010000 com.freedom:attr/alpha: <bag>
+        resource 0x7f010001 com.freedom:attr/font: <bag>
+        resource 0x7f010002 com.freedom:attr/fontProviderAuthority: <bag>
+        resource 0x7f010003 com.freedom:attr/fontProviderCerts: <bag>
+        resource 0x7f010004 com.freedom:attr/fontProviderFallbackQuery: <bag>
+        resource 0x7f010005 com.freedom:attr/fontProviderFetchStrategy: <bag>
+        resource 0x7f010006 com.freedom:attr/fontProviderFetchTimeout: <bag>
+        resource 0x7f010007 com.freedom:attr/fontProviderPackage: <bag>
+        resource 0x7f010008 com.freedom:attr/fontProviderQuery: <bag>
+        resource 0x7f010009 com.freedom:attr/fontProviderSystemFontFamily: <bag>
+        resource 0x7f01000a com.freedom:attr/fontStyle: <bag>
+        resource 0x7f01000b com.freedom:attr/fontVariationSettings: <bag>
+        resource 0x7f01000c com.freedom:attr/fontWeight: <bag>
+        resource 0x7f01000d com.freedom:attr/lStar: <bag>
+        resource 0x7f01000e com.freedom:attr/nestedScrollViewStyle: <bag>
+        resource 0x7f01000f com.freedom:attr/queryPatterns: <bag>
+        resource 0x7f010010 com.freedom:attr/shortcutMatchRequired: <bag>
+        resource 0x7f010011 com.freedom:attr/ttcIndex: <bag>
+    type 1 configCount=1 entryCount=28
+      spec resource 0x7f020000 com.freedom:color/androidx_core_ripple_material_light: flags=0x00000000
+      spec resource 0x7f020001 com.freedom:color/androidx_core_secondary_text_default_material_light: flags=0x00000000
+      spec resource 0x7f020002 com.freedom:color/call_notification_answer_color: flags=0x00000000
+      spec resource 0x7f020003 com.freedom:color/call_notification_decline_color: flags=0x00000000
+      spec resource 0x7f020004 com.freedom:color/freedom_accent_dark: flags=0x00000000
+      spec resource 0x7f020005 com.freedom:color/freedom_age_input: flags=0x00000000
+      spec resource 0x7f020006 com.freedom:color/freedom_age_stroke: flags=0x00000000
+      spec resource 0x7f020007 com.freedom:color/freedom_background: flags=0x00000000
+      spec resource 0x7f020008 com.freedom:color/freedom_dark_panel: flags=0x00000000
+      spec resource 0x7f020009 com.freedom:color/freedom_divider: flags=0x00000000
+      spec resource 0x7f02000a com.freedom:color/freedom_error: flags=0x00000000
+      spec resource 0x7f02000b com.freedom:color/freedom_forest: flags=0x00000000
+      spec resource 0x7f02000c com.freedom:color/freedom_forest_dark: flags=0x00000000
+      spec resource 0x7f02000d com.freedom:color/freedom_lime: flags=0x00000000
+      spec resource 0x7f02000e com.freedom:color/freedom_lime_dark: flags=0x00000000
+      spec resource 0x7f02000f com.freedom:color/freedom_lime_wash: flags=0x00000000
+      spec resource 0x7f020010 com.freedom:color/freedom_muted: flags=0x00000000
+      spec resource 0x7f020011 com.freedom:color/freedom_panel_divider: flags=0x00000000
+      spec resource 0x7f020012 com.freedom:color/freedom_panel_error: flags=0x00000000
+      spec resource 0x7f020013 com.freedom:color/freedom_panel_muted: flags=0x00000000
+      spec resource 0x7f020014 com.freedom:color/freedom_panel_switch_track_on: flags=0x00000000
+      spec resource 0x7f020015 com.freedom:color/freedom_run_attention: flags=0x00000000
+      spec resource 0x7f020016 com.freedom:color/freedom_run_pressed: flags=0x00000000
+      spec resource 0x7f020017 com.freedom:color/freedom_run_waiting: flags=0x00000000
+      spec resource 0x7f020018 com.freedom:color/freedom_secondary: flags=0x00000000
+      spec resource 0x7f020019 com.freedom:color/freedom_surface: flags=0x00000000
+      spec resource 0x7f02001a com.freedom:color/notification_action_color_filter: flags=0x00000000
+      spec resource 0x7f02001b com.freedom:color/notification_icon_bg_color: flags=0x00000000
+      config (default):
+        resource 0x7f020000 com.freedom:color/androidx_core_ripple_material_light: t=0x1c d=0x1f000000 (s=0x0008 r=0x00)
+        resource 0x7f020001 com.freedom:color/androidx_core_secondary_text_default_material_light: t=0x1c d=0x8a000000 (s=0x0008 r=0x00)
+        resource 0x7f020002 com.freedom:color/call_notification_answer_color: t=0x1d d=0xff1d873b (s=0x0008 r=0x00)
+        resource 0x7f020003 com.freedom:color/call_notification_decline_color: t=0x1d d=0xffd93025 (s=0x0008 r=0x00)
+        resource 0x7f020004 com.freedom:color/freedom_accent_dark: t=0x1d d=0xff718e22 (s=0x0008 r=0x00)
+        resource 0x7f020005 com.freedom:color/freedom_age_input: t=0x1d d=0xff2d3931 (s=0x0008 r=0x00)
+        resource 0x7f020006 com.freedom:color/freedom_age_stroke: t=0x1d d=0xff68736a (s=0x0008 r=0x00)
+        resource 0x7f020007 com.freedom:color/freedom_background: t=0x1d d=0xfff8f7f0 (s=0x0008 r=0x00)
+        resource 0x7f020008 com.freedom:color/freedom_dark_panel: t=0x1d d=0xff202a24 (s=0x0008 r=0x00)
+        resource 0x7f020009 com.freedom:color/freedom_divider: t=0x1d d=0xffdde2d8 (s=0x0008 r=0x00)
+        resource 0x7f02000a com.freedom:color/freedom_error: t=0x1d d=0xff9b5145 (s=0x0008 r=0x00)
+        resource 0x7f02000b com.freedom:color/freedom_forest: t=0x1d d=0xff23372b (s=0x0008 r=0x00)
+        resource 0x7f02000c com.freedom:color/freedom_forest_dark: t=0x1d d=0xff17281f (s=0x0008 r=0x00)
+        resource 0x7f02000d com.freedom:color/freedom_lime: t=0x1d d=0xffd8ef68 (s=0x0008 r=0x00)
+        resource 0x7f02000e com.freedom:color/freedom_lime_dark: t=0x1d d=0xffa5c331 (s=0x0008 r=0x00)
+        resource 0x7f02000f com.freedom:color/freedom_lime_wash: t=0x1d d=0xffeaf2cf (s=0x0008 r=0x00)
+        resource 0x7f020010 com.freedom:color/freedom_muted: t=0x1d d=0xff7d887e (s=0x0008 r=0x00)
+        resource 0x7f020011 com.freedom:color/freedom_panel_divider: t=0x1d d=0xff465149 (s=0x0008 r=0x00)
+        resource 0x7f020012 com.freedom:color/freedom_panel_error: t=0x1d d=0xffffb4a6 (s=0x0008 r=0x00)
+        resource 0x7f020013 com.freedom:color/freedom_panel_muted: t=0x1d d=0xffb7c0b5 (s=0x0008 r=0x00)
+        resource 0x7f020014 com.freedom:color/freedom_panel_switch_track_on: t=0x1d d=0xff527b46 (s=0x0008 r=0x00)
+        resource 0x7f020015 com.freedom:color/freedom_run_attention: t=0x1d d=0xffff3b30 (s=0x0008 r=0x00)
+        resource 0x7f020016 com.freedom:color/freedom_run_pressed: t=0x1d d=0xff35443a (s=0x0008 r=0x00)
+        resource 0x7f020017 com.freedom:color/freedom_run_waiting: t=0x1d d=0xfff4c84c (s=0x0008 r=0x00)
+        resource 0x7f020018 com.freedom:color/freedom_secondary: t=0x1d d=0xff56665b (s=0x0008 r=0x00)
+        resource 0x7f020019 com.freedom:color/freedom_surface: t=0x1d d=0xfffbfaf5 (s=0x0008 r=0x00)
+        resource 0x7f02001a com.freedom:color/notification_action_color_filter: t=0x01 d=0x7f020001 (s=0x0008 r=0x00)
+        resource 0x7f02001b com.freedom:color/notification_icon_bg_color: t=0x1c d=0xff9e9e9e (s=0x0008 r=0x00)
+    type 2 configCount=1 entryCount=22
+      spec resource 0x7f030000 com.freedom:dimen/compat_button_inset_horizontal_material: flags=0x00000000
+      spec resource 0x7f030001 com.freedom:dimen/compat_button_inset_vertical_material: flags=0x00000000
+      spec resource 0x7f030002 com.freedom:dimen/compat_button_padding_horizontal_material: flags=0x00000000
+      spec resource 0x7f030003 com.freedom:dimen/compat_button_padding_vertical_material: flags=0x00000000
+      spec resource 0x7f030004 com.freedom:dimen/compat_control_corner_material: flags=0x00000000
+      spec resource 0x7f030005 com.freedom:dimen/compat_notification_large_icon_max_height: flags=0x00000000
+      spec resource 0x7f030006 com.freedom:dimen/compat_notification_large_icon_max_width: flags=0x00000000
+      spec resource 0x7f030007 com.freedom:dimen/notification_action_icon_size: flags=0x00000000
+      spec resource 0x7f030008 com.freedom:dimen/notification_action_text_size: flags=0x00000000
+      spec resource 0x7f030009 com.freedom:dimen/notification_big_circle_margin: flags=0x00000000
+      spec resource 0x7f03000a com.freedom:dimen/notification_content_margin_start: flags=0x00000000
+      spec resource 0x7f03000b com.freedom:dimen/notification_large_icon_height: flags=0x00000000
+      spec resource 0x7f03000c com.freedom:dimen/notification_large_icon_width: flags=0x00000000
+      spec resource 0x7f03000d com.freedom:dimen/notification_main_column_padding_top: flags=0x00000000
+      spec resource 0x7f03000e com.freedom:dimen/notification_media_narrow_margin: flags=0x00000000
+      spec resource 0x7f03000f com.freedom:dimen/notification_right_icon_size: flags=0x00000000
+      spec resource 0x7f030010 com.freedom:dimen/notification_right_side_padding_top: flags=0x00000000
+      spec resource 0x7f030011 com.freedom:dimen/notification_small_icon_background_padding: flags=0x00000000
+      spec resource 0x7f030012 com.freedom:dimen/notification_small_icon_size_as_large: flags=0x00000000
+      spec resource 0x7f030013 com.freedom:dimen/notification_subtext_size: flags=0x00000000
+      spec resource 0x7f030014 com.freedom:dimen/notification_top_pad: flags=0x00000000
+      spec resource 0x7f030015 com.freedom:dimen/notification_top_pad_large_text: flags=0x00000000
+      config (default):
+        resource 0x7f030000 com.freedom:dimen/compat_button_inset_horizontal_material: t=0x05 d=0x00000401 (s=0x0008 r=0x00)
+        resource 0x7f030001 com.freedom:dimen/compat_button_inset_vertical_material: t=0x05 d=0x00000601 (s=0x0008 r=0x00)
+        resource 0x7f030002 com.freedom:dimen/compat_button_padding_horizontal_material: t=0x05 d=0x00000801 (s=0x0008 r=0x00)
+        resource 0x7f030003 com.freedom:dimen/compat_button_padding_vertical_material: t=0x05 d=0x00000401 (s=0x0008 r=0x00)
+        resource 0x7f030004 com.freedom:dimen/compat_control_corner_material: t=0x05 d=0x00000201 (s=0x0008 r=0x00)
+        resource 0x7f030005 com.freedom:dimen/compat_notification_large_icon_max_height: t=0x05 d=0x00014001 (s=0x0008 r=0x00)
+        resource 0x7f030006 com.freedom:dimen/compat_notification_large_icon_max_width: t=0x05 d=0x00014001 (s=0x0008 r=0x00)
+        resource 0x7f030007 com.freedom:dimen/notification_action_icon_size: t=0x05 d=0x00002001 (s=0x0008 r=0x00)
+        resource 0x7f030008 com.freedom:dimen/notification_action_text_size: t=0x05 d=0x00000d02 (s=0x0008 r=0x00)
+        resource 0x7f030009 com.freedom:dimen/notification_big_circle_margin: t=0x05 d=0x00000c01 (s=0x0008 r=0x00)
+        resource 0x7f03000a com.freedom:dimen/notification_content_margin_start: t=0x05 d=0x00000001 (s=0x0008 r=0x00)
+        resource 0x7f03000b com.freedom:dimen/notification_large_icon_height: t=0x05 d=0x00004001 (s=0x0008 r=0x00)
+        resource 0x7f03000c com.freedom:dimen/notification_large_icon_width: t=0x05 d=0x00004001 (s=0x0008 r=0x00)
+        resource 0x7f03000d com.freedom:dimen/notification_main_column_padding_top: t=0x05 d=0x00000001 (s=0x0008 r=0x00)
+        resource 0x7f03000e com.freedom:dimen/notification_media_narrow_margin: t=0x05 d=0x00000c01 (s=0x0008 r=0x00)
+        resource 0x7f03000f com.freedom:dimen/notification_right_icon_size: t=0x05 d=0x00001001 (s=0x0008 r=0x00)
+        resource 0x7f030010 com.freedom:dimen/notification_right_side_padding_top: t=0x05 d=0x00000401 (s=0x0008 r=0x00)
+        resource 0x7f030011 com.freedom:dimen/notification_small_icon_background_padding: t=0x05 d=0x00000301 (s=0x0008 r=0x00)
+        resource 0x7f030012 com.freedom:dimen/notification_small_icon_size_as_large: t=0x05 d=0x00001801 (s=0x0008 r=0x00)
+        resource 0x7f030013 com.freedom:dimen/notification_subtext_size: t=0x05 d=0x00000d02 (s=0x0008 r=0x00)
+        resource 0x7f030014 com.freedom:dimen/notification_top_pad: t=0x05 d=0x00000a01 (s=0x0008 r=0x00)
+        resource 0x7f030015 com.freedom:dimen/notification_top_pad_large_text: t=0x05 d=0x00000501 (s=0x0008 r=0x00)
+    type 3 configCount=5 entryCount=25
+      spec resource 0x7f040000 com.freedom:drawable/bg_freedom_dialog: flags=0x00000000
+      spec resource 0x7f040001 com.freedom:drawable/ic_call_answer: flags=0x00000000
+      spec resource 0x7f040002 com.freedom:drawable/ic_call_answer_low: flags=0x00000000
+      spec resource 0x7f040003 com.freedom:drawable/ic_call_answer_video: flags=0x00000000
+      spec resource 0x7f040004 com.freedom:drawable/ic_call_answer_video_low: flags=0x00000000
+      spec resource 0x7f040005 com.freedom:drawable/ic_call_decline: flags=0x00000000
+      spec resource 0x7f040006 com.freedom:drawable/ic_call_decline_low: flags=0x00000000
+      spec resource 0x7f040007 com.freedom:drawable/ic_freedom: flags=0x00000000
+      spec resource 0x7f040008 com.freedom:drawable/ic_freedom_master: flags=0x00000000
+      spec resource 0x7f040009 com.freedom:drawable/ic_home_chevron: flags=0x00000000
+      spec resource 0x7f04000a com.freedom:drawable/ic_run_start: flags=0x00000000
+      spec resource 0x7f04000b com.freedom:drawable/ic_run_stop: flags=0x00000000
+      spec resource 0x7f04000c com.freedom:drawable/notification_action_background: flags=0x00000000
+      spec resource 0x7f04000d com.freedom:drawable/notification_bg: flags=0x00000000
+      spec resource 0x7f04000e com.freedom:drawable/notification_bg_low: flags=0x00000000
+      spec resource 0x7f04000f com.freedom:drawable/notification_bg_low_normal: flags=0x00000100
+      spec resource 0x7f040010 com.freedom:drawable/notification_bg_low_pressed: flags=0x00000100
+      spec resource 0x7f040011 com.freedom:drawable/notification_bg_normal: flags=0x00000100
+      spec resource 0x7f040012 com.freedom:drawable/notification_bg_normal_pressed: flags=0x00000100
+      spec resource 0x7f040013 com.freedom:drawable/notification_icon_background: flags=0x00000000
+      spec resource 0x7f040014 com.freedom:drawable/notification_oversize_large_icon_bg: flags=0x00000000
+      spec resource 0x7f040015 com.freedom:drawable/notification_template_icon_bg: flags=0x00000000
+      spec resource 0x7f040016 com.freedom:drawable/notification_template_icon_low_bg: flags=0x00000000
+      spec resource 0x7f040017 com.freedom:drawable/notification_tile_bg: flags=0x00000000
+      spec resource 0x7f040018 com.freedom:drawable/notify_panel_notification_icon_bg: flags=0x00000100
+      config (default):
+        resource 0x7f040000 com.freedom:drawable/bg_freedom_dialog: t=0x03 d=0x00000014 (s=0x0008 r=0x00)
+        resource 0x7f040001 com.freedom:drawable/ic_call_answer: t=0x03 d=0x00000015 (s=0x0008 r=0x00)
+        resource 0x7f040002 com.freedom:drawable/ic_call_answer_low: t=0x03 d=0x00000016 (s=0x0008 r=0x00)
+        resource 0x7f040003 com.freedom:drawable/ic_call_answer_video: t=0x03 d=0x00000017 (s=0x0008 r=0x00)
+        resource 0x7f040004 com.freedom:drawable/ic_call_answer_video_low: t=0x03 d=0x00000018 (s=0x0008 r=0x00)
+        resource 0x7f040005 com.freedom:drawable/ic_call_decline: t=0x03 d=0x00000019 (s=0x0008 r=0x00)
+        resource 0x7f040006 com.freedom:drawable/ic_call_decline_low: t=0x03 d=0x0000001a (s=0x0008 r=0x00)
+        resource 0x7f040007 com.freedom:drawable/ic_freedom: t=0x03 d=0x0000001b (s=0x0008 r=0x00)
+        resource 0x7f040009 com.freedom:drawable/ic_home_chevron: t=0x03 d=0x0000001c (s=0x0008 r=0x00)
+        resource 0x7f04000a com.freedom:drawable/ic_run_start: t=0x03 d=0x0000001d (s=0x0008 r=0x00)
+        resource 0x7f04000b com.freedom:drawable/ic_run_stop: t=0x03 d=0x0000001e (s=0x0008 r=0x00)
+        resource 0x7f04000c com.freedom:drawable/notification_action_background: t=0x03 d=0x0000000e (s=0x0008 r=0x00)
+        resource 0x7f04000d com.freedom:drawable/notification_bg: t=0x03 d=0x0000001f (s=0x0008 r=0x00)
+        resource 0x7f04000e com.freedom:drawable/notification_bg_low: t=0x03 d=0x00000020 (s=0x0008 r=0x00)
+        resource 0x7f040013 com.freedom:drawable/notification_icon_background: t=0x03 d=0x00000021 (s=0x0008 r=0x00)
+        resource 0x7f040015 com.freedom:drawable/notification_template_icon_bg: t=0x1c d=0x3333b5e5 (s=0x0008 r=0x00)
+        resource 0x7f040016 com.freedom:drawable/notification_template_icon_low_bg: t=0x1c d=0x0cffffff (s=0x0008 r=0x00)
+        resource 0x7f040017 com.freedom:drawable/notification_tile_bg: t=0x03 d=0x00000022 (s=0x0008 r=0x00)
+      config mdpi:
+        resource 0x7f04000f com.freedom:drawable/notification_bg_low_normal: t=0x03 d=0x00000008 (s=0x0008 r=0x00)
+        resource 0x7f040010 com.freedom:drawable/notification_bg_low_pressed: t=0x03 d=0x00000009 (s=0x0008 r=0x00)
+        resource 0x7f040011 com.freedom:drawable/notification_bg_normal: t=0x03 d=0x0000000a (s=0x0008 r=0x00)
+        resource 0x7f040012 com.freedom:drawable/notification_bg_normal_pressed: t=0x03 d=0x0000000b (s=0x0008 r=0x00)
+        resource 0x7f040018 com.freedom:drawable/notify_panel_notification_icon_bg: t=0x03 d=0x0000000c (s=0x0008 r=0x00)
+      config hdpi:
+        resource 0x7f04000f com.freedom:drawable/notification_bg_low_normal: t=0x03 d=0x00000002 (s=0x0008 r=0x00)
+        resource 0x7f040010 com.freedom:drawable/notification_bg_low_pressed: t=0x03 d=0x00000003 (s=0x0008 r=0x00)
+        resource 0x7f040011 com.freedom:drawable/notification_bg_normal: t=0x03 d=0x00000004 (s=0x0008 r=0x00)
+        resource 0x7f040012 com.freedom:drawable/notification_bg_normal_pressed: t=0x03 d=0x00000005 (s=0x0008 r=0x00)
+        resource 0x7f040014 com.freedom:drawable/notification_oversize_large_icon_bg: t=0x03 d=0x00000006 (s=0x0008 r=0x00)
+        resource 0x7f040018 com.freedom:drawable/notify_panel_notification_icon_bg: t=0x03 d=0x00000007 (s=0x0008 r=0x00)
+      config xhdpi:
+        resource 0x7f04000f com.freedom:drawable/notification_bg_low_normal: t=0x03 d=0x0000000f (s=0x0008 r=0x00)
+        resource 0x7f040010 com.freedom:drawable/notification_bg_low_pressed: t=0x03 d=0x00000010 (s=0x0008 r=0x00)
+        resource 0x7f040011 com.freedom:drawable/notification_bg_normal: t=0x03 d=0x00000011 (s=0x0008 r=0x00)
+        resource 0x7f040012 com.freedom:drawable/notification_bg_normal_pressed: t=0x03 d=0x00000012 (s=0x0008 r=0x00)
+        resource 0x7f040018 com.freedom:drawable/notify_panel_notification_icon_bg: t=0x03 d=0x00000013 (s=0x0008 r=0x00)
+      config nodpi:
+        resource 0x7f040008 com.freedom:drawable/ic_freedom_master: t=0x03 d=0x0000000d (s=0x0008 r=0x00)
+    type 4 configCount=1 entryCount=75
+      spec resource 0x7f050000 com.freedom:id/accessibility_action_clickable_span: flags=0x00000000
+      spec resource 0x7f050001 com.freedom:id/accessibility_custom_action_0: flags=0x00000000
+      spec resource 0x7f050002 com.freedom:id/accessibility_custom_action_1: flags=0x00000000
+      spec resource 0x7f050003 com.freedom:id/accessibility_custom_action_10: flags=0x00000000
+      spec resource 0x7f050004 com.freedom:id/accessibility_custom_action_11: flags=0x00000000
+      spec resource 0x7f050005 com.freedom:id/accessibility_custom_action_12: flags=0x00000000
+      spec resource 0x7f050006 com.freedom:id/accessibility_custom_action_13: flags=0x00000000
+      spec resource 0x7f050007 com.freedom:id/accessibility_custom_action_14: flags=0x00000000
+      spec resource 0x7f050008 com.freedom:id/accessibility_custom_action_15: flags=0x00000000
+      spec resource 0x7f050009 com.freedom:id/accessibility_custom_action_16: flags=0x00000000
+      spec resource 0x7f05000a com.freedom:id/accessibility_custom_action_17: flags=0x00000000
+      spec resource 0x7f05000b com.freedom:id/accessibility_custom_action_18: flags=0x00000000
+      spec resource 0x7f05000c com.freedom:id/accessibility_custom_action_19: flags=0x00000000
+      spec resource 0x7f05000d com.freedom:id/accessibility_custom_action_2: flags=0x00000000
+      spec resource 0x7f05000e com.freedom:id/accessibility_custom_action_20: flags=0x00000000
+      spec resource 0x7f05000f com.freedom:id/accessibility_custom_action_21: flags=0x00000000
+      spec resource 0x7f050010 com.freedom:id/accessibility_custom_action_22: flags=0x00000000
+      spec resource 0x7f050011 com.freedom:id/accessibility_custom_action_23: flags=0x00000000
+      spec resource 0x7f050012 com.freedom:id/accessibility_custom_action_24: flags=0x00000000
+      spec resource 0x7f050013 com.freedom:id/accessibility_custom_action_25: flags=0x00000000
+      spec resource 0x7f050014 com.freedom:id/accessibility_custom_action_26: flags=0x00000000
+      spec resource 0x7f050015 com.freedom:id/accessibility_custom_action_27: flags=0x00000000
+      spec resource 0x7f050016 com.freedom:id/accessibility_custom_action_28: flags=0x00000000
+      spec resource 0x7f050017 com.freedom:id/accessibility_custom_action_29: flags=0x00000000
+      spec resource 0x7f050018 com.freedom:id/accessibility_custom_action_3: flags=0x00000000
+      spec resource 0x7f050019 com.freedom:id/accessibility_custom_action_30: flags=0x00000000
+      spec resource 0x7f05001a com.freedom:id/accessibility_custom_action_31: flags=0x00000000
+      spec resource 0x7f05001b com.freedom:id/accessibility_custom_action_4: flags=0x00000000
+      spec resource 0x7f05001c com.freedom:id/accessibility_custom_action_5: flags=0x00000000
+      spec resource 0x7f05001d com.freedom:id/accessibility_custom_action_6: flags=0x00000000
+      spec resource 0x7f05001e com.freedom:id/accessibility_custom_action_7: flags=0x00000000
+      spec resource 0x7f05001f com.freedom:id/accessibility_custom_action_8: flags=0x00000000
+      spec resource 0x7f050020 com.freedom:id/accessibility_custom_action_9: flags=0x00000000
+      spec resource 0x7f050021 com.freedom:id/action_container: flags=0x00000000
+      spec resource 0x7f050022 com.freedom:id/action_divider: flags=0x00000000
+      spec resource 0x7f050023 com.freedom:id/action_image: flags=0x00000000
+      spec resource 0x7f050024 com.freedom:id/action_text: flags=0x00000000
+      spec resource 0x7f050025 com.freedom:id/actions: flags=0x00000000
+      spec resource 0x7f050026 com.freedom:id/async: flags=0x00000000
+      spec resource 0x7f050027 com.freedom:id/blocking: flags=0x00000000
+      spec resource 0x7f050028 com.freedom:id/chronometer: flags=0x00000000
+      spec resource 0x7f050029 com.freedom:id/dialog_button: flags=0x00000000
+      spec resource 0x7f05002a com.freedom:id/edit_text_id: flags=0x00000000
+      spec resource 0x7f05002b com.freedom:id/forever: flags=0x00000000
+      spec resource 0x7f05002c com.freedom:id/hide_ime_id: flags=0x00000000
+      spec resource 0x7f05002d com.freedom:id/icon: flags=0x00000000
+      spec resource 0x7f05002e com.freedom:id/icon_group: flags=0x00000000
+      spec resource 0x7f05002f com.freedom:id/info: flags=0x00000000
+      spec resource 0x7f050030 com.freedom:id/italic: flags=0x00000000
+      spec resource 0x7f050031 com.freedom:id/line1: flags=0x00000000
+      spec resource 0x7f050032 com.freedom:id/line3: flags=0x00000000
+      spec resource 0x7f050033 com.freedom:id/normal: flags=0x00000000
+      spec resource 0x7f050034 com.freedom:id/notification_background: flags=0x00000000
+      spec resource 0x7f050035 com.freedom:id/notification_main_column: flags=0x00000000
+      spec resource 0x7f050036 com.freedom:id/notification_main_column_container: flags=0x00000000
+      spec resource 0x7f050037 com.freedom:id/right_icon: flags=0x00000000
+      spec resource 0x7f050038 com.freedom:id/right_side: flags=0x00000000
+      spec resource 0x7f050039 com.freedom:id/tag_accessibility_actions: flags=0x00000000
+      spec resource 0x7f05003a com.freedom:id/tag_accessibility_clickable_spans: flags=0x00000000
+      spec resource 0x7f05003b com.freedom:id/tag_accessibility_heading: flags=0x00000000
+      spec resource 0x7f05003c com.freedom:id/tag_accessibility_pane_title: flags=0x00000000
+      spec resource 0x7f05003d com.freedom:id/tag_on_apply_window_listener: flags=0x00000000
+      spec resource 0x7f05003e com.freedom:id/tag_on_receive_content_listener: flags=0x00000000
+      spec resource 0x7f05003f com.freedom:id/tag_on_receive_content_mime_types: flags=0x00000000
+      spec resource 0x7f050040 com.freedom:id/tag_screen_reader_focusable: flags=0x00000000
+      spec resource 0x7f050041 com.freedom:id/tag_state_description: flags=0x00000000
+      spec resource 0x7f050042 com.freedom:id/tag_transition_group: flags=0x00000000
+      spec resource 0x7f050043 com.freedom:id/tag_unhandled_key_event_manager: flags=0x00000000
+      spec resource 0x7f050044 com.freedom:id/tag_unhandled_key_listeners: flags=0x00000000
+      spec resource 0x7f050045 com.freedom:id/tag_window_insets_animation_callback: flags=0x00000000
+      spec resource 0x7f050046 com.freedom:id/text: flags=0x00000000
+      spec resource 0x7f050047 com.freedom:id/text2: flags=0x00000000
+      spec resource 0x7f050048 com.freedom:id/time: flags=0x00000000
+      spec resource 0x7f050049 com.freedom:id/title: flags=0x00000000
+      spec resource 0x7f05004a com.freedom:id/view_tree_lifecycle_owner: flags=0x00000000
+      config (default):
+        resource 0x7f050000 com.freedom:id/accessibility_action_clickable_span: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050001 com.freedom:id/accessibility_custom_action_0: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050002 com.freedom:id/accessibility_custom_action_1: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050003 com.freedom:id/accessibility_custom_action_10: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050004 com.freedom:id/accessibility_custom_action_11: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050005 com.freedom:id/accessibility_custom_action_12: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050006 com.freedom:id/accessibility_custom_action_13: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050007 com.freedom:id/accessibility_custom_action_14: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050008 com.freedom:id/accessibility_custom_action_15: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050009 com.freedom:id/accessibility_custom_action_16: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05000a com.freedom:id/accessibility_custom_action_17: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05000b com.freedom:id/accessibility_custom_action_18: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05000c com.freedom:id/accessibility_custom_action_19: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05000d com.freedom:id/accessibility_custom_action_2: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05000e com.freedom:id/accessibility_custom_action_20: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05000f com.freedom:id/accessibility_custom_action_21: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050010 com.freedom:id/accessibility_custom_action_22: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050011 com.freedom:id/accessibility_custom_action_23: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050012 com.freedom:id/accessibility_custom_action_24: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050013 com.freedom:id/accessibility_custom_action_25: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050014 com.freedom:id/accessibility_custom_action_26: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050015 com.freedom:id/accessibility_custom_action_27: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050016 com.freedom:id/accessibility_custom_action_28: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050017 com.freedom:id/accessibility_custom_action_29: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050018 com.freedom:id/accessibility_custom_action_3: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050019 com.freedom:id/accessibility_custom_action_30: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05001a com.freedom:id/accessibility_custom_action_31: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05001b com.freedom:id/accessibility_custom_action_4: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05001c com.freedom:id/accessibility_custom_action_5: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05001d com.freedom:id/accessibility_custom_action_6: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05001e com.freedom:id/accessibility_custom_action_7: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05001f com.freedom:id/accessibility_custom_action_8: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050020 com.freedom:id/accessibility_custom_action_9: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050021 com.freedom:id/action_container: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050022 com.freedom:id/action_divider: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050023 com.freedom:id/action_image: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050024 com.freedom:id/action_text: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050025 com.freedom:id/actions: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050026 com.freedom:id/async: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050027 com.freedom:id/blocking: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050028 com.freedom:id/chronometer: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050029 com.freedom:id/dialog_button: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05002a com.freedom:id/edit_text_id: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05002b com.freedom:id/forever: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05002c com.freedom:id/hide_ime_id: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05002d com.freedom:id/icon: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05002e com.freedom:id/icon_group: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05002f com.freedom:id/info: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050030 com.freedom:id/italic: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050031 com.freedom:id/line1: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050032 com.freedom:id/line3: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050033 com.freedom:id/normal: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050034 com.freedom:id/notification_background: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050035 com.freedom:id/notification_main_column: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050036 com.freedom:id/notification_main_column_container: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050037 com.freedom:id/right_icon: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050038 com.freedom:id/right_side: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050039 com.freedom:id/tag_accessibility_actions: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05003a com.freedom:id/tag_accessibility_clickable_spans: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05003b com.freedom:id/tag_accessibility_heading: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05003c com.freedom:id/tag_accessibility_pane_title: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05003d com.freedom:id/tag_on_apply_window_listener: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05003e com.freedom:id/tag_on_receive_content_listener: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05003f com.freedom:id/tag_on_receive_content_mime_types: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050040 com.freedom:id/tag_screen_reader_focusable: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050041 com.freedom:id/tag_state_description: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050042 com.freedom:id/tag_transition_group: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050043 com.freedom:id/tag_unhandled_key_event_manager: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050044 com.freedom:id/tag_unhandled_key_listeners: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050045 com.freedom:id/tag_window_insets_animation_callback: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050046 com.freedom:id/text: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050047 com.freedom:id/text2: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050048 com.freedom:id/time: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f050049 com.freedom:id/title: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f05004a com.freedom:id/view_tree_lifecycle_owner: t=0x12 d=0x00000000 (s=0x0008 r=0x00)
+    type 5 configCount=1 entryCount=1
+      spec resource 0x7f060000 com.freedom:integer/status_bar_notification_info_maxnum: flags=0x00000000
+      config (default):
+        resource 0x7f060000 com.freedom:integer/status_bar_notification_info_maxnum: t=0x10 d=0x000003e7 (s=0x0008 r=0x00)
+    type 6 configCount=1 entryCount=9
+      spec resource 0x7f070000 com.freedom:layout/custom_dialog: flags=0x00000000
+      spec resource 0x7f070001 com.freedom:layout/ime_base_split_test_activity: flags=0x00000000
+      spec resource 0x7f070002 com.freedom:layout/ime_secondary_split_test_activity: flags=0x00000000
+      spec resource 0x7f070003 com.freedom:layout/notification_action: flags=0x00000000
+      spec resource 0x7f070004 com.freedom:layout/notification_action_tombstone: flags=0x00000000
+      spec resource 0x7f070005 com.freedom:layout/notification_template_custom_big: flags=0x00000000
+      spec resource 0x7f070006 com.freedom:layout/notification_template_icon_group: flags=0x00000000
+      spec resource 0x7f070007 com.freedom:layout/notification_template_part_chronometer: flags=0x00000000
+      spec resource 0x7f070008 com.freedom:layout/notification_template_part_time: flags=0x00000000
+      config (default):
+        resource 0x7f070000 com.freedom:layout/custom_dialog: t=0x03 d=0x00000027 (s=0x0008 r=0x00)
+        resource 0x7f070001 com.freedom:layout/ime_base_split_test_activity: t=0x03 d=0x00000028 (s=0x0008 r=0x00)
+        resource 0x7f070002 com.freedom:layout/ime_secondary_split_test_activity: t=0x03 d=0x00000029 (s=0x0008 r=0x00)
+        resource 0x7f070003 com.freedom:layout/notification_action: t=0x03 d=0x00000023 (s=0x0008 r=0x00)
+        resource 0x7f070004 com.freedom:layout/notification_action_tombstone: t=0x03 d=0x00000024 (s=0x0008 r=0x00)
+        resource 0x7f070005 com.freedom:layout/notification_template_custom_big: t=0x03 d=0x00000025 (s=0x0008 r=0x00)
+        resource 0x7f070006 com.freedom:layout/notification_template_icon_group: t=0x03 d=0x00000026 (s=0x0008 r=0x00)
+        resource 0x7f070007 com.freedom:layout/notification_template_part_chronometer: t=0x03 d=0x0000002a (s=0x0008 r=0x00)
+        resource 0x7f070008 com.freedom:layout/notification_template_part_time: t=0x03 d=0x0000002b (s=0x0008 r=0x00)
+    type 7 configCount=86 entryCount=10
+      spec resource 0x7f080000 com.freedom:string/accessibility_service_description: flags=0x00000000
+      spec resource 0x7f080001 com.freedom:string/androidx_startup: flags=0x00000000
+      spec resource 0x7f080002 com.freedom:string/call_notification_answer_action: flags=0x00000004
+      spec resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: flags=0x00000004
+      spec resource 0x7f080004 com.freedom:string/call_notification_decline_action: flags=0x00000004
+      spec resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: flags=0x00000004
+      spec resource 0x7f080006 com.freedom:string/call_notification_incoming_text: flags=0x00000004
+      spec resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: flags=0x00000004
+      spec resource 0x7f080008 com.freedom:string/call_notification_screening_text: flags=0x00000004
+      spec resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: flags=0x00000004
+      config (default):
+        resource 0x7f080000 com.freedom:string/accessibility_service_description: t=0x03 d=0x00000000 (s=0x0008 r=0x00)
+        resource 0x7f080001 com.freedom:string/androidx_startup: t=0x03 d=0x00000001 (s=0x0008 r=0x00)
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000021f (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000220 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001f3 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000222 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001f4 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000224 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ca:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000031 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000035 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000030 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000002f (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000034 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000033 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000032 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config da:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000037 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000036 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000003b (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000003a (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000039 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000038 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config fa:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000042 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000041 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000003f (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000040 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000003d (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000003c (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000003e (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ja:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000044 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000043 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000045 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000049 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000046 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000048 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000047 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ka:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000004d (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x0000004b (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000004e (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000004a (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000050 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000004c (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000004f (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config pa:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000054 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000056 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000053 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000057 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000051 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000055 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000052 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ta:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000005d (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x0000005e (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000005c (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000005b (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000058 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000005a (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000059 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config nb:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000064 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000005f (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000062 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000061 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000063 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000060 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config be:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000065 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000068 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000066 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000069 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000006a (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000067 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000006b (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config de:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000006e (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000006c (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000006f (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000070 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000006d (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000071 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ne:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000075 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000078 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000074 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000076 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000072 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000077 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000073 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x0000014b (s=0x0008 r=0x00)
+      config te:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000007d (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x0000007f (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000007b (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000007e (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000079 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000007c (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000007a (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config af:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000081 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000087 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000084 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000082 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000085 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000083 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config bg:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000008b (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000088 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000008c (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000008a (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000089 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000008e (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000008d (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config th:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000091 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000093 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000090 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000092 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000095 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000094 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000008f (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config fi:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000009b (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000096 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000098 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000099 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000097 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000009a (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config hi:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000a0 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000000a2 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000009c (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000009f (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000009d (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000a1 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000009e (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config si:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000a7 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000000a9 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000a6 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000a8 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000a3 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000a5 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000a4 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config vi:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000ad (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000ae (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000ac (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000ab (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000aa (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000af (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config kk:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000b1 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000000b0 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000b5 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000b4 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000b3 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000b6 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000b2 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config mk:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000b9 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001d8 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000b8 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000bb (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000b7 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000bc (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000ba (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config sk:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000c1 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000bd (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000c2 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000c0 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000be (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000bf (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config uk:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000c7 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000000c6 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000c8 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000c9 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000c4 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000c3 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000c5 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config el:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000ca (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000000cc (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000cb (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000d0 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000ce (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000cf (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000cd (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config gl:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000d4 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000035 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000d6 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000216 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000d3 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000d2 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000d5 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x000000d1 (s=0x0008 r=0x00)
+      config ml:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000db (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000000dc (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000da (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000d9 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000d7 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000dd (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000d8 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config nl:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000df (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000e3 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000e2 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000e1 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000de (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000e0 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config pl:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000e5 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000000ea (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000e6 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000e8 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000e7 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000e9 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000e4 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config sl:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000ef (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000f0 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000ed (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000ec (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000eb (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000ee (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config tl:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000f5 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000f6 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000f1 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000f4 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000f2 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000f3 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config am:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000f7 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000000f9 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000fa (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000000f8 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000fc (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000fb (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000000fd (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config km:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000101 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000104 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000103 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000102 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000000ff (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000000fe (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000100 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config bn:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000107 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x0000010b (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000010a (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000108 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000105 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000109 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000106 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000172 (s=0x0008 r=0x00)
+      config in:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000010c (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000110 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000111 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000010e (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000010f (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000010d (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config kn:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000112 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000118 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000117 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000115 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000113 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000116 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000114 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config mn:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000011e (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001d8 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000011d (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000011c (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000011a (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000119 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000011b (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ko:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000125 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000120 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000011f (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000123 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000121 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000124 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000122 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config lo:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000012c (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000129 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000127 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000128 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000012b (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000012a (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000126 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ro:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000130 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000012f (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000132 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000012d (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000012e (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000131 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config sq:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000135 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000136 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000133 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000137 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000138 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000134 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ar:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000139 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x0000013b (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000013a (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000013c (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000013e (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000013d (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000013f (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config fr:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001fa (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001fb (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001f9 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001f8 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001f6 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001f5 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000140 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config hr:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000159 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000143 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000158 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000142 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000157 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000141 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000173 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config mr:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000146 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000149 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000148 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000147 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000144 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000014a (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000145 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x0000014b (s=0x0008 r=0x00)
+      config or:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000014e (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000151 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000014c (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000152 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000014d (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000150 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000014f (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config sr:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000000b9 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001d8 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000000b8 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000155 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000153 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000154 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000156 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config b+sr+Latn:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000159 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000158 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000015b (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000157 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000015a (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000015c (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config tr:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000162 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000161 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000160 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000015e (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000015d (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000015f (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ur:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000167 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x0000016a (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000168 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000169 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000164 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000166 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000165 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000163 (s=0x0008 r=0x00)
+      config as:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000016c (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000171 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000170 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000016e (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000016b (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000016f (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000016d (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000172 (s=0x0008 r=0x00)
+      config bs:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000159 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000174 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000015b (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000157 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000175 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000173 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config cs:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000179 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000176 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000017b (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000017a (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000177 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000178 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config es:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000021b (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000035 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000021a (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000216 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000219 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000218 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000217 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config is:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000017f (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x0000017e (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000017c (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000017d (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000181 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000182 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000180 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ms:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000010c (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000110 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000183 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000010e (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000010f (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000010d (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config et:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000189 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000184 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000186 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000187 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000185 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000188 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config it:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000018f (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000018e (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000018d (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000018b (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000018c (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000018a (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config lt:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000191 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000195 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000190 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000192 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000193 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000196 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000194 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config pt:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000211 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000035 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000215 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000213 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000210 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000212 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000214 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config eu:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000019b (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000199 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000198 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000197 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000019d (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000019a (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000019c (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config gu:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001a1 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001a3 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001a2 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001a4 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000019e (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001a0 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000019f (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config hu:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001a9 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001ab (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001a8 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001a5 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001a6 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001aa (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001a7 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ru:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001ae (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001d8 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001af (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001ad (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001ac (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001b0 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001b1 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x000000d1 (s=0x0008 r=0x00)
+      config zu:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001b5 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001b4 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001b8 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001b7 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001b2 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001b3 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001b6 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config lv:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001b9 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001bc (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001be (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001ba (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001bd (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001bb (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config sv:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000017f (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001bf (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001c2 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001c1 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001c3 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001c0 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config iw:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001c6 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001c5 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001c4 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001c7 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001c9 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001ca (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001c8 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config sw:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001cc (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001ce (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001cd (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001d0 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001cf (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001cb (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config hy:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001d6 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001d7 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001d3 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001d1 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001d4 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001d2 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001d5 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config ky:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001d9 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001d8 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001de (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001dc (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001dd (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001db (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001da (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config my:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001e0 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001e2 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001df (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001e1 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001e4 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001e3 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001e5 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x000001e6 (s=0x0008 r=0x00)
+      config az:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001e7 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001ec (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001e9 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001ea (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001e8 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001eb (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config uz:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001ed (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001f1 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001f2 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001ef (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001ee (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001f0 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config en-rCA:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000021f (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000220 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001f3 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000222 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001f4 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000224 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config fr-rCA:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001fa (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x000001fb (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001f9 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001f8 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x000001f6 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x000001f5 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001f7 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config en-rGB:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000021f (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000220 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000221 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000222 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000223 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000224 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config en-rXC:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x000001fd (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000203 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x000001ff (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x000001fe (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000200 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000202 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x000001fc (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000201 (s=0x0008 r=0x00)
+      config zh-rHK:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000206 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000208 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000209 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000205 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000204 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000048 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000207 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config zh-rCN:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000020b (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x0000020f (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000209 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x0000020a (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000020c (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000020e (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000020d (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config en-rIN:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000021f (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000220 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000221 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000222 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000223 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000224 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config pt-rBR:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000211 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000035 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000215 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000213 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000210 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000212 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000214 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config es-rUS:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000021b (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x0000021a (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000216 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000219 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000218 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000217 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config pt-rPT:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000211 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000035 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000215 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000213 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x0000021e (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x0000021d (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x0000021c (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config en-rAU:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x0000021f (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000086 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000220 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000221 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000222 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000223 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000224 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+      config zh-rTW:
+        resource 0x7f080002 com.freedom:string/call_notification_answer_action: t=0x03 d=0x00000206 (s=0x0008 r=0x00)
+        resource 0x7f080003 com.freedom:string/call_notification_answer_video_action: t=0x03 d=0x00000225 (s=0x0008 r=0x00)
+        resource 0x7f080004 com.freedom:string/call_notification_decline_action: t=0x03 d=0x00000209 (s=0x0008 r=0x00)
+        resource 0x7f080005 com.freedom:string/call_notification_hang_up_action: t=0x03 d=0x00000205 (s=0x0008 r=0x00)
+        resource 0x7f080006 com.freedom:string/call_notification_incoming_text: t=0x03 d=0x00000204 (s=0x0008 r=0x00)
+        resource 0x7f080007 com.freedom:string/call_notification_ongoing_text: t=0x03 d=0x00000048 (s=0x0008 r=0x00)
+        resource 0x7f080008 com.freedom:string/call_notification_screening_text: t=0x03 d=0x00000207 (s=0x0008 r=0x00)
+        resource 0x7f080009 com.freedom:string/status_bar_notification_info_overflow: t=0x03 d=0x00000080 (s=0x0008 r=0x00)
+    type 8 configCount=1 entryCount=9
+      spec resource 0x7f090000 com.freedom:style/FreedomDialogBackground: flags=0x00000000
+      spec resource 0x7f090001 com.freedom:style/FreedomTheme: flags=0x00000000
+      spec resource 0x7f090002 com.freedom:style/TextAppearance.Compat.Notification: flags=0x00000000
+      spec resource 0x7f090003 com.freedom:style/TextAppearance.Compat.Notification.Info: flags=0x00000000
+      spec resource 0x7f090004 com.freedom:style/TextAppearance.Compat.Notification.Line2: flags=0x00000000
+      spec resource 0x7f090005 com.freedom:style/TextAppearance.Compat.Notification.Time: flags=0x00000000
+      spec resource 0x7f090006 com.freedom:style/TextAppearance.Compat.Notification.Title: flags=0x00000000
+      spec resource 0x7f090007 com.freedom:style/Widget.Compat.NotificationActionContainer: flags=0x00000000
+      spec resource 0x7f090008 com.freedom:style/Widget.Compat.NotificationActionText: flags=0x00000000
+      config (default):
+        resource 0x7f090000 com.freedom:style/FreedomDialogBackground: <bag>
+        resource 0x7f090001 com.freedom:style/FreedomTheme: <bag>
+        resource 0x7f090002 com.freedom:style/TextAppearance.Compat.Notification: <bag>
+        resource 0x7f090003 com.freedom:style/TextAppearance.Compat.Notification.Info: <bag>
+        resource 0x7f090004 com.freedom:style/TextAppearance.Compat.Notification.Line2: <bag>
+        resource 0x7f090005 com.freedom:style/TextAppearance.Compat.Notification.Time: <bag>
+        resource 0x7f090006 com.freedom:style/TextAppearance.Compat.Notification.Title: <bag>
+        resource 0x7f090007 com.freedom:style/Widget.Compat.NotificationActionContainer: <bag>
+        resource 0x7f090008 com.freedom:style/Widget.Compat.NotificationActionText: <bag>
+    type 10 configCount=1 entryCount=2
+      spec resource 0x7f0b0000 com.freedom:xml/accessibility_service_config: flags=0x00000000
+      spec resource 0x7f0b0001 com.freedom:xml/ocr_plugin_file_paths: flags=0x00000000
+      config (default):
+        resource 0x7f0b0000 com.freedom:xml/accessibility_service_config: t=0x03 d=0x0000002c (s=0x0008 r=0x00)
+        resource 0x7f0b0001 com.freedom:xml/ocr_plugin_file_paths: t=0x03 d=0x0000002d (s=0x0008 r=0x00)

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" tests="22" skipped="0" failures="0" errors="0" timestamp="2026-12-12T14:57:44" hostname="runnervm5g69j" time="1.484">
+  <properties/>
+  <testcase name="lateOwnerRejectsResultWithoutCallingNativeTermination" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.015"/>
+  <testcase name="lateHotExitCannotSucceedBeforeDelayedWatchdog" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.012"/>
+  <testcase name="lateHostCapDoesNotReplaceEarlierNoProgressCause" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.001"/>
+  <testcase name="watchdogSchedulingFailureHasAnExplicitOneShotEscalation" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.001"/>
+  <testcase name="completedInferenceRemainsGuardedUntilNativeCleanupActuallyExits" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.017"/>
+  <testcase name="completedProgressExtendsNoProgressWindowButNeverTotalBudget" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.002"/>
+  <testcase name="blockedNativeTerminationDoesNotBlockChecksOrHardExit" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.112"/>
+  <testcase name="periodicWatchdogSurvivesCallbackFailure" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.261"/>
+  <testcase name="blockedColdLoadEscalatesOnceAtHardDeadline" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.006"/>
+  <testcase name="progressingInferenceCannotExceedTotalBudgetAndLateProgressCannotReviveIt" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.002"/>
+  <testcase name="delayedWatchdogCannotAuthorizeLateCompletion" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.001"/>
+  <testcase name="lateWatchdogPreservesFirstExpiredBudgetAndNeverExtendsHardDeadline" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.001"/>
+  <testcase name="hardEscalationCallbackRunsOutsideGuardLockAndIsClaimedOnce" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.011"/>
+  <testcase name="duplicateOrRegressingProgressDoesNotRefreshDeadline" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.001"/>
+  <testcase name="softCancelAndHardRecoveryShareStartAndRetireOnlyAfterCleanup" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.014"/>
+  <testcase name="failedNativeCleanupIsTypedAndEscalatesOnlyOnce" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.012"/>
+  <testcase name="timeoutCauseSeparatesNoProgressTotalBudgetAndHostRequestCaps" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.0"/>
+  <testcase name="normalCompletionRetiresWithoutLateNativeSignal" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.0"/>
+  <testcase name="hardRecoveryWaitsForSoftBudgetAndExitGrace" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.0"/>
+  <testcase name="elapsedClockJumpIsObservedByBothRecoveryPhases" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="1.007"/>
+  <testcase name="hostDeadlineCapsInferenceAndReservesExitGrace" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.001"/>
+  <testcase name="progressingImageCompletesBeyondLegacyBudgetAndRetiresGuard" classname="com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

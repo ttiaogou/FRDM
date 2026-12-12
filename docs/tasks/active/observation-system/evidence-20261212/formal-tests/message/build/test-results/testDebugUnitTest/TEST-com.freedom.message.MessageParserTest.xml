@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.freedom.message.MessageParserTest" tests="45" skipped="0" failures="0" errors="0" timestamp="2026-12-12T18:03:08" hostname="runnervm5g69j" time="1.176">
+  <properties/>
+  <testcase name="missingTextCreatesBoundedScreenCropAndDoesNotFakeOcrResult" classname="com.freedom.message.MessageParserTest" time="0.254"/>
+  <testcase name="textBearingUnicodeLabelsRemainTextWithoutChangingRawGraphemes" classname="com.freedom.message.MessageParserTest" time="0.106"/>
+  <testcase name="knownSymbolsAndUnknownCharactersUseOnlySharedClassification" classname="com.freedom.message.MessageParserTest" time="0.055"/>
+  <testcase name="coloredTextConflictOrMissingEvidenceCannotDeleteOrDuplicateOriginalWords" classname="com.freedom.message.MessageParserTest" time="0.076"/>
+  <testcase name="coloredWordsArePreservedByExactIndependentCompositionAtEitherEdge" classname="com.freedom.message.MessageParserTest" time="0.025"/>
+  <testcase name="separatedComponentsMustShareOneEdgeBandAndAllBeRepresented" classname="com.freedom.message.MessageParserTest" time="0.014"/>
+  <testcase name="classifiesScopedMediaWithoutReadingItsDecorationAsMessageText" classname="com.freedom.message.MessageParserTest" time="0.009"/>
+  <testcase name="ordinaryMultilineTextRetainsEachLineAndOriginalScore" classname="com.freedom.message.MessageParserTest" time="0.001"/>
+  <testcase name="highlightedFlatAndGradientSurfacesExcludeMeasuredDarkAndLightAntialiasing" classname="com.freedom.message.MessageParserTest" time="0.075"/>
+  <testcase name="clippingAndRowBudgetCannotProduceAConfirmedBody" classname="com.freedom.message.MessageParserTest" time="0.021"/>
+  <testcase name="completeLargeChatPageIsNotTruncatedAgainByTheParser" classname="com.freedom.message.MessageParserTest" time="0.011"/>
+  <testcase name="colorRegionsUseMeasuredBackgroundAndEightConnectedMerge" classname="com.freedom.message.MessageParserTest" time="0.006"/>
+  <testcase name="edgeIsolationIsBoundedDisjointExactAndNeverUpgradesOriginalQuality" classname="com.freedom.message.MessageParserTest" time="0.008"/>
+  <testcase name="rejectsWrongApplicationDuplicateListAndPartialObservation" classname="com.freedom.message.MessageParserTest" time="0.001"/>
+  <testcase name="arbitraryNonMessagePresentationsDoNotBlockEffectiveMessages" classname="com.freedom.message.MessageParserTest" time="0.026"/>
+  <testcase name="unverifiedBodyAliasesCannotAdmitNativeText" classname="com.freedom.message.MessageParserTest" time="0.018"/>
+  <testcase name="screenshotCoordinatesScaleAndClampWithoutGuessingForeignBounds" classname="com.freedom.message.MessageParserTest" time="0.002"/>
+  <testcase name="independentlyVerifiedLeadingAndTrailingGraphicsKeepTheirOrderAndGap" classname="com.freedom.message.MessageParserTest" time="0.01"/>
+  <testcase name="ordinaryInkUsesSingleReadAndLateGraphicStillRequiresEvidence" classname="com.freedom.message.MessageParserTest" time="0.002"/>
+  <testcase name="lowConfidenceSymbolsAndUnicodeEmojiAreNotVerifiedOcrText" classname="com.freedom.message.MessageParserTest" time="0.011"/>
+  <testcase name="keepsFormalTextEvenWhenItEqualsAControlLabelAndExcludesAuxiliary" classname="com.freedom.message.MessageParserTest" time="0.004"/>
+  <testcase name="independentRegionalCorrectionUsesMinimumOfAllSupportingScores" classname="com.freedom.message.MessageParserTest" time="0.002"/>
+  <testcase name="identityDoesNotDependOnTextRevisionOrFollowingRow" classname="com.freedom.message.MessageParserTest" time="0.018"/>
+  <testcase name="nativeTextAndEmojiPreserveOriginalAndUnknownGraphicsNeverBecomeText" classname="com.freedom.message.MessageParserTest" time="0.02"/>
+  <testcase name="corroboratedColoredTextUsesIndependentReadsAndKeepsOriginalRawQuality" classname="com.freedom.message.MessageParserTest" time="0.009"/>
+  <testcase name="regionReadOutsideOriginalLineOrColorRegionCannotCertifyText" classname="com.freedom.message.MessageParserTest" time="0.014"/>
+  <testcase name="usesFourPageStructureCandidatesNotAnActivityName" classname="com.freedom.message.MessageParserTest" time="0.001"/>
+  <testcase name="nativeAndOcrProjectionCoverageIsIndependentFromRawQuality" classname="com.freedom.message.MessageParserTest" time="0.01"/>
+  <testcase name="sameRootAvatarIsTheOnlyDirectionAuthority" classname="com.freedom.message.MessageParserTest" time="0.002"/>
+  <testcase name="unknownGraphicCannotBecomeTextAndOtherLinesRemainPartial" classname="com.freedom.message.MessageParserTest" time="0.015"/>
+  <testcase name="nestedFormalBodyUsesOnlyUnambiguousStructuralEvidence" classname="com.freedom.message.MessageParserTest" time="0.008"/>
+  <testcase name="noTextAndContentUncertaintyRemainDistinctFromRegionalExecutionFailure" classname="com.freedom.message.MessageParserTest" time="0.017"/>
+  <testcase name="highlightSurfaceDoesNotHideIndependentColoredGraphicOrUnprovenPatch" classname="com.freedom.message.MessageParserTest" time="0.03"/>
+  <testcase name="completeOcrReuseRequiresExactFreshPixelsAndScope" classname="com.freedom.message.MessageParserTest" time="0.049"/>
+  <testcase name="fieldLimitedChatKeepsIdentitySeparateFromMessageRange" classname="com.freedom.message.MessageParserTest" time="0.01"/>
+  <testcase name="structuralObservationSurvivesContentUncertaintyButNotUnknownRowOwnership" classname="com.freedom.message.MessageParserTest" time="0.012"/>
+  <testcase name="screenshotFailureKeepsOriginalReasonAndNeverInventsRecognizedText" classname="com.freedom.message.MessageParserTest" time="0.005"/>
+  <testcase name="edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage" classname="com.freedom.message.MessageParserTest" time="0.025"/>
+  <testcase name="conflictingAvatarIdsAndMultipleRootsStayUnknown" classname="com.freedom.message.MessageParserTest" time="0.001"/>
+  <testcase name="completeMessageRangeIsNotTruncatedAtFortyEightRows" classname="com.freedom.message.MessageParserTest" time="0.07"/>
+  <testcase name="isolatedOrdinaryTextRetainsEngineScoresWithoutConfidenceAdmission" classname="com.freedom.message.MessageParserTest" time="0.022"/>
+  <testcase name="ocrLineGeometryAndTokenReconstructionAreRequired" classname="com.freedom.message.MessageParserTest" time="0.01"/>
+  <testcase name="missingAvatarContainerNeverUsesGeometryOrImageHints" classname="com.freedom.message.MessageParserTest" time="0.008"/>
+  <testcase name="isolatedTextCanOmitAnExplicitEdgeEmojiButNotAnUnprovenOcrCharacter" classname="com.freedom.message.MessageParserTest" time="0.015"/>
+  <testcase name="ordinaryOcrTextRetainsEngineOutputAndActualLineConfidence" classname="com.freedom.message.MessageParserTest" time="0.01"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
