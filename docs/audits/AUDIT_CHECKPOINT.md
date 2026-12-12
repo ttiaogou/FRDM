@@ -1,13 +1,85 @@
 # Main 检查点
 
-## 当前专项｜五候选最终差异语义裁决与历史断言保全（PARTIAL，CI_PENDING）
+## 当前专项｜五候选 F01/F02 最终路径裁决（审计裁决完成；缺陷待施工，非核销）
 
-- 仓库 ttiaogou/FRDM；授权分支 integration/five-candidates-20261211；固定正式基线 `3d5c792b51e25a36798df7baca749464e7b39b59`，CI [48995840423](https://github.com/ttiaogou/FRDM/actions/runs/48995840423) SUCCESS；main 144cb8d5577200317901c64f8dab72d4ac5f18d0 不变。已读 AGENTS、第0节、适用分片、职责总表/总图/权威状态及治理规则；通过授权Git接口读取，无本地工作区Gradle/Python实跑。
-- 五源 b17d4a59/38623eaa/ffafea53/f66b4702/f98ed758 的各自祖先差异47/24/59/18/7，去重95，共享35；源文件对最终blob相同5/8/15/0/0，67唯一非同内容路径。六棵Git树均未截断；统计仅固定范围。
-- 实际源码及历史保护裁决：WindowQuery.selectFaultTarget/readFaultTarget、独立截图/树与3个原回归保留，旧activeWindow(recheck=false)退出；GestureEngine/AndroidGestureDispatcher真实回执、原物理槽与原地释放独立，PublicRuntimeImpl.actionSegmentObserver仅可空诊断且不获权/排空。UI HomePage/UiHost及5个页面原blob一致，ExportPreview两树均无，FloatingWindowContractTest原9用例保留，新增本地HOME及资源退出失败保护；ATTENTION专色已接入。ObservationPipeline旧waitLock/ArrayBlockingQueue及竞争拒绝入口退出，AdmissionState/CAS接纳和原writer/Incident职责保留；ObservationRecord.inRound与宿主parseRoundScope分离，原身份冲突断言分布于现有测试；MessageTransaction保留六种帧进展和SENT/ALREADY_COMPLETED责任源分类。
-- RuntimePageObservationTest.runIntentReadDoesNotQueryPlatformOrGrantAdmission替换旧RunIndicator用例，保留无额外查询/无准入以及目标丢失恢复证据；RuntimeAuthorizationTest原36用例同名保留，driverGate在权威锁外等待、原代次及返回帧复核，实际撤权及同工作线程回归。ConversationData可空事实出口不参与原存储合同，持久化/重启/幂等与失败保存反例保留增强；InputExecution可空开始/进展消费者保持真实写入/回读/忙标记释放。Inbox.rowFailures只在成功返回Inbox时生成不被业务使用的诊断，PrivateMessagesBusiness.admissionRejection不消费该分支原因；旧字符串断言改为真实行/未读/已读边界/目标。GreetingListTest保留等待源身份、8000ms、actionId、终态与release顺序，移除夹具观测回调前置条件。其他已查主业务/公共事务事实性质迁回责任源；动态详情保留整合的新OCR非阻塞与真实结果合同，不恢复旧同步准备断言。架构检测保留唯一观测入口、无反向依赖、可空消费者、独立窗口及业务读取边界和相关变异反证。
-- 确认缺口：f66b4702 ObservationTest.completeActionEvidenceFitsCycleBudgetWithoutRelaxingOtherRecords 使用ms123456789；现scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget此前只用ms100/ms300。本次仅在既有用例内补长值实际codec准入及裸数字拒绝，不放宽容量/隐私，不新增用例文件。原正式671 Gradle/49 Python登记、生产源码、架构门禁、工作流和规范不变，待本次提交CI实际验证。
-- 未结：67路径完整逐符号及跨文件反向消费者裁决尚未全部闭合，特别是OCR大型改写、完整检测退役与余下历史断言；不以路径统计或CI代替，不核销MAIN-TEST-001。ARCH-04独立T14本地日志及旧v1 IPC补证另办；设备NOT_RUN，未授权合入main。
+- 固定授权仓库 ttiaogou/FRDM、分支 integration/five-candidates-20261211；实际审计基线 `eff042d65ee8ae42a09da71703f0241f258cc293`，完整CI [49000262967](https://github.com/ttiaogou/FRDM/actions/runs/49000262967) SUCCESS；main `144cb8d5577200317901c64f8dab72d4ac5f18d0` 未变。已读 AGENTS/00及适用分片、架构职责总表/总图/权威状态、治理与回归保护规范。仅授权接口源码核查，无本地工作区/真机执行。
+- 源 b17d4a59/38623eaa/ffafea53/f66b4702/f98ed758 各祖先差异47/24/59/18/7，95并集、35共享、67非同内容；六树无截断，逐路径矩阵与真实差异集合一致（67唯一、无缺项/额外项）。继承前轮源码和测试证据，再按源commit patch新增语句/断言与固定最终源码对照；文本筛选仅定位差异，结合调用/所有权/原测试进行裁决，不以统计/同名/CI单独证明行为。b17 ObservationTest缺GitHub patch，以完整祖先/源/最终测试体对照。
+- 既有长耗时隐私断言修复eff042d6已经CI通过；测试登记671 Gradle/49 Python未变，源新增32/5/29/1/3的两处更名、旧RunIndicator替换已核；122 Kotlin/Java/AIDL生产文件十项旧符号反查0命中。历史Inspector、观测自行阈值、普通OCR正文二次分数、AI与数据重复语义裁决及生成阶段页面门禁按实际新合同退出；发送前身份、目标、正文/回执0.80及真实返回保护保留。
+- **确认缺陷 F05-A（生产诊断关联，非翻页执行故障）**：源 [f66b4702 DynamicReadingTransaction](https://github.com/ttiaogou/FRDM/blob/f66b4702/transactions/dynamic/DynamicReadingTransaction.kt#L157) 对实际已完成但无进展的动作明确传 `actionId = p.id`；源 RuntimeTypes.kt#L325、PublicRuntimeImpl.kt#L284 接收并传递。当前 DynamicReadingTransaction.kt#L204-L206、RuntimeTypes.kt#L382、PublicRuntimeImpl.kt#L322-L341 没有该参数。当前 factLocked#L177-L233 本来即可脱敏actionId但此链默认null，FreedomApplication.submitRuntimeObservation#L439只映射原值，ObservationIncidents.sameWaitOperation#L60-L66明确要求动作匹配。真实结果：故障仍报告、P4失败归还仍有效，但丢失该次动作直接关联；不是故障次数或业务停滞根因的设备证明。源提交 dca68438 的分段整合未承接这项独立能力。F05原位恢复源可选actionId并透传原p.id、现有脱敏/归档路径；不恢复布尔nature、不猜当前动作、不新建映射/状态/采集，不改变业务执行、安全门禁或节律。
+- **确认缺陷 F05-B（测试保全）**：源 [RuntimeAuthorizationTest](https://github.com/ttiaogou/FRDM/blob/f66b4702/runtime/test/RuntimeAuthorizationTest.kt#L638) 原assertEquals(110L, segmentResult.gestureSegment?.elapsedMs)以及TEST_ACTION_NO_PROGRESS的动作/事务关联测试未完整承接。当前测试#L1435-L1436仍送110L，#L1539-L1557断言原动作筛选、派发10L、初始几何、结果状态及计划时长，但未验证110L，也未调用原无进展关联。F05在现有用例原位恢复110L及正确动作/事务、不同动作不串线、真实DynamicReadingTest的p.id断言；不修改正确生产计时、不新增测试文件、无故障补偿。
+- **既有 F03/F04（工具）**：正式 verify-retirement.py 两处旧OCR锚点失配，T14独立脚本有不同适配；正式插件 REQUEST_PERFORMANCE 与旧v1可选extras仍保留。第二批处理独立物理剥离和等效证明，不能从正式正常CI推断T14通过。
+- 八项自检：F05-A根因是原报告合同遗漏；报告源掌握实际p.id/runtime负责身份投影/宿主与观测被动消费，局部证据不升级全局失败，不新增前置或反向依赖；闭环须真实源→runtime→archive及独立负例，复用既有factLocked/测试，不加补偿或预留。F05-B只恢复实际原合同保护；F03不触碰正常生产。此次只读审计后写治理记录，未修复代码、未声称新CI或设备通过。
+- 最终67路径裁决如下：P保留25、M等效迁移35、R合理退役1、D确认缺陷涉及5路径（实际为上述生产链、测试缺口及既有工具3事项）、V待验证1（F05职责细表最终同步）。为五源差异路径裁决，不宣称仓库任意运行交错、动态旁路或真实设备均已穷尽；F01/F02不再泛化为未列名的67路径待办，已确认修复及明确验证项进入后续批次。MAIN-TEST-001仍保留至必要验证完成；ARCH-04仍待T14独立等效补证，设备NOT_RUN，不授权合入main。
+
+| 固定基线差异路径 | 裁决 | 证据/处理 |
+|---|---|---|
+| `.github/workflows/android-build.yml` | M | 仅push分支适配，主线作业一致 |
+| `accessibility/api/AccessibilityTypes.kt` | M | EVIDENCE_UNKNOWN与AMBIGUOUS_WINDOW合并，读取分权及阶段 |
+| `accessibility/query/WindowQuery.kt` | M | selectFaultTarget单次窗口表、有界64、唯一目标及释放；旧activeWindow(recheck=false)退出 |
+| `accessibility/service/AccessibilityDiagnostics.kt` | M | connectionChanged与可空archive分别通知 |
+| `accessibility/service/FreedomAccessibilityService.kt` | M | WAIT_DEADLINE、scope/topology、真实queryStage及动作目标复核 |
+| `accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityDiagnosticsTest.kt` | P | 源3新增断言保留 |
+| `accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt` | P | 源37/25新增断言保留，独立窗口三回归 |
+| `ai/api/AiModels.kt` | P | 新增源声明保留 |
+| `ai/api/AiModelSystem.kt` | M | 独立UI/可空归档源事实，真实授权、重试、取消 |
+| `ai/generation/AiHttp.kt` | M | 实际传输阶段、按消费者加工、流及连接释放 |
+| `ai/test/AiModelSystemTest.kt` | P | 源10新增断言保留，网络与取消保护 |
+| `app/src/main/java/com/freedom/FreedomApplication.kt` | M | 唯一归档、parseRoundScope、submitRuntimeObservation保留源字段；动作ID缺失来自上游 |
+| `app/src/main/java/com/freedom/MainActivity.kt` | M | 复用进程归档所有者、原SAF/生命周期 |
+| `app/src/main/java/com/freedom/ui/components/UiKit.kt` | M | ATTENTION迁至专色 |
+| `app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt` | M | 源事实反馈、600ms点击对、窗口释放；旧轮询/导出退出 |
+| `app/src/main/java/com/freedom/ui/theme/UiColors.kt` | P | 源声明及专色保留 |
+| `app/src/main/res/values/colors.xml` | P | 源资源保留，增加专色 |
+| `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt` | M | 源239+33新增断言中3处为nature、locateTarget、markAttempted接口迁移 |
+| `app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt` | P | 源39新增断言，身份解析负例及本地异常增强 |
+| `app/src/test/java/com/freedom/ui/ocr/OcrPreviewScreensContractTest.kt` | P | 源37新增断言，原14测试保留 |
+| `business/nearby-browse/main/NearbyBrowseBusiness.kt` | P | 源6hunk新增语句保留，广告及真实授权 |
+| `business/nearby-browse/test/NearbyPageTest.kt` | P | 源新增断言保留 |
+| `business/private-messages/main/Inbox.kt` | R | 无人消费rowFailures退役，真实行/未读/已读边界保留 |
+| `business/private-messages/main/PrivateMessagesBusiness.kt` | P | 源9hunk新增语句保留，遍历/历史/子结果 |
+| `business/private-messages/test/PrivateMessagesBusinessTest.kt` | M | 源31+21新增断言保留，行诊断换业务状态 |
+| `business/received-greetings/main/ReceivedGreetingsBusiness.kt` | P | 源7hunk新增语句保留，真实回复/归还 |
+| `business/received-greetings/test/GreetingListTest.kt` | P | 源2新增断言，8000ms、actionId、结束释放 |
+| `conversation/api/ConversationData.kt` | P | 源3hunk新增语句，数据事实与存储隔离 |
+| `conversation/test/ConversationDataTest.kt` | P | 源3+25新增断言，方向/类型/覆盖/持久化 |
+| `docs/audits/AUDIT_CHECKPOINT.md` | M | 本次原位记录矩阵、同步CI证据 |
+| `docs/audits/AUDIT_REGISTER.md` | M | 原编号登记事实缺陷，保留其余限制 |
+| `docs/audits/RESPONSIBILITY_MAP.md` | V | 总表及状态归属已核对；F05按修复后最终树同步细表/CI状态，不提前宣称文档闭合 |
+| `docs/audits/TEST-OWNERSHIP-LEDGER.json` | P | 32/5/29/1/3新增登记、两更名、旧指示器替换；671+49及插件套件保留 |
+| `docs/tasks/active/observation-system/verify-retirement.py` | D | 旧OCR锚点0次、正确锚点1次，F03/F04验证工具缺陷 |
+| `gesture/android/AndroidGestureDispatcher.kt` | M | 真实分段与原地释放，单调同源时钟及可空消费者 |
+| `gesture/api/GestureApi.kt` | M | 旧空回调改可空，GestureSegmentFact保留 |
+| `gesture/api/GesturePhysicalTypes.kt` | M | 可空物理段回调、同源计划/释放标记 |
+| `gesture/execution/GestureEngine.kt` | M | 唯一物理槽、真实回执/排空，复用端点和时间 |
+| `gesture/test/GestureStandaloneTest.kt` | P | 源30+11新增断言保留，真实释放 |
+| `input/api/TextInput.kt` | M | InputFactNature替代布尔，真实结果保留 |
+| `input/execution/InputExecution.kt` | M | 真实读写/回读/忙标记退出，性质责任源 |
+| `input/test/TextInputTest.kt` | M | 源11新增断言中1条faultConfirmed替换NORMAL，其余原样 |
+| `message/test/MessageParserTest.kt` | P | 源6+26新增断言，旧OCR正文门槛按授权退役 |
+| `observation/api/Observation.kt` | M | 取证与日志接纳独立，NodeAttachmentBuffer、字段状态及隐私 |
+| `observation/event/ObservationCodec.kt` | M | 24字段旧动作特例退出，真实分组及容量/敏感保护 |
+| `observation/event/ObservationEvent.kt` | M | 宿主解析身份，归档投影及源性质 |
+| `observation/logging/ObservationPipeline.kt` | M | CAS有界接纳、独立writer关联，旧接纳锁退出 |
+| `observation/test/ObservationTest.kt` | M | b17缺patch以祖先/源/最终源码核对35变更/22新增；ffafea53源50新增断言；f66长值补强CI已过 |
+| `ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt` | M | 实际journal才构造deadlineSignalStarting事实，独立日志不退役 |
+| `ocr/src/main/java/com/freedom/ocr/OcrManager.kt` | M | 调用取消与物理占用退出分离、Binder释放、UI与归档独立，正式IPC/日志保留 |
+| `ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt` | P | 源20新增断言，原30用例保留，当前39 |
+| `runtime/api/RuntimeTypes.kt` | D | 原reportPageFact(actionId)合同在整合中遗漏，保留nature并恢复原可选参数 |
+| `runtime/control/PublicRuntimeImpl.kt` | D | reportPageFact不传actionId给factLocked；真实RuntimeFact.actionId丢失 |
+| `runtime/test/RuntimeAuthorizationTest.kt` | D | 源8处不同断言中110L结果耗时及TEST_ACTION_NO_PROGRESS的动作/事务关联缺等效保护 |
+| `runtime/test/RuntimePageObservationTest.kt` | M | 源2+8+117新增断言，旧RunIndicator由运行意图与UI回归替换 |
+| `tools/architecture/test_module_boundaries.py` | M | 独立窗口旧断言换新门禁及变异测试 |
+| `tools/architecture/verify.py` | M | 唯一归档/责任源/无障碍/数据/运行控制实际边界保留 |
+| `transactions/conversation/ConversationTransaction.kt` | P | 源5hunk新增语句保留，直接父子授权/消费 |
+| `transactions/dynamic/DynamicReadingTransaction.kt` | D | f66原无进展传p.id，当前行206仅nature；保留P4真实FAILED/UNKNOWN |
+| `transactions/dynamic/DynamicText.kt` | M | 原60秒同步准备改剩余预算/唯一无队列辅助槽，当前/截止保护 |
+| `transactions/dynamic/PersonalDynamicTransaction.kt` | P | 源8hunk新增语句保留，局部时钟及授权 |
+| `transactions/message/MessageTransaction.kt` | M | 六类进展及SENT/ALREADY_COMPLETED源分类，发送前门禁及0.80回执保护 |
+| `transactions/navigation/Navigation.kt` | M | 实际等待身份/结果、读取阶段；布尔迁性质 |
+| `transactions/profile/ProfileTransaction.kt` | P | 源8hunk新增语句保留，实际身份及返回 |
+| `transactions/test/DynamicReadingTest.kt` | P | 源8新增断言保留，F05补实际p.id端到端关联 |
+| `transactions/test/MessageTransactionTest.kt` | P | 源10+23新增断言，授权替代生成页绑定，真实发送门禁 |
+| `transactions/test/PublicTransactionTest.kt` | P | 源61新增断言保留，实际返回 |
 
 ## 最近验收｜五候选最终成果闭合与 Main 同步（PARTIAL，CI_PASS 48990143988）
 
