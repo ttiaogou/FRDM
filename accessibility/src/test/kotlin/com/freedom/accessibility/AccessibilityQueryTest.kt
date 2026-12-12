@@ -428,7 +428,7 @@ class AccessibilityQueryTest {
         val first = (admission.acquire() as AccessibilityReadResult.Success).value
         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
             captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
-        admission.callbackCompleted(first)
+        admission.finishLocalRequest(first)
         // A synchronous callback cannot admit a second call before dispatch returns.
         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
             captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
@@ -439,12 +439,12 @@ class AccessibilityQueryTest {
             captureStage = CaptureStage.PLATFORM_INTERVAL), admission.acquire())
         now = 354L
         val second = (admission.acquire() as AccessibilityReadResult.Success).value
-        admission.callbackCompleted(first)
+        admission.finishLocalRequest(first)
         admission.dispatchReturned(first)
         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
             captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
         admission.dispatchReturned(second)
-        admission.callbackCompleted(second)
+        admission.finishLocalRequest(second)
     }
 
     @Test fun screenshotRevokedBeforeDispatchReleasesOnlyItsOwnReservation() {
@@ -456,20 +456,41 @@ class AccessibilityQueryTest {
         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
             captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
         admission.dispatchReturned(second)
-        admission.callbackCompleted(second)
+        admission.finishLocalRequest(second)
     }
 
-    @Test fun screenshotCallerAbandonmentDoesNotReleaseUnknownPlatformCompletion() {
+    @Test fun screenshotAbandonmentReleasesLocalRequestWithoutWaitingForCallback() {
         var now = 0L
         val admission = ScreenshotAdmission { now }
         val first = (admission.acquire() as AccessibilityReadResult.Success).value
         admission.dispatchReturned(first)
-        admission.abandonWait(first)
-        now = 100_000L
-        // No timer or new caller can assert that the platform completed.
+        now = 2_000L
+        admission.finishLocalRequest(first) // Caller timed out; old callback is still missing.
+        now += 333L
         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
-            captureStage = CaptureStage.PLATFORM_COMPLETION_UNKNOWN), admission.acquire())
-        admission.callbackCompleted(first)
+            captureStage = CaptureStage.PLATFORM_INTERVAL), admission.acquire())
+        now++
+        val second = (admission.acquire() as AccessibilityReadResult.Success).value
+        // Late success or failure for the old request cannot end the new one.
+        admission.finishLocalRequest(first)
+        admission.dispatchReturned(first)
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
+        admission.dispatchReturned(second)
+        admission.finishLocalRequest(second)
+        now += 334L
+        assertTrue(admission.acquire() is AccessibilityReadResult.Success)
+    }
+
+    @Test fun screenshotLocalCompletionCannotReleaseWhileDispatchHasNotReturned() {
+        var now = 0L
+        val admission = ScreenshotAdmission { now }
+        val first = (admission.acquire() as AccessibilityReadResult.Success).value
+        admission.finishLocalRequest(first)
+        now = 100_000L
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
+        admission.dispatchReturned(first)
         now += 333L
         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
             captureStage = CaptureStage.PLATFORM_INTERVAL), admission.acquire())

@@ -2428,8 +2428,8 @@ class RuntimeAuthorizationTest {
                 AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_INTERVAL),
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
                     captureStage = CaptureStage.PLATFORM_TIMEOUT),
-                AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_COMPLETION_UNKNOWN),
-                AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_COMPLETION_UNKNOWN),
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_INTERVAL),
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_IN_FLIGHT),
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
                     captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 3)
             )
@@ -2443,7 +2443,8 @@ class RuntimeAuthorizationTest {
                 RuntimeFactNature.ANOMALY, RuntimeFactNature.NORMAL, RuntimeFactNature.NORMAL,
                 RuntimeFactNature.ANOMALY), reports.map { it.nature })
             assertEquals("BUSINESS_CAPTURE_PLATFORM_TIMEOUT_PLATFORM_ERROR", reports[2].reason)
-            assertTrue(reports.subList(3, 5).all { it.reason == "BUSINESS_CAPTURE_PLATFORM_COMPLETION_UNKNOWN_BUSY" })
+            assertEquals("BUSINESS_CAPTURE_PLATFORM_INTERVAL_BUSY", reports[3].reason)
+            assertEquals("BUSINESS_CAPTURE_PLATFORM_IN_FLIGHT_BUSY", reports[4].reason)
             assertEquals("BUSINESS_CAPTURE_PLATFORM_CALLBACK_PLATFORM_ERROR_CODE_3", reports.last().reason)
             assertTrue(reports.all { it.pageVersion == page.version && it.kind == RuntimeFactKind.PAGE_ISSUE })
         }

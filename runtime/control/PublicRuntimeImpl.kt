@@ -2066,14 +2066,12 @@ class PublicRuntimeImpl(
                         failure.screenshotErrorCode?.let { "CODE_" + it.toString().replace("-", "NEG_") }
                     ).joinToString("_")
                     // Associate the original proven request, never a later page or a copied capability.
-                    // A resource admission refusal reports the existing state,
-                    // not a newly dispatched platform failure. This also covers
-                    // the unknown completion left by an earlier failed request;
-                    // the original failure retains its own anomaly/diagnostics.
+                    // Resource admission refusal is not a newly dispatched
+                    // platform failure. Actual timeout/callback failure keeps
+                    // its own anomaly and original diagnostic stage.
                     val expectedBusy = failure.reason == ReadRejection.BUSY &&
                         (failure.captureStage == CaptureStage.PLATFORM_IN_FLIGHT ||
-                            failure.captureStage == CaptureStage.PLATFORM_INTERVAL ||
-                            failure.captureStage == CaptureStage.PLATFORM_COMPLETION_UNKNOWN)
+                            failure.captureStage == CaptureStage.PLATFORM_INTERVAL)
                     factLocked(RuntimeFactKind.PAGE_ISSUE, RuntimeFactOutcome.UNKNOWN, reason,
                         evidence = verifiedPage, owner = authorization,
                         nature = if (expectedBusy) RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY)
