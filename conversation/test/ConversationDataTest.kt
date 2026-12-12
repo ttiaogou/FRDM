@@ -14,6 +14,7 @@ class ConversationDataTest {
         var broken = false
         var failSave = false
         var failAfterSave = false
+        var successfulWrites = 0
         override fun load(): State {
             check(!broken)
             return encoded?.let(ConversationCodec::decode) ?: State()
@@ -21,6 +22,7 @@ class ConversationDataTest {
         override fun save(state: State) {
             check(!failSave)
             encoded = ConversationCodec.encode(state)
+            successfulWrites++
             check(!failAfterSave)
         }
     }
@@ -626,6 +628,50 @@ class ConversationDataTest {
         }
     }
 
+    @Test fun storageCommitAndReceiptPreserveDurableStateWithoutReporter() {
+        val f = Fixture(reportFacts = false)
+        val claimed = f.claim("storage-test")
+        val claim = checkNotNull(claimed.claimId)
+        val before = f.disk.successfulWrites
+        val draft = f.data.prepare(f.scope, "storage-test", claim, listOf("回复"))
+        assertEquals(TaskState.EXECUTING, draft.state)
+        assertEquals(1, draft.segments.size)
+        assertEquals(before + 1, f.disk.successfulWrites)
+        val ticket = f.data.reserveDispatch(f.scope, "storage-test", claim, 0, "回复", "dispatch-test")
+        assertEquals("storage-test", ticket.taskId)
+        assertEquals("dispatch-test", ticket.dispatchId)
+        assertEquals(TaskState.SEND_UNKNOWN, f.data.task(f.scope, ticket.taskId)?.state)
+        assertEquals(ticket.dispatchId, f.restart().unresolvedDispatch(f.scope, ticket.taskId)?.dispatchId)
+        assertEquals(before + 2, f.disk.successfulWrites)
+        val receipt = f.receipt()
+        assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, receipt).state)
+        assertEquals(TaskState.COMPLETED, f.restart().task(f.scope, ticket.taskId)?.state)
+        assertEquals(before + 3, f.disk.successfulWrites)
+        assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, receipt).state)
+        assertEquals(before + 3, f.disk.successfulWrites)
+
+        val failing = f.claim("failed-storage")
+        val beforeFailure = f.disk.successfulWrites
+        val persisted = checkNotNull(f.disk.encoded).copyOf()
+        f.disk.failSave = true
+        try {
+            fails(DataError.STORAGE_FAILED) {
+                f.data.prepare(f.scope, "failed-storage", checkNotNull(failing.claimId), listOf("not-saved"))
+            }
+            assertEquals(beforeFailure, f.disk.successfulWrites)
+            assertArrayEquals(persisted, checkNotNull(f.disk.encoded))
+        } finally {
+            f.disk.failSave = false
+        }
+        val restored = f.restart()
+        val failed = checkNotNull(restored.task(f.scope, "failed-storage"))
+        assertEquals(TaskState.FAILED, failed.state)
+        assertTrue(failed.segments.isEmpty())
+        assertNull(restored.unresolvedDispatch(f.scope, "failed-storage"))
+        assertEquals(TaskState.COMPLETED, restored.task(f.scope, ticket.taskId)?.state)
+        assertTrue(f.facts.isEmpty())
+    }
+
     @Test fun receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision() {
         val f = Fixture()
         val t = f.prepared()
@@ -633,7 +679,9 @@ class ConversationDataTest {
         fails(DataError.INVALID_EVIDENCE) { f.data.confirm(ticket, f.receipt(text = "错误")) }
         val receipt = f.receipt()
         assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, receipt).state)
+        val confirmedWrites = f.disk.successfulWrites
         assertEquals(TaskState.COMPLETED, f.data.confirm(ticket, receipt).state)
+        assertEquals(confirmedWrites, f.disk.successfulWrites)
         assertEquals(1, f.facts.count { it.kind == DataFactKind.SEND_CONFIRMED })
         val next = f.prepared("task2")
         val other = f.data.reserveDispatch(f.scope, "task2", next.claimId!!, 0, "回复", "dispatch2")

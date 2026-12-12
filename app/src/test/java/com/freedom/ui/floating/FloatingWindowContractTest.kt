@@ -1,5 +1,6 @@
 package com.freedom.ui.floating
 
+import com.freedom.parseRoundScope
 import com.freedom.ui.components.RunVisual
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,6 +84,22 @@ class FloatingWindowContractTest {
         assertFalse(clicks.click(2250))
         clicks.reset()
         assertFalse(clicks.click(2300))
+    }
+
+    @Test fun producerScopeRejectsConflictingIdentityWithoutArchive() {
+        val root = "a".repeat(64)
+        val leaf = "b".repeat(64)
+        val token = "private-messages/7/$root/$leaf"
+        fun scope(value: String?, generation: Long? = null, transaction: String? = null) =
+            parseRoundScope(value, generation, transaction)?.scope
+        assertEquals(FloatingFactScope(7, root, leaf), scope(token, 7, leaf))
+        assertNull(scope(token, 8))
+        assertNull(scope(token, transaction = "c".repeat(64)))
+        assertNull(scope("private-messages/7/$root/not-a-digest"))
+        assertNull(scope("private-messages/7/not-a-digest/$leaf"))
+        assertNull(scope("private-messages/-1/$root/$leaf"))
+        assertNull(scope(null))
+        assertEquals(FloatingFactScope(7, root, leaf), scope("private-messages/7/$root", 7, leaf))
     }
 
     @Test fun presentationUsesBindingAndOnlyCurrentRunNormalEvidence() {

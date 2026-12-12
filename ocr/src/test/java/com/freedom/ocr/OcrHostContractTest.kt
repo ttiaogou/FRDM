@@ -418,6 +418,43 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun lifecycleTimeoutReleasesBindingAndAdmitsNewRequestWithoutDiagnosticConsumer() {
+        var clockReads = 0
+        var unbinds = 0
+        val state = OcrLifecycleStateMachine({ clockReads++; 1000L })
+        val registration = OcrBindingRegistration { unbinds++ }
+        assertEquals("bound", registration.initialize(registration::close) { "bound" })
+        fun change(next: OcrLifecycleState, request: String = "ocr-test"): Boolean =
+            state.transition(next, request, reason = "TEST_TRANSITION")
+        fun assertState(next: OcrLifecycleState, request: String = "ocr-test") {
+            assertTrue(change(next, request))
+            assertEquals(next, state.current())
+        }
+        try {
+            assertState(OcrLifecycleState.DISCOVERING)
+            assertState(OcrLifecycleState.BINDING)
+            assertState(OcrLifecycleState.SERVICE_READY)
+            assertState(OcrLifecycleState.OCR_RUNNING)
+            assertState(OcrLifecycleState.OCR_TIMEOUT)
+            assertFalse(change(OcrLifecycleState.SERVICE_READY))
+            assertFalse(change(OcrLifecycleState.OCR_SUCCESS))
+            assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
+            assertState(OcrLifecycleState.IDLE)
+            registration.close()
+            registration.close()
+            assertEquals(1, unbinds)
+            assertState(OcrLifecycleState.DISCOVERING, "ocr-next")
+            assertState(OcrLifecycleState.SERVICE_READY, "ocr-next")
+            assertState(OcrLifecycleState.OCR_RUNNING, "ocr-next")
+            assertState(OcrLifecycleState.OCR_SUCCESS, "ocr-next")
+            assertEquals(0, clockReads)
+        } finally {
+            registration.close()
+        }
+        assertEquals(1, unbinds)
+    }
+
+    @Test
     fun lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout() {
         var clock = 10L
         val transitions = mutableListOf<OcrLifecycleTransition>()

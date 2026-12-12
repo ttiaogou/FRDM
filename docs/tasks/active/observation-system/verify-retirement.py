@@ -341,7 +341,7 @@ def retire(root):
     tail = "private fun String.toObservationNature()"
     assert source.count(tail) == 1
     source = source[:source.index(tail)] + """/** Validate the producer-provided scope without consulting current runtime state. */
-private fun parseFloatingScope(
+internal fun parseFloatingScope(
     token: String?, expectedGeneration: Long? = null, expectedTransaction: String? = null
 ): FloatingFactScope? {
     val parts = token?.split('/') ?: return null
@@ -364,6 +364,11 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
 }
 """
     app_path.write_text(source, encoding="utf-8")
+    # Keep the independent producer-identity assertions against the retained UI parser.
+    floating_test = "app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt"
+    edit(root, floating_test, "import com.freedom.parseRoundScope", "import com.freedom.parseFloatingScope")
+    edit(root, floating_test, "parseRoundScope(value, generation, transaction)?.scope",
+         "parseFloatingScope(value, generation, transaction)")
     strip_lines(root, app, lambda line:
                 line.startswith("import com.freedom.observation.") or
                 line.startswith(("import java.io.File", "import com.freedom.accessibility.api.AccessibilityFaultScreenshot",

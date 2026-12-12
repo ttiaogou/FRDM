@@ -147,7 +147,8 @@ class AiModelSystemTest {
 
     @Test fun httpTransportReportsOnlyReachedStages() {
         val f = Fixture()
-        f.configure()
+        val configuredTimeout = 12_345
+        f.system.saveModel(ModelSettings(timeoutMillis = configuredTimeout), KeyChange.Replace("unit-test-key"))
         val output = java.io.ByteArrayOutputStream()
         val response = """{"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}"""
         var disconnected = false
@@ -170,6 +171,8 @@ class AiModelSystemTest {
         }
         assertTrue(result is WireResult.Body)
         assertTrue(disconnected)
+        assertEquals(configuredTimeout, connection.connectTimeout)
+        assertEquals(configuredTimeout, connection.readTimeout)
         assertEquals(listOf(
             "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
             "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
@@ -192,11 +195,15 @@ class AiModelSystemTest {
 
         stages.clear()
         disconnected = false
+        connection.connectTimeout = 1
+        connection.readTimeout = 2
         val visualOnly = transport.call(f.store.stored, JSONObject(), { true }, false) { code, fields ->
             stages += code to fields
         } as WireResult.Body
         assertEquals("request-123", visualOnly.metadata.providerRequestId)
         assertTrue(disconnected)
+        assertEquals(configuredTimeout, connection.connectTimeout)
+        assertEquals(configuredTimeout, connection.readTimeout)
         assertEquals(listOf(
             "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
             "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
@@ -205,9 +212,13 @@ class AiModelSystemTest {
         assertTrue(stages.all { it.second.isEmpty() })
 
         disconnected = false
+        connection.connectTimeout = 3
+        connection.readTimeout = 4
         val without = transport.call(f.store.stored, JSONObject(), { true }, false, null)
         assertTrue(without is WireResult.Body)
         assertTrue(disconnected)
+        assertEquals(configuredTimeout, connection.connectTimeout)
+        assertEquals(configuredTimeout, connection.readTimeout)
         val rejected = transport.call(f.store.stored, JSONObject(), { false }, false, null)
         assertEquals(AiError.CANCELLED, (rejected as WireResult.Error).code)
     }
