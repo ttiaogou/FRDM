@@ -1,11 +1,91 @@
 # Main 检查点
 
-## 当前专项｜五候选 F05动作诊断关联调用链恢复（施工候选，待验证，非核销）
+## 当前专项｜五专项最终整合收尾（软件证据通过；最终整合CI待验收）
+
+- 固定生产/测试基线6508abcb9beec1d960e9ece8d673b06af99b207e，CI49007324698 SUCCESS；真实XML artifact16631480343逐项核实671无失败/跳过，49 Python通过（job150737856405）。F05-A/B已验证通过；先前夹具CI失败修复通过。main固定144cb8d5577200317901c64f8dab72d4ac5f18d0，未授权合入。
+- F03/F04/T14修正版 d0fb5208，CI49008865616全部SUCCESS：固定基线6508abcb，实际删除树78080ac902b09fb0cb9986d8b0b12d0b6afd2291，506 XML全部PASS、49 Python、实际编译边界、独立App任务图、双APK签名/Manifest/DEX正反查通过；保留插件REQUEST_PERFORMANCE及v1性能偏好/字段、原非归档回归，正式生产及671+49登记不动。原退役脚本原位替换为此通过验证版本（b4999ac9），不迁入独立验证工作流。证据artifact16631856278 SHA256 a7d7471d2239c9e8ee1e9c9db81066290c5dec728fcf560d698c95566259453d；原始输入artifact16622413114，历史patch SHA256 f071e0f0a6b5f57f215144a43a60c1523c70874c29439286951ca27d68590908，修正patch SHA256 55ee78ea65e7c79fa9cbe8ee807405d2cd0b741596a796c1825303cfa58bfa5b。T14独立归档CI49010056974 SUCCESS，固定证据提交 044550ed37b4fff60f89297ba1b55bc6e0eb8921，两份实际补丁的远端blob分别0f72c1330ae71954af62a3e16054511c854d2f1b、9c76730b04ba7882063aeaf8df9ff517618761b5，与原下载补丁字节匹配；原始/修正T14报告及正式XML保留在独立归档分支，永不合入正式树。复现原输入：git fetch origin audit/obs-t14-evidence-20261212；git show 044550ed37b4fff60f89297ba1b55bc6e0eb8921:docs/tasks/active/observation-system/evidence-20261212/historical/t14-evidence/actual-complete-retirement.patch > /tmp/t14-original.patch；原verify-retirement.py --patch /tmp/t14-original.patch --worktree <独立路径> --evidence <独立路径>。
+- 五源各自祖先：b17d4a59/f98ed758→375b07c8；38623eaa/ffafea53→42a6b3c7；f66b4702→4c35d88d。依各源与祖先登记差集得到32/5/29/1/3，70来源行、68同名、2迁移；69原Gradle映射及两补充迁移Gradle用例均按真实XML名称唯一PASS，1 Python逐名ok。结合固定eff042d6逐路径语义审计、此次源/目标方法及相关断言对照、F05实修，不以同名/通过代替保护；下表为来源→落点→保护→既有实际执行证据，当前最终提交尚需正常CI。正式测试登记不新增、不删除。
+- 67路径旧矩阵为修复前证据，当前5个D及1个V已按F05、T14及职责细表同步纠正；最终裁决25 P、41 M（含已修复待整合CI）、1 R、0新增未裁决路径。全量设备及高压CAS/堆压力等原独立缺口仍NOT_RUN，不扩大核销或发布授权。
+
+| # | 来源 | 原测试 | 正式落点 | 保护等效性 | CI49007324698 |
+|---|---|---|---|---|---|
+| 1 | b17d4a59 | `observation/test/ObservationTest.kt#sourceScenePolicyPreservesOriginalScopeAndExactContext` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 2 | b17d4a59 | `observation/test/ObservationTest.kt#priorSnapshotSelectionPreservesExactMaskAndSeparateHistoricalEvidence` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 3 | b17d4a59 | `observation/test/ObservationTest.kt#allHostFactProjectionsShareDeferredValidationWithoutChangingGeneralSubmission` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 4 | b17d4a59 | `observation/test/ObservationTest.kt#runtimeHandoffRetainsOriginalCapacityAndWaitLifecycleDuringValidation` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 5 | b17d4a59 | `observation/test/ObservationTest.kt#runtimeHandoffPreservesIndependentSceneAfterDeferredTriggerRejection` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 6 | b17d4a59 | `observation/test/ObservationTest.kt#runtimeHandoffRejectsUnvalidatedNodeBeforeEncoding` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 7 | b17d4a59 | `observation/test/ObservationTest.kt#sourceSemanticsSurvivePersistenceRestartAndUnifiedExport` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 8 | b17d4a59 | `observation/test/ObservationTest.kt#sourceInputSemanticsPreserveProgressAndExplicitFault` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 9 | b17d4a59 | `observation/test/ObservationTest.kt#sourceUiAndFloatingSemanticsPreserveActualResultsWithoutDeclaringFaults` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 10 | b17d4a59 | `observation/test/ObservationTest.kt#sourceRoundIdentityRejectsConflictingAndInvalidScopesWithoutInventingOrigin` | `observation/test/ObservationTest.kt#sourceRoundIdentityProjectionRejectsConflictingOrigins` | 归档投影+宿主真实解析：保留任务/叶/trace/幂等/代次冲突及非法scope；补充 app RuntimeObservationContractTest.producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity、FloatingWindowContractTest.producerScopeRejectsConflictingIdentityWithoutArchive，两项XML均PASS | PASS（XML） |
+| 11 | b17d4a59 | `observation/test/ObservationTest.kt#sourceFieldGroupingPreservesBoundariesIdentityAndSingleFaultMetric` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 12 | b17d4a59 | `observation/test/ObservationTest.kt#sourceAiSemanticsPreserveTransportDecisionAndFaultSeparation` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 13 | b17d4a59 | `observation/test/ObservationTest.kt#sourceStorageSemanticsKeepCapacityAndTaskFailureDistinctFromConfirmedFault` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 14 | b17d4a59 | `observation/test/ObservationTest.kt#sourceMessageSemanticsKeepFrameEvidenceAndTransactionOutcomeSeparate` | 同路径同名 | source normalProgressEvidence权威替代旧原因字符串，正常帧与真实事务终态独立 | PASS（XML） |
+| 15 | b17d4a59 | `observation/test/ObservationTest.kt#sourceRuntimeSemanticsPreserveDeferralUnknownAndExplicitFault` | 同路径同名 | 源nature替代旧布尔、明确正常延期/异常/确认故障；保持非故障不产生Incident | PASS（XML） |
+| 16 | b17d4a59 | `observation/test/ObservationTest.kt#runtimeArchiveLabelsFollowOnlyAuthorityFacts` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 17 | b17d4a59 | `observation/test/ObservationTest.kt#runtimeSourceWaitAndCycleLabelsPreserveAuthorityAndMissingFacts` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 18 | b17d4a59 | `observation/test/ObservationTest.kt#sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 19 | b17d4a59 | `observation/test/ObservationTest.kt#exactAdmissionPreservesByteLimitIncludingOneByteOver` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 20 | b17d4a59 | `observation/test/ObservationTest.kt#delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 21 | b17d4a59 | `observation/test/ObservationTest.kt#rejectedWaitEndAndStopStillRetireSourceWaitContext` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 22 | b17d4a59 | `observation/test/ObservationTest.kt#concurrentPayloadPressurePreservesBudgetReceiptsAndDetachedBytes` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 23 | b17d4a59 | `app/src/test/java/com/freedom/ui/ocr/OcrPreviewScreensContractTest.kt#ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 24 | b17d4a59 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 25 | b17d4a59 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 26 | b17d4a59 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation` | 同路径同名 | locateTarget/markAttempted迁移，原权威/物理排空断言保留，F05实际宿主导出关联增强 | PASS（XML） |
+| 27 | b17d4a59 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#storageCommitAndReceiptDoNotAwaitObservationValidation` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 28 | b17d4a59 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 29 | b17d4a59 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#actualAiGenerationAndCancellationDoNotAwaitObservationValidation` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 30 | b17d4a59 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 31 | b17d4a59 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#actualActivityReportMethodsReturnWhileObservationWriterIsBlocked` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 32 | b17d4a59 | `tools/architecture/test_module_boundaries.py#test_observation_semantic_factories_preserve_host_submission_boundary` | 同路径同名 | 原检测+变异反证保留，责任源/宿主映射迁移；架构job150737856405逐名ok | PASS（Python日志） |
+| 33 | 38623eaa | `app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt#presentationUsesBindingAndOnlyCurrentRunNormalEvidence` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 34 | 38623eaa | `app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt#allNonNormalNaturesHoldAttentionUntilTheirOwnScopeEnds` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 35 | 38623eaa | `app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt#seriesAndActionClosuresRequireExactSourceAndScope` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 36 | 38623eaa | `app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt#unscopedAndOverflowAttentionAreRetainedUntilStop` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 37 | 38623eaa | `runtime/test/RuntimePageObservationTest.kt#runIntentReadDoesNotQueryPlatformOrGrantAdmission` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 38 | ffafea53 | `gesture/test/GestureStandaloneTest.kt#blockedAuthorizationAllowsCancellationAndDisposalBeforePhysicalDispatch` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 39 | ffafea53 | `gesture/test/GestureStandaloneTest.kt#displayChangeDuringAuthorizationRejectsOldPhysicalCommand` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 40 | ffafea53 | `observation/test/ObservationTest.kt#nodeMetadataCapacityKeepsActualReadReasonAndReportsAttachmentBudgetInExport` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 41 | ffafea53 | `accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt#directChildOmissionReasonsStayLocalDespiteEarlierAggregateLimit` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 42 | ffafea53 | `runtime/test/RuntimePageObservationTest.kt#unknownTruncationCannotBecomeBudgetFailureOrCurrentAuthority` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 43 | ffafea53 | `runtime/test/RuntimePageObservationTest.kt#reconciledStatusDoesNotConsumeNewPageWakeup` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 44 | ffafea53 | `runtime/test/RuntimePageObservationTest.kt#singleBusinessPassiveObservationDoesNotWaitForActiveDriver` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 45 | ffafea53 | `runtime/test/RuntimePageObservationTest.kt#stableLocalTargetOmissionDoesNotWithdrawAcceptedPageOrGrantPartialAuthority` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 46 | ffafea53 | `runtime/test/RuntimePageObservationTest.kt#partialEntranceUsesActualRequiredIdCoverageWithoutPromotingUnknown` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 47 | ffafea53 | `runtime/test/RuntimePageObservationTest.kt#partialChildPageUsesLeafProofAndRejectsUnresolvedCompetingEntrance` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 48 | ffafea53 | `runtime/test/RuntimePageObservationTest.kt#installedPartialEditorRetainsExactAuthorityAndRawCandidateCoverage` | 同路径同名 | 原断言保留，增强真实字段、raw槽和partial原因 | PASS（XML） |
+| 49 | ffafea53 | `runtime/test/RuntimeAuthorizationTest.kt#firstDispatchUsesFreshTargetEvidenceInsteadOfOriginalContentRevision` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 50 | ffafea53 | `runtime/test/RuntimeAuthorizationTest.kt#reservedSendRechecksActualDraftThroughReadOnlyEditorOperation` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 51 | ffafea53 | `input/test/TextInputTest.kt#inputRefreshPreservesSourceFailureWithoutInventingTargetLoss` | 同路径同名 | 原false faultConfirmed迁NORMAL，真实读失败/不冒充目标丢失 | PASS（XML） |
+| 52 | ffafea53 | `message/test/MessageParserTest.kt#fieldLimitedChatKeepsIdentitySeparateFromMessageRange` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 53 | ffafea53 | `message/test/MessageParserTest.kt#completeMessageRangeIsNotTruncatedAtFortyEightRows` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 54 | ffafea53 | `conversation/test/ConversationDataTest.kt#largeVerifiedBatchAndSendBaselinesSurviveRestartWithoutDroppingRows` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 55 | ffafea53 | `transactions/test/MessageTransactionTest.kt#composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 56 | ffafea53 | `transactions/test/MessageTransactionTest.kt#actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt` | 同路径同名 | 原verifyOriginalDraftRecovery同参数与真实partial composer/输入/回执；新增进展性质断言 | PASS（XML） |
+| 57 | ffafea53 | `transactions/test/PublicTransactionTest.kt#inboxWorkspaceIgnoresOnlyProvenExcludedBranchOmissions` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 58 | ffafea53 | `transactions/test/PublicTransactionTest.kt#navigationReadPreservesLastActualFailureWithoutPromotingPartial` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 59 | ffafea53 | `transactions/test/PublicTransactionTest.kt#pageTreePreservesOnlyProvenExcludedDescendantOmissions` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 60 | ffafea53 | `transactions/test/PublicTransactionTest.kt#navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 61 | ffafea53 | `transactions/test/PublicTransactionTest.kt#selectedRowGeometryDoesNotRequireUnrelatedText` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 62 | ffafea53 | `business/private-messages/test/PrivateMessagesBusinessTest.kt#partialInboxAdmissionConsumesOnlyProvenRelevantFields` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 63 | ffafea53 | `transactions/test/DynamicReadingTest.kt#personalListSeparatesFilteredIdentityFromRawGeometryCoverage` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 64 | ffafea53 | `transactions/test/DynamicReadingTest.kt#actualDynamicChildUsesCurrentPartialSourceThroughRuntime` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 65 | ffafea53 | `transactions/test/DynamicReadingTest.kt#fieldLimitedDetailConsumesOwnGeometryAndRejectsMissingRelevantEvidence` | 同路径同名 | 原断言保留，新增独立辅助槽拒绝 | PASS（XML） |
+| 66 | ffafea53 | `app/src/test/java/com/freedom/RuntimeObservationContractTest.kt#hostPreservesReadFailureAndLocalNodeEvidence` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 67 | f66b4702 | `observation/test/ObservationTest.kt#completeActionEvidenceFitsCycleBudgetWithoutRelaxingOtherRecords` | `observation/test/ObservationTest.kt#scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget` | 原组合payload换真实请求/回执/段/等待；容量/敏感反例、长值ms123456789、段字段、实际几何、序列化保留；eff042d6补段容量/隐私反例 | PASS（XML） |
+| 68 | f98ed758 | `accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt#faultSelectionPreservesActiveTargetAndLegacyScreenshotRange` | 同路径同名 | 原活动目标/旧截图范围断言保留，新增非活动未知窗口反例 | PASS（XML） |
+| 69 | f98ed758 | `accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt#faultSelectionRejectsAmbiguityUnknownRootAndIncompleteListWithoutLeakingRoots` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+| 70 | f98ed758 | `accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt#faultSelectionReleasesIdentityOnScopeLossDeadlineAndPlatformException` | 同路径同名 | 原有效断言保留（F01/F02路径语义证据及本次源码断言反查） | PASS（XML） |
+
+## 历史施工证据｜F05（6508abcb CI通过，原候选记录）
 
 - F05动作诊断关联调用链原位修复候选（基线9f0342cc，CI49006659908 SUCCESS）：恢复DynamicReadingTransaction已结算且COMPLETED且无进展分支原p.id→PublicRuntime.reportPageFact可选actionId→PublicRuntimeImpl.factLocked既有脱敏→宿主及Observation归档。未改故障性质、业务结果、授权、节律、观测关联算法或状态。既有RuntimeAuthorizationTest恢复110L耗时、动作/事务/任务/代次关联及与下一动作、下一子事务隔离；DynamicReadingTest校验实际第一翻页动作而非下一动作；既有RuntimeObservationContractTest通过真实宿主投影、归档导出核对动作与事务关联及ANOMALY性质。未新增用例名称/文件，登记671+49不变；仅六个生产/测试文件及原台账本次候选修改。CI_PENDING，设备NOT_RUN，F05未核销。F03/F04及严格T14保持独立未结。
 - 前次CI49004437080失败于MessageTransactionTest.kt:555将Partial强制转Success；9f0342cc仅修测试夹具当前页准备，CI49006659908已SUCCESS，无生产修改；此CI阻塞已解除。以下保留固定eff042d6的67路径裁决作为修复前证据，F05涉及路径不在本次提前改判。
 
-## 当前专项｜五候选 F01/F02 最终路径裁决（审计裁决完成；缺陷待施工，非核销）
+## 历史审计证据及更新后的67路径矩阵（原基线eff042d6）
 
 - 固定授权仓库 ttiaogou/FRDM、分支 integration/five-candidates-20261211；实际审计基线 `eff042d65ee8ae42a09da71703f0241f258cc293`，完整CI [49000262967](https://github.com/ttiaogou/FRDM/actions/runs/49000262967) SUCCESS；main `144cb8d5577200317901c64f8dab72d4ac5f18d0` 未变。已读 AGENTS/00及适用分片、架构职责总表/总图/权威状态、治理与回归保护规范。仅授权接口源码核查，无本地工作区/真机执行。
 - 源 b17d4a59/38623eaa/ffafea53/f66b4702/f98ed758 各祖先差异47/24/59/18/7，95并集、35共享、67非同内容；六树无截断，逐路径矩阵与真实差异集合一致（67唯一、无缺项/额外项）。继承前轮源码和测试证据，再按源commit patch新增语句/断言与固定最终源码对照；文本筛选仅定位差异，结合调用/所有权/原测试进行裁决，不以统计/同名/CI单独证明行为。b17 ObservationTest缺GitHub patch，以完整祖先/源/最终测试体对照。
@@ -14,7 +94,7 @@
 - **确认缺陷 F05-B（测试保全）**：源 [RuntimeAuthorizationTest](https://github.com/ttiaogou/FRDM/blob/f66b4702/runtime/test/RuntimeAuthorizationTest.kt#L638) 原assertEquals(110L, segmentResult.gestureSegment?.elapsedMs)以及TEST_ACTION_NO_PROGRESS的动作/事务关联测试未完整承接。当前测试#L1435-L1436仍送110L，#L1539-L1557断言原动作筛选、派发10L、初始几何、结果状态及计划时长，但未验证110L，也未调用原无进展关联。F05在现有用例原位恢复110L及正确动作/事务、不同动作不串线、真实DynamicReadingTest的p.id断言；不修改正确生产计时、不新增测试文件、无故障补偿。
 - **既有 F03/F04（工具）**：正式 verify-retirement.py 两处旧OCR锚点失配，T14独立脚本有不同适配；正式插件 REQUEST_PERFORMANCE 与旧v1可选extras仍保留。第二批处理独立物理剥离和等效证明，不能从正式正常CI推断T14通过。
 - 八项自检：F05-A根因是原报告合同遗漏；报告源掌握实际p.id/runtime负责身份投影/宿主与观测被动消费，局部证据不升级全局失败，不新增前置或反向依赖；闭环须真实源→runtime→archive及独立负例，复用既有factLocked/测试，不加补偿或预留。F05-B只恢复实际原合同保护；F03不触碰正常生产。此次只读审计后写治理记录，未修复代码、未声称新CI或设备通过。
-- 最终67路径裁决如下：P保留25、M等效迁移35、R合理退役1、D确认缺陷涉及5路径（实际为上述生产链、测试缺口及既有工具3事项）、V待验证1（F05职责细表最终同步）。为五源差异路径裁决，不宣称仓库任意运行交错、动态旁路或真实设备均已穷尽；F01/F02不再泛化为未列名的67路径待办，已确认修复及明确验证项进入后续批次。MAIN-TEST-001仍保留至必要验证完成；ARCH-04仍待T14独立等效补证，设备NOT_RUN，不授权合入main。
+- 原eff042d6历史67路径裁决：P25、M35、R1、D5、V1；下方矩阵已按本轮F05/T14及职责表修复更新为P25/M41/R1，待当前最终整合CI。为五源差异路径裁决，不宣称仓库任意运行交错、动态旁路或真实设备均已穷尽；F01/F02不再泛化为未列名的67路径待办，已确认修复及明确验证项进入后续批次。MAIN-TEST-001保留至最终整合CI；ARCH-04本轮T14独立等效工程补证已通过，其他原未结限制及设备NOT_RUN仍保留，不授权合入main。
 
 | 固定基线差异路径 | 裁决 | 证据/处理 |
 |---|---|---|
@@ -49,9 +129,9 @@
 | `conversation/test/ConversationDataTest.kt` | P | 源3+25新增断言，方向/类型/覆盖/持久化 |
 | `docs/audits/AUDIT_CHECKPOINT.md` | M | 本次原位记录矩阵、同步CI证据 |
 | `docs/audits/AUDIT_REGISTER.md` | M | 原编号登记事实缺陷，保留其余限制 |
-| `docs/audits/RESPONSIBILITY_MAP.md` | V | 总表及状态归属已核对；F05按修复后最终树同步细表/CI状态，不提前宣称文档闭合 |
+| `docs/audits/RESPONSIBILITY_MAP.md` | M | 职责细表F05和OCR/观测边界同步；正式总表/总图/状态所有权不变 |
 | `docs/audits/TEST-OWNERSHIP-LEDGER.json` | P | 32/5/29/1/3新增登记、两更名、旧指示器替换；671+49及插件套件保留 |
-| `docs/tasks/active/observation-system/verify-retirement.py` | D | 旧OCR锚点0次、正确锚点1次，F03/F04验证工具缺陷 |
+| `docs/tasks/active/observation-system/verify-retirement.py` | M | F03/F04纠正候选通过独立CI49008865616，旧证据哈希校验、保留独立IPC及日志，待正式CI |
 | `gesture/android/AndroidGestureDispatcher.kt` | M | 真实分段与原地释放，单调同源时钟及可空消费者 |
 | `gesture/api/GestureApi.kt` | M | 旧空回调改可空，GestureSegmentFact保留 |
 | `gesture/api/GesturePhysicalTypes.kt` | M | 可空物理段回调、同源计划/释放标记 |
@@ -69,14 +149,14 @@
 | `ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt` | M | 实际journal才构造deadlineSignalStarting事实，独立日志不退役 |
 | `ocr/src/main/java/com/freedom/ocr/OcrManager.kt` | M | 调用取消与物理占用退出分离、Binder释放、UI与归档独立，正式IPC/日志保留 |
 | `ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt` | P | 源20新增断言，原30用例保留，当前39 |
-| `runtime/api/RuntimeTypes.kt` | D | 原reportPageFact(actionId)合同在整合中遗漏，保留nature并恢复原可选参数 |
-| `runtime/control/PublicRuntimeImpl.kt` | D | reportPageFact不传actionId给factLocked；真实RuntimeFact.actionId丢失 |
-| `runtime/test/RuntimeAuthorizationTest.kt` | D | 源8处不同断言中110L结果耗时及TEST_ACTION_NO_PROGRESS的动作/事务关联缺等效保护 |
+| `runtime/api/RuntimeTypes.kt` | M | F05-A已恢复可选actionId，保留nature；6508abcb CI49007324698通过 |
+| `runtime/control/PublicRuntimeImpl.kt` | M | F05-A原factLocked透传脱敏actionId；CI49007324698通过 |
+| `runtime/test/RuntimeAuthorizationTest.kt` | M | F05-B原110L耗时、动作/事务身份及隔离反证恢复；CI49007324698通过 |
 | `runtime/test/RuntimePageObservationTest.kt` | M | 源2+8+117新增断言，旧RunIndicator由运行意图与UI回归替换 |
 | `tools/architecture/test_module_boundaries.py` | M | 独立窗口旧断言换新门禁及变异测试 |
 | `tools/architecture/verify.py` | M | 唯一归档/责任源/无障碍/数据/运行控制实际边界保留 |
 | `transactions/conversation/ConversationTransaction.kt` | P | 源5hunk新增语句保留，直接父子授权/消费 |
-| `transactions/dynamic/DynamicReadingTransaction.kt` | D | f66原无进展传p.id，当前行206仅nature；保留P4真实FAILED/UNKNOWN |
+| `transactions/dynamic/DynamicReadingTransaction.kt` | M | F05-A真实p.id恢复，P4 FAILED/UNKNOWN行为不改；CI49007324698通过 |
 | `transactions/dynamic/DynamicText.kt` | M | 原60秒同步准备改剩余预算/唯一无队列辅助槽，当前/截止保护 |
 | `transactions/dynamic/PersonalDynamicTransaction.kt` | P | 源8hunk新增语句保留，局部时钟及授权 |
 | `transactions/message/MessageTransaction.kt` | M | 六类进展及SENT/ALREADY_COMPLETED源分类，发送前门禁及0.80回执保护 |
