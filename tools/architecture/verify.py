@@ -765,6 +765,13 @@ def observation(root):
     assert "if (diagnosticSink == null) return" in recovery_report and recovery_report.index("if (diagnosticSink == null) return") < recovery_report.index("val recorded = synchronized(lock)"), "OCR recovery evidence must not acquire the binding lock without an archive"
     assert "val recoveryCompleted = diagnosticSink != null && synchronized(lock)" in ocr_manager, "OCR completed recovery evidence requires the archive"
     assert "if (diagnosticSink != null && requestGeneration < 0L)" in ocr_manager, "OCR pre-admission physical outcome is archive-only"
+    assert 'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR startup diagnostic identity requires an archive"
+    assert 'val requestId = if (diagnosticSink != null) "scan-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR management diagnostic identity requires an archive"
+    relay = code_without_comments((root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt").read_text(encoding="utf-8"))
+    ort = code_without_comments((root / "ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt").read_text(encoding="utf-8"))
+    assert 'journals[requestId]?.append("WARN", message())' in relay, "Native termination start evidence must only build for its existing request pipe"
+    assert "Log.deadlineSignalStarting(requestId) {" in ort, "Native termination start must defer pipe-only formatting"
+    assert "options.setTerminate(true)" in ort, "Preserve actual native termination"
     assert "includeResultPerformance = options.extras?.getBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true) ?: true" in ocr_plugin, "Legacy OCR callers must retain the existing optional result metadata"
     assert "detectInternal(imageFd, options, includeResultPerformance = false).map { it.text.orEmpty() }" in ocr_plugin, "Text-only calls must not attach unused result performance"
     assert "if (includeResultPerformance && index == 0) extras?.putAll(performance)" in ocr_plugin, "Only requested first-row performance may be attached"

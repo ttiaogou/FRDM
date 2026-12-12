@@ -492,6 +492,7 @@
             "blockedNativeTerminationCannotBlockIndependentHardRecovery",
             "modelVersionThreadsAndOtherConfigStillInvalidateEngineKey",
             "bundledModelReusesValidFilesAndRepairsSameSizeCorruption",
+            "nativeTerminationStartDoesNotBuildPipeMessageWithoutRequestJournal",
             "incompleteOrWrongBundledUpdateDoesNotReplaceInstalledModel",
             "interruptedModelPromotionRestoresValidPreviousFiles",
             "lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun",

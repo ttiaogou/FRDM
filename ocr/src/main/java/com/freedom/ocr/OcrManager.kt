@@ -610,14 +610,16 @@ class OcrManager private constructor(
         synchronized(lock) {
             if (backgroundPreflightStarted) return
             backgroundPreflightStarted = true
-            val requestId = "startup-${requestSequence.incrementAndGet()}"
+            val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null
             try {
                 host.activateStartupPlugin(activity)
-                emitFact(null, "OCR_STARTUP_ACTIVATION_REQUESTED", requestId, phase = "BIND")
+                if (requestId != null) emitFact(null, "OCR_STARTUP_ACTIVATION_REQUESTED", requestId, phase = "BIND")
             } catch (failure: Exception) {
-                val kind = failure.asOcrPluginException().failureKind
-                emitFact(null, "OCR_STARTUP_ACTIVATION_FAILED", requestId, phase = "BIND",
-                    result = ocrDiagnosticOutcome(kind.name), failureKind = kind)
+                if (requestId != null) {
+                    val kind = failure.asOcrPluginException().failureKind
+                    emitFact(null, "OCR_STARTUP_ACTIVATION_FAILED", requestId, phase = "BIND",
+                        result = ocrDiagnosticOutcome(kind.name), failureKind = kind)
+                }
                 return
             }
             val worker = Thread({
@@ -654,10 +656,12 @@ class OcrManager private constructor(
                 throw OcrPluginException("OCR 物理操作仍在执行", failureKind = OcrPluginFailureKind.BUSY_DEFERRED)
             }
         } catch (failure: Exception) {
-            val kind = if (failure is InterruptedException) OcrPluginFailureKind.REQUEST_CANCELLED
-                else failure.asOcrPluginException().failureKind
-            emitFact(origin, "OCR_PREFLIGHT_FINISHED", requestId, phase = "BIND",
-                result = ocrDiagnosticOutcome(kind.name), failureKind = kind)
+            if (diagnosticSink != null) {
+                val kind = if (failure is InterruptedException) OcrPluginFailureKind.REQUEST_CANCELLED
+                    else failure.asOcrPluginException().failureKind
+                emitFact(origin, "OCR_PREFLIGHT_FINISHED", requestId, phase = "BIND",
+                    result = ocrDiagnosticOutcome(kind.name), failureKind = kind)
+            }
             if (failure is InterruptedException) Thread.currentThread().interrupt()
             throw failure
         }
@@ -708,7 +712,7 @@ class OcrManager private constructor(
                     else -> OcrLifecycleState.BIND_FAILED
                 }
                 transition(origin, state, requestId, reason = typed.message ?: typed.javaClass.simpleName)
-                emitFact(origin, 
+                if (diagnosticSink != null) emitFact(origin,
                     "OCR_PREFLIGHT_FINISHED", requestId, phase = "BIND",
                     result = ocrDiagnosticOutcome(typed.failureKind.name), failureKind = typed.failureKind
                 )
@@ -1282,15 +1286,15 @@ class OcrManager private constructor(
     override fun discoverInstalledPluginsWithDiagnostics(
         correlationId: String?,
     ): OcrPluginDiscoveryReport {
-        val requestId = "scan-${requestSequence.incrementAndGet()}"
-        val origin = if (diagnosticSink != null) safeOrigin(correlationId, null) else null
-        emitFact(origin, "OCR_MANAGEMENT_SCAN_STARTED", requestId, phase = "DISCOVERY")
+        val requestId = if (diagnosticSink != null) "scan-${requestSequence.incrementAndGet()}" else null
+        val origin = if (requestId != null) safeOrigin(correlationId, null) else null
+        if (requestId != null) emitFact(origin, "OCR_MANAGEMENT_SCAN_STARTED", requestId, phase = "DISCOVERY")
         try {
             val report = host.discoverInstalledWithDiagnostics(
                 // Management owns a temporary probe, not the live recognition state machine.
-                onDiagnostic = diagnosticReporter(origin, requestId),
+                onDiagnostic = requestId?.let { diagnosticReporter(origin, it) },
             )
-            emitFact(origin, 
+            if (requestId != null) emitFact(origin,
                 "OCR_MANAGEMENT_SCAN_FINISHED", requestId, report.attempts.takeIf { it > 0 },
                 phase = "DISCOVERY",
                 result = if (report.plugins.isNotEmpty()) "SUCCESS" else
@@ -1299,12 +1303,14 @@ class OcrManager private constructor(
             )
             return report
         } catch (failure: Exception) {
-            val kind = if (failure is InterruptedException) OcrPluginFailureKind.REQUEST_CANCELLED
-            else failure.asOcrPluginException().failureKind
-            emitFact(origin, 
-                "OCR_MANAGEMENT_SCAN_FINISHED", requestId, phase = "DISCOVERY",
-                result = ocrDiagnosticOutcome(kind.name), failureKind = kind
-            )
+            if (requestId != null) {
+                val kind = if (failure is InterruptedException) OcrPluginFailureKind.REQUEST_CANCELLED
+                    else failure.asOcrPluginException().failureKind
+                emitFact(origin,
+                    "OCR_MANAGEMENT_SCAN_FINISHED", requestId, phase = "DISCOVERY",
+                    result = ocrDiagnosticOutcome(kind.name), failureKind = kind
+                )
+            }
             throw failure
         }
     }
@@ -1461,7 +1467,7 @@ class OcrManager private constructor(
                         }
                     }
                 }
-                emitFact(origin, 
+                if (diagnosticSink != null) emitFact(origin,
                     "OCR_HOST_${event.stage.name}", requestId, event.attempt, event.stage.name,
                     result = if (event.stage == OcrPluginHostStage.BIND_REJECTED) "FAILURE" else "INFO"
                 )

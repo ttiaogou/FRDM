@@ -1,6 +1,14 @@
 # Main 检查点
 
-## 当前专项｜无消费者加工语义反查：OCR宿主物理终态与恢复证据（PARTIAL，CI_PENDING）
+## 当前专项｜无消费者加工语义反查：管理与插件管道收尾（PARTIAL，CI_PENDING）
+
+- 固定基线189215d7bd5177cd5aad6f9ef581891414a57f3a，CI48967503306 必要作业全部SUCCESS、CodeQL skipped。授权 integration/five-candidates-20261211；Main及源分支不操作。读取AGENTS、第0/1/11/12/13/14/15分片及两治理规则。
+- 管理反查：OcrManager.startBackgroundPreflight启动ID仅用于归档激活事实及预检诊断correlation；discoverInstalledWithDiagnostics扫描ID仅归档，真实报告attempt/candidates/eligible/failures仍服务管理UI和错误传播。两者无归档不分配ID或做终态额外分类；预检失败和HOST阶段事实加工按归档消费者执行，保留实际启动、预检串行槽、绑定回调驱动状态、超时、异常传播及资源释放。preflight/recognize/close的原真实生命周期请求身份不移除。OcrPluginHost.probePlugin的发现/验证/绑定、失败报告和状态回调仍有实际管理/运行消费者；可空onDiagnostic字符串插值及serviceFacts按safe-call惰性，未删。
+- 插件反查：ORTSessionManager.withInferenceDeadline仅TERMINATION_SIGNAL_START使用独立非阻塞pipe而不进入logcat；原字符串在无journal时仍构造。原OcrPluginDiagnosticRelay.deadlineSignalStarting改为lambda，已存在原request journal才求值并append；无新锁/线程/重试/状态。原实际native setTerminate、soft/hard期限、信号前后时钟和故障分类、原watchdog/cleanup/本地logcat完整保持。A08新增无journal不执行factory独立回归并登记；现有架构检测增强4组变异反证，不放宽原检测。
+- 剥离边界：OcrLifecycleStateMachine.sequence仍支持显式后装report时给出全生命周期顺序（原lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout要求sequence=6），不把真实状态机改成归档依赖；剥离树应移除专属序号及相关仅归档断言，不删状态迁移/拒绝晚到/资源测试。OcrPluginService本地性能日志及旧v1结果extras有独立消费合同，保留；仅pipe镜像、host专属归档解析/字段和TERMINATION_SIGNAL_START独立传输可物理删除。当前585行T14探针旧迁移中将本地性能格式和旧v1 extras一并移除，与最新消费者裁决不等效；需整合历史2317行严格探针、调整此边界并在实际保留树验证，不得将旧PASS继承到新树。仍未证明所有生产文本/标量残留为零，下一阶段直接进行T14完整物理剥离构造及正反验证，不再单独反复提交语义扫描。
+- 十一项静态自检：原位收敛三生产文件，原有回归全部保留；无新增业务条件、反向约束、旁路、兼容层或补偿；新增1独立用例、4变异反证、登记同步。CI_PENDING，本地完整编译未执行，跨版本设备/真实native/Android UI NOT_RUN，不核销。
+
+## 最近验收｜无消费者加工语义反查：OCR宿主物理终态与恢复证据（PARTIAL，CI_PASS 48967503306）
 
 - 固定基线193eebcff85e57af05c4a01f58c86e279b9b8aa5，CI48966532748 必要作业全部SUCCESS、CodeQL skipped。授权 integration/five-candidates-20261211，Main及源分支不操作。读取AGENTS、第0/11/12/14/15分片及两治理规则。
 - 复核Runtime.factLocked共同UI事实及archive专属投影、reportWaitFact和segment消费者；AI generate/report及AiHttp阶段字段和计时；InputExecution可空真实回调；ConversationData事实安全调用惰性digest；MessageTransaction.publishFact/帧可空工厂；AccessibilityDiagnostics分流、GestureEngine可空segment。前批原位收敛和独立CI证据有效，未重做。此次为重点源端复查，不将符号扫描冒充全仓无残留证明。

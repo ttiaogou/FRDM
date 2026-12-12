@@ -30,6 +30,16 @@ class OcrPluginRuntimeProtectionTest {
     )
 
     @Test
+    fun nativeTerminationStartDoesNotBuildPipeMessageWithoutRequestJournal() {
+        var builds = 0
+        OcrPluginDiagnosticRelay.deadlineSignalStarting("no-journal") {
+            builds++
+            "unused"
+        }
+        assertEquals(0, builds)
+    }
+
+    @Test
     fun bundledModelReusesValidFilesAndRepairsSameSizeCorruption() {
         val root = Files.createTempDirectory("ocr-bundled-model").toFile()
         try {
