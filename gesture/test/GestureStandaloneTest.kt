@@ -626,6 +626,70 @@ class GestureStandaloneTest {
         } finally { engine.close() }
     }
 
+    @Test fun interruptedContinuationWithoutSegmentConsumerRetainsSlotUntilTerminalReceipt() {
+        val calls = java.util.concurrent.LinkedBlockingQueue<Pair<String, GestureResultListener>>()
+        val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+        val drained = java.util.concurrent.LinkedBlockingQueue<String>()
+        val limits = java.util.concurrent.LinkedBlockingQueue<Long>()
+        val port = object : GestureExecutionPort {
+            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
+                commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
+                assertNull(listener.onSegment)
+                assertTrue(guard.dispatchIfAllowed(0) { onPlatformDispatch(); true })
+                if (spec.willContinue) {
+                    assertFalse(guard.dispatchIfAllowed(1) { error("revoked continuation reached platform") })
+                }
+                calls.add(checkNotNull(commandId) to listener)
+                return GestureSubmission.ACCEPTED
+            }
+        }
+        val engine = GestureEngine({ metrics }, port, Visual(true),
+            GestureRequestGuard { _, _, index, action -> index == 0 && action {} },
+            DefaultGesturePolicySettingsProvider, Random(7))
+        fun listener() = object : GestureListener {
+            override fun onResult(result: GestureResult) { results.add(result) }
+            override fun onDrained(id: String) { drained.add(id) }
+            override fun onReceiptWaitStarted(id: String, limitMs: Long) { limits.add(limitMs) }
+        }
+        fun swipe(id: String) = request(id).copy(intent = GestureIntent.VerticalSwipe(
+            ScreenRect(100, 100, 980, 1820), VerticalSwipeDirection.UP, 520))
+        try {
+            assertTrue(engine.submit(swipe("interrupted"), listener()))
+            val interrupted = requireNotNull(calls.poll(8, TimeUnit.SECONDS))
+            assertEquals("interrupted", interrupted.first)
+            assertTrue(requireNotNull(limits.poll(8, TimeUnit.SECONDS)) > 3000L)
+            assertTrue(results.isEmpty() && drained.isEmpty())
+            // The platform adapter maps both terminal release callbacks to CANCELLED.
+            interrupted.second.onResult(GestureCompletion.CANCELLED)
+            assertEquals(GestureStatus.CANCELLED, results.poll(8, TimeUnit.SECONDS)?.status)
+            assertEquals("interrupted", drained.poll(8, TimeUnit.SECONDS))
+
+            assertTrue(engine.submit(swipe("release-unconfirmed"), listener()))
+            val unconfirmed = requireNotNull(calls.poll(8, TimeUnit.SECONDS))
+            assertEquals("release-unconfirmed", unconfirmed.first)
+            assertTrue(requireNotNull(limits.poll(8, TimeUnit.SECONDS)) > 3000L)
+            assertTrue(engine.submit(request("successor"), listener()))
+            // An absent terminal callback cannot release the physical slot.
+            val unknown = requireNotNull(results.poll(8, TimeUnit.SECONDS))
+            assertEquals("release-unconfirmed", unknown.id)
+            assertEquals(GestureStatus.UNKNOWN, unknown.status)
+            assertEquals("platform_callback_timeout", unknown.reason)
+            assertTrue(drained.isEmpty() && calls.isEmpty())
+            unconfirmed.second.onResult(GestureCompletion.CANCELLED)
+            assertEquals("release-unconfirmed", drained.poll(8, TimeUnit.SECONDS))
+            val successor = requireNotNull(calls.poll(8, TimeUnit.SECONDS))
+            assertEquals("successor", successor.first)
+            assertTrue(requireNotNull(limits.poll(8, TimeUnit.SECONDS)) > 3000L)
+            unconfirmed.second.onResult(GestureCompletion.COMPLETED)
+            successor.second.onResult(GestureCompletion.COMPLETED)
+            val completed = requireNotNull(results.poll(8, TimeUnit.SECONDS))
+            assertEquals("successor", completed.id)
+            assertEquals(GestureStatus.COMPLETED, completed.status)
+            assertEquals("successor", drained.poll(8, TimeUnit.SECONDS))
+            assertTrue(results.isEmpty() && drained.isEmpty())
+        } finally { engine.close() }
+    }
+
     @Test fun queuedCancellationAndPlatformReceiptKeepExecutionSerial() {
         val calls = java.util.concurrent.LinkedBlockingQueue<Pair<String, GestureResultListener>>()
         val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()

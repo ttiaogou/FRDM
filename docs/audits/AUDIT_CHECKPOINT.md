@@ -1,6 +1,15 @@
 # Main 检查点
 
-## 当前专项｜UI 独立分支及 OCR/动态阅读成果三方整合（CI_PENDING）
+## 当前专项｜混合测试独立行为保护：物理槽与嵌套归还（PARTIAL，CI_PENDING）
+
+- 固定整合基线36c767279ee0e58324efb1cb36f3f951b55ac73f，CI48959788225 SUCCESS 已核实。授权 integration/five-candidates-20261211；源ui/run-attention-color-20261212及Main不操作。阅读AGENTS、第0/2/4/11/12/13/14/15分片、两治理规则；原混合宿主runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation（整合基线L911起）、runtime原授权/回执/排空实现、手势真实adapter/engine、OCR物理槽和独立源事实分流及原固定T14删除树映射逐组核对。
+- A03新增RuntimeAuthorizationTest.nestedReturnWaitsForUnknownActionPhysicalDrainWithoutArchive：使用实际PublicRuntimeImpl及原Source/Business/Transaction夹具、不安装任何归档或分段消费者；根→直接子→嵌套叶取得权威，实际提交及guard派发，回执前及UNKNOWN后双层completeChild与根release阻断，真实UNKNOWN携原叶身份、页面版本、原因、faultConfirmed；原物理槽排空前无父结果、不得重派发；真实drain后只归还直接父、再归还根，原顺序及结果不变，迟到COMPLETED及重复drain不覆写旧回执/不触发新父回调。原宿主观测阻塞、证据关联及序列断言保持，旧删除树仅分散用例映射的组合缺口现有独立用例候选补强。
+- B04新增GestureStandaloneTest.interruptedContinuationWithoutSegmentConsumerRetainsSlotUntilTerminalReceipt：真实GestureEngine/guard/编译、模拟平台边界，不安装onSegment；实际首段接纳与次段拒绝，终态CANCELLED正常单次回执与排空；另一次无终态在原超时产生UNKNOWN、后继已提交但不能进入物理平台、迟到终态只排空且继发正常完成，重复旧回调不得产生第二回执或排空。原混合retainedPointerReleaseEvidenceDoesNotReplaceCommandReceiptOrDrain全保留。源码核实AndroidGestureDispatcher.releaseContinuedPointer中释放onCompleted/onCancelled均finish(false)，路径/描述构造失败、拒绝及派发异常无可信终态，保持原槽；两真实平台回调及拒绝/异常分别执行仍需真机或实际Android测试，不能以模拟同一个CANCELLED替代，MAIN-GESTURE-001设备NOT_RUN。
+- A08原OcrHostContractTest.diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics增强：物理请求终态在双消费者存在时只传归档，不再次发布UI，原UI-only不构造物理终态及消费者隔离断言保留。现有callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest、callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor及中断/迟到原生失败用例直接保护真实OcrOperationGate/awaitOcrOperation且不依赖归档，不另造同类测试；真实manager→Binder→原生调用/回执以及期限字段的T14迁移仍未验证。动态阅读P2/P4已有独立真实计划/结果保护，未改其业务契约。
+- 新增2用例按原文件主归属登记，增强1既有用例；不删原测试、不动生产、规范、检测脚本、CI配置或核销索引。本地完整编译未执行，远端CI_PENDING，真机NOT_RUN。剩余：消息固定正文/无composer不建任务、真实查询/输入组合、其他13宿主及9 OCR UI逐断言差异与新增deadline观测组/动态辅助OCR保护，完整2317行T14探针语义整合及反向残留验证仍PENDING。当前580行系早期候选探针（后续已有小量变更），不以旧固定树通过替代当前验证；不提前核销。
+- 十一项自检：本次仅补独立失败边界，实际责任源与原夹具复用，未新增生产条件、依赖、状态副作用、恢复或补偿，所有原有效断言未删。实际新用例结果及完整等效闭环待CI/严格T14，真实平台失败边界独立待设备证据。
+
+## 最近验收｜UI 独立分支及 OCR/动态阅读成果三方整合（CI_PASS 48959788225）
 
 - 共同祖先 8a87ddd2a0ef6be5667126ae4212f5d1dfdfa870；整合父 6b1ef20557dc036139f6d9dd99988899552f8230 CI48958088766 SUCCESS；独立父 37b1e140c7bfef7746b920259be24aeaa11397d1 CI48956147225 SUCCESS。双方分别9/14独有提交，32/18改动文件，7共同路径。用户授权仅整合至 integration/five-candidates-20261211，Main 及源分支不改。读 AGENTS、第0/7/8/11/12/13/14/15分片与原专项证据。双父提交，保留独立历史。
 - 源独有10个生产/测试路径直接取源blob；颜色ATTENTION复用UiColors.runAttention=#FF3B30；P0原单一物理OCR占用、调用取消和期限/物理清理分离、原生终止开始/返回证据；P2原生计划先行及按需辅助OCR、P4详情局部失败与未确认结果经真实返回保留，全部保留原源实现与测试。源独有workflow修改只增加源分支push触发，属临时验证配置，不带入目标；现有Main/整合分支触发保持。

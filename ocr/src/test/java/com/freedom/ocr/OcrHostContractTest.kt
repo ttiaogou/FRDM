@@ -82,6 +82,15 @@ class OcrHostContractTest {
         assertEquals(2, visual.size)
         assertEquals("OCR_STATE_TRANSITION", archived.last().code)
         assertEquals(4, constructed)
+        val physical = terminal.copy(code = "OCR_CLIENT_PHYSICAL_REQUEST_FINISHED", result = "SUCCESS",
+            failureKind = null, nature = "NORMAL")
+        dispatchOcrSourceFact(physical.code, { visual += it }, { archived += it }) {
+            constructed++
+            physical
+        }
+        assertEquals(5, constructed)
+        assertEquals(listOf(terminal, terminal), visual)
+        assertSame(physical, archived.last())
     }
 
     @Test

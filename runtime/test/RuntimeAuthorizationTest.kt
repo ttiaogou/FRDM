@@ -996,6 +996,92 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun nestedReturnWaitsForUnknownActionPhysicalDrainWithoutArchive() {
+        val source = RuntimePageObservationTest.Source()
+        val listeners = java.util.concurrent.LinkedBlockingQueue<GestureListener>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                    listeners.add(callback)
+                    return true
+                }
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = Business("nested-drain")
+            val child = Transaction("child")
+            val nested = Transaction("nested")
+            val returned = mutableListOf<Pair<ChildAuthorization, ChildResult>>()
+            assertTrue(runtime.register(business))
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val first = checkNotNull(runtime.authorizeChild(root, business.version(), child) { auth, result ->
+                assertFalse(runtime.isCurrent(root))
+                returned += auth to result
+            })
+            await { child.pages.isNotEmpty() }
+            val second = checkNotNull(runtime.authorizeChild(first, child.version(), nested) { auth, result ->
+                assertFalse(runtime.isCurrent(first))
+                returned += auth to result
+            })
+            await { nested.pages.isNotEmpty() }
+            assertTrue(runtime.isCurrent(second))
+            assertFalse(runtime.isCurrent(first))
+            assertFalse(runtime.isCurrent(root))
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("nested-drain-action", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            val version = nested.version()
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(second, version, request,
+                locateTarget = fixtureActionTarget(source.rootId, rect)))
+            val callback = requireNotNull(listeners.poll(5, TimeUnit.SECONDS))
+            assertNull(callback.onSegmentFact)
+            val guard = runtime.gestureGuard(source.state.connectionGeneration)
+            assertTrue(guard.dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
+            callback.onReceiptWaitStarted(request.id, 3100L)
+            val success = ChildResult(ChildResult.Status.COMPLETED, true)
+            assertFalse(runtime.completeChild(second, nested.version(), success))
+            assertFalse(runtime.completeChild(first, child.version(), success))
+            callback.onResult(GestureResult(request.id, GestureStatus.UNKNOWN,
+                "platform_callback_timeout", faultConfirmed = true))
+            val unknown = nested.receipts.single()
+            assertSame(second, unknown.authorization)
+            assertEquals(GestureStatus.UNKNOWN, unknown.result.status)
+            assertEquals("platform_callback_timeout", unknown.result.reason)
+            assertEquals(version, unknown.pageVersion)
+            assertTrue(unknown.result.faultConfirmed)
+            await { nested.version() > version }
+            assertTrue(runtime.isCurrent(second))
+            assertFalse(runtime.completeChild(second, nested.version(), success))
+            assertFalse(runtime.completeChild(first, child.version(), success))
+            assertFalse(runtime.release(root))
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Unknown action dispatched twice") })
+            assertTrue(returned.isEmpty())
+            assertTrue(nested.drained.isEmpty())
+            callback.onDrained(request.id)
+            assertEquals(listOf(request.id), nested.drained.toList())
+            assertTrue(runtime.isCurrent(second))
+            await { runtime.isPageCurrent(second, nested.pages.last()) }
+            val returnedPage = nested.pages.last()
+            assertTrue(runtime.completeChild(second, returnedPage.version, success))
+            assertEquals(listOf(second to success), returned)
+            assertTrue(runtime.isCurrent(first))
+            assertFalse(runtime.isCurrent(second))
+            await { child.pages.lastOrNull() === returnedPage || runtime.isPageCurrent(first, child.pages.last()) }
+            assertTrue(runtime.completeChild(first, child.version(), success))
+            assertEquals(listOf(second to success, first to success), returned)
+            assertTrue(runtime.isCurrent(root))
+            callback.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            callback.onDrained(request.id)
+            assertSame(unknown, nested.receipts.single())
+            assertEquals(listOf(request.id), nested.drained.toList())
+            assertTrue(child.receipts.isEmpty() && business.receipts.isEmpty())
+            assertTrue(runtime.isCurrent(root))
+            assertTrue(runtime.release(root))
+        }
+    }
+
     @Test fun childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes() {
         val source = RuntimePageObservationTest.Source()
         val calls = java.util.concurrent.atomic.AtomicInteger()
