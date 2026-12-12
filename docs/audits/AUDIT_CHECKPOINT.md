@@ -1,6 +1,13 @@
 # Main 检查点
 
-## 当前专项｜混合测试独立行为保护：查询与输入（PARTIAL，CI_PENDING）
+## 当前专项｜混合测试独立行为保护：运行代次与父结果（PARTIAL，CI_PENDING）
+
+- 固定基线48ffbb7c74fa28bdbf733da7d175f41350d98cab，CI48963527806 必要作业全部SUCCESS、CodeQL skipped；授权 integration/five-candidates-20261211，Main及源分支不操作。读取AGENTS、第0/2/11/13/14/15分片及两治理规则。
+- 对照原宿主runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation、runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock、runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation、runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart的实际撤权、代次/根ID、直接父结果和旧执行退出；其归档阻塞/序号/关联仍属原混合用例。既有A04失败页恢复与无归档查询拒绝、A03嵌套归还/物理排空、旧授权失效保护不重复建设。
+- A03原interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker加入无归档接线，保留原有归档接线及取消、关联、顺序全部断言；两种接线分别执行主动停止重启与真实主业务切换，验证实际旧执行中断、新执行复用worker且未继承中断、新根ID、旧根释放拒绝、新权威不变，停止重启明确换代。原childResultWaitingForDriverIsConsumedOnlyWhileItsHandoffIsCurrent扩展无归档接线，当前/STOP/DISCONNECT三种真实并发场景分别验证等待中的授权撤销、旧回调不执行、有效结果只消费一次且原授权对象/结果不变；新代次拒绝旧根释放、旧子结果和旧父授权并保持新根；原事实顺序和撤权证据断言仅在实际安装归档接线执行，未删除。
+- 十一项自检：复用原实际runtime、driverGate、授权链及夹具，仅增强原2用例，无新增生产条件、依赖、状态、补偿、锁或测试文件；原测试登记及混合用例不变。尚未本地完整编译、CI_PENDING、设备NOT_RUN。原初始平台故障后跨代次恢复的独立组合及全部混合等效仍待最终核对；后续AI真实生成/取消、OCR UI/期限及辅助OCR、完整严格T14和五候选总闭合PENDING，不提前核销。
+
+## 最近验收｜混合测试独立行为保护：查询与输入（PARTIAL，CI_PASS 48963527806）
 
 - 固定基线126a73ab4407dbd16e2b50e79295e40c4b2be925，CI48962793507 必要作业全部SUCCESS、CodeQL skipped；固定正文实际发送、父归还及无composer不建任务独立测试通过。授权 integration/five-candidates-20261211，Main及源分支不操作。阅读AGENTS、第0/2/3/9/11/12/14/15分片与两治理规则。
 - 原宿主actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked实际执行InputExecution及AccessibilityDiagnostics.captureRejected（不是实际Android节点遍历），原写入/读回/等待/结果保护在TextInputTest、查询槽与部分证据在AccessibilityQueryTest、实际公共运行查询/编辑器组合在RuntimePageObservationTest及已通过的MessageTransactionTest。仅补独立缺口：A03原confirmsEveryCumulativeWriteAndFinalText复用同一实际InputExecution在无开始/无进展消费者或进展回调失败后再次进入，以原完整文本只读验证成功、零新增写/等待、确切新增1次读、无未确认写；原首次分段保护不变。

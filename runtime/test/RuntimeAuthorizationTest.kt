@@ -307,7 +307,7 @@ class RuntimeAuthorizationTest {
     }
 
     @Test fun interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker() {
-        for (stop in listOf(false, true)) {
+        for (stop in listOf(false, true)) for (archive in listOf(true, false)) {
             val source = RuntimePageObservationTest.Source()
             source.rootId = "first-page"
             val entered = java.util.concurrent.CountDownLatch(1)
@@ -318,7 +318,7 @@ class RuntimeAuthorizationTest {
             val newInterrupted = CopyOnWriteArrayList<Boolean>()
             val facts = CopyOnWriteArrayList<RuntimeFact>()
             PublicRuntimeImpl(source).use { runtime ->
-                runtime.installRuntimeFactSink { facts += it }
+                if (archive) runtime.installRuntimeFactSink { facts += it }
                 val first = object : Transaction("first"), RuntimeBusiness {
                     override val automatic = true
                     override fun admissionRejection(page: PageSnapshot): String? =
@@ -349,7 +349,7 @@ class RuntimeAuthorizationTest {
                 runtime.start()
                 assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
                 val old = oldLeases.single()
-                val started = facts.single { it.kind == RuntimeFactKind.EXECUTION_STARTED }
+                val started = if (archive) facts.single { it.kind == RuntimeFactKind.EXECUTION_STARTED } else null
                 if (stop) {
                     runtime.stop()
                     source.rootId = "second-page"
@@ -361,26 +361,37 @@ class RuntimeAuthorizationTest {
                     source.event()
                 }
                 await { newLeases.isNotEmpty() }
-                val ended = facts.single {
-                    it.kind == RuntimeFactKind.EXECUTION_ENDED && it.waitRequestId == started.waitRequestId
+                if (archive) {
+                    val originalFact = checkNotNull(started)
+                    val ended = facts.single {
+                        it.kind == RuntimeFactKind.EXECUTION_ENDED && it.waitRequestId == originalFact.waitRequestId
+                    }
+                    assertEquals(RuntimeFactOutcome.CANCELLED, ended.outcome)
+                    assertEquals("DRIVER_INVOCATION_CANCELLED", ended.reason)
+                    assertEquals(originalFact.taskId, ended.taskId)
+                    assertEquals(originalFact.transactionId, ended.transactionId)
+                    assertEquals(originalFact.generation, ended.generation)
+                    assertFalse(ended.faultConfirmed)
+                    assertNull(ended.pageVersion)
+                    assertNull(ended.roundOutcome)
+                    assertTrue(facts.none { it.kind == RuntimeFactKind.CALLBACK_FAILED })
+                    val next = facts.first {
+                        it.kind == RuntimeFactKind.EXECUTION_STARTED && it.taskId != originalFact.taskId
+                    }
+                    assertTrue(facts.indexOf(ended) < facts.indexOf(next))
+                } else {
+                    assertTrue(facts.isEmpty())
                 }
-                assertEquals(RuntimeFactOutcome.CANCELLED, ended.outcome)
-                assertEquals("DRIVER_INVOCATION_CANCELLED", ended.reason)
-                assertEquals(started.taskId, ended.taskId)
-                assertEquals(started.transactionId, ended.transactionId)
-                assertEquals(started.generation, ended.generation)
-                assertFalse(ended.faultConfirmed)
-                assertNull(ended.pageVersion)
-                assertNull(ended.roundOutcome)
-                assertTrue(facts.none { it.kind == RuntimeFactKind.CALLBACK_FAILED })
                 assertSame(oldThreads.single(), newThreads.first())
                 assertFalse(newInterrupted.first())
                 assertFalse(runtime.isCurrent(old))
-                assertTrue(runtime.isCurrent(newLeases.first()))
-                val next = facts.first {
-                    it.kind == RuntimeFactKind.EXECUTION_STARTED && it.taskId != started.taskId
-                }
-                assertTrue(facts.indexOf(ended) < facts.indexOf(next))
+                val replacement = newLeases.first()
+                assertTrue(runtime.isCurrent(replacement))
+                assertNotSame(old, replacement)
+                assertNotEquals(old.rootTaskId, replacement.rootTaskId)
+                if (stop) assertNotEquals(old.generation, replacement.generation)
+                assertFalse(runtime.release(old))
+                assertTrue(runtime.isCurrent(replacement))
             }
         }
     }
@@ -1155,7 +1166,7 @@ class RuntimeAuthorizationTest {
     }
 
     @Test fun childResultWaitingForDriverIsConsumedOnlyWhileItsHandoffIsCurrent() {
-        for (transition in listOf("CURRENT", "STOP", "DISCONNECT")) {
+        for (transition in listOf("CURRENT", "STOP", "DISCONNECT")) for (archive in listOf(true, false)) {
             val source = RuntimePageObservationTest.Source()
             val originalStatus = source.state
             val entered = CountDownLatch(1)
@@ -1163,12 +1174,14 @@ class RuntimeAuthorizationTest {
             val driverActive = java.util.concurrent.atomic.AtomicBoolean()
             val callbackOverlapped = java.util.concurrent.atomic.AtomicBoolean()
             val callbacks = java.util.concurrent.atomic.AtomicInteger()
+            val delivered = CopyOnWriteArrayList<Pair<ChildAuthorization, ChildResult>>()
+            val expected = ChildResult(ChildResult.Status.COMPLETED, true)
             val childAuth = java.util.concurrent.atomic.AtomicReference<ChildAuthorization>()
             val roots = CopyOnWriteArrayList<OperationLease>()
             val facts = CopyOnWriteArrayList<RuntimeFact>()
             val child = Transaction("contended-child")
             PublicRuntimeImpl(source).use { runtime ->
-                runtime.installRuntimeFactSink { facts += it }
+                if (archive) runtime.installRuntimeFactSink { facts += it }
                 val business = object : Transaction("contended-parent"), RuntimeBusiness {
                     override fun admissionRejection(page: PageSnapshot): String? = null
                     override fun execute(lease: OperationLease): Long? {
@@ -1177,8 +1190,9 @@ class RuntimeAuthorizationTest {
                             driverActive.set(true)
                             try {
                                 val page = checkNotNull(runtime.currentPage(lease))
-                                childAuth.set(checkNotNull(runtime.authorizeChild(lease, page.version, child) { _, _ ->
+                                childAuth.set(checkNotNull(runtime.authorizeChild(lease, page.version, child) { owner, result ->
                                     callbackOverlapped.set(driverActive.get())
+                                    delivered += owner to result
                                     callbacks.incrementAndGet()
                                 }))
                                 entered.countDown()
@@ -1204,8 +1218,7 @@ class RuntimeAuthorizationTest {
                     val authorization = checkNotNull(childAuth.get())
                     val page = checkNotNull(runtime.currentPage(authorization))
                     val completion = FutureTask {
-                        runtime.completeChild(authorization, page.version,
-                            ChildResult(ChildResult.Status.COMPLETED, true))
+                        runtime.completeChild(authorization, page.version, expected)
                     }
                     val returner = Thread(completion).apply { isDaemon = true; start() }
                     try {
@@ -1228,7 +1241,7 @@ class RuntimeAuthorizationTest {
                             Thread(revoke).apply { isDaemon = true; start() }
                             // Revocation must complete while both other calls are held.
                             revoke.get(2, TimeUnit.SECONDS)
-                            assertTrue(facts.any { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                            if (archive) assertTrue(facts.any { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
                                 it.taskId == root.rootTaskId })
                             assertFalse(runtime.isCurrent(root))
                             assertFalse(completion.isDone)
@@ -1244,12 +1257,18 @@ class RuntimeAuthorizationTest {
                         assertEquals(1, callbacks.get())
                         assertTrue(runtime.isCurrent(root))
                         assertFalse(runtime.isCurrent(authorization))
-                        val ended = facts.indexOfFirst { it.kind == RuntimeFactKind.EXECUTION_ENDED &&
-                            it.taskId == root.rootTaskId }
-                        val consumed = facts.indexOfFirst { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED &&
-                            it.taskId == root.rootTaskId }
-                        assertTrue(ended >= 0 && consumed > ended)
-                        assertEquals(1, facts.count { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED })
+                        assertSame(authorization, delivered.single().first)
+                        assertEquals(expected, delivered.single().second)
+                        assertFalse(runtime.completeChild(authorization, page.version, expected))
+                        assertEquals(1, callbacks.get())
+                        if (archive) {
+                            val ended = facts.indexOfFirst { it.kind == RuntimeFactKind.EXECUTION_ENDED &&
+                                it.taskId == root.rootTaskId }
+                            val consumed = facts.indexOfFirst { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED &&
+                                it.taskId == root.rootTaskId }
+                            assertTrue(ended >= 0 && consumed > ended)
+                            assertEquals(1, facts.count { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED })
+                        }
                     } else {
                         assertEquals(0, callbacks.get())
                         assertTrue(facts.none { it.taskId == root.rootTaskId &&
@@ -1260,10 +1279,20 @@ class RuntimeAuthorizationTest {
                         await { roots.any { it !== root } }
                         val next = roots.first { it !== root }
                         assertNotEquals(root.generation, next.generation)
+                        assertNotEquals(root.rootTaskId, next.rootTaskId)
                         assertTrue(runtime.isCurrent(next))
+                        assertFalse(runtime.isCurrent(root))
                         assertFalse(runtime.isCurrent(authorization))
+                        assertFalse(runtime.release(root))
+                        assertFalse(runtime.completeChild(authorization, page.version, expected))
+                        assertNull(runtime.authorizeChild(root, page.version, Transaction("obsolete")) { _, _ ->
+                            error("Old parent must not authorize a child")
+                        })
+                        assertTrue(runtime.isCurrent(next))
                         assertEquals(0, callbacks.get())
+                        assertTrue(delivered.isEmpty())
                     }
+                    if (!archive) assertTrue(facts.isEmpty())
                 } finally {
                     releaseDriver.countDown()
                 }
