@@ -1802,6 +1802,173 @@ def print_mixed_host_regression_mapping(root):
     print("Activity archive-only reporting case has no surviving method; actual UI behavior review remains separate", flush=True)
 
 
+
+def retire_runtime_archive_objects(root):
+    """Retire duplicate archive objects, not authoritative source reads."""
+    types = "runtime/api/RuntimeTypes.kt"
+    edit(root, types,
+         "    /** The detached result of a completed normal read; never a new query capability. */\n"
+         "    val pageSnapshot: PageSnapshot? = null,\n", "")
+    edit(root, types,
+         "    /** The existing ingress explicitly reported an invalidation-only event. */\n"
+         "    val unknownEvent: NormalizedAccessibilityEvent? = null,\n", "")
+    runtime = "runtime/control/PublicRuntimeImpl.kt"
+    edit(root, runtime,
+         "                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null },\n", "")
+    edit(root, runtime, "                    unknownEvent = unknownEvent,\n", "")
+    # Keep the original unknown-event attribution checks, generation and
+    # window identity, and the real page supplied to the transaction.
+    test = "runtime/test/RuntimePageObservationTest.kt"
+    p = root / test
+    source = p.read_text(encoding="utf-8")
+    for old, new, count in (
+        ("assertSame(first, facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)",
+         "assertEquals(first.version, facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageVersion)", 1),
+        ("assertSame(consumer.pages.last(), facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)",
+         "assertEquals(consumer.pages.last().version, facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageVersion)", 2),
+        ("it.pageSnapshot === partial.value", "it.pageVersion == partial.value.version", 1),
+        ("it.pageSnapshot?.nodes === truncated", "it.pageVersion == partial.value.version", 2),
+        ("assertEquals(event, unknown.unknownEvent)", "assertEquals(event.connectionGeneration, unknown.connectionGeneration)", 1),
+        ("assertSame(original, unknown.pageSnapshot)", "assertEquals(original.window.windowId, unknown.windowId)", 1),
+        ("assertEquals(stateEvent, stateFact.unknownEvent)", "assertEquals(stateEvent.connectionGeneration, stateFact.connectionGeneration)", 1),
+        ("assertSame(beforeState, stateFact.pageSnapshot)", "assertEquals(beforeState.version, stateFact.pageVersion)", 1),
+        ("assertEquals(other, otherFact.unknownEvent)", "assertEquals(other.connectionGeneration, otherFact.connectionGeneration)", 1),
+        ("assertSame(beforeOther, otherFact.pageSnapshot)", "assertEquals(beforeOther.version, otherFact.pageVersion)", 1),
+    ):
+        assert source.count(old) == count, (test, old, source.count(old))
+        source = source.replace(old, new)
+    p.write_text(source, encoding="utf-8")
+    for name in sorted(verify.tracked_paths(root)):
+        f = root / name
+        if f.is_file() and f.suffix == ".kt" and name.startswith("runtime/"):
+            assert not re.search(r"\.(?:pageSnapshot|unknownEvent)\b", f.read_text(encoding="utf-8")), name
+    print("Final batch: runtime archive object references retired; retained real page result and unknown-event source attribution", flush=True)
+
+
+def final_source_and_resource_reverse_scan(root):
+    # Production resources, IPC, build and workflow declarations participate
+    # in the same scan as Kotlin/Java. Docs and architecture fixtures name
+    # removed capabilities intentionally and are not packaged production code.
+    pattern = re.compile(
+        r"com[./]freedom[./]observation\b|:observation\b|"
+        r"\b(?:ObservationRecord|ObservationFaultScene|ObservationFaultNode|ObservationFaultRequest|"
+        r"ObservationExportResult|ObservationSubmission|AccessibilityFaultContext|AccessibilityFaultNodes|"
+        r"AccessibilityFaultScreenshot|readFaultScreenshot|readFaultNodes|readFaultTarget|selectFaultTarget|"
+        r"CapturePurpose|FAULT_EVIDENCE|GestureSegmentFact|onSegmentFact|gestureSegmentSink|actionSegmentObserver|"
+        r"DataFact|DataFactKind|OcrPluginDiagnosticChannel|OcrPluginDiagnosticWire|OcrPerformanceDiagnostics|"
+        r"OcrPluginDiagnosticRelay|CAPABILITY_DIAGNOSTIC_PIPE|EXTRA_DIAGNOSTIC_WRITE_FD|EXTRA_DIAGNOSTIC_REQUEST_ID|"
+        r"ic_floating_export|onOpenExport|exportObservation|exportHandle|choosingExportPath)\b")
+    extensions = {".kt", ".java", ".aidl", ".xml", ".gradle", ".kts", ".yml", ".yaml",
+                  ".json", ".toml", ".properties", ".pro", ".cfg", ".txt", ".sh", ".py", ".c", ".cpp", ".h"}
+    hits = []
+    scanned = []
+    for name in sorted(verify.tracked_paths(root)):
+        f = root / name
+        if not f.is_file() or name.startswith(("docs/", "tools/architecture/")):
+            continue
+        assert not name.startswith("observation/"), name
+        assert "ic_floating_export" not in name, name
+        if f.suffix.lower() not in extensions:
+            continue
+        scanned.append(name)
+        for line_no, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            for match in pattern.finditer(line):
+                hits.append(f"{name}:{line_no}: {match.group(0)}")
+    for hit in hits:
+        print("Final reverse residue:", hit, flush=True)
+    assert not hits, f"Final source/resource/dependency reverse scan has {len(hits)} hits"
+    assert not (root / "observation").exists()
+    print(f"Final source/resource/dependency scan: {len(scanned)} tracked textual files, 0 listed residues", flush=True)
+    return scanned
+
+
+def final_retirement_evidence(root, app_apks, ocr_apks, scanned):
+    import hashlib
+    import zipfile
+    import xml.etree.ElementTree as ET
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    out = Path(os.environ["RUNNER_TEMP"]) / "obs-baseline" if os.environ.get("RUNNER_TEMP") else None
+    if out is not None:
+        out.mkdir(parents=True, exist_ok=True)
+    ledger_path = "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    original = json.loads(subprocess.check_output(["git", "show", f"HEAD:{ledger_path}"], cwd=root, text=True))
+    current = json.loads((root / ledger_path).read_text(encoding="utf-8"))
+    def all_cases(ledger):
+        result = set()
+        for entry in ledger["gradle"]:
+            for suite in entry["suites"] if "suites" in entry else [entry]:
+                result.update((entry["path"], suite["suite"], case) for case in suite["cases"])
+        return result
+    old_cases, new_cases = all_cases(original), all_cases(current)
+    removed = sorted(old_cases - new_cases)
+    added = sorted(new_cases - old_cases)
+    print(f"Test ledger delta: {len(old_cases)} -> {len(new_cases)} Gradle cases; {len(removed)} removed/renamed, {len(added)} added/renamed", flush=True)
+    manifest_pattern = re.compile(r"com\.freedom\.observation|ObservationExport|ic_floating_export|DIAGNOSTIC_WRITE_FD|DIAGNOSTIC_PIPE")
+    apk_evidence = []
+    for apk in app_apks + ocr_apks:
+        manifest = verify.apk_manifest(apk)
+        assert not manifest_pattern.search(manifest), f"Retired manifest capability in {apk.name}"
+        parsed = ET.fromstring(manifest)
+        ns = "{http://schemas.android.com/apk/res/android}"
+        services = parsed.findall("./application/service")
+        if apk in ocr_apks:
+            plugin = [service for service in services
+                      if service.get(ns + "name", "").endswith("OcrPluginService")]
+            assert len(plugin) == 1
+            assert plugin[0].get(ns + "permission") == "com.freedom.permission.BIND_OCR_PLUGIN"
+        else:
+            assert any(service.get(ns + "name", "").endswith("FloatingWindowService") for service in services)
+        with zipfile.ZipFile(apk) as archive:
+            names = archive.namelist()
+            assert not any("ic_floating_export" in name or "/observation/" in name for name in names)
+            dex = [name for name in names if re.fullmatch(r"classes\d*\.dex", name)]
+        info = {"apk": str(apk.relative_to(root)), "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+                "dex": dex, "manifest": "PASS", "archive_resource_names": "PASS"}
+        apk_evidence.append(info)
+        if out is not None:
+            (out / ("ocr-plugin-manifest.xml" if apk in ocr_apks else "app-manifest.xml")).write_text(manifest, encoding="utf-8")
+    status = subprocess.check_output(["git", "diff", "--name-status", "HEAD"], cwd=root, text=True)
+    report = {
+        "validation_head": base,
+        "formal_baseline": "266e24ff1b6e8d69604ad232d4caab4a2a2624de",
+        "scope": "detached tree; formal production and main unchanged",
+        "source_resource_scan_files": scanned,
+        "actual_changed_paths": status.splitlines(),
+        "gradle_case_delta": {"before": len(old_cases), "after": len(new_cases),
+                              "removed_or_renamed": removed, "added_or_renamed": added},
+        "apk_evidence": apk_evidence,
+        "checks": {
+            "1_root_cause": "Archive-only transformations removed at former owners; source/diff evidence",
+            "2_responsibility": "Authoritative business/runtime/platform owners retained; boundary gate passed",
+            "3_fault_isolation": "Archive module, pipe and exclusive callbacks absent; detached regressions passed",
+            "4_preconditions": "Business safety gates retained; no archive approval or fault capture lane",
+            "5_dependency_direction": "Module and source dependency scan passed",
+            "6_side_effect_ownership": "Retained runtime/gesture/storage/input regression passed",
+            "7_exception_ownership": "Structured read rejection, real receipt, timeout and cancel contracts retained",
+            "8_closed_loop": "Detached compile, registered regressions and both APKs passed; final semantic review pending",
+            "9_duplicate_implementation": "Named archive projections removed; unlisted semantic residue review pending",
+            "10_reserved_design": "Named empty adapters/obsolete resource and diagnostic IPC removed",
+            "11_defensive_programming": "No new production fallback, compensation or guard; detached diff available"
+        },
+        "limitations": [
+            "Case presence and successful execution alone do not prove assertion-level equivalence; review original and changed mixed tests in the diff.",
+            "Runtime scalar source facts (round outcome, actual wait limit, parent/child identity, rejection stage and real receipt status) remain; no claim that every field is consumed by UI.",
+            "Listed-symbol scan cannot prove absence of all semantically equivalent unnamed code.",
+            "Real Android device behavior NOT_RUN.",
+            "Not authorization to merge main or to deliver a formal APK."
+        ]
+    }
+    if out is not None:
+        (out / "final-retirement-evidence.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        # Exact before/after assertion evidence for reviewer, not an inferred
+        # equivalence verdict. Includes the deletion of the original host tests.
+        diff = subprocess.check_output(["git", "diff", "HEAD", "--", "*Test.kt", ledger_path], cwd=root, text=True)
+        (out / "mixed-test-assertion-diff.patch").write_text(diff, encoding="utf-8")
+        (out / "actual-deletion-full.patch").write_text(
+            subprocess.check_output(["git", "diff", "HEAD"], cwd=root, text=True), encoding="utf-8")
+    print("Final detached evidence: actual source/test delta, both manifests, APK SHA256 and listed DEX/resource checks", flush=True)
+
+
 def verify_second_batch_residue(root):
     forbidden = re.compile(r"\b(?:DataFactKind|DataFact|onStarted|wireDigest|transportElapsedMs|lastTransportStage|cancellationSource)\b")
     # 'onStarted' may be a real platform lifecycle elsewhere; scope it to input.
@@ -2059,6 +2226,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     retire_unconsumed_accessibility_facts(root)
     preserve_host_ui_scope_protection(root)
     retire_runtime_gesture_projection(root)
+    retire_runtime_archive_objects(root)
     print_mixed_host_regression_mapping(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
@@ -2096,6 +2264,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
     assert "AccessibilityDiagnosticKind.CONNECTED" in app_host and "AccessibilityDiagnosticKind.DISCONNECTED" in app_host
     assert "Observation" not in app_host and "observation" not in app_host, \
         [line for line in app_host.splitlines() if "Observation" in line or "observation" in line]
+    scanned = final_source_and_resource_reverse_scan(root)
     print("OBS retirement reverse scan PASS", flush=True)
     run(root, sys.executable, "-m", "unittest", "discover", "-s", "tools/architecture", "-p", "test_*.py", "-v")
     run(root, sys.executable, "tools/architecture/verify.py")
@@ -2131,6 +2300,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
                                        b"Lcom/freedom/conversation/api/DataFact;",
                                        b"Lcom/freedom/conversation/api/DataFactKind;"):
                     assert retired_symbol not in data, f"Retired archive type remains in {apk.name}: {retired_symbol!r}"
+    final_retirement_evidence(root, app_apks, ocr_apks, scanned)
     print("OBS_T14_PASS: isolated retirement, retained regression, dual APK and DEX reverse scan", flush=True)
 
 
