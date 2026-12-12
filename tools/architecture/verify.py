@@ -760,10 +760,22 @@ def observation(root):
     ocr_manager = code_without_comments((root / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8"))
     ocr_plugin = code_without_comments((root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt").read_text(encoding="utf-8"))
     assert "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, diagnosticSink != null)" in ocr_manager, "OCR result performance must follow its archive consumer"
-    assert "val attemptsUsed = if (uiSink != null || diagnosticSink != null) AtomicInteger(0) else null" in ocr_manager, "OCR attempt statistics require an actual terminal fact consumer"
-    recovery_report = ocr_manager.split("private fun rememberVerifiedRecovery(", 1)[1].split("private fun getOrBindPlugin(", 1)[0]
-    assert "if (diagnosticSink == null) return" in recovery_report and recovery_report.index("if (diagnosticSink == null) return") < recovery_report.index("val recorded = synchronized(lock)"), "OCR recovery evidence must not acquire the binding lock without an archive"
-    assert "val recoveryCompleted = diagnosticSink != null && synchronized(lock)" in ocr_manager, "OCR completed recovery evidence requires the archive"
+    assert "val requestAttempt = 1.takeIf { uiSink != null || diagnosticSink != null }" in ocr_manager, "OCR request facts must not maintain retry-dependent attempt state"
+    recognize_source = ocr_manager.split("private fun recognizeOwned(", 1)[1].split("override fun cancelRequest(", 1)[0]
+    assert "for (attempt" not in recognize_source and "continue" not in recognize_source, "OCR recognition must never replay a failed request"
+    assert recognize_source.count("callProxy.service.detect(") == 1, "A received OCR request must invoke detect at most once"
+    assert "RETRY_CURRENT_REQUEST" not in ocr_manager and "REQUEST_RETRY_DELAY_MS" not in ocr_manager, "Retired OCR request replay path"
+    assert "private fun installConnectionLossListener(" in ocr_manager and "private fun requestConnectionRecovery(" in ocr_manager, "The existing OCR connection owner must receive idle Binder loss"
+    recovery_flow = ocr_manager.split("private fun recoverConnection(", 1)[1].split("private fun requireCurrentConnectionRecovery(", 1)[0]
+    assert "host.awaitVerifiedReconnect(" in recovery_flow and "host.bindPlugin(" in recovery_flow, "One recovery flow must prefer Android reconnect then perform bounded rebind"
+    assert "connectionRecoveryId != null" in ocr_manager and "BUSY_DEFERRED" in ocr_manager, "New requests must not wait behind active connection recovery"
+    assert "pendingRecoveryRegistrationGeneration" not in ocr_manager and "recoveryCompleted" not in ocr_manager, "Binder recovery must not depend on a later successful OCR request"
+    ocr_host = root / "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt"
+    if ocr_host.is_file():
+        ocr_host_code = code_without_comments(ocr_host.read_text(encoding="utf-8"))
+        assert "setConnectionLostListener" in ocr_host_code and "retireProxy(null" in ocr_host_code and "OcrPluginFailureKind.SERVICE_DISCONNECTED" in ocr_host_code, "Android disconnect callback must reach the connection owner"
+        assert "retireProxy(binder" in ocr_host_code and "OcrPluginFailureKind.BINDER_DIED" in ocr_host_code, "Binder death must reach the connection owner"
+        assert "OCR_BIND_RECOVERY_MAX_ATTEMPTS = 2" in ocr_host_code and "OCR_BIND_CONNECT_TIMEOUT_SECONDS = 8L" in ocr_host_code and "OCR_BIND_RETRY_DELAY_MS = 400L" in ocr_host_code, "Keep the existing finite bind recovery contract"
     assert "if (diagnosticSink != null && requestGeneration < 0L)" in ocr_manager, "OCR pre-admission physical outcome is archive-only"
     assert 'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR startup diagnostic identity requires an archive"
     assert "discoverInstalledPluginsWithDiagnostics" not in ocr_manager, "Management must not run a temporary Binder scan"

@@ -847,8 +847,8 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun failureRecoverySeparatesRetryFreshInputCancellationAndDeferral() {
-        assertEquals(OcrRecoveryAction.RETRY_CURRENT_REQUEST,
+    fun failureRecoverySeparatesFreshObservationFromCurrentRequestExecution() {
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
             OcrPluginFailureKind.REMOTE_CALL_FAILED.recoveryAction())
         assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
             OcrPluginFailureKind.BINDER_DIED.recoveryAction())
@@ -872,14 +872,25 @@ class OcrHostContractTest {
             OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
         )
         assertEquals(timeoutKinds, OcrPluginFailureKind.entries.filter { it.isOcrTimeoutKind() }.toSet())
-        assertEquals(setOf(OcrPluginFailureKind.REMOTE_CALL_FAILED),
-            OcrPluginFailureKind.entries.filter { it.recoveryAction() == OcrRecoveryAction.RETRY_CURRENT_REQUEST }.toSet())
         assertTrue(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.requiresFreshOcrObservation())
-        assertFalse(OcrPluginFailureKind.REMOTE_CALL_FAILED.requiresFreshOcrObservation())
+        assertTrue(OcrPluginFailureKind.REMOTE_CALL_FAILED.requiresFreshOcrObservation())
         assertTrue(isColdLoadTimeoutSignal(IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)))
         assertFalse(isColdLoadTimeoutSignal(IllegalStateException("cold load timeout")))
         assertTrue(isNativeInferenceTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL)))
         assertFalse(isNativeInferenceTimeoutSignal(IllegalStateException("native timeout")))
+    }
+
+    @Test
+    fun connectionRecoveryKeepsItsOriginalFiniteAttemptAndTimeBudget() {
+        assertEquals(2, OCR_BIND_RECOVERY_MAX_ATTEMPTS)
+        assertEquals(8L, OCR_BIND_CONNECT_TIMEOUT_SECONDS)
+        assertEquals(400L, OCR_BIND_RETRY_DELAY_MS)
+        assertTrue(OcrPluginFailureKind.BINDER_DIED.isRetryableOcrConnectionBindFailure())
+        assertTrue(OcrPluginFailureKind.BIND_TIMEOUT.isRetryableOcrConnectionBindFailure())
+        assertFalse(OcrPluginFailureKind.PLUGIN_DISABLED.isRetryableOcrConnectionBindFailure())
+        assertFalse(OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE.isRetryableOcrConnectionBindFailure())
+        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryableOcrConnectionBindFailure())
+        assertFalse(OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT.isRetryableOcrConnectionBindFailure())
     }
 
     @Test

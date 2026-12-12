@@ -7,7 +7,8 @@
 - 候选分支：`codex/plg-main-20261212`
 - S01 提交：`b26f060c3f06616522f343cdb0fd8456562de9d5`
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
-- 当前 HEAD：S03 提交前为上述 S02 提交；S03 SHA 在下一阶段检查点回填
+- S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
+- 当前 HEAD：S03 提交，S04 正在施工
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -39,6 +40,17 @@
 - 不重复实施：S01 固定发行契约和系统安装回执；S02 固定组件查询与唯一连接拥有者。
 
 ## 后续阶段记录
+
+## PLG-S04｜有限连接恢复与失败请求重放退役
+
+- 退役 `MAX_REQUEST_ATTEMPTS=2` 原请求循环、`RETRY_CURRENT_REQUEST` 与旧输入重放分支；单次识别最多调用一次 `detect()`。Binder/识别失败如实返回，调用方需要时自行取得新观察后再提交新请求。
+- `OcrPluginBinding` 现向既有唯一 `OcrManager` 报告 Binder death、ServiceConnection 断线、binding death/null binding；记录故障时 proxy generation，避免恢复线程错过快速 Android 自动重连。无识别请求时也能启动同一恢复流程。
+- 恢复优先等待并验证 Android 已建立的新 Binder；否则关闭失效注册并使用现有 `OcrPluginHost.bindPlugin()` 的有界绑定流程。预算常量保持原值：最多 2 次、每次连接等待最多 8 秒、重试间隔 400ms；Host 请求总预算沿用 `MAX_HOST_REQUEST_BUDGET_MS`。永久条件不进入重复重绑。成功以真实 Binder/PluginInfo 重新核验为准，不等新的识别成功。
+- 恢复中没有健康 Binder 时的新请求返回 `BUSY_DEFERRED`，不排队；恢复完成/失败后后续新请求可独立尝试。模型、原生推理、图片传输等非连接故障不会仅因请求失败而释放健康 Binder。旧连接代次、关闭、请求取消与恢复任务身份继续隔离。
+- 更新测试登记：OCR 宿主 43/43、App 46/46；`:ocr:testDebugUnitTest :app:testDebugUnitTest :app:compileDebugKotlin` PASS。架构 Python 51/51 PASS，`tools/architecture/verify.py` PASS，TEST-OWNERSHIP-LEDGER JSON 和 `git diff --check` PASS。
+- 尚待提交；完成后本地提交 SHA 回填后续检查点。NOT_RUN：Android 真机空闲断线、在途断线、Binder death、达到恢复上限及后续新调用恢复矩阵。
+- 下一施工位置：PLG-S05，核查宿主与插件两侧请求准入、取消及真实执行槽所有权；不重复施工 S04 的连接恢复。
+- 不重复实施：S01 固定发行契约，S02 固定服务查询/身份核验，S03 启动唤醒保护及空闲解绑完整退役。
 
 ## PLG-S03｜启动唤醒与持续连接
 

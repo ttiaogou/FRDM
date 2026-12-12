@@ -29,6 +29,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal const val FREEDOM_OCR_PACKAGE = "com.freedom.ocr.plugin"
 private const val FREEDOM_OCR_SERVICE = "$FREEDOM_OCR_PACKAGE.OcrPluginService"
+internal const val OCR_BIND_RECOVERY_MAX_ATTEMPTS = 2
+internal const val OCR_BIND_CONNECT_TIMEOUT_SECONDS = 8L
+internal const val OCR_BIND_RETRY_DELAY_MS = 400L
 
 internal fun isFreedomOcrPackage(packageName: String): Boolean = packageName == FREEDOM_OCR_PACKAGE
 
@@ -145,7 +148,7 @@ internal class OcrPluginHost(
             }
         }
 
-        for (attempt in 1..BIND_ATTEMPTS) {
+        for (attempt in 1..OCR_BIND_RECOVERY_MAX_ATTEMPTS) {
             requireCurrent()
             val diagnostic: ((String) -> Unit)? = onDiagnostic?.let { consumer ->
                 { message -> consumer(message.substringBefore(' ') + " attempt=$attempt;" + message.substringAfter(' ', "")) }
@@ -164,7 +167,7 @@ internal class OcrPluginHost(
                 requireCurrent()
                 val connection = OcrPluginBinding(
                     appContext, service,
-                    connectTimeoutSeconds = BIND_CONNECT_TIMEOUT_SECONDS, onDiagnostic = diagnostic,
+                    connectTimeoutSeconds = OCR_BIND_CONNECT_TIMEOUT_SECONDS, onDiagnostic = diagnostic,
                     deadlineElapsedMs = deadlineElapsedMs
                 )
                 binding = connection
@@ -201,11 +204,10 @@ internal class OcrPluginHost(
             } finally {
                 binding?.close()
             }
-            val retryable = failureKind.isRetryable() || failureKind == OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
-            if (attempt >= BIND_ATTEMPTS || !retryable) break
+            if (attempt >= OCR_BIND_RECOVERY_MAX_ATTEMPTS || !failureKind.isRetryableOcrConnectionBindFailure()) break
             requireCurrent()
             val retryWait = remainingOcrBindWaitMs(deadlineElapsedMs, SystemClock.elapsedRealtime(),
-                BIND_RETRY_DELAY_MS * attempt)
+                OCR_BIND_RETRY_DELAY_MS * attempt)
             if (retryWait > 0L) SystemClock.sleep(retryWait)
         }
         throw OcrPluginUnavailableException(
@@ -237,7 +239,7 @@ internal class OcrPluginHost(
         timeoutMs: Long,
         onDiagnostic: ((String) -> Unit)? = null,
     ): OcrBinderSnapshot? {
-        val waitMs = minOf(timeoutMs, TimeUnit.SECONDS.toMillis(BIND_CONNECT_TIMEOUT_SECONDS))
+        val waitMs = minOf(timeoutMs, TimeUnit.SECONDS.toMillis(OCR_BIND_CONNECT_TIMEOUT_SECONDS))
         if (waitMs <= 0L || !plugin.isRegistrationCurrent()) return null
         onDiagnostic?.invoke("OCR_BINDER_RECONNECT_WAIT registrationGeneration=${plugin.registrationGeneration};previousProxyGeneration=$previousProxyGeneration;timeoutMs=$waitMs")
         val proxy = plugin.awaitAutomaticReconnect(previousProxyGeneration, waitMs)
@@ -405,11 +407,6 @@ internal class OcrPluginHost(
         return issue
     }
 
-    companion object {
-        private const val BIND_ATTEMPTS = 2
-        private const val BIND_CONNECT_TIMEOUT_SECONDS = 8L
-        private const val BIND_RETRY_DELAY_MS = 400L
-    }
 }
 
 internal enum class OcrCompatibilityIssue(
@@ -574,6 +571,9 @@ internal class BoundOcrPlugin internal constructor(
         timeoutMs: Long
     ): OcrBinderSnapshot? = binding.awaitAutomaticReconnect(previousProxyGeneration, timeoutMs)
 
+    internal fun setConnectionLostListener(listener: (OcrPluginFailureKind, Long) -> Unit) =
+        binding.setConnectionLostListener(listener)
+
     override fun close() = binding.close()
 }
 
@@ -624,6 +624,9 @@ internal class OcrPluginBinding(
     private var activeCallLeases: Int = 0
     private var registrationClosed = false
     private var failure: Throwable? = null
+    private var lastConnectionLoss: OcrPluginFailureKind? = null
+    private var lastConnectionLossProxyGeneration: Long? = null
+    private var connectionLostListener: ((OcrPluginFailureKind, Long) -> Unit)? = null
     private var closed = false
     private val connection: ServiceConnection
     private val registration: OcrBindingRegistration
@@ -662,7 +665,7 @@ internal class OcrPluginBinding(
                 val proxy = IOcrPlugin.Stub.asInterface(binder)
                 val recipient = IBinder.DeathRecipient {
                     onDiagnostic?.invoke("OCR_BINDER_DIED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
-                    retireProxy(binder, "BINDER_DIED")
+                    retireProxy(binder, "BINDER_DIED", OcrPluginFailureKind.BINDER_DIED)
                 }
                 try {
                     binder.linkToDeath(recipient, 0)
@@ -680,6 +683,8 @@ internal class OcrPluginBinding(
                         deathRecipient = recipient
                         proxyGeneration++
                         verifiedProxyGeneration = -1L
+                        lastConnectionLoss = null
+                        lastConnectionLossProxyGeneration = null
                         latch.countDown()
                         (stateLock as java.lang.Object).notifyAll()
                         previous
@@ -699,7 +704,7 @@ internal class OcrPluginBinding(
                     return
                 }
                 onDiagnostic?.invoke("OCR_BIND_CALLBACK_DISCONNECTED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
-                retireProxy(null, "SERVICE_DISCONNECTED")
+                retireProxy(null, "SERVICE_DISCONNECTED", OcrPluginFailureKind.SERVICE_DISCONNECTED)
             }
 
             override fun onBindingDied(name: ComponentName?) {
@@ -793,6 +798,14 @@ internal class OcrPluginBinding(
             OcrBinderSnapshot(proxy, registrationGeneration, proxyGeneration)
         }
 
+    internal fun setConnectionLostListener(listener: (OcrPluginFailureKind, Long) -> Unit) {
+        val lost = synchronized(stateLock) {
+            connectionLostListener = listener
+            lastConnectionLoss?.let { failure -> lastConnectionLossProxyGeneration?.let { generation -> failure to generation } }
+        }
+        lost?.let { (failure, generation) -> listener(failure, generation) }
+    }
+
     internal fun isProxyCurrent(proxy: OcrBinderSnapshot): Boolean =
         synchronized(stateLock) {
             !closed &&
@@ -882,7 +895,8 @@ internal class OcrPluginBinding(
 
     private fun retireProxy(
         expectedBinder: IBinder?,
-        reason: String
+        reason: String,
+        connectionFailure: OcrPluginFailureKind
     ) {
         val retired = synchronized(stateLock) {
             val binder = connectedBinder ?: return
@@ -893,11 +907,14 @@ internal class OcrPluginBinding(
             deathRecipient = null
             proxyGeneration++
             verifiedProxyGeneration = -1L
+            lastConnectionLoss = connectionFailure
+            lastConnectionLossProxyGeneration = proxyGeneration
             (stateLock as java.lang.Object).notifyAll()
-            binder to recipient
+            Triple(binder, recipient, connectionLostListener to proxyGeneration)
         }
         retired.second?.let { runCatching { retired.first.unlinkToDeath(it, 0) } }
         onDiagnostic?.invoke("OCR_BINDER_PROXY_RETIRED registrationGeneration=$registrationGeneration;proxyGeneration=$proxyGeneration;reason=$reason")
+        retired.third.first?.invoke(connectionFailure, retired.third.second)
     }
 
     /** Terminal callback failures retire the registration, not just its Binder proxy. */
@@ -909,9 +926,13 @@ internal class OcrPluginBinding(
         val binder: IBinder?
         val recipient: IBinder.DeathRecipient?
         val unbind: Boolean
+        val listener: ((OcrPluginFailureKind, Long) -> Unit)?
+        var lossGeneration: Long? = null
+        val failureKind = (error as? OcrPluginException)?.failureKind
         synchronized(stateLock) {
             if (closed) return
             if (error != null && failure == null) failure = error
+            if (failureKind != null) lastConnectionLoss = failureKind
             closed = true
             binder = connectedBinder
             recipient = deathRecipient
@@ -920,14 +941,19 @@ internal class OcrPluginBinding(
             deathRecipient = null
             proxyGeneration++
             verifiedProxyGeneration = -1L
+            val failureGeneration = proxyGeneration
+            lossGeneration = failureGeneration.takeIf { failureKind != null }
             // Existing in-flight IPC leases finish before unbinding; no idle timer is involved.
             unbind = activeCallLeases == 0 && !registrationClosed
             if (unbind) registrationClosed = true
             latch.countDown()
             (stateLock as java.lang.Object).notifyAll()
+            listener = if (error == null) null else connectionLostListener
+            lastConnectionLossProxyGeneration = lossGeneration
         }
         if (binder != null && recipient != null) runCatching { binder.unlinkToDeath(recipient, 0) }
         if (unbind) registration.close()
+        if (failureKind != null) lossGeneration?.let { listener?.invoke(failureKind, it) }
     }
 }
 

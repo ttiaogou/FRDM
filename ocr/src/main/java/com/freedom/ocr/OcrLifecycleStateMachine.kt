@@ -180,7 +180,6 @@ internal class OcrLifecycleStateMachine(
 }
 
 internal enum class OcrRecoveryAction {
-    RETRY_CURRENT_REQUEST,
     REACQUIRE_FRESH_OBSERVATION,
     FAIL_CURRENT_INPUT,
     CANCELLED,
@@ -205,7 +204,7 @@ internal fun OcrPluginFailureKind.recoveryAction(): OcrRecoveryAction =
         OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
         OcrPluginFailureKind.UNKNOWN,
         OcrPluginFailureKind.IMAGE_TRANSFER_FAILED -> OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
-        OcrPluginFailureKind.REMOTE_CALL_FAILED -> OcrRecoveryAction.RETRY_CURRENT_REQUEST
+        OcrPluginFailureKind.REMOTE_CALL_FAILED -> OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
         OcrPluginFailureKind.OCR_INPUT_INVALID,
         OcrPluginFailureKind.PLUGIN_NOT_INSTALLED,
         OcrPluginFailureKind.SERVICE_NOT_DISCOVERED,
@@ -248,10 +247,16 @@ internal fun OcrPluginFailureKind.toLifecycleState(): OcrLifecycleState =
     }
 
 internal fun OcrPluginFailureKind.isRetryable(): Boolean =
-    recoveryAction() in setOf(
-        OcrRecoveryAction.RETRY_CURRENT_REQUEST,
-        OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
-    )
+    recoveryAction() == OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
+
+/** Failures that describe a connection/bind boundary, not OCR/model execution. */
+internal fun OcrPluginFailureKind.isRetryableOcrConnectionBindFailure(): Boolean = this in setOf(
+    OcrPluginFailureKind.BIND_REJECTED,
+    OcrPluginFailureKind.BIND_TIMEOUT,
+    OcrPluginFailureKind.SERVICE_DISCONNECTED,
+    OcrPluginFailureKind.BINDER_DIED,
+    OcrPluginFailureKind.REMOTE_CALL_FAILED,
+)
 
 /** These failures retire the captured OCR frame, not the business task or send journal. */
 internal fun OcrPluginFailureKind.requiresFreshOcrObservation(): Boolean = recoveryAction() == OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
