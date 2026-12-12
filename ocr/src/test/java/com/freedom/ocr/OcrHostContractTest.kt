@@ -466,7 +466,7 @@ class OcrHostContractTest {
         val late = runCatching { physical.get(5, TimeUnit.SECONDS) }.exceptionOrNull()
         val failure = checkNotNull(late?.cause) as Exception
         assertEquals(OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT, ocrPhysicalFailureAfterCancellation(failure))
-        assertTrue(checkNotNull(ocrPhysicalFailureAfterCancellation(failure)).isRetryable())
+        assertTrue(checkNotNull(ocrPhysicalFailureAfterCancellation(failure)).requiresFreshOcrObservation())
         assertEquals(OcrPluginFailureKind.OCR_CLEANUP_FAILED, ocrPhysicalFailureAfterCancellation(
             IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)))
         assertEquals(OcrPluginFailureKind.OCR_WATCHDOG_FAILED, ocrPhysicalFailureAfterCancellation(
@@ -992,6 +992,16 @@ class OcrHostContractTest {
         assertTrue(ocrDiagnosticEventFromMessage(malformed, trustedHostCallback = true).hostFacts.isEmpty())
         assertTrue(ocrDiagnosticEventFromMessage(
             "OCR_BIND_ATTEMPT versionCode=7;registrationGeneration=29").hostFacts.isEmpty())
+    }
+
+    @Test
+    fun compatibilityFactsKeepPluginVersionWithoutReintroducingHostVersionGate() {
+        val event = ocrDiagnosticEventFromMessage(
+            "OCR_PLUGIN_COMPATIBILITY_VERIFIED pluginVersionCode=4;hostVersionCode=9",
+            trustedHostCallback = true,
+        )
+        assertEquals("v4", event.hostFacts["plugin_version_code"])
+        assertFalse(event.hostFacts.containsKey("host_version_code"))
     }
 
     @Test

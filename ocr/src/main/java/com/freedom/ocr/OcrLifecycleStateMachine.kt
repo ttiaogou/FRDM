@@ -283,9 +283,6 @@ internal fun OcrPluginFailureKind.toLifecycleState(): OcrLifecycleState =
         OcrPluginFailureKind.OCR_WATCHDOG_FAILED -> OcrLifecycleState.OCR_TIMEOUT
     }
 
-internal fun OcrPluginFailureKind.isRetryable(): Boolean =
-    recoveryAction() == OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
-
 /** Failures that describe a connection/bind boundary, not OCR/model execution. */
 internal fun OcrPluginFailureKind.isRetryableOcrConnectionBindFailure(): Boolean = this in setOf(
     OcrPluginFailureKind.BIND_REJECTED,

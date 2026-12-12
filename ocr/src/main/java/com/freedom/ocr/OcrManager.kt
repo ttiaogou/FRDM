@@ -458,7 +458,6 @@ internal fun ocrHostDiagnosticFacts(
             }
             "OCR_PLUGIN_COMPATIBILITY_VERIFIED", "OCR_PLUGIN_COMPATIBILITY_REJECTED" -> {
                 component()
-                identity("hostVersionCode", "host_version_code", "v")
                 identity("pluginVersionCode", "plugin_version_code", "v")
             }
             else -> Unit

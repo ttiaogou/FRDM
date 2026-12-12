@@ -543,6 +543,7 @@
         "fixedServiceQueryDistinguishesUninstalledFromMissingComponent",
         "managementBindFactsRetainOnlyAllowedFields",
         "bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText",
+        "compatibilityFactsKeepPluginVersionWithoutReintroducingHostVersionGate",
         "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
         "fixedPluginSignalsMapToTheirExactFailureKinds",
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",

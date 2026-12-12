@@ -33,6 +33,9 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertNotIn("discoverInstalledPluginsWithDiagnostics", manager + ui)
         self.assertIn('<package android:name="com.freedom.ocr.plugin" />', manifest)
         self.assertIn("manager.connectionStatus()", ui)
+        lifecycle = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt").read_text(encoding="utf-8")
+        self.assertNotIn("fun OcrPluginFailureKind.isRetryable()", lifecycle)
+        self.assertNotIn("hostVersionCode", manager)
 
     def test_ocr_image_selection_is_the_single_direct_recognition_entry(self):
         import shutil

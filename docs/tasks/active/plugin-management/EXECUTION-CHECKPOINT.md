@@ -9,7 +9,7 @@
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
 - S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
 - S04 提交：`44f99929414c823109dd046ef8e036f47cde6d92`
-- 当前 HEAD：S07 检查点提交 `588cab54b1a4222869bc33f459b354a808798e28`；S08 已完成施工与本地验证，正在提交
+- 当前 HEAD：S08 提交 `84c9caddeece9aafdd8063d54de2a8c815eeb749`；S09 已完成定向诊断核对与本地验证，正在提交
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -83,7 +83,7 @@
 - 下一施工位置：PLG-S04，整合唯一有限连接恢复、退役旧请求重放和独立重复预算，保持失败请求最多实际调用一次。
 - 不重复实施：S01 发行安装契约，S02 固定组件绑定/管理查询拆分，S03 空闲解绑完整退役及唤醒保护。
 
-PLG-S09—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
+PLG-S10—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
 
 
 ## PLG-S07｜引擎模型生命周期最小闭环
@@ -109,4 +109,16 @@ PLG-S09—S12 尚未施工；不得将本节计划视为验收通过。每批完
 - 变更文件：`app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt`、对应 `OcrPreviewScreensContractTest.kt`、`tools/architecture/verify.py`、`tools/architecture/test_module_boundaries.py`、`docs/audits/TEST-OWNERSHIP-LEDGER.json`、本检查点。UI 源文件净 +14 行（60 增/46 删）；其余新增：UI 测试 +9、台账 +2、架构测试 +17、硬检测 +18。本阶段源码/检测净增约 +60 行，无模块依赖、协议、默认配置或手势变更。
 - 验证：`:app:testDebugUnitTest` 47/47（零失败/错误/跳过；UI 合约测试 16/16）；`:app:compileDebugKotlin` PASS；架构检测 52/52 PASS、`tools/architecture/verify.py` PASS；TEST-OWNERSHIP-LEDGER JSON、`git diff --check` PASS。新增测试保护实际耗时与空结果；新增架构突变断言保护单一选图入口、禁止独立连接测试及识别按钮，并要求选图回调直接提交。
 - 设备 NOT_RUN：系统图片选择取消、大图/损坏图、真实插件忙碌/超时/结果渲染、连续进入退出及内存释放需真机。候选分支远端 CI NOT_RUN；未推送/未发布。
-- 下一施工位置：PLG-S09，核对 OCR 唯一观测接线、宿主事件转换与插件诊断 relay/channel 的实际消费者，退役只服务已移除管理扫描、空闲解绑和请求重放的重复事件。
+- 提交：`84c9caddeece9aafdd8063d54de2a8c815eeb749`。下一施工位置：PLG-S09。
+
+
+## PLG-S09｜统一观测与重复诊断退役
+
+- 基线：`84c9caddeece9aafdd8063d54de2a8c815eeb749`。
+- 调用链核验：`FreedomApplication` 继续是唯一 OCR 宿主事实到 `Observation` 的接线；UI 仅接收 `OCR_CLIENT_REQUEST_FINISHED` 展示请求结果。`OcrManager` 持有请求/连接事实，按当前请求关联身份提交结构化事件。`OcrPluginDiagnosticRelay` 仅在该请求携带诊断 FD 时建立有限 journal，非阻塞写入；宿主 `OcrPluginDiagnosticChannel/Drain` 在同步 Binder 请求期间读取并异步收尾。识别结果 extras 与独立诊断管道保留为两种真实载体：空结果无行 extras 时仍需管道性能证据。此边界已有跨进程协议与丢失记录保护，不改线协议、截图隐私或异步排空。
+- 反向核对 S01–S06 退役产物：管理扫描/候选事件、五分钟空闲解绑事件及请求重放符号均无生产发射者或活跃路径；对应宿主诊断解析/映射未发现需进一步删除项。保留 `OCR_CLIENT_ENGINE_CHANNEL_RETIRED`，因为当前识别失败时它记录原输入/帧失效及 `replay=false`，不是旧请求重试；保留 `isRetryableOcrConnectionBindFailure()`，它仍由实际有限连接恢复调用。
+- 发现并退役两处 S06 后无来源的移植残留：`ocrHostDiagnosticFacts()` 对 `hostVersionCode` 的诊断解析分支已无生产发射者，删除该解析，仅保留实际插件版本与协议身份；`OcrPluginFailureKind.isRetryable()` 是旧通用别名，仅剩一项测试引用且会混淆连接恢复与请求重放，删除别名，测试改为直接核实失败对应 fresh observation 的既有语义。此举不改变请求执行、绑定恢复、故障类别或用户业务决定。
+- 修改文件：`OcrManager.kt`（移除 host 版本死解析）、`OcrLifecycleStateMachine.kt`（移除无调用者 retry 别名）、`OcrHostContractTest.kt`（1 项新增兼容诊断来源保护并迁移旧断言）、`tools/architecture/verify.py`、`tools/architecture/test_module_boundaries.py`、`TEST-OWNERSHIP-LEDGER.json`、本检查点。生产源码净删除 4 行；其他新增 15 行、删除 1 行；无模块依赖、AIDL、协议布局、资源生命周期、默认配置或观测存储改动。
+- 验证：`:ocr:testDebugUnitTest` 45/45、`:ocr-plugin:testDebugUnitTest` 39/39、`:app:testDebugUnitTest` 47/47；三模块 Kotlin compile PASS；架构检测 52/52 PASS、`tools/architecture/verify.py` PASS；JSON 与 `git diff --check` PASS。旧事件/方法引用的定向反查无活跃扫描、空闲解绑或请求重放生产入口。
+- 设备 NOT_RUN：Binder 断线/请求失败后的真机完整事件流、空 OCR 结果与超时故障归档/导出、隐私字段核验；候选远端 CI NOT_RUN，未推送/未发布。
+- 下一施工位置：PLG-S10，逐文件检查 AutoJs6 来源记录、源文件声明、collaborators、插件 API、模型/引擎依赖和包内许可材料；不得仅因独立 APK 或改名而移除有效来源义务。
