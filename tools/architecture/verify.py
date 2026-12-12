@@ -167,7 +167,6 @@ def execution_public_symbols(path, source):
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginDiagnosticWire.kt": {"OcrPluginDiagnosticWire"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/PaddleOcrOptionExtraKeys.kt": {"PaddleOcrOptionExtraKeys"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/PaddleOcrPluginCapabilityKeys.kt": {"PaddleOcrPluginCapabilityKeys"},
-        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt": {"PluginCapabilityKeys"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginInfo.kt": {"PluginInfo"},
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt": {"OcrPluginService", "OcrPluginRequestSlot"},
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt": {"OcrPluginWakeActivity"},
@@ -240,6 +239,12 @@ def ocr_module_boundaries(root):
     if not present:
         return
     assert api.is_dir() and plugin.is_dir(), "OCR API and standalone plugin must be introduced together"
+    assert not (api / "src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt").exists(), \
+        "Retired generic AutoJs6 capability keys have no fixed OCR consumer"
+    plugin_service_path = plugin / "src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt"
+    if plugin_service_path.is_file():
+        plugin_service = plugin_service_path.read_text(encoding="utf-8")
+        assert "AutoJs6 plugin API" not in plugin_service, "Upstream provenance is not product collaborator metadata"
     # Permit only one signature-protected, foreground startup activation; the
     # retired retry, management and business activation contracts remain forbidden.
     retired = re.compile(r"\b(?:ACTION_WAKE|allowActivityWake|allowOcrActivityWake|allowWake|wakePlugin|ocrProbeMayWake|ocrActivityWakeRejection|canWakeFromFocusedWindow|WAKE_RESULT|OCR_WAKE)\b")
@@ -402,6 +407,15 @@ def ocr_module_boundaries(root):
                 "App should receive OCR API transitively through its host"
 
 
+def ocr_binary_notice_boundary(root):
+    app_build = (root / "app/build.gradle").read_text(encoding="utf-8")
+    plugin_build = (root / "ocr-plugin/build.gradle.kts").read_text(encoding="utf-8")
+    assert "prepareThirdPartyNotices" in app_build and "MPL-2.0.txt" in app_build, \
+        "Main APK must include the MPL notice for retained derived host/API sources"
+    assert "MPL-2.0.txt" in plugin_build and "AUTOJS6-PLUGIN-PORTING-NOTICE.md" in plugin_build, \
+        "OCR plugin APK must include MPL source notice and provenance"
+
+
 def ocr_ui_boundary(root):
     """Keep image recognition as one picker-to-request UI flow."""
     path = root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt"
@@ -434,6 +448,7 @@ def architecture(root):
     module_boundaries(root, sources)
     gesture_safety(root, sources)
     accessibility(root)
+    ocr_binary_notice_boundary(root)
     observation(root)
     runtime_page_boundary(root)
     input_boundary(root)

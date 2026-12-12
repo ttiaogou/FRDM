@@ -2,8 +2,8 @@
  * Ported from AutoJs6 common-plugin-api (MPL-2.0).
  * Upstream: https://github.com/SuperMonster003/AutoJs6
  * Revision: b95b98b339c56ab12ba20b279d2b998eb6e2778c
- * Adaptation: retained the upstream parcelable wire contract; Freedom uses its own
- * host-version compatibility policy and signature permission.
+ * Adaptation: retained the upstream parcelable wire contract; the Freedom host verifies
+ * its fixed service identity, signer, signature permission, and protocol capabilities.
  */
 package com.freedom.ocr.api.common
 

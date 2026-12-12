@@ -36,6 +36,9 @@ class ModuleBoundariesTest(unittest.TestCase):
         lifecycle = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt").read_text(encoding="utf-8")
         self.assertNotIn("fun OcrPluginFailureKind.isRetryable()", lifecycle)
         self.assertNotIn("hostVersionCode", manager)
+        self.assertFalse((verify.ROOT / "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt").exists())
+        plugin = (verify.ROOT / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt").read_text(encoding="utf-8")
+        self.assertNotIn("AutoJs6 plugin API", plugin)
 
     def test_ocr_image_selection_is_the_single_direct_recognition_entry(self):
         import shutil

@@ -216,7 +216,6 @@ class OcrPluginService : Service() {
             description = "基于 PaddleOCR 与 ONNX Runtime 的独立文字识别插件。模型内置于 APK，首次使用时离线校验和提取。"
             instruction = "安装并启用后，Freedom 会通过 OCR 插件接口调用该引擎。"
             author = "Freedom / PaddlePaddle"
-            collaborators = arrayOf("PaddlePaddle", "AutoJs6 plugin API")
             versionName = BuildConfig.VERSION_NAME
             versionCode = BuildConfig.VERSION_CODE.toLong()
             versionDate = null

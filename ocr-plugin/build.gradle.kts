@@ -99,6 +99,7 @@ val paddleOcrSdkFiles = listOf(
 )
 val paddleOcrGeneratedSources = layout.buildDirectory.dir("generated/sources/paddleocr/main")
 val paddleOcrGeneratedAssets = layout.buildDirectory.dir("generated/assets/paddleocr/main")
+val mplThirdPartyNotices = listOf("MPL-2.0.txt", "AUTOJS6-PLUGIN-PORTING-NOTICE.md")
 val freedomOcrCacheDir = providers.gradleProperty("freedomOcrCacheDir")
     .orNull
     ?.let(::File)
@@ -107,13 +108,17 @@ val paddleOcrCacheRoot = File(freedomOcrCacheDir, "paddleocr/$paddleOcrRevision"
 val preparePaddleOcrSdk = tasks.register("preparePaddleOcrSdk") {
     inputs.property("sdkSourceFiles", paddleOcrSdkFiles)
     inputs.property("sdkRevision", paddleOcrRevision)
+    inputs.files(mplThirdPartyNotices.map { rootProject.file("docs/third-party/$it") })
     outputs.dir(paddleOcrGeneratedSources)
     outputs.dir(paddleOcrGeneratedAssets)
     outputs.upToDateWhen {
         paddleOcrSdkFiles.all { relative ->
             val source = paddleOcrGeneratedSources.get().file("com/paddle/ocr/$relative").asFile
             source.isFile && source.length() > 0L
-        } && File(paddleOcrGeneratedAssets.get().asFile, "THIRD_PARTY_NOTICES/PaddleOCR-LICENSE.txt").isFile
+        } && File(paddleOcrGeneratedAssets.get().asFile, "THIRD_PARTY_NOTICES/PaddleOCR-LICENSE.txt").isFile &&
+            mplThirdPartyNotices.all {
+                File(paddleOcrGeneratedAssets.get().asFile, "THIRD_PARTY_NOTICES/$it").isFile
+            }
     }
     doLast {
         val sourceRoot = paddleOcrGeneratedSources.get().asFile
@@ -176,6 +181,12 @@ val preparePaddleOcrSdk = tasks.register("preparePaddleOcrSdk") {
             source.copyTo(destination, overwrite = true)
         }
         cachedAssetsRoot.copyRecursively(assetsRoot, overwrite = true)
+        val noticeDir = File(assetsRoot, "THIRD_PARTY_NOTICES").apply { mkdirs() }
+        mplThirdPartyNotices.forEach { name ->
+            val source = rootProject.file("docs/third-party/$name")
+            check(source.isFile && source.length() > 0L) { "Missing required third-party notice: $source" }
+            source.copyTo(File(noticeDir, name), overwrite = true)
+        }
         logger.lifecycle("PaddleOCR SDK cache: ${if (cacheIsComplete) "hit" else "refreshed"} ($paddleOcrRevision)")
     }
 }

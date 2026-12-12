@@ -9,7 +9,7 @@
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
 - S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
 - S04 提交：`44f99929414c823109dd046ef8e036f47cde6d92`
-- 当前 HEAD：S08 提交 `84c9caddeece9aafdd8063d54de2a8c815eeb749`；S09 已完成定向诊断核对与本地验证，正在提交
+- 当前 HEAD：S09 提交 `e25d7519ae49ce2ab3db147b9710b53a00be0448`；PLG-S10 已完成实现与本地验收，本检查点随 S10 原子提交
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -122,3 +122,14 @@ PLG-S10—S12 尚未施工；不得将本节计划视为验收通过。每批完
 - 验证：`:ocr:testDebugUnitTest` 45/45、`:ocr-plugin:testDebugUnitTest` 39/39、`:app:testDebugUnitTest` 47/47；三模块 Kotlin compile PASS；架构检测 52/52 PASS、`tools/architecture/verify.py` PASS；JSON 与 `git diff --check` PASS。旧事件/方法引用的定向反查无活跃扫描、空闲解绑或请求重放生产入口。
 - 设备 NOT_RUN：Binder 断线/请求失败后的真机完整事件流、空 OCR 结果与超时故障归档/导出、隐私字段核验；候选远端 CI NOT_RUN，未推送/未发布。
 - 下一施工位置：PLG-S10，逐文件检查 AutoJs6 来源记录、源文件声明、collaborators、插件 API、模型/引擎依赖和包内许可材料；不得仅因独立 APK 或改名而移除有效来源义务。
+
+## PLG-S10｜来源、能力与许可材料闭合
+
+- 基线：`e25d7519ae49ce2ab3db147b9710b53a00be0448`。复用已固定的逐文件上游来源表和 pinned PaddleOCR/模型来源，不把已有适配文件误报为 clean-room rewrite。
+- 退役：删除 `ocr-plugin-api/.../common/PluginCapabilityKeys.kt`。`NATIVE_PAGE_ALIGNMENT`、`SUPPORTED_ABIS` 通用键无生产消费者，宿主固定服务接入不读取它们；这不涉及 `PluginInfo.supportedAbis` Parcel 字段或实际 v1 wire 布局。对应 architecture public-symbol 清单和测试已同步移除并加断言。
+- 保留：AIDL/Parcelable 字段与顺序、`PluginInfo.variant` / `supportedAbis` 数据、实际使用的 `PaddleOcrOptionExtraKeys` / `PaddleOcrPluginCapabilityKeys`、固定组件身份/签名/协议能力核验、Paddle OCR/ONNX/OpenCV 及模型许可。没有修改 APK 包身份、默认配置或识别行为。
+- 修正：不再把 `AutoJs6 plugin API` 当作产品 collaborator 上报；保留每个衍生文件的 MPL provenance 和 MPL-2.0 全文。AutoJs6 notice 现区分仍保留的派生实现与已退役导入模式。主 APK 和独立 OCR 插件 APK 均打包 `THIRD_PARTY_NOTICES/MPL-2.0.txt` 与来源说明，OCR 插件同时保留固定 PaddleOCR revision 的 Apache-2.0 license。
+- 文件：`app/build.gradle`、`ocr-plugin/build.gradle.kts`、`ocr-plugin-api/.../PluginCapabilityKeys.kt`（删除）、`PluginInfo.kt`、`OcrPluginService.kt`、AutoJs6 porting notice、OCR source reuse record、`tools/architecture/verify.py`、`tools/architecture/test_module_boundaries.py`、本检查点。应用/插件构建脚本新增声明复制逻辑，未增 Gradle module 或 runtime 管理代码。非检查点净差异为 66 insertions / 18 deletions；其中生产 API 文件净退役 7 行，其他为许可接线、责任说明及检测保护。
+- 验证：` :ocr-plugin-api:testDebugUnitTest :ocr:testDebugUnitTest :ocr-plugin:testDebugUnitTest :app:testDebugUnitTest` BUILD SUCCESSFUL；API 模块无单元测试（0），OCR 45/45、插件 39/39、App 47/47。` :app:assembleDebug :ocr-plugin:assembleDebug` BUILD SUCCESSFUL；APK 实际内容核验：Main 含 MPL 16,631 字节与 provenance 3,926 字节；插件含相同两份材料及 PaddleOCR license 11,376 字节。`tools/architecture/verify.py` PASS，架构 Python 52/52 PASS，`git diff --check` PASS。
+- CI/设备：候选分支未推送，远端 CI NOT_RUN；真机安装、许可展示及完整识别仍 NOT_RUN。正式发行前仍需确认 MPL 覆盖源代码的公开获取与正式签名安排；本候选没有发布或公开发行。
+- 本阶段提交：本检查点随 S10 同一原子提交；提交后的 HEAD 即本节所在提交。下一步 PLG-S11：基于整合树反向引用和退役清单核验。

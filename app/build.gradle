@@ -6,6 +6,14 @@ plugins {
 def ocrPluginCatalogUrl = providers.gradleProperty('ocrPluginCatalogUrl').orNull ?: ''
 def escapedOcrPluginCatalogUrl = ocrPluginCatalogUrl.replace('\\', '\\\\').replace('"', '\\"')
 def freedomDevStoreFile = providers.gradleProperty('freedomDevStoreFile').orNull
+def thirdPartyNoticeAssets = layout.buildDirectory.dir('generated/assets/third-party-notices/main')
+def prepareThirdPartyNotices = tasks.register('prepareThirdPartyNotices', Copy) {
+    from(rootProject.file('docs/third-party')) {
+        include 'MPL-2.0.txt', 'AUTOJS6-PLUGIN-PORTING-NOTICE.md'
+        into 'THIRD_PARTY_NOTICES'
+    }
+    into thirdPartyNoticeAssets
+}
 
 android {
     namespace 'com.freedom'
@@ -42,6 +50,9 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
 }
+
+android.sourceSets.main.assets.srcDir(thirdPartyNoticeAssets)
+tasks.named('preBuild').configure { dependsOn prepareThirdPartyNotices }
 
 dependencies {
     implementation project(':accessibility')
