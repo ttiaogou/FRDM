@@ -552,7 +552,18 @@ class MessageTransactionTest {
                         error("Optional UI consumer failed")
                     }) else null,
                     observe = if (reportFacts) ({ fact -> facts += fact }) else null)
-                val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                // The fixture can change content while the real passive capture is in flight.
+                // A detached stale observation is not authority for the next child.
+                val sampled = runtime.refreshPage()
+                val fresh = if (sampled is AccessibilityReadResult.Partial && sampled.reason == ReadRejection.STALE) {
+                    assertTrue(sampled.value.windowRevision < source.state.windowRevision)
+                    runtime.refreshPage()
+                } else sampled
+                assertTrue("Expected a complete current page before child authorization: $fresh",
+                    fresh is AccessibilityReadResult.Success)
+                val current = (fresh as AccessibilityReadResult.Success).value
+                assertEquals(source.state.windowRevision, current.windowRevision)
+                assertTrue(runtime.isPageCurrent(parent, current))
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
                     consumed += result to checkNotNull(transaction.resultFor(owner))
                 })
