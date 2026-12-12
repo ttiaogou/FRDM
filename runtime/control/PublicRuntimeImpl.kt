@@ -2066,8 +2066,14 @@ class PublicRuntimeImpl(
                         failure.screenshotErrorCode?.let { "CODE_" + it.toString().replace("-", "NEG_") }
                     ).joinToString("_")
                     // Associate the original proven request, never a later page or a copied capability.
+                    // A deliberate resource admission refusal is an expected
+                    // result, not a new platform failure requiring scene capture.
+                    val expectedBusy = failure.reason == ReadRejection.BUSY &&
+                        (failure.captureStage == CaptureStage.PLATFORM_IN_FLIGHT ||
+                            failure.captureStage == CaptureStage.PLATFORM_INTERVAL)
                     factLocked(RuntimeFactKind.PAGE_ISSUE, RuntimeFactOutcome.UNKNOWN, reason,
-                        evidence = verifiedPage, owner = authorization, nature = RuntimeFactNature.ANOMALY)
+                        evidence = verifiedPage, owner = authorization,
+                        nature = if (expectedBusy) RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY)
                 }
             }
             return failure

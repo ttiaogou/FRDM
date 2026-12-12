@@ -40,6 +40,11 @@ internal class ScreenshotAdmission(private val uptime: () -> Long) {
         return AccessibilityReadResult.Success(request)
     }
 
+    /** Only a request proven not to have entered the platform may be discarded. */
+    @Synchronized fun cancelBeforeDispatch(owner: Any) {
+        if (active === owner) active = null
+    }
+
     @Synchronized fun dispatchReturned(owner: Any) {
         val request = active ?: return
         if (request !== owner) return
@@ -125,7 +130,13 @@ internal fun captureScreenshot(
         }
     }
     val requestedAt = SystemClock.uptimeMillis()
+    var dispatched = false
     val shot = try {
+        if (!current()) {
+            screenshotAdmission.cancelBeforeDispatch(owner)
+            return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
+        }
+        dispatched = true
         try {
             if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(expected.windowId, executor, callback)
             else service.takeScreenshot(Display.DEFAULT_DISPLAY, executor, callback)
@@ -134,12 +145,14 @@ internal fun captureScreenshot(
         }
         future.get(2, TimeUnit.SECONDS)
     } catch (_: InterruptedException) {
-        screenshotAdmission.abandonWait(owner)
+        if (dispatched) screenshotAdmission.abandonWait(owner)
+        else screenshotAdmission.cancelBeforeDispatch(owner)
         if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
         Thread.currentThread().interrupt()
         return fail(ReadRejection.STALE, CaptureStage.PLATFORM_REQUEST)
     } catch (error: Exception) {
-        screenshotAdmission.abandonWait(owner)
+        if (dispatched) screenshotAdmission.abandonWait(owner)
+        else screenshotAdmission.cancelBeforeDispatch(owner)
         if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
         val callbackFailure = (error as? java.util.concurrent.ExecutionException)?.cause as? ScreenshotCallbackFailure
         val stage = when {

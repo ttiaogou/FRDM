@@ -814,7 +814,7 @@ class DynamicReadingTest {
         check(h.captureCalls == 0 && h.requests.size == 1 && h.outcome == null)
     }
 
-    @Test fun captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops() {
+    @Test fun captureRejectionStaysWithSourceAndDoesNotPoisonOtherCrops() {
         val h = DetailHarness("video")
         val page = snapshot(fixture("image-comments"))
         val missing = listOf(
@@ -834,7 +834,7 @@ class DynamicReadingTest {
         check(DynamicText(capture, ocr, elapsedMs = { 0L }).count(
             h.auth, page, missing, emptyList(), deadline = 10_000L) { failures += it } == (null to null))
         check(captures == 2)
-        check(failures == listOf("DYNAMIC_CAPTURE_BUSY", "DYNAMIC_CAPTURE_STALE"))
+        check(failures.isEmpty()) // The adapter must not publish duplicate source rejections.
     }
 
     @Test fun auxiliaryDeadlineAndRevocationPreserveNativeCountsAndSuppressLateFailures() {
@@ -862,7 +862,8 @@ class DynamicReadingTest {
                             "REVOKED" -> current = false
                             "STALE" -> samePage = false
                         }
-                        AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                        // Independent adapter exception, not an already reported source rejection.
+                        throw IllegalStateException("capture invocation failed")
                     }
                     "isPageCurrent" -> samePage
                     else -> error("Unexpected capture method: " + method.name)
@@ -884,7 +885,7 @@ class DynamicReadingTest {
             checkNotNull(queued).run()
             check(task.get() == native)
             when (boundary) {
-                "CURRENT" -> check(captures == 3 && failures == List(3) { "DYNAMIC_CAPTURE_BUSY" })
+                "CURRENT" -> check(captures == 3 && failures == List(3) { "DYNAMIC_CAPTURE_PLATFORM_ERROR" })
                 "EXPIRED", "REVOKED" -> check(captures == 1 && failures.isEmpty())
                 // Page identity only filters adapter reporting; the capture
                 // provider retains ownership of source validation.

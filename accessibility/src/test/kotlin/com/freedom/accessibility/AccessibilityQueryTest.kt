@@ -447,6 +447,18 @@ class AccessibilityQueryTest {
         admission.callbackCompleted(second)
     }
 
+    @Test fun screenshotRevokedBeforeDispatchReleasesOnlyItsOwnReservation() {
+        val admission = ScreenshotAdmission { 0L }
+        val first = (admission.acquire() as AccessibilityReadResult.Success).value
+        admission.cancelBeforeDispatch(first)
+        val second = (admission.acquire() as AccessibilityReadResult.Success).value
+        admission.cancelBeforeDispatch(first)
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
+        admission.dispatchReturned(second)
+        admission.callbackCompleted(second)
+    }
+
     @Test fun screenshotCallerAbandonmentDoesNotReleaseUnknownPlatformCompletion() {
         var now = 0L
         val admission = ScreenshotAdmission { now }

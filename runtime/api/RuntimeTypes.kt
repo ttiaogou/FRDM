@@ -322,7 +322,8 @@ interface EditorRuntime : PageAccess {
     ): EditorOutcome
 }
 
-/** The message parser receives only authorized read-only image access. */
+/** Authorized read-only image access. The implementation owns source rejection facts;
+ * consumers must not report a returned rejection as a separate page anomaly. */
 interface CaptureRuntime : PageEvidence {
     fun capturePage(
         authorization: OperationAuthorization,

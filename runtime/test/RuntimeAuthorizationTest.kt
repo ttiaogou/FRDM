@@ -2412,6 +2412,37 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun screenshotAdmissionRefusalIsNormalButActualPlatformRejectionRemainsAnomaly() {
+        val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installRuntimeFactSink { facts += it }
+            val business = Business("capture-admission")
+            runtime.register(business); runtime.start()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val page = business.pages.last()
+            val region = ScreenBounds(10, 10, 40, 40)
+            val failures = listOf(
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_IN_FLIGHT),
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_INTERVAL),
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, captureStage = CaptureStage.PLATFORM_COMPLETION_UNKNOWN),
+                AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+                    captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 3)
+            )
+            failures.forEach { failure ->
+                source.captureCall = { failure }
+                assertEquals(failure, runtime.capturePage(lease, page, region))
+            }
+            val reports = facts.filter { it.reason?.startsWith("BUSINESS_CAPTURE_") == true }
+            assertEquals(4, reports.size)
+            assertEquals(listOf(RuntimeFactNature.NORMAL, RuntimeFactNature.NORMAL,
+                RuntimeFactNature.ANOMALY, RuntimeFactNature.ANOMALY), reports.map { it.nature })
+            assertEquals("BUSINESS_CAPTURE_PLATFORM_CALLBACK_PLATFORM_ERROR_CODE_3", reports.last().reason)
+            assertTrue(reports.all { it.pageVersion == page.version && it.kind == RuntimeFactKind.PAGE_ISSUE })
+        }
+    }
+
     @Test fun explicitFaultSceneCapturesChangedRevisionWithoutClaimingOriginalPage() {
         val source = RuntimePageObservationTest.Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
