@@ -478,6 +478,437 @@ def retire_fault_nodes(root):
     print("OBS strict fault node deletion: API, selected-target branch, independent slot and callers retired", flush=True)
 
 
+
+def retire_fault_capture_and_segments(root):
+    """Detached worktree only: keep real platform reads, gesture receipts and UI facts."""
+    api = "accessibility/api/AccessibilityTypes.kt"
+    replace_span(root, api, "/** Read-only fault evidence is distinct", "enum class CaptureStage")
+    edit(root, api, "    FAULT_SCOPE, TARGET_WINDOW, READ_ADMISSION, PRE_CAPTURE,", "    READ_ADMISSION, PRE_CAPTURE,")
+    edit(root, api, ", AMBIGUOUS_WINDOW }", " }")
+    replace_span(root, api, "    /** One bounded platform image request.", "\n}\n\n/** Platform-only diagnostic metadata.",
+                 """    /** One bounded image request for the authorized exact window and region. */
+    fun captureWindow(
+        expected: WindowSnapshot,
+        expectedStatus: AccessibilityStatus,
+        region: ScreenBounds,
+        isCurrent: () -> Boolean
+    ): AccessibilityReadResult<WindowImage> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+""")
+    edit(root, api, "    val capturePurpose: CapturePurpose? = null,\n", "")
+    replace_span(root, api, "/** Trigger time and optional historical platform facts.", "/** Obtain the single platform contract")
+
+    query = "accessibility/query/WindowQuery.kt"
+    replace_span(root, query, "/** Use only this read's window list.", "private const val VISUALIZATION_MARKER")
+    replace_span(root, query, "    private fun packageOf(", "    private inline fun <T> withWindows",
+                 """    private fun packageOf(window: AccessibilityWindowInfo): String? {
+        val root = window.root ?: return null
+        return try {
+            root.packageName?.toString()
+        } finally {
+            root.recycle()
+        }
+    }
+
+""")
+    edit(root, query, "        allowVisualization: Boolean,\n        faultEvidence: Boolean = false\n", "        allowVisualization: Boolean\n")
+    replace_span(root, query, "        // Fault screenshot validation reads", "        fun contains(", "        val budget = ReadBudget()\n\n")
+    replace_span(root, query, "            val before = if (faultEvidence)", "            if (!matches(current) || !contains",
+                 """            val before = list.map(::stamp)
+            val target = list.firstOrNull { it.id == expected.windowId && it.isActive }
+                ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            val current = stamp(target)
+            fun matches(value: WindowStamp) = snapshot(value) == expected
+            if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            val actualPackage = packageOf(target)
+            if (actualPackage != targetPackage || expected.packageName != targetPackage)
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+""")
+    edit(root, query, "            val verified = if (!faultEvidence) verify(before, list.size, listOf(expected.windowId))\n            else isCurrent()",
+         "            val verified = verify(before, list.size, listOf(expected.windowId))")
+    replace_span(root, query, "    /** Read root ownership only;", "    fun nodeSnapshot(",
+                 """    /** Capture the exact authorized window and region through the unique platform entry. */
+    fun captureWindow(
+        expected: WindowSnapshot,
+        region: ScreenBounds,
+        stillOwned: () -> Boolean
+    ): AccessibilityReadResult<WindowImage> =
+        captureScreenshot(service, expected, region, { isCurrent() && stillOwned() }) {
+            validateWindow(expected, region, checkObstructions = false, allowVisualization = false)
+        }
+
+""")
+    screenshot = "accessibility/screenshot/ScreenshotCapture.kt"
+    edit(root, screenshot, "    validateBefore: Boolean,\n", "")
+    edit(root, screenshot,
+         """    if (validateBefore) {
+        val validation = validate()
+        if (validation !is AccessibilityReadResult.Success)
+            return when (validation) {
+                is AccessibilityReadResult.Rejected -> validation.copy(captureStage = CaptureStage.PRE_CAPTURE)
+                is AccessibilityReadResult.Partial -> fail(validation.reason, CaptureStage.PRE_CAPTURE)
+                is AccessibilityReadResult.Success -> error("unreachable")
+            }
+    }""",
+         """    val validation = validate()
+    if (validation !is AccessibilityReadResult.Success)
+        return when (validation) {
+            is AccessibilityReadResult.Rejected -> validation.copy(captureStage = CaptureStage.PRE_CAPTURE)
+            is AccessibilityReadResult.Partial -> fail(validation.reason, CaptureStage.PRE_CAPTURE)
+            is AccessibilityReadResult.Success -> error("unreachable")
+        }""")
+    admission = "accessibility/query/ReadBudget.kt"
+    edit(root, admission, "import com.freedom.accessibility.api.CapturePurpose\n", "")
+    edit(root, admission, " * Business screenshots and fault screenshots retain their own slots.", " * Screenshots retain their own slot.")
+    edit(root, admission, "    private val faultScreenshot = AtomicBoolean(false)\n", "")
+    edit(root, admission, "        purpose: CapturePurpose = CapturePurpose.BUSINESS,\n", "")
+    replace_span(root, admission, "        val lane = if (!screenshotRequest)", "        val invocation = BusinessQuery()",
+                 """        if (screenshotRequest) {
+            if (!screenshot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+            return try {
+                block { true }
+            } finally {
+                screenshot.set(false)
+            }
+        }
+        val lane = when (operation) {
+            QueryOperation.ACTION_WINDOW, QueryOperation.EDITOR -> action
+            else -> observation
+        }
+""")
+    # Preserve the detailed traversal budget and normal admission deadline.
+    edit(root, admission, "        // Fault trees retain their own time budget. Business trees consume the\n"
+         "        // enclosing query deadline instead of starting a later, unreachable timer.",
+         "        // Normal tree reads consume the enclosing query deadline.")
+    service = "accessibility/service/FreedomAccessibilityService.kt"
+    edit(root, service, "            purpose: CapturePurpose = CapturePurpose.BUSINESS,\n", "")
+    edit(root, service, "            purpose: CapturePurpose,\n", "")
+    edit(root, service, "readCurrent(scope, topologyOnly, purpose, screenshotRequest, queryOperation, block)",
+         "readCurrent(scope, topologyOnly, screenshotRequest, queryOperation, block)")
+    edit(root, service, "queryAdmission.run(screenshotRequest, purpose, queryOperation)", "queryAdmission.run(screenshotRequest, queryOperation)")
+    edit(root, service,
+         """                        (purpose == CapturePurpose.FAULT_EVIDENCE ||
+                            connection.snapshot().interruptCount == scope.interruptCount &&
+                                revisionSource.get() == revision)""",
+         """                        connection.snapshot().interruptCount == scope.interruptCount &&
+                        revisionSource.get() == revision""")
+    edit(root, service, "purpose == CapturePurpose.BUSINESS && service.windowRevision.get() != contentRevision",
+         "service.windowRevision.get() != contentRevision")
+    replace_span(root, service, "        override fun captureWindow(", "        override fun accessEditor(",
+                 """        override fun captureWindow(
+            expected: WindowSnapshot,
+            expectedStatus: AccessibilityStatus,
+            region: ScreenBounds,
+            isCurrent: () -> Boolean
+        ): AccessibilityReadResult<WindowImage> {
+            val start = status()
+            fun rejected(result: AccessibilityReadResult.Rejected) =
+                diagnostics.captureRejected(start, expected.windowId, result)
+            if (start != expectedStatus || !isCurrent())
+                return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION))
+            fun currentCaptureScope(): Boolean = status() == expectedStatus && isCurrent()
+            var image: WindowImage? = null
+            val result = read(screenshotRequest = true) { query ->
+                val value = query.captureWindow(expected, region, ::currentCaptureScope)
+                if (value is AccessibilityReadResult.Success) image = value.value
+                value
+            }
+            if (result is AccessibilityReadResult.Success && currentCaptureScope()) return result
+            image?.close()
+            return rejected(if (result is AccessibilityReadResult.Rejected)
+                if (result.captureStage != null) result else result.copy(captureStage = CaptureStage.READ_ADMISSION)
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE))
+        }
+
+""")
+    diag = "accessibility/service/AccessibilityDiagnostics.kt"
+    edit(root, diag, "import com.freedom.accessibility.api.CapturePurpose\n", "")
+    edit(root, diag, "        purpose: CapturePurpose,\n", "")
+    edit(root, diag, "reason = rejection.reason, capturePurpose = purpose,", "reason = rejection.reason,")
+
+    # Runtime's common facts are still consumed by the UI. Remove only the
+    # historical scene construction and the dedicated segment publisher.
+    types = "runtime/api/RuntimeTypes.kt"
+    strip_lines(root, types, lambda l: "import com.freedom.accessibility.api.AccessibilityFaultContext" in l or
+                l.strip() in {"ACTION_SEGMENT_DISPATCHED,", "ACTION_SEGMENT_RESULT,",
+                              "ACTION_POINTER_RELEASE_DISPATCHED,", "ACTION_POINTER_RELEASE_RESULT,"})
+    edit(root, types, "    /** Optional historical platform facts and trigger time, never capture approval. */\n"
+         "    val faultContext: AccessibilityFaultContext? = null,\n", "")
+    edit(root, types, "    val pageReadBoundary: String? = null,\n    val gestureSegment: com.freedom.gesture.api.GestureSegmentFact? = null",
+         "    val pageReadBoundary: String? = null")
+    runtime = "runtime/control/PublicRuntimeImpl.kt"
+    strip_lines(root, runtime, lambda l: l.strip().startswith(("private var gestureSegmentSink", "@Volatile private var gestureSegmentSink",
+                                                                "segmentSink:", "gestureSegmentSink =", "override val onSegmentFact =")))
+    replace_span(root, runtime, "            val exactPage = evidence?.takeIf", "            val intent = gestureRequest?.intent")
+    edit(root, runtime, "                    context, owner?.businessId", "                    owner?.businessId")
+    edit(root, runtime, "                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null ||\n"
+         "                        (context != null && exactPage == it?.version) },",
+         "                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null },")
+    replace_span(root, runtime, "    private fun actionSegmentObserver(", "    private fun handleActionDrained(")
+
+    gesture_api = "gesture/api/GestureApi.kt"
+    replace_span(root, gesture_api, "/** Immutable timing facts from the physical adapter;", "fun interface GestureListener")
+    replace_span(root, gesture_api, "    /** Optional actual consumer of read-only physical timing", "    /** The physical slot actually drained")
+    physical = "gesture/api/GesturePhysicalTypes.kt"
+    edit(root, physical, "import com.freedom.gesture.api.GestureStatus\n\n", "")
+    replace_span(root, physical, "    /** Optional adapter evidence;", "\n}\n\ninternal enum class GestureSubmission")
+    engine = "gesture/execution/GestureEngine.kt"
+    replace_span(root, engine, "                    override val onSegment:", "                },\n                command.id, guard")
+    dispatcher = "gesture/android/AndroidGestureDispatcher.kt"
+    replace_span(root, dispatcher, "        val observer = listener.onSegment", "        var dispatchTimestampReported")
+    edit(root, dispatcher, "import com.freedom.gesture.api.GestureStatus\n", "")
+    replace_span(root, dispatcher, "                // Cannot establish a terminal platform receipt", "            val releaseDescription =",
+                 "                // No terminal receipt: keep the physical slot until real drain.\n                return\n            }\n")
+    edit(root, dispatcher, "                segmentFact(previousStrokeIndex, GestureStatus.NOT_DISPATCHED, \"POINTER_RELEASE_PREPARATION_FAILED\")\n", "")
+    replace_span(root, dispatcher, "            when {\n                release.isFailure -> segmentFact", "            // A refused/unknown release")
+    edit(root, dispatcher, "            val release = runCatching {", "            runCatching {")
+    strip_lines(root, dispatcher, lambda l: l.strip().startswith(("segmentFact(", "var dispatchedAt:", "if (result && observer != null)",
+                                                                 "if (accepted) dispatchedAt?.let")))
+    # Removing timing reports must not remove a platform call, terminal callback,
+    # retained-pointer cleanup, or the original command timeout/drain.
+    d = (root / dispatcher).read_text(encoding="utf-8")
+    assert "continueStroke(releasePath, 0L, 1L, false)" in d
+    assert d.count("service.dispatchGesture(") == 3
+    assert d.count("releaseContinuedPointer(previousStroke, index - 1)") == 3
+    assert "if (terminalDelivered || receiptDelivered) return" in d
+    assert "command.plannedDurationMs + 3000L" in (root / engine).read_text(encoding="utf-8")
+
+    retire_fault_segment_tests(root)
+    retire_fault_segment_gates(root)
+
+    forbidden = re.compile(r"\b(?:AccessibilityFaultContext|AccessibilityFaultScreenshot|AccessibilityFaultNodes|"
+                           r"readFaultScreenshot|readFaultNodes|readFaultTarget|selectFaultTarget|faultScreenshot|faultNodes|"
+                           r"CapturePurpose|FAULT_EVIDENCE|FAULT_SCOPE|GestureSegmentFact|onSegmentFact|onSegment|"
+                           r"gestureSegmentSink|gestureSegment|actionSegmentObserver|segmentSink|segmentFact|"
+                           r"ACTION_SEGMENT_DISPATCHED|ACTION_SEGMENT_RESULT|ACTION_POINTER_RELEASE_DISPATCHED|"
+                           r"ACTION_POINTER_RELEASE_RESULT|faultContext)\b")
+    for name in verify.tracked_paths(root):
+        f = root / name
+        if f.suffix == ".kt" and f.is_file():
+            match = forbidden.search(f.read_text(encoding="utf-8"))
+            assert not match, f"First batch observation-only residue: {name}: {match.group(0) if match else ''}"
+    print("OBS strict first batch: fault nodes/screenshots, historical context and segment diagnostics removed", flush=True)
+
+
+def retire_fault_segment_tests(root):
+    ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+    data = json.loads(ledger.read_text(encoding="utf-8"))
+    def remove_case(name, case, next_case):
+        replace_span(root, name, "    @Test fun " + case + "(", "    @Test fun " + next_case + "(")
+        entry = next(e for e in data["gradle"] if e["path"] == name)
+        assert entry["cases"].count(case) == 1
+        entry["cases"].remove(case)
+        print("Retired exclusive case:", name, case, flush=True)
+
+    query_test = "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt"
+    edit(root, query_test, "import com.freedom.accessibility.query.selectFaultTarget\n", "")
+    edit(root, query_test, "    private data class FaultWindow(val id: Int, val active: Boolean, val owner: ReadRejection? = null)\n\n", "")
+    remove_case(query_test, "faultSelectionPreservesActiveTargetAndLegacyScreenshotRange",
+                "faultSelectionRejectsAmbiguityUnknownRootAndIncompleteListWithoutLeakingRoots")
+    remove_case(query_test, "faultSelectionRejectsAmbiguityUnknownRootAndIncompleteListWithoutLeakingRoots",
+                "faultSelectionReleasesIdentityOnScopeLossDeadlineAndPlatformException")
+    remove_case(query_test, "faultSelectionReleasesIdentityOnScopeLossDeadlineAndPlatformException",
+                "singleWindowReadRequiresUnchangedTargetAndActualRoot")
+    replace_span(root, query_test, "                    assertEquals(AccessibilityReadResult.Success(4),\n",
+                 "                    AccessibilityReadResult.Success(5)")
+    replace_span(root, query_test, "        assertTrue(runCatching {\n            admission.run<Int>(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE)",
+                 "    @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot(", "    }\n\n")
+    replace_span(root, query_test, "            assertEquals(AccessibilityReadResult.Success(5),\n                admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE)",
+                 "        } finally {\n            drain.countDown()")
+    replace_span(root, query_test, "        assertTrue(later.sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))",
+                 "    @Test fun captureRetainsPurposeSpecificTargetRevisionContract(",
+                 """        assertNotEquals(expected, later)
+        assertNotEquals(expected, expected.copy(authorization = AccessibilityAuthorization.NOT_GRANTED))
+        assertNotEquals(expected, expected.copy(target = AccessibilityTarget("com.example.other")))
+        assertNotEquals(expected, expected.copy(connectionGeneration = 2))
+    }
+
+""")
+    edit(root, query_test, "        // Fault read scope ignores topology notifications, but business scope does not.\n", "")
+    edit(root, query_test, "        assertTrue(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))\n"
+         "        assertFalse(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.BUSINESS))",
+         "        assertNotEquals(expected, expected.copy(windowTopologyRevision = 8))")
+
+    diag_test = "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityDiagnosticsTest.kt"
+    edit(root, diag_test, "diagnostics.captureRejected(scope, CapturePurpose.BUSINESS, 9, rejection)", "diagnostics.captureRejected(scope, 9, rejection)")
+    edit(root, diag_test, "        assertEquals(CapturePurpose.BUSINESS, actual.capturePurpose)\n", "")
+    replace_span(root, diag_test, "        val noTarget = AccessibilityReadResult.Rejected", "        diagnostics.install { error(\"observer unavailable\") }")
+    edit(root, diag_test, "diagnostics.captureRejected(scope, CapturePurpose.FAULT_EVIDENCE, 9, rejection)", "diagnostics.captureRejected(scope, 9, rejection)")
+
+    page = "runtime/test/RuntimePageObservationTest.kt"
+    remove_case(page, "faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard",
+                "faultScreenshotUsesCurrentAuthorizedWindowWithoutBusinessPageOrRetry")
+    remove_case(page, "faultScreenshotUsesCurrentAuthorizedWindowWithoutBusinessPageOrRetry",
+                "failedReadInvalidatesOldPageAndRecoversFromEvent")
+    # This mixed case keeps its actual normal capture and failure-stage assertion.
+    replace_span(root, page, "            val readsBeforeFault = source.reads.get()", "    @Test fun failedReadInvalidatesOldPageAndRecoversFromEvent(",
+                 """            assertTrue(source.captureTargets.isEmpty())
+            val failure = runtime.capturePage(lease, consumer.pages.last(), source.window.bounds) as AccessibilityReadResult.Rejected
+            assertEquals(CaptureStage.PLATFORM_CALLBACK, failure.captureStage)
+            assertEquals(6, failure.screenshotErrorCode)
+            assertEquals(listOf(source.window), source.captureTargets)
+        }
+    }
+
+""")
+    edit(root, page, "        val capturePurposes = CopyOnWriteArrayList<CapturePurpose>()\n", "")
+    replace_span(root, page, "        val faultWindowSelections = AtomicInteger()", "        val reads = AtomicInteger()",
+                 """        override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
+                                   isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
+            captureTargets += expected
+            return captureCall?.invoke(isCurrent) ?: AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+        }
+""")
+    p = root / page
+    p.write_text(p.read_text(encoding="utf-8").replace("source.capturePurposes.isEmpty()", "source.captureTargets.isEmpty()"), encoding="utf-8")
+
+    auth = "runtime/test/RuntimeAuthorizationTest.kt"
+    edit(root, auth, "import com.freedom.accessibility.api.readFaultScreenshot\n", "")
+    replace_span(root, auth, "            assertEquals(source.window, source.readFaultScreenshot(requireNotNull(fault.faultContext)).window)", "    @Test fun budgetWaitingBeforeAdmissionAndActualFaultEvidenceAfterAdmission(", "        }\n    }\n\n")
+    # Preserve ownership, receipt, wait limit, child return, rejection, and
+    # physical drain checks. Only segment publication/lock assertions retire.
+    edit(root, auth, "runtime.installRuntimeFactSink(segmentSink = { facts += it }) { fact ->", "runtime.installRuntimeFactSink { fact ->")
+    p = root / auth
+    source = p.read_text(encoding="utf-8")
+    first = source.index('            checkNotNull(listener!!.onSegmentFact)("unrelated-action"')
+    end = source.index("            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED,", first)
+    p.write_text(source[:first] + source[end:], encoding="utf-8")
+    replace_span(root, auth, "            val segments = facts.filter { it.kind in setOf(\n", "            val submittedDrains = facts.filter")
+    edit(root, auth, "        val segments = CopyOnWriteArrayList<RuntimeFact>()\n", "")
+    edit(root, auth, "runtime.installRuntimeFactSink(segmentSink = { segments += it }) { fact ->", "runtime.installRuntimeFactSink { fact ->")
+    p = root / auth
+    source = p.read_text(encoding="utf-8")
+    first = source.index("            val action = facts.single { it.kind == RuntimeFactKind.ACTION_REQUESTED }\n            val report = checkNotNull(listener!!.onSegmentFact)")
+    end = source.index("            assertTrue(child.receipts.isEmpty())", first)
+    p.write_text(source[:first] + source[end:], encoding="utf-8")
+    p = root / auth
+    source = p.read_text(encoding="utf-8")
+    first = source.index("            // A late diagnostic retains its immutable source scope")
+    end = source.index("            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))", first)
+    p.write_text(source[:first] + "            // A stale physical callback must not modify the new owner.\n" + source[end:], encoding="utf-8")
+    # Keep authentic/forged and late source-fact protection in this mixed case.
+    edit(root, auth, "            assertTrue(facts.filter { it.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.PAGE_AVAILABLE, RuntimeFactKind.ADMISSION) }\n                .all { it.faultContext == null })\n",
+         "            assertTrue(facts.filter { it.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.PAGE_AVAILABLE, RuntimeFactKind.ADMISSION) }.none { it.faultConfirmed })\n")
+    replace_span(root, auth, "            val scene = source.readFaultScreenshot(requireNotNull(fact.faultContext))",
+                 "            val count = facts.count { it.kind == RuntimeFactKind.PAGE_FAULT }",
+                 """            assertTrue(fact.faultConfirmed)
+            assertEquals(0, called)
+            runtime.reportPageFact(lease, "RETURN_CONTROL_UNAVAILABLE", RuntimeFactNature.FAULT)
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            runtime.stop()
+            assertEquals(0, called)
+""")
+    edit(root, auth, "            assertNull(late.faultContext?.pageVersion)\n", "            assertNull(late.pageVersion)\n")
+    edit(root, auth, "            assertEquals(source.window, source.readFaultScreenshot(requireNotNull(late.faultContext)).window)\n", "")
+    edit(root, auth, "            assertTrue(facts.filter { it.kind == RuntimeFactKind.STOPPED }.all { it.faultContext == null })", "            assertTrue(facts.filter { it.kind == RuntimeFactKind.STOPPED }.none { it.faultConfirmed })")
+    for name in (auth, page):
+        p = root / name
+        source = p.read_text(encoding="utf-8")
+        source = re.sub(r"\s*&& it\.faultContext (?:==|!=) null", "", source)
+        source = re.sub(r"(?m)^[ \t]*assert(?:NotNull|Null)\([^()\n]*\.faultContext\)\n", "", source)
+        source = re.sub(r"(?m)^[ \t]*assert(?:False|Null)\([^\n]*(?:\.gestureSegment|\.onSegmentFact)[^\n]*\)\n", "", source)
+        p.write_text(source, encoding="utf-8")
+
+    gesture = "gesture/test/GestureStandaloneTest.kt"
+    p = root / gesture
+    source = p.read_text(encoding="utf-8")
+    first = source.index("                override val onSegmentFact: (String, GestureSegmentFact) -> Unit =")
+    end = source.index("            }))", first)
+    p.write_text(source[:first] + source[end:], encoding="utf-8")
+    p = root / gesture
+    source = p.read_text(encoding="utf-8")
+    first = source.index("            assertEquals(stages.size * 2, segmentFacts.size)")
+    end = source.index("        } finally { engine.close() }", first)
+    p.write_text(source[:first] + source[end:], encoding="utf-8")
+    # Retain the actual independent receipt/drain/timeout behavior, not the
+    # deleted diagnostic payload. The real timing comes from the physical spec.
+    edit(root, gesture, "        val evidence = java.util.concurrent.LinkedBlockingQueue<GestureSegmentFact>()\n",
+         "        val durations = java.util.concurrent.LinkedBlockingQueue<Long>()\n"
+         "        val commands = java.util.concurrent.LinkedBlockingQueue<GestureSpec>()\n")
+    edit(root, gesture, "                // A guard refusal is not another spatial platform dispatch.\n",
+         "                durations.add(spec.durationMs + spec.additionalStrokes.sumOf { it.durationMs })\n"
+         "                commands.add(spec)\n"
+         "                // A guard refusal is not another spatial platform dispatch.\n")
+    replace_span(root, gesture, "                override val onSegmentFact: (String, GestureSegmentFact) -> Unit =",
+                 "            }\n            for (terminal in listOf(GestureStatus.COMPLETED, GestureStatus.CANCELLED))")
+    replace_span(root, gesture, "                val accepted = evidence.poll(8, TimeUnit.SECONDS) ?: error(\"Missing accepted segment\")",
+                 "                // Both actual release callback outcomes",
+                 """                assertEquals(requireNotNull(durations.poll(8, TimeUnit.SECONDS)) + 3000L,
+                    limits.poll(8, TimeUnit.SECONDS))
+                assertNotNull(commands.poll(8, TimeUnit.SECONDS))
+                assertTrue(results.isEmpty())
+                assertTrue(drained.isEmpty())
+""")
+    replace_span(root, gesture, "\n            val accepted = evidence.poll(8, TimeUnit.SECONDS)",
+                 "            // No terminal platform callback after a refusal:",
+                 """\n            assertEquals(requireNotNull(durations.poll(8, TimeUnit.SECONDS)) + 3000L,
+                limits.poll(8, TimeUnit.SECONDS))
+            val spec = requireNotNull(commands.poll(8, TimeUnit.SECONDS))
+            assertTrue(results.isEmpty())
+            assertTrue(drained.isEmpty())
+""")
+    edit(root, gesture, "            assertEquals(accepted.generatedStart, unknown.generatedStart)\n            assertEquals(accepted.generatedEnd, unknown.generatedEnd)",
+         """            val start = (spec.commands.first() as GesturePathCommand.MoveTo).point
+            val end = (spec.additionalStrokes.last().commands.last() as GesturePathCommand.CubicTo).end
+            assertEquals(start.x to start.y, unknown.generatedStart)
+            assertEquals(end.x to end.y, unknown.generatedEnd)""")
+    strip_lines(root, gesture, lambda l: "val segmentFacts =" in l or "checkNotNull(listener.onSegment)" in l or "assertNull(listener.onSegment)" in l)
+    # All retained cases keep their original names/ledger ownership. Only
+    # fault-selection/capture-exclusive cases are removed above.
+    ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def retire_fault_segment_gates(root):
+    # Change only the detached copy's capability assertions, not the official
+    # engineering gate or test ledger. Positive normal-read/gesture checks remain.
+    gate = "tools/architecture/verify.py"
+    edit(root, gate, '"AccessibilityReadResult", "CapturePurpose", "CaptureStage"', '"AccessibilityReadResult", "CaptureStage"')
+    edit(root, gate, ', "AccessibilityFaultContext", "AccessibilityFaultScreenshot"', "")
+    edit(root, gate, ', "GestureSegmentFact"', "")
+    replace_span(root, gate, "    screenshot_entry = api.split(", "    runtime = code_without_comments((root / RUNTIME_IMPL)",
+                 """    query = code_without_comments((root / ACC_QUERY).read_text(encoding="utf-8"))
+    capture = query.split("fun captureWindow(", 1)[1].split("fun nodeSnapshot(", 1)[0]
+    nodes = query.split("fun nodeSnapshot(", 1)[1].split("fun accessEditor(", 1)[0]
+    assert capture.count("captureScreenshot(") == 1 and "checkObstructions = false" in capture
+    assert nodes.count("withWindows {") == 1 and "matchesTargetNode(" in nodes and "verifyReadWindow(expected)" in nodes
+    assert "prefix.firstOrNull { it.isActive }" in query.split("fun activeWindow(", 1)[1].split("fun validateActionWindow(", 1)[0]
+    assert "activeWindow(recheck" not in query and query.count("captureNodeTree(") == 1
+    assert "readFaultTarget" not in query and "selectFaultTarget" not in query
+    budget = code_without_comments((root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8"))
+    assert "faultNodes" not in budget and "faultScreenshot" not in budget
+    assert "QueryOperation.ACTION_WINDOW, QueryOperation.EDITOR -> action" in budget and "else -> observation" in budget
+    assert "screenshot.compareAndSet(false, true)" in budget
+    reader = code_without_comments((root / "accessibility/screenshot/ScreenshotCapture.kt").read_text(encoding="utf-8"))
+    assert "validateBefore" not in reader and reader.count("validate()") == 2
+    assert "service.takeScreenshotOfWindow" in reader and "service.takeScreenshot(" in reader
+    assert "readFaultScreenshot" not in api and "AccessibilityFaultContext" not in api
+""")
+    boundary = "tools/architecture/test_module_boundaries.py"
+    replace_span(root, boundary, '        fault = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)[1]',
+                 '        host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt")',
+                 """        self.assertNotIn("readFaultScreenshot", api)
+        self.assertNotIn("readFaultNodes", api)
+        self.assertNotIn("AccessibilityFaultContext", api)
+        self.assertNotIn("CapturePurpose", api)
+        self.assertNotIn("selectFaultTarget", query)
+        self.assertNotIn("readFaultTarget", query)
+        self.assertIn("prefix.firstOrNull { it.isActive }",
+                      query.split("    fun activeWindow(", 1)[1].split("    fun validateActionWindow(", 1)[0])
+        self.assertNotIn("activeWindow(recheck", query)
+        self.assertEqual(1, capture.count("captureScreenshot("))
+        nodes = query.split("    fun nodeSnapshot(", 1)[1].split("    fun accessEditor(", 1)[0]
+        self.assertIn("verifyReadWindow(expected)", nodes)
+        self.assertIn("matchesTargetNode(", nodes)
+        self.assertEqual(1, query.count("captureNodeTree("))
+        budget = (root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8")
+        self.assertNotIn("faultScreenshot", budget)
+        self.assertNotIn("faultNodes", budget)
+        self.assertIn("screenshot.compareAndSet(false, true)", budget)
+""")
+    # The retained physical gate must still require actual pre/post verification
+    # and the sole stationary release and receipt path.
+    print("First batch gates preserve normal target proof and physical receipt/drain", flush=True)
+
+
 def retire(root):
     # Worktree only: remove the module and real composition/diagnostic call sites.
     # Keep every non-observation owner, UI lifecycle, permission and OCR entry.
@@ -703,6 +1134,7 @@ private fun ocrMessageGeneration(event: OcrDiagnosticEvent): Long? {
 
     retire_ocr_observation_pipe(root)
     retire_fault_nodes(root)
+    retire_fault_capture_and_segments(root)
     # Reload the ledger after removing only the dedicated fault-tree test.
     data = json.loads(ledger.read_text(encoding="utf-8"))
 
