@@ -155,7 +155,7 @@ class FreedomApplication : Application() {
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val observation = observationOwner
         OcrManager.shared(
-            this, BuildConfig.VERSION_CODE.toLong(),
+            this,
             uiSink = { event ->
                 val generation = ocrMessageIdentity(event)?.first
                 val scope = parseRoundScope(event.diagnosticScope, generation)?.scope

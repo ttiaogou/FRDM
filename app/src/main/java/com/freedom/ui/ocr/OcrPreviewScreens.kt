@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
 import com.freedom.ocr.OcrLineResult
+import com.freedom.ocr.OcrConnectionStatus
 import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrRequestCancellation
 import com.freedom.ocr.DownloadedOcrPluginApk
@@ -97,7 +98,7 @@ class OcrPreviewScreens(
         val releases: List<OcrPluginReleaseMetadata>,
         val catalogError: String?,
         val installedVersionCode: Long?,
-        val connectionHealthy: Boolean,
+        val connectionStatus: OcrConnectionStatus,
         val uninstallable: Boolean,
     )
 
@@ -126,7 +127,7 @@ class OcrPreviewScreens(
                 releases,
                 catalogError,
                 installedVersion,
-                manager.hasHealthyConnection(),
+                manager.connectionStatus(),
                 installedVersion != null && manager.canUninstallPlugin(MAIN_PLUGIN_PACKAGE),
             )
             mainHandler.post {
@@ -157,7 +158,7 @@ class OcrPreviewScreens(
                 updatePluginRow(rows, title, detail, packageName, visiblePackages.size - 1)
             }
         }
-        val status = ocrConnectionStatusText(snapshot.connectionHealthy)
+        val status = ocrConnectionStatusText(snapshot.connectionStatus)
         val notes = buildList {
             if (snapshot.catalogError != null) add("发行目录读取失败：${snapshot.catalogError}")
             if (!installer.catalogConfigured && snapshot.releases.isEmpty()) add("未配置在线发行目录；本机已安装状态仍可独立使用。")
@@ -174,7 +175,7 @@ class OcrPreviewScreens(
             title = "Freedom OCR",
             detail = when {
                 installedVersion != null -> buildString {
-                    append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot.connectionHealthy)}")
+                    append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot.connectionStatus)}")
                     if (release != null && release.versionCode > installedVersion) append(" · 可更新至 ${release.versionName}")
                 }
                 release != null -> "未安装 · 可获取 ${release.versionName}"
@@ -631,7 +632,7 @@ class OcrPreviewScreens(
             val installedVersion = snapshot?.installedVersionCode
             title.text = release?.title ?: "Freedom OCR"
             status.text = buildString {
-                if (installedVersion != null) append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot?.connectionHealthy == true)}")
+                if (installedVersion != null) append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot?.connectionStatus ?: OcrConnectionStatus.NOT_CONNECTED)}")
                 else append("当前未发现已验证安装。")
                 if (release != null) append("\n发行目录版本 ${release.versionName} (${release.versionCode})")
                 else if (installer.catalogConfigured.not()) append("\n在线发行目录未配置。")
@@ -848,8 +849,13 @@ internal fun formatOcrLines(lines: List<OcrLineResult>): String {
     ).joinToString("\n\n")
 }
 
-internal fun ocrConnectionStatusText(connected: Boolean): String =
-    if (connected) "OCR 连接已就绪" else "OCR 当前未连接"
+internal fun ocrConnectionStatusText(status: OcrConnectionStatus): String = when (status) {
+    OcrConnectionStatus.NOT_CONNECTED -> "OCR 尚未连接"
+    OcrConnectionStatus.CONNECTING -> "OCR 正在连接"
+    OcrConnectionStatus.CONNECTED -> "OCR 连接已就绪"
+    OcrConnectionStatus.RECOVERING -> "OCR 正在恢复连接"
+    OcrConnectionStatus.UNAVAILABLE -> "OCR 当前不可用"
+}
 
 private fun newOcrUiCorrelation(): String = "ocr-ui-${UUID.randomUUID()}"
 

@@ -15,7 +15,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
 import android.os.SystemClock
-import com.freedom.ocr.api.common.PluginCapabilityKeys
 import com.freedom.ocr.api.common.PluginInfo
 import com.freedom.ocr.api.IOcrPlugin
 import com.freedom.ocr.api.OcrPluginContract
@@ -79,8 +78,7 @@ internal data class OcrPluginHostEvent(
  * to OcrManager. A preflight and the first real OCR request must share the same OcrManager instance.
  */
 internal class OcrPluginHost(
-    context: Context,
-    private val hostVersionCode: Long
+    context: Context
 ) {
     private val appContext = context.applicationContext
 
@@ -394,14 +392,14 @@ internal class OcrPluginHost(
                 if (capabilities?.containsKey(key) == true) put(key, capabilities.get(key))
             }
         }
-        val issue = evaluateOcrCompatibility(info.engine, hostVersionCode, metadata)
+        val issue = evaluateOcrCompatibility(info.engine, metadata)
         if (onDiagnostic != null) {
             val component = ComponentName(serviceInfo.packageName, serviceInfo.name).flattenToShortString()
             val declared = metadata.containsKey(OcrPluginContract.CAPABILITY_PROTOCOL_VERSION)
             if (issue != null) {
-                onDiagnostic("OCR_PLUGIN_COMPATIBILITY_REJECTED kind=PROTOCOL_INCOMPATIBLE component=$component;reason=${issue.name};protocolDeclared=$declared;hostVersionCode=$hostVersionCode;pluginVersionCode=${info.versionCode}")
+                onDiagnostic("OCR_PLUGIN_COMPATIBILITY_REJECTED kind=PROTOCOL_INCOMPATIBLE component=$component;reason=${issue.name};protocolDeclared=$declared;pluginVersionCode=${info.versionCode}")
             } else {
-                onDiagnostic("OCR_PLUGIN_COMPATIBILITY_VERIFIED component=$component;source=DECLARED;hostVersionCode=$hostVersionCode;pluginVersionCode=${info.versionCode}")
+                onDiagnostic("OCR_PLUGIN_COMPATIBILITY_VERIFIED component=$component;source=DECLARED;pluginVersionCode=${info.versionCode}")
             }
         }
         return issue
@@ -414,8 +412,6 @@ internal enum class OcrCompatibilityIssue(
 ) {
     INVALID_PROTOCOL_VERSION("插件通信协议版本字段无效"),
     UNSUPPORTED_PROTOCOL_VERSION("插件通信协议版本不受支持"),
-    INVALID_HOST_VERSION_REQUIREMENT("插件最低主程序版本字段无效"),
-    HOST_VERSION("插件要求的 Freedom 主程序版本过高"),
     UNSUPPORTED_ENGINE("不支持的 OCR 引擎"),
     MISSING_TEXT_DETECTION("插件缺少必要文字检测能力"),
     MISSING_TEXT_RECOGNITION("插件缺少必要文字识别能力"),
@@ -423,7 +419,6 @@ internal enum class OcrCompatibilityIssue(
 
 private val OCR_COMPATIBILITY_KEYS = listOf(
     OcrPluginContract.CAPABILITY_PROTOCOL_VERSION,
-    PluginCapabilityKeys.REQUIRES_HOST_VERSION,
     PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION,
     PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION,
 )
@@ -434,7 +429,6 @@ private val OCR_COMPATIBILITY_KEYS = listOf(
  */
 internal fun evaluateOcrCompatibility(
     engine: String?,
-    hostVersionCode: Long,
     capabilities: Map<String, Any?>,
 ): OcrCompatibilityIssue? {
     fun integral(value: Any?): Long? =
@@ -452,12 +446,6 @@ internal fun evaluateOcrCompatibility(
     if (protocol !in OcrPluginContract.MIN_SUPPORTED_PROTOCOL_VERSION.toLong()..OcrPluginContract.MAX_SUPPORTED_PROTOCOL_VERSION.toLong()) {
         return OcrCompatibilityIssue.UNSUPPORTED_PROTOCOL_VERSION
     }
-    val hostKey = PluginCapabilityKeys.REQUIRES_HOST_VERSION
-    val requiredHost = if (capabilities.containsKey(hostKey)) {
-        integral(capabilities[hostKey])?.takeIf { it >= 0L }
-            ?: return OcrCompatibilityIssue.INVALID_HOST_VERSION_REQUIREMENT
-    } else 0L
-    if (requiredHost > hostVersionCode) return OcrCompatibilityIssue.HOST_VERSION
     if (engine != OcrPluginContract.ENGINE_PADDLE) return OcrCompatibilityIssue.UNSUPPORTED_ENGINE
     if (capabilities[PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION] != true) {
         return OcrCompatibilityIssue.MISSING_TEXT_DETECTION

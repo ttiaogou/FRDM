@@ -7,6 +7,7 @@ import com.freedom.observation.api.ObservationRejectReason
 import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrDiagnosticEvent
+import com.freedom.ocr.OcrConnectionStatus
 import com.freedom.ocr.OcrPluginFailureKind
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.OcrLifecycleState
@@ -211,8 +212,11 @@ class OcrPreviewScreensContractTest {
 
     @Test
     fun managementDisplaysOnlyTheExistingOwnersConnectionSnapshot() {
-        assertEquals("OCR 连接已就绪", ocrConnectionStatusText(true))
-        assertEquals("OCR 当前未连接", ocrConnectionStatusText(false))
+        assertEquals("OCR 尚未连接", ocrConnectionStatusText(OcrConnectionStatus.NOT_CONNECTED))
+        assertEquals("OCR 正在连接", ocrConnectionStatusText(OcrConnectionStatus.CONNECTING))
+        assertEquals("OCR 连接已就绪", ocrConnectionStatusText(OcrConnectionStatus.CONNECTED))
+        assertEquals("OCR 正在恢复连接", ocrConnectionStatusText(OcrConnectionStatus.RECOVERING))
+        assertEquals("OCR 当前不可用", ocrConnectionStatusText(OcrConnectionStatus.UNAVAILABLE))
     }
 
     @Test

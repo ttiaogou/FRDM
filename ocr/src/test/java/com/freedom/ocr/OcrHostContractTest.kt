@@ -5,7 +5,6 @@ import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocr.api.OcrPluginDiagnosticWire
 import com.freedom.ocr.api.OcrPerformanceDiagnostics
 import com.freedom.ocr.api.PaddleOcrPluginCapabilityKeys
-import com.freedom.ocr.api.common.PluginCapabilityKeys
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -517,15 +516,15 @@ class OcrHostContractTest {
             PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION to true,
             PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION to true,
         )
-        assertNull(evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 1, capabilities))
+        assertNull(evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, capabilities))
         assertEquals(
             OcrCompatibilityIssue.INVALID_PROTOCOL_VERSION,
-            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 1,
+            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE,
                 capabilities - OcrPluginContract.CAPABILITY_PROTOCOL_VERSION),
         )
         assertEquals(
             OcrCompatibilityIssue.UNSUPPORTED_PROTOCOL_VERSION,
-            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 1,
+            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE,
                 capabilities + (OcrPluginContract.CAPABILITY_PROTOCOL_VERSION to 2)),
         )
     }
@@ -723,26 +722,52 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun compatibilityRequiresSupportedEngineHostVersionAndBothRecognitionCapabilities() {
+    fun compatibilityRequiresSupportedProtocolEngineAndBothRecognitionCapabilities() {
         val base = mapOf(
             OcrPluginContract.CAPABILITY_PROTOCOL_VERSION to 1,
             PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION to true,
             PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION to true,
         )
-        assertNull(evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 3,
-            base + (PluginCapabilityKeys.REQUIRES_HOST_VERSION to 3)))
-        assertEquals(OcrCompatibilityIssue.HOST_VERSION, evaluateOcrCompatibility(
-            OcrPluginContract.ENGINE_PADDLE, 3, base + (PluginCapabilityKeys.REQUIRES_HOST_VERSION to 4)))
+        assertNull(evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE,
+            base + ("requiresHostVersion" to Long.MAX_VALUE)))
         assertEquals(OcrCompatibilityIssue.UNSUPPORTED_ENGINE,
-            evaluateOcrCompatibility("unknown", 3, base))
+            evaluateOcrCompatibility("unknown", base))
         assertEquals(OcrCompatibilityIssue.UNSUPPORTED_ENGINE,
-            evaluateOcrCompatibility("rapid-ocr", 3, base))
+            evaluateOcrCompatibility("rapid-ocr", base))
         assertEquals(OcrCompatibilityIssue.MISSING_TEXT_DETECTION,
-            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 3,
+            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE,
                 base - PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION))
         assertEquals(OcrCompatibilityIssue.MISSING_TEXT_RECOGNITION,
-            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 3,
+            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE,
                 base - PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION))
+    }
+
+    @Test
+    fun connectionSnapshotSeparatesRequestOutcomeFromConnectionHealth() {
+        assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
+            closed = false, recoveryActive = false, hasBinding = true, bindingHealthy = true,
+            lifecycle = OcrLifecycleState.OCR_TIMEOUT,
+        ))
+        assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
+            closed = false, recoveryActive = false, hasBinding = true, bindingHealthy = true,
+            lifecycle = OcrLifecycleState.OCR_CALL_FAILED,
+        ))
+        assertEquals(OcrConnectionStatus.RECOVERING, ocrConnectionStatusFromFacts(
+            closed = false, recoveryActive = true, hasBinding = false, bindingHealthy = false,
+            lifecycle = OcrLifecycleState.BIND_FAILED,
+        ))
+        assertEquals(OcrConnectionStatus.CONNECTING, ocrConnectionStatusFromFacts(
+            closed = false, recoveryActive = false, hasBinding = false, bindingHealthy = false,
+            lifecycle = OcrLifecycleState.DISCOVERING,
+        ))
+        assertEquals(OcrConnectionStatus.UNAVAILABLE, ocrConnectionStatusFromFacts(
+            closed = false, recoveryActive = false, hasBinding = false, bindingHealthy = false,
+            lifecycle = OcrLifecycleState.PLUGIN_NOT_INSTALLED,
+        ))
+        assertEquals(OcrConnectionStatus.NOT_CONNECTED, ocrConnectionStatusFromFacts(
+            closed = true, recoveryActive = false, hasBinding = true, bindingHealthy = true,
+            lifecycle = OcrLifecycleState.SERVICE_READY,
+        ))
     }
 
     @Test

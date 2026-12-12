@@ -574,17 +574,16 @@ interface OcrManagement : OcrRecognition {
 
     fun canUninstallPlugin(packageName: String): Boolean
 
-    /** Read the existing connection owner's local Binder state; never creates a connection. */
-    fun hasHealthyConnection(): Boolean
+    /** Read the live connection owner's state; never creates or probes a connection. */
+    fun connectionStatus(): OcrConnectionStatus
 }
 
 class OcrManager private constructor(
     context: android.content.Context,
-    hostVersionCode: Long,
     private val uiSink: ((OcrDiagnosticEvent) -> Unit)?,
     private val diagnosticSink: ((OcrDiagnosticEvent) -> Unit)?
 ) : Closeable, OcrManagement {
-    private val host = OcrPluginHost(context.applicationContext, hostVersionCode)
+    private val host = OcrPluginHost(context.applicationContext)
     private val lock = Any()
 
     // Existing connection owner: retirement revokes all in-flight publication attempts.
@@ -1228,13 +1227,21 @@ class OcrManager private constructor(
 
     override fun canUninstallPlugin(packageName: String): Boolean = host.canUninstall(packageName)
 
-    override fun hasHealthyConnection(): Boolean {
-        val plugin = synchronized(lock) { activePlugin } ?: return false
-        val proxy = plugin.currentProxy() ?: return false
-        if (!plugin.isConnectionCurrent() || !plugin.isProxyCurrent(proxy) ||
-            !plugin.isProxyVerified(proxy) || host.cachedBindingFailure(plugin) != null
-        ) return false
-        return synchronized(lock) { activePlugin === plugin && plugin.isProxyCurrent(proxy) }
+    override fun connectionStatus(): OcrConnectionStatus {
+        val (closed, recovering, plugin) = synchronized(lock) {
+            Triple(managerClosed, connectionRecoveryId != null, activePlugin)
+        }
+        val proxy = plugin?.currentProxy()
+        val healthy = plugin != null && proxy != null && plugin.isConnectionCurrent() &&
+            plugin.isProxyCurrent(proxy) && plugin.isProxyVerified(proxy) &&
+            host.cachedBindingFailure(plugin) == null && synchronized(lock) { activePlugin === plugin }
+        return ocrConnectionStatusFromFacts(
+            closed,
+            recovering,
+            hasBinding = plugin != null,
+            bindingHealthy = healthy,
+            lifecycle = stateMachine.current(),
+        )
     }
 
     override fun close() {
@@ -1803,13 +1810,12 @@ class OcrManager private constructor(
         /** One host owner is shared by OCR management, preflight, and image recognition. */
         fun shared(
             context: android.content.Context,
-            hostVersionCode: Long,
             uiSink: ((OcrDiagnosticEvent) -> Unit)? = null,
             diagnosticSink: ((OcrDiagnosticEvent) -> Unit)? = null
         ): OcrManager {
             sharedInstance?.let { return it }
             return synchronized(sharedLock) {
-                sharedInstance ?: OcrManager(context.applicationContext, hostVersionCode, uiSink, diagnosticSink)
+                sharedInstance ?: OcrManager(context.applicationContext, uiSink, diagnosticSink)
                     .also { sharedInstance = it }
             }
         }

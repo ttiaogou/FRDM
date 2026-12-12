@@ -21,6 +21,43 @@ enum class OcrLifecycleState {
     OCR_TIMEOUT,
 }
 
+/** Live connection fact derived by the sole OcrManager owner, independent of request outcome. */
+enum class OcrConnectionStatus {
+    NOT_CONNECTED,
+    CONNECTING,
+    CONNECTED,
+    RECOVERING,
+    UNAVAILABLE,
+}
+
+/** Projects the existing connection owner's live facts without treating request outcomes as connection authority. */
+internal fun ocrConnectionStatusFromFacts(
+    closed: Boolean,
+    recoveryActive: Boolean,
+    hasBinding: Boolean,
+    bindingHealthy: Boolean,
+    lifecycle: OcrLifecycleState,
+): OcrConnectionStatus {
+    if (closed) return OcrConnectionStatus.NOT_CONNECTED
+    if (recoveryActive) return OcrConnectionStatus.RECOVERING
+    if (hasBinding) return if (bindingHealthy) OcrConnectionStatus.CONNECTED else OcrConnectionStatus.UNAVAILABLE
+    return when (lifecycle) {
+        OcrLifecycleState.DISCOVERING,
+        OcrLifecycleState.BINDING -> OcrConnectionStatus.CONNECTING
+        OcrLifecycleState.BIND_FAILED,
+        OcrLifecycleState.PLUGIN_NOT_INSTALLED,
+        OcrLifecycleState.SERVICE_NOT_DISCOVERED,
+        OcrLifecycleState.PLUGIN_DISABLED,
+        OcrLifecycleState.PLATFORM_UNSUPPORTED,
+        OcrLifecycleState.PERMISSION_DENIED,
+        OcrLifecycleState.PROTOCOL_INCOMPATIBLE,
+        OcrLifecycleState.OCR_CALL_FAILED,
+        OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED,
+        OcrLifecycleState.OCR_TIMEOUT -> OcrConnectionStatus.UNAVAILABLE
+        else -> OcrConnectionStatus.NOT_CONNECTED
+    }
+}
+
 /** 插件连接/调用失败的稳定分类；UI 和日志不再依赖自由文本猜测原因。 */
 enum class OcrPluginFailureKind {
     PLUGIN_NOT_INSTALLED,

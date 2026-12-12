@@ -8,7 +8,8 @@
 - S01 提交：`b26f060c3f06616522f343cdb0fd8456562de9d5`
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
 - S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
-- 当前 HEAD：S04 提交 `44f99929414c823109dd046ef8e036f47cde6d92`；S05 正在施工
+- S04 提交：`44f99929414c823109dd046ef8e036f47cde6d92`
+- 当前 HEAD：S05 提交 `3632d679e70f59b2d329a6c75f28ab8d647e9c99`；S06 正在施工
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -59,9 +60,19 @@
 - 宿主将精确插件 BUSY 信号映射为 `BUSY_DEFERRED`，包括 Binder 封装后的末尾稳定信号；该结果不改变连接状态、不触发恢复或故障分类。任意错误文本不会匹配该信号。
 - `cancelRequest()` 仍使该请求代次失效并唤醒调用者，但不退休健康 Binder。物理线程仍持有原操作槽和 Binder call lease，直到同步跨进程调用真实返回；取消不能释放被占用槽并启动并发推理，迟到结果仍被丢弃。真实物理连接故障在现有责任路径处理。
 - 验证：`:ocr-plugin:testDebugUnitTest` 39/39（含原生恢复保护 22 与插件运行保护 17）；`:ocr:testDebugUnitTest` 43/43；`:app:testDebugUnitTest` 46/46；`:app:compileDebugKotlin` PASS。架构 Python 51/51 PASS，`tools/architecture/verify.py` PASS；ledger JSON 和 `git diff --check` PASS。架构突变测试覆盖移除非等待准入、取消退休 Binder、BUSY 错误映射和插件槽/释放路径。
-- 尚待提交。NOT_RUN：真实并发 Binder 调用、取消中仍在执行原生推理、取消后连接保持及资源 FD 设备检查。同步 AIDL 执行期间普通调用者取消不保证远端立即停止，槽继续占用到远端实际返回。
+- 提交：`3632d679e70f59b2d329a6c75f28ab8d647e9c99`。NOT_RUN：真实并发 Binder 调用、取消中仍在执行原生推理、取消后连接保持及资源 FD 设备检查。同步 AIDL 执行期间普通调用者取消不保证远端立即停止，槽继续占用到远端实际返回。
 - 下一施工位置：PLG-S06，拆分并核对安装事实、连接事实、单次识别结果及协议兼容性；复用当前唯一连接所有者，不建立平行状态机。
 - 不重复实施：S01 安装发布契约，S02 固定服务身份与唯一连接拥有者，S03 持续健康连接，S04 有限恢复与失败请求不重放。
+
+## PLG-S06｜连接状态、结果、协议兼容收敛
+
+- 退役 `OcrManagement.hasHealthyConnection()` 布尔状态接口。现有 `OcrManager` 按自身关闭标志、恢复任务 ID、活动 Binder 的当前/已验证身份及生命周期状态即时投影 `NOT_CONNECTED / CONNECTING / CONNECTED / RECOVERING / UNAVAILABLE`；UI 管理页通过现有 refresh 读取该只读快照，不新建连接，也不维护平行连接状态机。
+- 活动且已验证 Binder 是连接状态的权威事实，所以请求超时/失败时只要 Binder 仍健康，状态仍为 `CONNECTED`。恢复流程以唯一连接 owner 的 recovery ID 显示 `RECOVERING`；未安装或握手失败显示不可用/未连接。请求返回继续由 `List`/精确异常信号表达成功、空结果、忙碌、取消、超时和其他失败；保留既有超时、迟到响应隔离及 busy signal。
+- 移除主程序版本码传入 `OcrManager`/`OcrPluginHost` 的连接准入链，以及 `requiresHostVersion` capability 注册、插件发布和拒绝理由。握手仍要求协议版本、Paddle 引擎和文本检测/识别能力，并保留固定服务身份、签名权限及 PackageManager 核验；协议 v1 AIDL/Parcelable 布局未变。`REQUIRES_HOST_VERSION` 是移植能力键，本次删除其使用常量与运行门禁，其他来源/许可相关对象留待 S10/S11 逐项核定。
+- 验证：`:ocr:testDebugUnitTest` 44/44、`:ocr-plugin:testDebugUnitTest` 39/39、`:app:testDebugUnitTest` 46/46、`:app:compileDebugKotlin` PASS、`:ocr-plugin:compileDebugKotlin` PASS；架构 Python 51/51 PASS、`tools/architecture/verify.py` PASS、TEST-OWNERSHIP-LEDGER JSON 与 `git diff --check` PASS。连接投影测试覆盖识别超时/调用失败下健康连接保持 connected、恢复中、连接中、永久不可用及 manager close。
+- 尚待提交。设备/多版本真机组合 NOT_RUN；UI 快照按现有页面刷新读取，当前没有新增状态监听或轮询。候选分支远端 CI 目前未执行。
+- 下一施工位置：PLG-S07，核实并保留插件侧惰性模型加载、热复用、配置失效及真实结束释放；不重写已正确的引擎安全机制。
+- 不重复实施：S01固定发行管理，S02固定组件身份/签名协议核验，S03持久连接，S04唯一有限恢复，S05非等待忙碌和取消隔离。
 
 ## PLG-S03｜启动唤醒与持续连接
 

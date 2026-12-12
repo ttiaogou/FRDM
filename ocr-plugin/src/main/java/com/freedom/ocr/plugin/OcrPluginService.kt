@@ -24,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import com.freedom.ocr.api.common.PluginCapabilityKeys
 import com.freedom.ocr.api.common.PluginInfo
 import com.freedom.ocr.api.IOcrPlugin
 import com.freedom.ocr.api.OcrOptions
@@ -226,7 +225,6 @@ class OcrPluginService : Service() {
             variant = "v6-small"
             supportedAbis = Build.SUPPORTED_ABIS
             capabilities = Bundle().apply {
-                putLong(PluginCapabilityKeys.REQUIRES_HOST_VERSION, 1L)
                 putInt(OcrPluginContract.CAPABILITY_PROTOCOL_VERSION, OcrPluginContract.PROTOCOL_VERSION)
                 putBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE, true)
                 putBoolean(PaddleOcrPluginCapabilityKeys.SUPPORTS_RAW_IMAGE, true)

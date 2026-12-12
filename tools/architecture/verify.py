@@ -157,7 +157,7 @@ def execution_public_symbols(path, source):
         "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {"OcrLineResult", "OcrDiagnosticEvent", "OcrRequestCancellation",
             "OcrRecognition", "OcrManagement", "OcrManager"},
         "ocr/src/main/java/com/freedom/ocr/ContentSemantics.kt": {"ContentSemantics"},
-        "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": {"OcrLifecycleState", "OcrPluginFailureKind"},
+        "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": {"OcrLifecycleState", "OcrConnectionStatus", "OcrPluginFailureKind"},
         "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": {"InstalledOcrPlugin",
             "OcrPluginException", "OcrPluginUnavailableException"},
         "ocr/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt": {"OcrPluginInstallAction", "DownloadedOcrPluginApk",
@@ -169,7 +169,7 @@ def execution_public_symbols(path, source):
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/PaddleOcrPluginCapabilityKeys.kt": {"PaddleOcrPluginCapabilityKeys"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt": {"PluginCapabilityKeys"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginInfo.kt": {"PluginInfo"},
-        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt": {"OcrPluginService"},
+        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt": {"OcrPluginService", "OcrPluginRequestSlot"},
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt": {"OcrPluginWakeActivity"},
         "ocr-plugin/src/main/java/com/paddle/ocr/PaddleOCR.kt": {"PaddleOCR"},
         "ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt": {"DetectionEngine"},
@@ -758,6 +758,7 @@ def observation(root):
     assert "publishFloating(" in ocr_ui and "ocrObservationRecords(" not in ocr_ui, "OCR presentation must not construct archive records"
     assert "ocrObservationRecords(event)" in ocr_archive and "publishFloating(" not in ocr_archive, "OCR archive transport must not control presentation"
     ocr_manager = code_without_comments((root / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8"))
+    ocr_lifecycle = code_without_comments((root / "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt").read_text(encoding="utf-8"))
     ocr_plugin = code_without_comments((root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt").read_text(encoding="utf-8"))
     assert "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, diagnosticSink != null)" in ocr_manager, "OCR result performance must follow its archive consumer"
     assert "val requestAttempt = 1.takeIf { uiSink != null || diagnosticSink != null }" in ocr_manager, "OCR request facts must not maintain retry-dependent attempt state"
@@ -781,6 +782,11 @@ def observation(root):
     cancel_source = ocr_manager.split("override fun cancelRequest(", 1)[1].split("override fun installedPluginVersionCode(", 1)[0]
     assert "retireBindingLocked" not in cancel_source and "releaseBinding()" not in cancel_source, "Request cancellation must retain a healthy process Binder"
     assert "OcrPluginContract.REQUEST_BUSY_SIGNAL -> OcrPluginFailureKind.BUSY_DEFERRED" in ocr_manager, "Plugin busy must remain a non-fault request result"
+    assert "fun connectionStatus(): OcrConnectionStatus" in ocr_manager and "override fun connectionStatus()" in ocr_manager, "The existing manager must own the live connection snapshot"
+    assert "override fun hasHealthyConnection()" not in ocr_manager, "Do not keep a second boolean connection authority"
+    connection_projection = ocr_lifecycle.split("internal fun ocrConnectionStatusFromFacts(", 1)[1].split("internal fun ", 1)[0]
+    assert "bindingHealthy" in connection_projection and "recoveryActive" in connection_projection, "Connection status must derive from live connection facts"
+    assert "hostVersionCode" not in ocr_host_code and "REQUIRES_HOST_VERSION" not in ocr_host_code + ocr_manager + ocr_plugin, "Protocol compatibility must not be gated by host app version"
     request_slot = ocr_plugin.split("internal class OcrPluginRequestSlot", 1)[1].split("class OcrPluginService", 1)[0]
     assert "AtomicBoolean(false)" in request_slot and "compareAndSet(false, true)" in request_slot, "Plugin OCR requests need immediate single-slot admission"
     detect_request = ocr_plugin.split("private fun detectInternal(", 1)[1].split("override fun onBind(", 1)[0]
@@ -791,6 +797,7 @@ def observation(root):
     assert "runCatching { imageFd.close() }" in busy_rejection and "throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)" in busy_rejection, "Busy plugin calls must release their incoming FD and return immediately"
     assert "requestSlot.leave()" in detect_request and "finally" in detect_request, "Plugin OCR slot must release only after physical request cleanup"
     assert "synchronized(imageRequestLock)" not in ocr_plugin, "Plugin OCR requests must not queue on a monitor"
+    assert "manager.connectionStatus()" in (root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt").read_text(encoding="utf-8"), "Management UI must read the single live connection owner"
     assert 'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR startup diagnostic identity requires an archive"
     assert "discoverInstalledPluginsWithDiagnostics" not in ocr_manager, "Management must not run a temporary Binder scan"
     assert "OCR_MANAGEMENT_SCAN_STARTED" not in ocr_manager and "OCR_MANAGEMENT_SCAN_FINISHED" not in ocr_manager, "Retired OCR management scan events"
@@ -1142,7 +1149,7 @@ def independent_capability_boundary(root, paths):
             "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {
                 "OcrRecognition": {"recognize"},
                 "OcrManagement : OcrRecognition": {"cancelRequest", "preflight", "installedPluginVersionCode",
-                    "canUninstallPlugin", "hasHealthyConnection"},
+                    "canUninstallPlugin", "connectionStatus"},
             },
         }
         for contract, methods in contracts.get(path, {}).items():

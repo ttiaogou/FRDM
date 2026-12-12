@@ -32,7 +32,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertNotIn("OcrPluginDiscoveryReport", host + manager + ui)
         self.assertNotIn("discoverInstalledPluginsWithDiagnostics", manager + ui)
         self.assertIn('<package android:name="com.freedom.ocr.plugin" />', manifest)
-        self.assertIn("manager.hasHealthyConnection()", ui)
+        self.assertIn("manager.connectionStatus()", ui)
 
     def test_ocr_keeps_healthy_binding_and_retains_async_diagnostic_handler(self):
         manager = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8")
@@ -766,6 +766,9 @@ class ModuleBoundariesTest(unittest.TestCase):
                         ignore=shutil.ignore_patterns("build", ".gradle"))
         for path in ("settings.gradle.kts", "app/build.gradle", "app/src/main/AndroidManifest.xml",
                      verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt",
+                     "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt",
+                     "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt",
+                     "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
                      "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
                      "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt",
@@ -862,8 +865,8 @@ class ModuleBoundariesTest(unittest.TestCase):
              'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null',
              'val requestId = "startup-${requestSequence.incrementAndGet()}"'),
             ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
-             "override fun hasHealthyConnection()",
-             "fun discoverInstalledPluginsWithDiagnostics()\n    override fun hasHealthyConnection()"),
+             "override fun connectionStatus()",
+             "fun discoverInstalledPluginsWithDiagnostics()\n    override fun connectionStatus()"),
             ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt",
              'journals[requestId]?.append("WARN", message())', 'journals[requestId]?.append("WARN", "unused")'),
             ("ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt",
