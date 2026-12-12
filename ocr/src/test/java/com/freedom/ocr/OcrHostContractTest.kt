@@ -11,6 +11,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class OcrHostContractTest {
     @Test
@@ -135,6 +138,72 @@ class OcrHostContractTest {
         assertEquals("INFERENCE", recovery.performanceFields["guardPhase"])
         assertEquals("ms123510005", recovery.performanceFields["actualElapsedMs"])
         assertEquals("ms123400005", recovery.performanceFields["actualUptimeMs"])
+    }
+
+    @Test
+    fun callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val entered = CountDownLatch(1)
+        val exit = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            entered.countDown()
+            check(exit.await(5, TimeUnit.SECONDS))
+            "late"
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val token = OcrRequestCancellation().apply { claim() }
+            val clock = { System.nanoTime() / 1_000_000L }
+            val failure = runCatching { awaitOcrOperation(physical, token, clock() + 50L, clock) }.exceptionOrNull()
+            assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, (failure as OcrPluginException).failureKind)
+            assertFalse(physical.isDone)
+            assertFalse(gate.acquire(0L))
+        } finally {
+            exit.countDown()
+        }
+        assertEquals("late", physical.get(5, TimeUnit.SECONDS))
+        assertTrue(gate.acquire(0L))
+        gate.release()
+    }
+
+    @Test
+    fun callerCancellationWakesWaitWithoutCancellingPhysicalOcrOrAdmittingSuccessor() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val exit = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            check(exit.await(5, TimeUnit.SECONDS))
+            "late"
+        }
+        val token = OcrRequestCancellation().apply { claim() }
+        val outcome = AtomicReference<Throwable?>()
+        val callerDone = CountDownLatch(1)
+        val clock = { System.nanoTime() / 1_000_000L }
+        val caller = Thread {
+            try {
+                awaitOcrOperation(physical, token, clock() + 5_000L, clock)
+            } catch (failure: Throwable) {
+                outcome.set(failure)
+            } finally {
+                callerDone.countDown()
+            }
+        }
+        try {
+            caller.start()
+            token.cancel()
+            assertTrue(callerDone.await(2, TimeUnit.SECONDS))
+            assertTrue(outcome.get() is OcrRequestCancelledException)
+            assertFalse(physical.isDone)
+            assertFalse(gate.acquire(0L))
+        } finally {
+            exit.countDown()
+            caller.join(5_000L)
+        }
+        assertEquals("late", physical.get(5, TimeUnit.SECONDS))
+        assertTrue(gate.acquire(0L))
+        val next = gate.launchOwned { "fresh" }
+        assertEquals("fresh", awaitOcrOperation(next, OcrRequestCancellation().apply { claim() }, clock() + 5_000L, clock))
     }
 
     @Test
