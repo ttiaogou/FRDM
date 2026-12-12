@@ -782,6 +782,8 @@
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
         "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
         "commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex",
+        "imageReadingDoesNotWaitForOcrWhenCommentDecisionCannotChange",
+        "imageReadingRetainsOcrWhenCommentDecisionCanChange",
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
         "detachedReadingPreparationSurvivesContentInvalidationWithoutAuthorizingOldPage",
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",

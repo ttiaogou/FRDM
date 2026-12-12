@@ -21,8 +21,20 @@ internal class DynamicText(
         page: PageSnapshot,
         body: List<ReadingTextSample>,
         comments: List<ReadingTextSample>,
+        needsRecognition: (Pair<Int?, Int?>, Pair<Int?, Int?>) -> Boolean = { _, _ -> true },
         onFailure: (String) -> Unit
     ): Pair<Int?, Int?> {
+        fun nativeCount(samples: List<ReadingTextSample>): Int? =
+            samples.mapNotNull { it.text }.fold(null as Int?) { total, value ->
+                ((total ?: 0) + characters(value).coerceAtMost(1_000)).coerceAtMost(1_000)
+            }
+        val native = nativeCount(body) to nativeCount(comments)
+        fun upper(samples: List<ReadingTextSample>, known: Int?) =
+            if (samples.any { it.text == null }) 1_000 else known
+        val maximum = upper(body, native.first) to upper(comments, native.second)
+        // The caller owns the reading decision. Bounds are for that decision only:
+        // unknown samples remain unknown; never publish the upper bound as text.
+        if (native == maximum || !needsRecognition(native, maximum)) return native
         val reader = capture
         val recognizer = ocr
         // Same bounded batch ceiling as the existing message OCR consumer. This is
@@ -32,15 +44,14 @@ internal class DynamicText(
         ) elapsedMs() + PREPARATION_BUDGET_MS else 0L
         var recognitionFailed = false
 
-        fun countGroup(samples: List<ReadingTextSample>): Int? {
-            var known = false
-            var total = 0
+        fun countGroup(samples: List<ReadingTextSample>, nativeCount: Int?): Int? {
+            var known = nativeCount != null
+            var total = nativeCount ?: 0
             fun add(value: Int) {
                 known = true
                 total = (total + value.coerceAtMost(1_000)).coerceAtMost(1_000)
             }
             // Native text is authoritative where available; never OCR those samples.
-            samples.mapNotNull { it.text }.forEach { add(characters(it)) }
             if (samples.none { it.text == null }) return total.takeIf { known }
             if (reader == null || recognizer == null) {
                 onFailure(if (reader == null) "DYNAMIC_CAPTURE_UNAVAILABLE" else "DYNAMIC_OCR_UNAVAILABLE")
@@ -98,7 +109,7 @@ internal class DynamicText(
             }
             return total.takeIf { known }
         }
-        return countGroup(body) to countGroup(comments)
+        return countGroup(body, native.first) to countGroup(comments, native.second)
     }
 
     internal companion object {

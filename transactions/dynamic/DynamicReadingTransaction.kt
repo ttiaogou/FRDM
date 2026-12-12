@@ -330,14 +330,27 @@ internal class DynamicReadingTransaction(
     }
 
     private fun plan(auth: ChildAuthorization, page: PageSnapshot, surface: ReadingSurface): Boolean {
-        val (body, comments) = text.count(auth, page, surface.body, surface.comments) { reason ->
+        fun assess(counts: Pair<Int?, Int?>) = ReadingPolicy.assess(
+            ReadingContent(counts.first, counts.second, surface.images, surface.commentCount, surface.likes)
+        )
+        val (body, comments) = text.count(auth, page, surface.body, surface.comments,
+            needsRecognition = { minimum, maximum ->
+                val lower = assess(minimum)
+                val upper = assess(maximum)
+                // Known image position has its own independent timing policy; only
+                // the comment decision depends on richness. Other surfaces use tier.
+                val tierMatters = surface.kind != ReadingKind.IMAGE || surface.position == null
+                (tierMatters && lower.tier != upper.tier) ||
+                    (surface.kind == ReadingKind.IMAGE && lower.readComments != upper.readComments)
+            }
+        ) { reason ->
             runtime.reportPageFact(auth, reason,
                 if (reason == "DYNAMIC_OCR_REQUEST_CANCELLED") RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY)
         }
         if (!active(auth)) return false
         // The approved reading interval starts after content preparation, not before OCR.
         val start = clock()
-        val richness = ReadingPolicy.assess(ReadingContent(body, comments, surface.images, surface.commentCount, surface.likes))
+        val richness = assess(body to comments)
         started = start
         phase = surface.kind
         index = 0

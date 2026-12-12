@@ -1,10 +1,10 @@
 # Main 检查点
 
-## 当前独立专项｜OCR P0-05 联合回归与未结边界（2026-12-12）
+## 当前独立专项｜OCR P2-A 阅读辅助识别决策依赖收敛（2026-12-12）
 
-- 仓库 ttiaogou/FRDM；用户授权独立分支 ui/run-attention-color-20261212，固定故障审计基线 aec1a07bb60f9204e2d4391a0499f16fd0e379e6；本批基线 c705ccfd26ecadd2a3deeeb998c182b5d3179e7a。P0-01/02 [CI48944984499](https://github.com/ttiaogou/FRDM/actions/runs/48944984499)、P0-03 [CI48945812203](https://github.com/ttiaogou/FRDM/actions/runs/48945812203)、P0-04A [CI48946580290](https://github.com/ttiaogou/FRDM/actions/runs/48946580290) 实际SUCCESS；架构、登记全模块回归、配对APK构建及校验上传均成功，CodeQL原配置skipped。
-- P0-05：核实单一ocrOwner接线、私聊/招呼会话识别、动态及会话/附近资料详情辅助识别、管理预检及UI图片识别路径。新增现有B07测试 interruptionDuringPhysicalWaitRetiresCallerButNotPhysicalOwner，保护等待中断/原中断状态/实际物理占用与新请求恢复，不修改生产代码；本批CI_PENDING，非真实Binder或设备测试。治理台账/职责行/测试登记同步；保留其他专项检查点，不核销 MAIN-OCR-01。
-- 未结：P0-04B 推理线程自身同步调用Native终止契约待独立裁决；实际54秒停滞无法从旧日志判明调度迟到或Native终止阻塞，须配对新APK真机诊断；永久隔离恢复须资源安全证明，禁止主动停止服务/进程；调用者同步PNG编码未证明硬期限，物理终态观测性质仍需独立核实。设备NOT_RUN，不宣称故障彻底修复。P2阅读辅助识别阻塞是下一独立专项，P1公共截图竞争已按用户要求暂缓并提供会话交接文档；P3/P4待施工。未经授权不合入main。
+- 仓库 ttiaogou/FRDM，授权独立分支 ui/run-attention-color-20261212；故障审计基线 aec1a07bb60f9204e2d4391a0499f16fd0e379e6；本批基线 932f368c7b465ae8fe6501fe809b03c8b8e19002。P0-01/02 CI48944984499、P0-03 CI48945812203、P0-04A CI48946580290、P0-05 [CI48948593810](https://github.com/ttiaogou/FRDM/actions/runs/48948593810) 实际SUCCESS；架构、登记回归、配对APK及校验上传均通过，CodeQL原配置skipped，设备NOT_RUN。
+- P2-A：原DynamicText.count同步准备预算60秒，之后才启动原阅读计时；对已知图序图像原OCR字符仅影响评论决策，普通/评论及无图序图像影响阅读等级。原处比较单调评分的原生计数下界及缺失文字上界，只有可能改变实际决策才调用截图及OCR；原算法、随机时长、手势、授权、结果验证、独立阅读时钟及未知/零区分不改。新增B03两项真实结构夹具，验证无评论/高评论计数不调用、可能改变评论决定保留识别；保留原准备不扣阅读时长及旧页不授权断言。CI_PENDING、设备NOT_RUN。
+- P2-B未结：决策相关OCR仍是同步前置；原测试要求准备结束后独立计时，若直接开始阅读则需明确原丰富度预算与迟到结果消费规则，禁止擅自缩短阅读、重排计划、增加时间补偿或跨代次消费。P0-04B Native终止契约、真实54秒停滞、永久隔离恢复、同步PNG硬期限、物理终态观测性质保留独立未结。P1公共截图暂缓（已交接），P3/P4待施工；main未授权合入，不核销。
 
 ## 当前专项｜五候选返工：严格物理退役工程反证及治理裁决（2026-12-12）
 

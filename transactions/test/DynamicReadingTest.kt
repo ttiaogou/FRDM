@@ -637,6 +637,36 @@ class DynamicReadingTest {
         check(h.confirmedFaults.isEmpty())
     }
 
+    @Test fun imageReadingDoesNotWaitForOcrWhenCommentDecisionCannotChange() {
+        // Real image fixture: missing body text, known image position and either
+        // observed no comments or enough native count evidence to read comments.
+        for (commentLabel in listOf("评论", "129")) {
+            val h = DetailHarness("image-rich", captureDelay = 60_001L)
+            h.modifyDetail = { root -> root.transform { node ->
+                if (node.viewId == "com.immomo.momo:id/include_feed_tv_comment")
+                    node.copyNode(text = commentLabel) else node
+            } }
+            val surface = checkNotNull(DynamicReadingPage.read(snapshot(h.modifyDetail(fixture("image-rich")))))
+            check(surface.position != null && surface.body.any { it.text == null })
+            h.advance()
+            h.advance()
+            check(h.captureCalls == 0 && h.now == 1_000L && h.outcome == null)
+            check(h.requests.size == 1)
+        }
+    }
+
+    @Test fun imageReadingRetainsOcrWhenCommentDecisionCanChange() {
+        val h = DetailHarness("image-rich", captureDelay = 60_001L)
+        h.modifyDetail = { root -> root.transform { node ->
+            if (node.viewId == "com.immomo.momo:id/include_feed_tv_comment")
+                node.copyNode(text = "1") else node
+        } }
+        h.advance()
+        h.advance()
+        check(h.captureCalls > 0 && h.now > 60_000L)
+        check(h.requests.size == 1 && h.outcome == null)
+    }
+
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {
         val h = DetailHarness("detail-many", captureDelay = 60_001L)
         h.advance()
