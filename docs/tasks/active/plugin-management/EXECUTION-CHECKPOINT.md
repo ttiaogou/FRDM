@@ -83,7 +83,7 @@
 - 下一施工位置：PLG-S04，整合唯一有限连接恢复、退役旧请求重放和独立重复预算，保持失败请求最多实际调用一次。
 - 不重复实施：S01 发行安装契约，S02 固定组件绑定/管理查询拆分，S03 空闲解绑完整退役及唤醒保护。
 
-PLG-S10—S12 尚未施工；不得将本节计划视为验收通过。每批完成后在本文件追加实际改动、退役对象、提交、验证和未验证事项。
+PLG-S01—S10 施工记录见本文件上文；PLG-S11/S12 状态以对应阶段记录为准。不得把候选本地验证视为远端 CI、真机验收或 main 合入。
 
 
 ## PLG-S07｜引擎模型生命周期最小闭环
@@ -133,3 +133,14 @@ PLG-S10—S12 尚未施工；不得将本节计划视为验收通过。每批完
 - 验证：` :ocr-plugin-api:testDebugUnitTest :ocr:testDebugUnitTest :ocr-plugin:testDebugUnitTest :app:testDebugUnitTest` BUILD SUCCESSFUL；API 模块无单元测试（0），OCR 45/45、插件 39/39、App 47/47。` :app:assembleDebug :ocr-plugin:assembleDebug` BUILD SUCCESSFUL；APK 实际内容核验：Main 含 MPL 16,631 字节与 provenance 3,926 字节；插件含相同两份材料及 PaddleOCR license 11,376 字节。`tools/architecture/verify.py` PASS，架构 Python 52/52 PASS，`git diff --check` PASS。
 - CI/设备：候选分支未推送，远端 CI NOT_RUN；真机安装、许可展示及完整识别仍 NOT_RUN。正式发行前仍需确认 MPL 覆盖源代码的公开获取与正式签名安排；本候选没有发布或公开发行。
 - 本阶段提交：本检查点随 S10 同一原子提交；提交后的 HEAD 即本节所在提交。下一步 PLG-S11：基于整合树反向引用和退役清单核验。
+
+## PLG-S11｜反向引用、最终退役及物理边界反证
+
+- 基线：S10 `1a02da23bec3b5a96dfcd493320181a3b75fcf7f`。对本任务逐阶段退役符号反向扫描生产源码、测试、CI、Gradle、Manifest、AIDL 和 API；同时核对间接模块依赖及打包 APK，不用关键词零命中代替语义判断。
+- 退役清单闭合：固定多 ABI 候选字段/`assetForDevice()`、多历史发行记录、扫描报告/API/管理临时连接、空闲解绑调度与诊断、请求重放循环及请求重试延迟、`hasHealthyConnection()`、`requiresHostVersion` 运行门禁、旧管理连接验证/单独识别入口、通用 `PluginCapabilityKeys.kt`、无调用者的 `isRetryable()` 别名均无生产定义、调用或构建入口。对应旧行为只在必要的负向测试或硬检测中作为禁止回归样本出现。
+- 反向关系裁决：UI 的 `snapshot.releases` / `loadLatestReleases()` 是当前单插件的发行结果展示，不是退役的多历史 `OcrPluginCatalogEntry.releases/latestRelease` API。`PaddleOcrPluginCapabilityKeys` 是仍由固定 host 与 OCR 插件生产者共同使用的引擎能力合同，不能与已删除的通用 AutoJs 键混淆。`isRetryableOcrConnectionBindFailure()` 仍被有限连接恢复实际调用，保留正确；旧 `hostVersionCode` 只见于负向测试夹具/兼容日志样例，生产端未读取。
+- 依赖/二进制证据：Main 仅依赖 OCR host；host/API 不依赖 plugin APK；plugin 只依赖 API。实际 Debug APK 分别为 4,047,476 bytes / SHA-256 `724354af7fdc632f931c8ba63ec776985a2c6577c14f2156bcf5aa61b625ce91`（Main）和 235,230,252 bytes / SHA-256 `ed591679d4147a74f5cabee814b11c1ef48e8cdd6770a2e1387b35cf9a21f789`（plugin）。Main DEX 无 plugin 类、无模型资产、无 ONNX/OpenCV 原生库；plugin DEX 无 Main UI/runtime 类，插件 APK 含模型、ONNX Runtime/OpenCV 与各自许可。两 APK 许可材料清单已在 S10 逐项核对。
+- 删除反证：S10 删除 generic capability source 后，API、host、plugin、Main 全链路编译与双 APK 构建成功；删除后的 API 类不在运行依赖中，协议 Parcelable/AIDL 顺序未变。静态/架构反向核查结果与构建反证一致；没有恢复已退役代码或留下禁用开关/旁路。
+- 验证：`tools/architecture/verify.py` PASS；架构 Python 52/52 PASS；`:app:assembleDebug :ocr-plugin:assembleDebug` 已在 S10 PASS，`:ocr-plugin-api:testDebugUnitTest :ocr:testDebugUnitTest :ocr-plugin:testDebugUnitTest :app:testDebugUnitTest` 45/0/39/47 tests 分别无失败（API 0 tests）；真实编译边界 probe 拒绝四个非法跨模块调用，并恢复后正常编译。全量 S12 回归尚待执行。
+- 工具观察：额外试跑 `tools/architecture/verify.py --dynamic-retirement` 时，其既有探针定位 dynamic-browsing 的 `DB isolated retirement build and regression` workflow 步骤，但当前 workflow 已无此锚点，故探针以 `ValueError` 结束。该探针测试的是动态浏览业务删除，不是本 PLG OCR 退役验收；未将其计作 PASS，也未为无关探针扩大施工。S12 仍执行适用默认架构/全模块回归及 OCR/Main 物理边界核验。
+- 阶段代码变更：0；仅追加本检查点证据。NOT_RUN：候选远端 CI、真机矩阵、正式来源可公开获取及正式签名/发行访问验证。下一阶段 PLG-S12：整合前确认 main 无新增提交，执行全模块测试、双 APK 构建/签名/hash/内容验收及最终报告；不合入 main。
