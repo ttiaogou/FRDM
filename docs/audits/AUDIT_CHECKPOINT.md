@@ -1,11 +1,13 @@
 # Main 检查点
 
-## 当前专项｜五专项最终整合收尾（软件证据通过；最终整合CI待验收）
+## 当前专项｜五专项最终整合（整合CI通过，已授权合入main）
 
-- 固定生产/测试基线6508abcb9beec1d960e9ece8d673b06af99b207e，CI49007324698 SUCCESS；真实XML artifact16631480343逐项核实671无失败/跳过，49 Python通过（job150737856405）。F05-A/B已验证通过；先前夹具CI失败修复通过。main固定144cb8d5577200317901c64f8dab72d4ac5f18d0，未授权合入。
+- 五专项正式整合753f0165 CI49010348712 completed/SUCCESS：架构、全登记回归、双APK构建及发布检查通过，CodeQL按原配置skipped。67路径P25/M41/R1及70来源测试映射已闭合，F05-A/B、F03/F04/T14软件整合子项核销；用户2026-12-12授权合入main，明确不得带入临时配置工作流。恢复原main工作流144cb8d5同一blob（仅去除整合分支触发）；生产、正式测试、登记、架构检测器、退役工具及规范与已验收753f0165完全一致。main CI_PENDING；真机及高压等原独立未结事项保留，证据归档分支不合入。
+
+- 固定生产/测试基线6508abcb9beec1d960e9ece8d673b06af99b207e，CI49007324698 SUCCESS；真实XML artifact16631480343逐项核实671无失败/跳过，49 Python通过（job150737856405）。F05-A/B已验证通过；先前夹具CI失败修复通过。合入前main固定144cb8d5577200317901c64f8dab72d4ac5f18d0，本次已取得合入授权。
 - F03/F04/T14修正版 d0fb5208，CI49008865616全部SUCCESS：固定基线6508abcb，实际删除树78080ac902b09fb0cb9986d8b0b12d0b6afd2291，506 XML全部PASS、49 Python、实际编译边界、独立App任务图、双APK签名/Manifest/DEX正反查通过；保留插件REQUEST_PERFORMANCE及v1性能偏好/字段、原非归档回归，正式生产及671+49登记不动。原退役脚本原位替换为此通过验证版本（b4999ac9），不迁入独立验证工作流。证据artifact16631856278 SHA256 a7d7471d2239c9e8ee1e9c9db81066290c5dec728fcf560d698c95566259453d；原始输入artifact16622413114，历史patch SHA256 f071e0f0a6b5f57f215144a43a60c1523c70874c29439286951ca27d68590908，修正patch SHA256 55ee78ea65e7c79fa9cbe8ee807405d2cd0b741596a796c1825303cfa58bfa5b。T14独立归档CI49010056974 SUCCESS，固定证据提交 044550ed37b4fff60f89297ba1b55bc6e0eb8921，两份实际补丁的远端blob分别0f72c1330ae71954af62a3e16054511c854d2f1b、9c76730b04ba7882063aeaf8df9ff517618761b5，与原下载补丁字节匹配；原始/修正T14报告及正式XML保留在独立归档分支，永不合入正式树。复现原输入：git fetch origin audit/obs-t14-evidence-20261212；git show 044550ed37b4fff60f89297ba1b55bc6e0eb8921:docs/tasks/active/observation-system/evidence-20261212/historical/t14-evidence/actual-complete-retirement.patch > /tmp/t14-original.patch；原verify-retirement.py --patch /tmp/t14-original.patch --worktree <独立路径> --evidence <独立路径>。
-- 五源各自祖先：b17d4a59/f98ed758→375b07c8；38623eaa/ffafea53→42a6b3c7；f66b4702→4c35d88d。依各源与祖先登记差集得到32/5/29/1/3，70来源行、68同名、2迁移；69原Gradle映射及两补充迁移Gradle用例均按真实XML名称唯一PASS，1 Python逐名ok。结合固定eff042d6逐路径语义审计、此次源/目标方法及相关断言对照、F05实修，不以同名/通过代替保护；下表为来源→落点→保护→既有实际执行证据，当前最终提交尚需正常CI。正式测试登记不新增、不删除。
-- 67路径旧矩阵为修复前证据，当前5个D及1个V已按F05、T14及职责细表同步纠正；最终裁决25 P、41 M（含已修复待整合CI）、1 R、0新增未裁决路径。全量设备及高压CAS/堆压力等原独立缺口仍NOT_RUN，不扩大核销或发布授权。
+- 五源各自祖先：b17d4a59/f98ed758→375b07c8；38623eaa/ffafea53→42a6b3c7；f66b4702→4c35d88d。依各源与祖先登记差集得到32/5/29/1/3，70来源行、68同名、2迁移；69原Gradle映射及两补充迁移Gradle用例均按真实XML名称唯一PASS，1 Python逐名ok。结合固定eff042d6逐路径语义审计、此次源/目标方法及相关断言对照、F05实修，不以同名/通过代替保护；下表为来源→落点→保护→既有实际执行证据，最终整合提交753f0165正常CI49010348712已SUCCESS。正式测试登记不新增、不删除。
+- 67路径旧矩阵为修复前证据，当前5个D及1个V已按F05、T14及职责细表同步纠正；最终裁决25 P、41 M（含已修复且整合CI通过）、1 R、0新增未裁决路径。全量设备及高压CAS/堆压力等原独立缺口仍NOT_RUN，不扩大核销或发布授权。
 
 | # | 来源 | 原测试 | 正式落点 | 保护等效性 | CI49007324698 |
 |---|---|---|---|---|---|
@@ -94,7 +96,7 @@
 - **确认缺陷 F05-B（测试保全）**：源 [RuntimeAuthorizationTest](https://github.com/ttiaogou/FRDM/blob/f66b4702/runtime/test/RuntimeAuthorizationTest.kt#L638) 原assertEquals(110L, segmentResult.gestureSegment?.elapsedMs)以及TEST_ACTION_NO_PROGRESS的动作/事务关联测试未完整承接。当前测试#L1435-L1436仍送110L，#L1539-L1557断言原动作筛选、派发10L、初始几何、结果状态及计划时长，但未验证110L，也未调用原无进展关联。F05在现有用例原位恢复110L及正确动作/事务、不同动作不串线、真实DynamicReadingTest的p.id断言；不修改正确生产计时、不新增测试文件、无故障补偿。
 - **既有 F03/F04（工具）**：正式 verify-retirement.py 两处旧OCR锚点失配，T14独立脚本有不同适配；正式插件 REQUEST_PERFORMANCE 与旧v1可选extras仍保留。第二批处理独立物理剥离和等效证明，不能从正式正常CI推断T14通过。
 - 八项自检：F05-A根因是原报告合同遗漏；报告源掌握实际p.id/runtime负责身份投影/宿主与观测被动消费，局部证据不升级全局失败，不新增前置或反向依赖；闭环须真实源→runtime→archive及独立负例，复用既有factLocked/测试，不加补偿或预留。F05-B只恢复实际原合同保护；F03不触碰正常生产。此次只读审计后写治理记录，未修复代码、未声称新CI或设备通过。
-- 原eff042d6历史67路径裁决：P25、M35、R1、D5、V1；下方矩阵已按本轮F05/T14及职责表修复更新为P25/M41/R1，待当前最终整合CI。为五源差异路径裁决，不宣称仓库任意运行交错、动态旁路或真实设备均已穷尽；F01/F02不再泛化为未列名的67路径待办，已确认修复及明确验证项进入后续批次。MAIN-TEST-001保留至最终整合CI；ARCH-04本轮T14独立等效工程补证已通过，其他原未结限制及设备NOT_RUN仍保留，不授权合入main。
+- 原eff042d6历史67路径裁决：P25、M35、R1、D5、V1；下方矩阵已按本轮F05/T14及职责表修复更新为P25/M41/R1，最终整合CI49010348712已通过。为五源差异路径裁决，不宣称仓库任意运行交错、动态旁路或真实设备均已穷尽；F01/F02不再泛化为未列名的67路径待办，已确认修复及明确验证项进入后续批次。MAIN-TEST-001保留至最终整合CI；ARCH-04本轮T14独立等效工程补证已通过，其他原未结限制及设备NOT_RUN仍保留，不授权合入main。
 
 | 固定基线差异路径 | 裁决 | 证据/处理 |
 |---|---|---|
