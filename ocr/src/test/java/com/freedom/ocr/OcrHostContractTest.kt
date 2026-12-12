@@ -269,6 +269,68 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun interruptionDuringPhysicalWaitRetiresCallerButNotPhysicalOwner() {
+        val gate = OcrOperationGate()
+        assertTrue(gate.acquire(0L))
+        val physicalEntered = CountDownLatch(1)
+        val physicalExit = CountDownLatch(1)
+        val callerEnteringWait = CountDownLatch(1)
+        val callerDone = CountDownLatch(1)
+        val physical = gate.launchOwned {
+            physicalEntered.countDown()
+            check(physicalExit.await(5, TimeUnit.SECONDS))
+            "old"
+        }
+        val token = OcrRequestCancellation().apply { claim() }
+        val outcome = AtomicReference<Throwable?>()
+        val interrupted = java.util.concurrent.atomic.AtomicBoolean()
+        val clockReads = java.util.concurrent.atomic.AtomicInteger()
+        val clock = { System.nanoTime() / 1_000_000L }
+        val caller = Thread {
+            val deadline = clock() + 5_000L
+            try {
+                awaitOcrOperation(physical, token, deadline) {
+                    // The first read checks admission; the second computes the
+                    // actual remaining wait. The physical worker is still blocked.
+                    if (clockReads.incrementAndGet() == 2) callerEnteringWait.countDown()
+                    clock()
+                }
+            } catch (failure: Throwable) {
+                outcome.set(failure)
+            } finally {
+                interrupted.set(Thread.currentThread().isInterrupted)
+                callerDone.countDown()
+            }
+        }
+        try {
+            assertTrue(physicalEntered.await(2, TimeUnit.SECONDS))
+            caller.start()
+            assertTrue(callerEnteringWait.await(2, TimeUnit.SECONDS))
+            val waitEnd = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+            while (caller.state != Thread.State.TIMED_WAITING && caller.isAlive &&
+                System.nanoTime() < waitEnd) {
+                Thread.yield()
+            }
+            assertEquals(Thread.State.TIMED_WAITING, caller.state)
+            caller.interrupt()
+            assertTrue(callerDone.await(2, TimeUnit.SECONDS))
+            assertTrue(outcome.get() is OcrRequestCancelledException)
+            assertTrue(interrupted.get())
+            assertTrue(token.isCancelled)
+            assertFalse(physical.isDone)
+            assertFalse(gate.acquire(0L))
+        } finally {
+            physicalExit.countDown()
+            caller.join(5_000L)
+        }
+        assertEquals("old", physical.get(5, TimeUnit.SECONDS))
+        assertTrue(gate.acquire(0L))
+        val successor = gate.launchOwned { "fresh" }
+        assertEquals("fresh", awaitOcrOperation(successor, OcrRequestCancellation().apply { claim() },
+            clock() + 5_000L, clock))
+    }
+
+    @Test
     fun cancelledWaitPreservesActualLateNativeAndTransportFailure() {
         val gate = OcrOperationGate()
         assertTrue(gate.acquire(0L))

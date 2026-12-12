@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 当前独立专项｜OCR P0-05 联合回归与未结边界（2026-12-12）
+
+- 仓库 ttiaogou/FRDM；用户授权独立分支 ui/run-attention-color-20261212，固定故障审计基线 aec1a07bb60f9204e2d4391a0499f16fd0e379e6；本批基线 c705ccfd26ecadd2a3deeeb998c182b5d3179e7a。P0-01/02 [CI48944984499](https://github.com/ttiaogou/FRDM/actions/runs/48944984499)、P0-03 [CI48945812203](https://github.com/ttiaogou/FRDM/actions/runs/48945812203)、P0-04A [CI48946580290](https://github.com/ttiaogou/FRDM/actions/runs/48946580290) 实际SUCCESS；架构、登记全模块回归、配对APK构建及校验上传均成功，CodeQL原配置skipped。
+- P0-05：核实单一ocrOwner接线、私聊/招呼会话识别、动态及会话/附近资料详情辅助识别、管理预检及UI图片识别路径。新增现有B07测试 interruptionDuringPhysicalWaitRetiresCallerButNotPhysicalOwner，保护等待中断/原中断状态/实际物理占用与新请求恢复，不修改生产代码；本批CI_PENDING，非真实Binder或设备测试。治理台账/职责行/测试登记同步；保留其他专项检查点，不核销 MAIN-OCR-01。
+- 未结：P0-04B 推理线程自身同步调用Native终止契约待独立裁决；实际54秒停滞无法从旧日志判明调度迟到或Native终止阻塞，须配对新APK真机诊断；永久隔离恢复须资源安全证明，禁止主动停止服务/进程；调用者同步PNG编码未证明硬期限，物理终态观测性质仍需独立核实。设备NOT_RUN，不宣称故障彻底修复。P2阅读辅助识别阻塞是下一独立专项，P1公共截图竞争已按用户要求暂缓并提供会话交接文档；P3/P4待施工。未经授权不合入main。
+
 ## 当前专项｜五候选返工：严格物理退役工程反证及治理裁决（2026-12-12）
 
 - 仓库 ttiaogou/FRDM，授权正式候选 integration/five-candidates-20261211 固定生产基线 266e24ff1b6e8d69604ad232d4caab4a2a2624de，完整 [CI48928560403](https://github.com/ttiaogou/FRDM/actions/runs/48928560403) SUCCESS，CodeQL按原配置skipped；Main 144cb8d5577200317901c64f8dab72d4ac5f18d0 未授权合入，施工前候选ahead48/behind4，97文件差异，公共祖先42a6b3c7a9c598ab0034d257e9952c1b7d592e15。需在最终整合时保留Main独有四提交。
