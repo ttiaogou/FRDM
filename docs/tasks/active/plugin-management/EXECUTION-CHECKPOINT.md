@@ -9,7 +9,7 @@
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
 - S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
 - S04 提交：`44f99929414c823109dd046ef8e036f47cde6d92`
-- 当前 HEAD：S09 提交 `e25d7519ae49ce2ab3db147b9710b53a00be0448`；PLG-S10 已完成实现与本地验收，本检查点随 S10 原子提交
+- 当前 HEAD：PLG-S11 提交 `1b25b9b55926a137fd040fe628e1e4187000b874`；PLG-S12 全量本地验收通过，本检查点随最终交付提交
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -144,3 +144,13 @@ PLG-S01—S10 施工记录见本文件上文；PLG-S11/S12 状态以对应阶段
 - 验证：`tools/architecture/verify.py` PASS；架构 Python 52/52 PASS；`:app:assembleDebug :ocr-plugin:assembleDebug` 已在 S10 PASS，`:ocr-plugin-api:testDebugUnitTest :ocr:testDebugUnitTest :ocr-plugin:testDebugUnitTest :app:testDebugUnitTest` 45/0/39/47 tests 分别无失败（API 0 tests）；真实编译边界 probe 拒绝四个非法跨模块调用，并恢复后正常编译。全量 S12 回归尚待执行。
 - 工具观察：额外试跑 `tools/architecture/verify.py --dynamic-retirement` 时，其既有探针定位 dynamic-browsing 的 `DB isolated retirement build and regression` workflow 步骤，但当前 workflow 已无此锚点，故探针以 `ValueError` 结束。该探针测试的是动态浏览业务删除，不是本 PLG OCR 退役验收；未将其计作 PASS，也未为无关探针扩大施工。S12 仍执行适用默认架构/全模块回归及 OCR/Main 物理边界核验。
 - 阶段代码变更：0；仅追加本检查点证据。NOT_RUN：候选远端 CI、真机矩阵、正式来源可公开获取及正式签名/发行访问验证。下一阶段 PLG-S12：整合前确认 main 无新增提交，执行全模块测试、双 APK 构建/签名/hash/内容验收及最终报告；不合入 main。
+
+## PLG-S12｜最终整合工程验证与交付
+
+- 施工前/基线：Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec`；执行前再次 `git ls-remote origin refs/heads/main`，远端仍为同一 SHA，故无新增 Main 提交需整合。最终工作仅在候选分支 `codex/plg-main-20261212`；未合入、未推送 Main，也未改写其他分支。
+- 全模块回归：`./gradlew testDebugUnitTest :app:assembleDebug :ocr-plugin:assembleDebug` BUILD SUCCESSFUL；再运行 `:reading:test` 覆盖纯 JVM 模块。TEST-OWNERSHIP-LEDGER 登记的 687 个 Gradle case 均实际执行，0 failures/errors/skipped；`:ocr:testDebugUnitTest` 45、`:ocr-plugin:testDebugUnitTest` 39、`:app:testDebugUnitTest` 47、`:reading:test` 8 均通过，其余业务/基础模块也由全仓 `testDebugUnitTest` 执行。`tools/architecture/verify.py` PASS；架构 Python 52/52 PASS；`verify.py --gradle-results` PASS；实际 Kotlin 跨模块编译 probe 拒绝四项非法访问，清理临时探针后正常编译。`git diff --check` PASS。
+- APK 验收：Main Debug APK `app/build/outputs/apk/debug/app-debug.apk`，4,047,476 bytes，SHA-256 `724354af7fdc632f931c8ba63ec776985a2c6577c14f2156bcf5aa61b625ce91`，包名 `com.freedom`；独立插件 Debug APK `ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk`，235,230,252 bytes，SHA-256 `ed591679d4147a74f5cabee814b11c1ef48e8cdd6770a2e1387b35cf9a21f789`，包名 `com.freedom.ocr.plugin`。`apksigner verify` 两包均通过 v2、各一个 signer，证书 SHA-256 `32bbcd7aa483617f5b3b3238d147c271917225422f6690eb3381fac0093b1c5d`。这是本地 debug 签名，不是正式发行签名。
+- 包边界：Main APK DEX 无 OCR plugin 包类，且不含 OCR 模型、ONNX Runtime 或 OpenCV 本地库；独立插件 APK DEX 无 Main UI/runtime 类，含 PP-OCRv6 模型、ONNX Runtime、OpenCV。Main 和插件分别打包 MPL-2.0 全文及 AutoJs6 provenance，插件另含 PaddleOCR Apache-2.0 license。签名/内容检查直接针对上述实际 APK，不以构建脚本声明代替。
+- 施工提交：S01 `b26f060c3f06616522f343cdb0fd8456562de9d5`；S02 `443da19eee1605eb97b744b2f53dd5bbfb56cdc5`；S03 `e87b153d2e29afba2fcb536f6888faa47676de79`；S04 `44f99929414c823109dd046ef8e036f47cde6d92`；S05 `3632d679e70f59b2d329a6c75f28ab8d647e9c99`；S06 `b1434dc0f829dc367212bd655d69113c92c7c6ce`；S07 `588cab54b1a4222869bc33f459b354a808798e28`；S08 `84c9caddeece9aafdd8063d54de2a8c815eeb749`；S09 `e25d7519ae49ce2ab3db147b9710b53a00be0448`；S10 `1a02da23bec3b5a96dfcd493320181a3b75fcf7f`；S11 `1b25b9b55926a137fd040fe628e1e4187000b874`；S12 本检查点与最终交付为同一原子提交。
+- 实际剩余验收：远端 Actions CI NOT_RUN（候选没有推送）；Android 真机 V01–V11 NOT_RUN；正式 GitHub Release/下载资产、匿名源码可访问义务和正式发行密钥 NOT_RUN。当前无正式 OCR Release 资产，不能把本地 APK 或 Actions artifact 称为正式发行候选。
+- 最终状态：PLG-S01—S12 的授权软件施工、候选提交、全仓本地测试、架构/编译边界、双 APK 构建、debug 签名、哈希与物理边界验收完成。等待用户决定是否授权推送候选分支以取得远端 CI；正式合入 Main 仍需单独授权。未验证设备或发布事项不作核销。
