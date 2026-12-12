@@ -2,6 +2,7 @@ package com.freedom.accessibility
 
 import com.freedom.accessibility.api.*
 import com.freedom.accessibility.query.QueryAdmission
+import com.freedom.accessibility.screenshot.ScreenshotAdmission
 import com.freedom.accessibility.query.editorActualText
 import com.freedom.accessibility.query.ReadBudget
 import com.freedom.accessibility.query.matchesTargetNode
@@ -362,8 +363,8 @@ class AccessibilityQueryTest {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                 admission.run { AccessibilityReadResult.Success(2) })
-            // Business reads and business screenshots cannot block fault screenshots.
-            // Each purpose remains bounded; no second platform implementation.
+            // Logical query lanes remain independent. The separate shared physical
+            // gate at the platform call owns dispatch interval and completion.
             assertEquals(AccessibilityReadResult.Success(5),
                 admission.run(screenshotRequest = true) {
                     assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
@@ -419,6 +420,49 @@ class AccessibilityQueryTest {
                     admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(11) })
                 AccessibilityReadResult.Success(10)
             })
+    }
+
+    @Test fun screenshotPhysicalAdmissionIsSharedAndRateLimitedWithoutWaiting() {
+        var now = 10L
+        val admission = ScreenshotAdmission { now }
+        val first = (admission.acquire() as AccessibilityReadResult.Success).value
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
+        admission.callbackCompleted(first)
+        // A synchronous callback cannot admit a second call before dispatch returns.
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
+        now = 20L
+        admission.dispatchReturned(first)
+        now = 353L
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_INTERVAL), admission.acquire())
+        now = 354L
+        val second = (admission.acquire() as AccessibilityReadResult.Success).value
+        admission.callbackCompleted(first)
+        admission.dispatchReturned(first)
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_IN_FLIGHT), admission.acquire())
+        admission.dispatchReturned(second)
+        admission.callbackCompleted(second)
+    }
+
+    @Test fun screenshotCallerAbandonmentDoesNotReleaseUnknownPlatformCompletion() {
+        var now = 0L
+        val admission = ScreenshotAdmission { now }
+        val first = (admission.acquire() as AccessibilityReadResult.Success).value
+        admission.dispatchReturned(first)
+        admission.abandonWait(first)
+        now = 100_000L
+        // No timer or new caller can assert that the platform completed.
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_COMPLETION_UNKNOWN), admission.acquire())
+        admission.callbackCompleted(first)
+        now += 333L
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.PLATFORM_INTERVAL), admission.acquire())
+        now++
+        assertTrue(admission.acquire() is AccessibilityReadResult.Success)
     }
 
     @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot() {

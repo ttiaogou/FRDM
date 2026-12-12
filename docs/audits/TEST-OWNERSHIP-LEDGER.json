@@ -244,6 +244,8 @@
         "missingNodeAndNormalEmptyValueRemainDistinct",
         "snapshotChildrenAreDetachedAndCannotBeMutated",
         "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
+        "screenshotPhysicalAdmissionIsSharedAndRateLimitedWithoutWaiting",
+        "screenshotCallerAbandonmentDoesNotReleaseUnknownPlatformCompletion",
         "foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot",
         "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs",
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
