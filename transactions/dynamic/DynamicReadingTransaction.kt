@@ -84,6 +84,7 @@ internal class DynamicReadingTransaction(
     private var commentAttempted = false
     private var returnRequested = false
     private var failureReason: String? = null
+    private var unconfirmedReason: String? = null
     private data class Auxiliary(
         val future: FutureTask<Pair<Int?, Int?>>,
         val content: ReadingContent,
@@ -178,6 +179,8 @@ internal class DynamicReadingTransaction(
                         ) {
                             // Missing local progress evidence is not a failed page identity.
                             if (clock() < deadline) return 250L
+                            if (status != GestureStatus.NOT_DISPATCHED)
+                                unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
                             pending = null
                             returnRequested = true
                             return finish(auth)
@@ -191,14 +194,20 @@ internal class DynamicReadingTransaction(
                         val progressed = if (p.kind == Kind.HORIZONTAL)
                             surface.position?.current == p.expectedImage && surface.position?.total == p.before?.position?.total
                         else surface.progress != p.before?.progress
-                        if (!progressed && clock() < deadline && !surface.bottom) {
-                            if (!stable(p, page)) return 250L
-                            if (status == GestureStatus.COMPLETED) {
-                                val unchanged = if (p.kind == Kind.HORIZONTAL)
-                                    surface.position == p.before?.position
-                                else surface.progress == p.before?.progress
-                                if (unchanged) runtime.reportPageFact(auth,
-                                    "DYNAMIC_${p.kind.name}_NO_PROGRESS", RuntimeFactNature.FAULT)
+                        if (!progressed && (p.kind == Kind.HORIZONTAL || !surface.bottom)) {
+                            val settled = clock() < deadline
+                            if (settled && !stable(p, page)) return 250L
+                            val unchanged = if (p.kind == Kind.HORIZONTAL)
+                                surface.position == p.before?.position
+                            else surface.progress == p.before?.progress
+                            if (settled && status == GestureStatus.COMPLETED && unchanged) {
+                                val reason = "DYNAMIC_${p.kind.name}_NO_PROGRESS"
+                                failureReason = failureReason ?: reason
+                                runtime.reportPageFact(auth, reason, RuntimeFactNature.FAULT)
+                            } else {
+                                // Missing or unexpected progress is not a confirmed fault,
+                                // but cannot be promoted to a successful detail result.
+                                unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
                             }
                         }
                         // A changed image outside the intended adjacent turn is not a
@@ -231,8 +240,13 @@ internal class DynamicReadingTransaction(
                         if (page.window != p.commentSourceWindow || observed.position != p.before?.position)
                             p.commentSourceWindow = null
                         if (status != GestureStatus.NOT_DISPATCHED && !stable(p, page)) return 500L
-                        if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null)
-                            runtime.reportPageFact(auth, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS", RuntimeFactNature.FAULT)
+                        if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null) {
+                            val reason = "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS"
+                            failureReason = failureReason ?: reason
+                            runtime.reportPageFact(auth, reason, RuntimeFactNature.FAULT)
+                        } else if (status != GestureStatus.NOT_DISPATCHED) {
+                            unconfirmedReason = unconfirmedReason ?: "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"
+                        }
                         pending = null
                         returnRequested = true
                     }
@@ -499,8 +513,12 @@ internal class DynamicReadingTransaction(
             destination = sourceMatches,
             control = { DynamicReadingPage.read(it)?.takeIf(::owns)?.close }) ?: return null
         if (!runtime.isPageCurrent(auth, page)) return null
-        val reason = failureReason
-        val status = if (reason == null) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED
+        val reason = failureReason ?: unconfirmedReason
+        val status = when {
+            failureReason != null -> ChildResult.Status.FAILED
+            unconfirmedReason != null -> ChildResult.Status.UNKNOWN
+            else -> ChildResult.Status.COMPLETED
+        }
         return if (runtime.completeChild(auth, page.version, ChildResult(status, true, reason))) 500L else null
     }
 

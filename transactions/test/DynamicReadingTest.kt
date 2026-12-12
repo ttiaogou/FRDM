@@ -427,7 +427,9 @@ class DynamicReadingTest {
             h.now += 600L
             h.advance()
             check(h.requests.size == 3 && h.requests.all { it.intent is GestureIntent.Tap })
-            check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+            check(h.outcome == if (status == GestureStatus.COMPLETED)
+                ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS")
+            else ChildResult(ChildResult.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
             check(h.confirmedFaults == if (status == GestureStatus.COMPLETED)
                 listOf("DYNAMIC_COMMENT_ENTRY_NO_PROGRESS") else emptyList<String>())
         }
@@ -449,7 +451,8 @@ class DynamicReadingTest {
         h.modifyDetail = { it }
         h.now += 600L
         h.advance()
-        check(h.requests.size == 3 && h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.requests.size == 3 && h.outcome ==
+            ChildResult(ChildResult.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
         check(h.confirmedFaults.isEmpty())
     }
 
@@ -541,6 +544,36 @@ class DynamicReadingTest {
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 2)
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_HORIZONTAL_NO_PROGRESS"))
+    }
+
+    @Test fun expiredUnconfirmedHorizontalResultIsNotSuccessOrConfirmedFault() {
+        val h = DetailHarness("image-rich")
+        h.startAtFirstImage()
+        h.advanceUntilSwipes(1)
+        h.now += 60_000L
+        h.advance()
+        check(h.swipes().size == 1)
+        check(h.confirmedFaults.isEmpty())
+        check(h.outcome == ChildResult(ChildResult.Status.UNKNOWN, true,
+            "DYNAMIC_HORIZONTAL_RESULT_UNCONFIRMED"))
+    }
+
+    @Test fun confirmedAdjacentHorizontalResultStillCompletesAfterExpiry() {
+        val h = DetailHarness("image-rich")
+        var position = 1
+        h.modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.endsWith("/include_feed_tv_index") == true) node.copyNode(text = "$position/9")
+            else if (node.viewId?.endsWith("/include_feed_tv_comment") == true) node.copyNode(text = "评论")
+            else node
+        } }
+        h.advance()
+        h.advanceUntilSwipes(1)
+        position = 2
+        h.now += 60_000L
+        h.advance()
+        check(h.swipes().size == 1 && h.confirmedFaults.isEmpty())
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
     }
 
     @Test fun imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary() {
@@ -564,7 +597,8 @@ class DynamicReadingTest {
                 if (h.outcome == null) h.now += h.advance() ?: 500L
             }
             check(h.swipes().size == 1)
-            check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+            check(h.confirmedFaults.isEmpty())
+            check(h.outcome == ChildResult(ChildResult.Status.UNKNOWN, true, "DYNAMIC_HORIZONTAL_RESULT_UNCONFIRMED"))
         }
     }
 

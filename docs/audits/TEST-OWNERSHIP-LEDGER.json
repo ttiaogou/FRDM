@@ -801,6 +801,8 @@
         "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops",
         "personalListBudgetIsLogarithmic",
         "undispatchedReadingActionRetainsCurrentTimeSlot",
+        "expiredUnconfirmedHorizontalResultIsNotSuccessOrConfirmedFault",
+        "confirmedAdjacentHorizontalResultStillCompletesAfterExpiry",
         "unchangedImageDoesNotInvalidateLaterScheduledTurns",
         "imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary",
         "changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail",
