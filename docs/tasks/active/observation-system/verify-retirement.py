@@ -816,9 +816,195 @@ _CURRENT_OWNER_EDITS = {
 }
 _CURRENT_OWNER_CONFLICTS = ["app/src/main/java/com/freedom/FreedomApplication.kt","ocr/src/main/java/com/freedom/ocr/OcrManager.kt"]
 
-def apply_current_owner_edits(root, name):
+# Runtime and real wait/receipt ownership edits. Exact input and output match the
+# downloaded 16617345202 artifact and locally applied actual candidate tree.
+_RUNTIME_OWNER_EDITS = {
+    "runtime/control/PublicRuntimeImpl.kt": (
+        "3a377381a833f06618fcaa7fdfeff5c829d26fab1572a3676de5bd86945e13d8", "be70d1a657754beb1e34db1ba6f3146cff3f874dffadddc19f318ec0e4cd55da", [
+            (25, 28, "    @Volatile private var runtimeFactSink: ((RuntimeFact) -> Unit)? = null\n"),
+            (162, 165, "        uiSink: (RuntimeFact) -> Unit\n"),
+            (166, 171, "        check(!closed && runtimeFactSink == null && !running) { \"Runtime fact sink must be installed once before start\" }\n        runtimeFactSink = uiSink\n"),
+            (173, 174, "    private fun hasRuntimeFactConsumer() = runtimeFactSink != null\n"),
+            (189, 192, ""),
+            (193, 194, ""),
+            (198, 207, "        val sink = runtimeFactSink ?: return\n"),
+            (211, 213, "            // Presentation identity is copied from already available source facts.\n"),
+            (222, 273, "            sink(\n                RuntimeFact(\n                    kind, outcome, run, reason, taskId, diagnosticId(owner?.token),\n                    diagnosticId(actionId), evidence?.version, evidence?.window?.windowId,\n                    evidence?.connectionGeneration ?: scope?.connectionGeneration\n                        ?: fallback?.connectionGeneration,\n                    evidence?.configurationGeneration ?: scope?.configurationGeneration\n                        ?: fallback?.configurationGeneration,\n                    evidence?.windowRevision ?: scope?.windowRevision\n"),
+            (274, 278, "                    owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId,\n                    roundOutcome, obstruction,\n                    (owner as? ChildAuthorization)?.parentToken?.takeIf {\n"),
+            (280, 311, "                    }?.let(::diagnosticId), childResultStatus, nature,\n"),
+            (312, 315, ""),
+            (345, 373, ""),
+            (380, 381, ""),
+            (392, 393, "        gestureResult = gestureResult\n"),
+            (422, 423, "                actionId = request.id\n"),
+            (712, 715, "                    var interrupted = false\n"),
+            (721, 727, ""),
+            (732, 733, ""),
+            (735, 735, "                        interrupted = true\n"),
+            (738, 741, "                            if (currentRun(expected) && lease === issued) {\n"),
+            (746, 747, ""),
+            (760, 772, ""),
+            (806, 807, "                        if (interrupted) Thread.currentThread().interrupt()\n"),
+            (2236, 2248, ""),
+            (2349, 2392, ""),
+        ]),
+    "runtime/test/RuntimeAuthorizationTest.kt": (
+        "f8b2272eed711ffd42b460767118e9987ea64c814b5e5716f7e48ab715d2a719", "8fbc4378b253e05ed129b3bb82a0f7244dc1ce1e959b36340d5ac3fecc34581f", [
+            (4, 5, ""),
+            (117, 118, "            assertTrue(waiting.all { it.outcome == RuntimeFactOutcome.UNKNOWN &&\n"),
+            (122, 123, "                it.outcome == RuntimeFactOutcome.UNKNOWN\n"),
+            (142, 143, ""),
+            (144, 160, ""),
+            (161, 162, ""),
+            (170, 175, ""),
+            (194, 195, "                    it.reason == reason.name && it.outcome == RuntimeFactOutcome.UNKNOWN } }\n"),
+            (201, 202, "                it.faultConfirmed } }\n"),
+            (208, 209, "                it.pageVersion != null })\n"),
+            (215, 216, "                    it.taskId == lease.rootTaskId && !it.faultConfirmed } }\n"),
+            (249, 249, "        val leases = CopyOnWriteArrayList<OperationLease>()\n"),
+            (257, 257, "                    leases += lease\n"),
+            (273, 279, "                val original = leases.single()\n                assertTrue(runtime.isCurrent(original))\n"),
+            (288, 290, "                assertEquals(1, leases.size)\n                assertFalse(runtime.isCurrent(original))\n"),
+            (294, 303, "            await { leases.size > 1 }\n            val first = leases.first()\n            val next = leases.last()\n            assertNotSame(first, next)\n"),
+            (304, 305, "            assertNotEquals(first.rootTaskId, next.rootTaskId)\n            assertFalse(runtime.isCurrent(first))\n            assertTrue(runtime.isCurrent(next))\n            assertTrue(facts.none { it.kind == RuntimeFactKind.CALLBACK_FAILED })\n"),
+            (351, 352, ""),
+            (363, 384, "                if (archive) assertTrue(facts.none { it.kind == RuntimeFactKind.CALLBACK_FAILED })\n                else assertTrue(facts.isEmpty())\n"),
+            (423, 427, ""),
+            (430, 434, "            assertEquals(leases[0].rootTaskId, failure.taskId)\n            assertEquals(RuntimeFactOutcome.FAILURE, failure.outcome)\n"),
+            (435, 436, ""),
+            (706, 707, ""),
+            (773, 774, ""),
+            (830, 831, ""),
+            (980, 987, ""),
+            (1049, 1050, ""),
+            (1052, 1053, ""),
+            (1131, 1133, "            await { childAuth.get() != null && child.pages.isNotEmpty() }\n"),
+            (1153, 1154, "                assertEquals(1, calls.get())\n"),
+            (1264, 1270, "                            assertEquals(1, facts.count { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED &&\n                                it.taskId == root.rootTaskId })\n"),
+            (1363, 1363, "        val submittedRequests = CopyOnWriteArrayList<GestureIntentRequest>()\n"),
+            (1366, 1366, "                submittedRequests += request\n"),
+            (1372, 1373, ""),
+            (1374, 1378, "            runtime.installRuntimeFactSink { fact ->\n"),
+            (1379, 1381, "                // Presentation must not abort valid authority transfer or receipt delivery.\n                if (fact.kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.ACTION_RESULT))\n                    error(\"presentation unavailable\")\n"),
+            (1404, 1436, ""),
+            (1438, 1439, ""),
+            (1471, 1483, ""),
+            (1485, 1490, "            assertEquals(listOf(request.id, unknownRequest.id), submittedRequests.map { it.id })\n            assertEquals(request.intent, submittedRequests.first().intent)\n            assertEquals(unknownRequest.intent, submittedRequests.last().intent)\n"),
+            (1491, 1493, ""),
+            (1494, 1496, "            assertEquals(17.5f to 18f, child.receipts.single().result.generatedStart)\n            assertEquals(19f to 18.25f, child.receipts.single().result.generatedEnd)\n"),
+            (1498, 1507, "            assertEquals(\"platform_callback_timeout\", unknownReceipt.reason)\n"),
+            (1532, 1533, ""),
+            (1538, 1557, ""),
+            (1907, 1908, ""),
+            (1941, 1948, ""),
+            (1954, 1955, ""),
+            (1980, 1982, ""),
+            (1983, 1991, ""),
+            (1998, 1999, ""),
+            (2002, 2003, "            runtime.installRuntimeFactSink { fact ->\n"),
+            (2064, 2065, "                    it.reason == \"CONTINUATION_2_WINDOW_TOPOLOGY_CHANGED\" && !it.faultConfirmed\n"),
+            (2067, 2081, ""),
+            (2084, 2085, ""),
+            (2100, 2110, "            // A stale physical callback must not modify the new owner.\n"),
+            (2393, 2394, ""),
+            (2407, 2409, "            assertTrue(facts.filter { it.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.PAGE_AVAILABLE, RuntimeFactKind.ADMISSION) }.none { it.faultConfirmed })\n"),
+            (2422, 2428, "            assertTrue(fact.faultConfirmed)\n            assertEquals(0, called)\n"),
+            (2429, 2430, ""),
+            (2431, 2440, ""),
+            (2441, 2445, "            assertEquals(0, called)\n"),
+            (2451, 2454, "            assertNull(late.pageVersion)\n"),
+            (2456, 2457, "            assertTrue(facts.filter { it.kind == RuntimeFactKind.STOPPED }.none { it.faultConfirmed })\n"),
+        ]),
+    "runtime/api/RuntimeTypes.kt": (
+        "d691df2953ad3affa60060f8e3add0f7b7ca59eae819069df75a810fddfe8a71", "af1b6bb70e48839c6f4344528dd0d71e0d23534f7e9431da7cd073438849a974", [
+            (220, 225, ""),
+            (262, 265, ""),
+            (366, 378, ""),
+        ]),
+    "transactions/navigation/Navigation.kt": (
+        "459c9a45ec814f86b9c7f89083576ccfa247d2fb4be4c74ecc5140d0951ed177", "e4beea23bb06e89212ff17e92064cdb81799371869110b87473b8729099d9977", [
+            (393, 399, ""),
+            (400, 401, "                p.result.get(limitMs, TimeUnit.MILLISECONDS)\n"),
+            (402, 403, ""),
+            (405, 420, ""),
+        ]),
+    "transactions/message/MessageTransaction.kt": (
+        "89161426c449408046ffa9121a25c2e521f5fce4998f01b7f0515cc32920d1ce", "05493ce52a79a4b727b08f049f1e438c328a8b72105165b1f581da68f7b54b12", [
+            (645, 669, "                            val decision = ai.generate(aiRequest)\n"),
+        ]),
+    "runtime/test/RuntimePageObservationTest.kt": (
+        "588d1da99adf68f98aff391f96b5af870e4e3d9c957ca8b8a66376c4e5ab6ce2", "f161c4247420ee6eaffb1745e733a25e7415f3e183887e30734c99fcbc165de0", [
+            (90, 90, "    }\n\n    // In the detached test, inspect the existing driver owner, not an archive callback.\n    private fun driverIdle(runtime: PublicRuntimeImpl): Boolean {\n        val type = runtime.javaClass\n        val lock = type.getDeclaredField(\"lock\").apply { isAccessible = true }.get(runtime)\n        val executing = type.getDeclaredField(\"executing\").apply { isAccessible = true }\n        return synchronized(lock) { executing.get(runtime) == null }\n"),
+            (574, 575, "            await { root.get() != null && driverIdle(runtime) }\n"),
+            (959, 960, "                await { invocations.get() > 0 && driverIdle(runtime) }\n"),
+        ]),
+    "business/received-greetings/test/GreetingListTest.kt": (
+        "799a1acc5da3f8c6920d98547e3b733ac62829a9b74d712de8a194b58c33b5d5", "c4572d236073f90f611f4acfa41237c0f2ec8b2c3ef3b9e2025fb0007d13a43b", [
+            (288, 290, ""),
+            (353, 353, "                    if (request.id == returnActionId) returnTimeline += \"RECEIPT\"\n"),
+            (354, 367, ""),
+            (426, 445, "            checkNotNull(returnActionId)\n            check(returnTimeline == listOf(\"RECEIPT\", \"RELEASE\"))\n"),
+        ]),
+    "business/dynamic-browsing/test/DynamicFeedTest.kt": (
+        "d6916db061579b6e6e08c3b61682aa73f43fcc6a443c837759c13793ec1befa1", "3fefcc5e642ac8f0abf22a385063803255fb22d9f2c02b0d142b9ed2a4694710", [
+            (308, 309, "                \"reportPageFact\" -> Unit\n"),
+            (685, 686, ""),
+        ]),
+    "transactions/test/DynamicReadingTest.kt": (
+        "69850291643b8cec566226d4e485d7d58a8f5f371ed87f09705b2b2a9e2f8559", "1458e3aa96869b589fc1fb31a6047865fe831001a1f1f1bba56371f2338869c3", [
+            (334, 335, ""),
+            (1216, 1217, ""),
+        ]),
+    "app/src/main/java/com/freedom/FreedomApplication.kt": (
+        "e089297c04047558938a5f1066d4bde5eddcca871665526c83c9a5bd9340cd31", "6166ecb73499129af5d4583f2be8b7a9bea61c27906859a836f41e022b7bc884", [
+            (68, 69, "                    fact.actionId, null, fact.connectionGeneration, fact.configurationGeneration),\n"),
+        ]),
+    "transactions/test/PublicTransactionTest.kt": (
+        "665514b1be8d2105e7fe74f6cfa3e3c6090ee9d8785dc9716c42b4f2db4d73d9", "2935da2f6996bd385967a74202bbd76ec7d513cd62a66fddf3a7dda94f1b5aca", [
+            (485, 485, "            val receipts = java.util.concurrent.CopyOnWriteArrayList<RuntimeActionReceipt>()\n"),
+            (516, 517, "                override fun onActionResult(receipt: RuntimeActionReceipt) {\n                    receipts += receipt\n                    nav.receipt(receipt)\n                }\n"),
+            (546, 562, "            assertEquals(requests.map { it.id }, receipts.map { it.result.id })\n            assertEquals(listOf(firstStatus, GestureStatus.UNKNOWN), receipts.map { it.result.status })\n            assertTrue(receipts.all { it.authorization === auth })\n            assertEquals(independentlyConfirmed.version, receipts.first().pageVersion)\n"),
+        ]),
+    "gesture/api/GestureApi.kt": (
+        "95c81ff45e2aa99137167057af14486bdd726023164cfedb12b885ffcb33af7e", "3f2e5625693482b1f1e79216b8e02d7ba8f5d91a29340b2a057cb418f80cc4ad", [
+            (21, 24, ""),
+        ]),
+    "gesture/execution/GestureEngine.kt": (
+        "044fa13a43291d331eaaaead88cd72dbd0bdeabe547bfa4bf5f09773dcc3a5cc", "5ce7e816d24c912a738117162f02902e5f0cc363d93b30159988db1c16f7d806", [
+            (184, 187, "                synchronized(lock) {\n                    if (!closed && active === entry) {\n"),
+            (192, 193, ""),
+            (194, 198, ""),
+        ]),
+    "gesture/test/GestureStandaloneTest.kt": (
+        "ca61853146ae9db5ce117705719f97b731da0ba568126b6a4c590561832bdd11", "f81175f0a624aa86d4f3b123452ffcafc39eece7662162b0ee77a1514ed41210", [
+            (511, 511, "    private fun assertArmedReceiptTimeout(engine: GestureApi, id: String, limitMs: Long, dispatchedAt: Long) {\n        val type = engine.javaClass\n        val lock = type.getDeclaredField(\"lock\").apply { isAccessible = true }.get(engine)\n        val active = type.getDeclaredField(\"active\").apply { isAccessible = true }\n        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)\n        var timeout: java.util.concurrent.ScheduledFuture<*>? = null\n        while (timeout == null && System.nanoTime() < deadline) {\n            synchronized(lock) {\n                val entry = active.get(engine)\n                if (entry != null) {\n                    val request = entry.javaClass.getDeclaredField(\"request\").apply { isAccessible = true }\n                        .get(entry) as GestureIntentRequest\n                    assertEquals(id, request.id)\n                    timeout = entry.javaClass.getDeclaredField(\"timeout\").apply { isAccessible = true }\n                        .get(entry) as? java.util.concurrent.ScheduledFuture<*>\n                }\n            }\n            if (timeout == null) Thread.sleep(5)\n        }\n        val armed = requireNotNull(timeout)\n        val remaining = armed.getDelay(TimeUnit.NANOSECONDS)\n        val elapsed = System.nanoTime() - dispatchedAt\n        val limit = TimeUnit.MILLISECONDS.toNanos(limitMs)\n        assertTrue(!armed.isCancelled && remaining > 0L)\n        assertTrue(\"Actual scheduled receipt deadline exceeded its plan\", remaining <= limit)\n        assertTrue(\"Actual scheduled receipt deadline is too early\", remaining >= limit - elapsed)\n    }\n\n"),
+            (515, 516, "        val durations = java.util.concurrent.LinkedBlockingQueue<Pair<Long, Long>>()\n"),
+            (517, 518, ""),
+            (523, 524, "                durations.add((spec.durationMs + spec.additionalStrokes.sumOf { it.durationMs } + 3000L) to System.nanoTime())\n"),
+            (540, 541, ""),
+            (545, 547, "                val (limit, dispatchedAt) = requireNotNull(durations.poll(8, TimeUnit.SECONDS))\n                assertArmedReceiptTimeout(engine, swipe.id, limit, dispatchedAt)\n"),
+            (558, 560, "            val (limit, dispatchedAt) = requireNotNull(durations.poll(8, TimeUnit.SECONDS))\n            assertArmedReceiptTimeout(engine, swipe.id, limit, dispatchedAt)\n"),
+            (585, 586, "        val expected = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()\n"),
+            (589, 590, ""),
+            (594, 595, "                val id = checkNotNull(commandId)\n                val limit = (listOf(spec.startDelayMs + spec.durationMs) +\n                    spec.additionalStrokes.map { it.startDelayMs + it.durationMs }).max() + 3000L\n                expected[id] = limit to System.nanoTime()\n                calls.add(id to listener)\n"),
+            (604, 605, ""),
+            (612, 613, "            expected.getValue(\"interrupted\").let { (limit, at) ->\n                assertTrue(limit > 3000L)\n                assertArmedReceiptTimeout(engine, \"interrupted\", limit, at)\n            }\n"),
+            (622, 623, "            expected.getValue(\"release-unconfirmed\").let { (limit, at) ->\n                assertTrue(limit > 3000L)\n                assertArmedReceiptTimeout(engine, \"release-unconfirmed\", limit, at)\n            }\n"),
+            (634, 635, "            expected.getValue(\"successor\").let { (limit, at) ->\n                assertTrue(limit > 3000L)\n                assertArmedReceiptTimeout(engine, \"successor\", limit, at)\n            }\n"),
+            (649, 651, "        val expected = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()\n"),
+            (654, 655, ""),
+            (663, 664, "                    val limit = (listOf(spec.startDelayMs + spec.durationMs) +\n"),
+            (665, 665, "                    expected[id] = limit to System.nanoTime()\n"),
+            (680, 681, "            expected.getValue(\"first\").let { (limit, at) ->\n                assertArmedReceiptTimeout(engine, \"first\", limit, at)\n            }\n"),
+            (695, 697, "            expected.getValue(\"second\").let { (limit, at) ->\n                assertArmedReceiptTimeout(engine, \"second\", limit, at)\n            }\n            assertEquals(setOf(\"first\", \"second\"), expected.keys)\n"),
+        ]),
+}
+_RUNTIME_OWNER_CONFLICTS = ["runtime/control/PublicRuntimeImpl.kt", "runtime/test/RuntimeAuthorizationTest.kt"]
+
+
+def apply_current_owner_edits(root, name, table=_CURRENT_OWNER_EDITS):
     import hashlib
-    before, after, edits = _CURRENT_OWNER_EDITS[name]
+    before, after, edits = table[name]
     path = root / name
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before, name
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
@@ -946,6 +1132,12 @@ def prepare_integrated_retirement(root, historical_evidence, out):
         if p.is_file():
             (target / "merge-attempt.txt").write_bytes(p.read_bytes())
         (target / "unmerged.txt").write_bytes(git_bytes("ls-files", "-u", "--", name).stdout)
+        if name in _RUNTIME_OWNER_CONFLICTS:
+            run(root, "git", "restore", "--source=HEAD", "--staged", "--worktree", "--", name)
+            apply_current_owner_edits(root, name, _RUNTIME_OWNER_EDITS)
+            run(root, "git", "add", "--", name)
+            resolved.append(name)
+            continue
         if name in _CURRENT_OWNER_CONFLICTS:
             run(root, "git", "restore", "--source=HEAD", "--staged", "--worktree", "--", name)
             apply_current_owner_edits(root, name)
@@ -958,13 +1150,23 @@ def prepare_integrated_retirement(root, historical_evidence, out):
             continue
         run(root, "git", "restore", "--source=HEAD", "--staged", "--worktree", "--", name)
         conflicts.append(name)
-    assert set(resolved) == set(_REVIEWED_CONFLICTS) | set(_CURRENT_OWNER_CONFLICTS), resolved
+    assert set(resolved) == set(_REVIEWED_CONFLICTS) | set(_CURRENT_OWNER_CONFLICTS) | set(_RUNTIME_OWNER_CONFLICTS), resolved
+    assert not conflicts, conflicts
     finish_reviewed_migrations(root)
     for name in _CURRENT_OWNER_EDITS:
         if name not in _CURRENT_OWNER_CONFLICTS:
             apply_current_owner_edits(root, name)
             if name in pending:
                 pending.remove(name)
+    for name in _RUNTIME_OWNER_EDITS:
+        if name not in _RUNTIME_OWNER_CONFLICTS:
+            apply_current_owner_edits(root, name, _RUNTIME_OWNER_EDITS)
+    # No archive wait/driver/physical segment publishing is left on the actual
+    # production paths; mixed archive tests and architecture gates remain pending.
+    for name in _RUNTIME_OWNER_EDITS:
+        source = (root / name).read_text(encoding="utf-8")
+        assert not re.search(r"\b(?:reportWaitFact|onReceiptWaitStarted|runtimeArchiveFactSink|gestureSegmentSink|onSegmentFact)\b|RuntimeFactKind\.(?:WAIT_STARTED|WAIT_ENDED|EXECUTION_STARTED|EXECUTION_ENDED|ACTION_RECEIPT_WAIT_STARTED)\b", source), name
+    print("Runtime actual deletion verified: 2 conflicts, 12 related files; real authority/driver/receipt paths preserved; compile and final residual checks pending", flush=True)
     manager = (root / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8")
     for anchor in ("operationGate.acquire(0L)", "operationGate.launchOwned",
                    "awaitOcrOperation(physical, token, hostDeadlineElapsedMs", "transfer.finish()",
@@ -972,7 +1174,7 @@ def prepare_integrated_retirement(root, historical_evidence, out):
                    "reconnectVerified = true", "activeRequestGeneration != requestGeneration"):
         assert anchor in manager, anchor
     assert not re.search(r"\b(?:diagnosticSink|emitFact|emitDiagnostic|diagnosticReporter|OcrPluginDiagnosticChannel|pendingRecoveryRegistrationGeneration|pendingRecoveryProxyGeneration|attemptsUsed)\b", manager)
-    print("Reviewed current host and OCR owner deletion: five exact file outputs; runtime and final gates pending", flush=True)
+    print("Reviewed current host/OCR/runtime owners; all 16 three-way conflicts resolved; final semantic and regression gates pending", flush=True)
     assert not git_bytes("ls-files", "-u").stdout
     (out / "migration-report.json").write_text(json.dumps({
         "formal_head": formal, "historical_verified_head": historical,
@@ -980,6 +1182,10 @@ def prepare_integrated_retirement(root, historical_evidence, out):
         "clean_transplants": clean, "conflicts": conflicts,
         "reviewed_conflicts_resolved": resolved,
         "current_owner_adaptations": sorted(_CURRENT_OWNER_EDITS),
+        "runtime_owner_adaptations": sorted(_RUNTIME_OWNER_EDITS),
+        "remaining_semantic_residue": ["RuntimeFact scalar archive projection needs consumer-by-consumer retirement; current scratch intermediate is not final UI-only payload.",
+                                        "OCR host optional diagnostic callback/string work and mixed test equivalence need final check.",
+                                        "Final app mixed tests, ledger, architecture and workflow must be adapted and actually run."],
         "ocr_exclusive_cases_pending_ledger_retirement": [
             "pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt",
             "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent",
