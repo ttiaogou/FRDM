@@ -205,9 +205,10 @@ class MessageTransactionTest {
             val auth = checkNotNull(runtime.authorizeChild(checkNotNull(admitted.get()),
                 checkNotNull(pageSeen.get()).version, transaction) { _, _ -> })
             val before = (runtime.refreshPage() as AccessibilityReadResult.Success).value
-            val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")))
+            val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")), setOf(0))
             assertTrue(request.isCurrent())
             assertEquals("stored text", request.messages.single().text)
+            assertEquals(setOf(0), request.replyTargetIndices)
             assertEquals(auth.diagnosticWaitScope, request.diagnosticScope?.invoke())
 
             // A changed page or a temporarily absent target invalidates UI evidence,

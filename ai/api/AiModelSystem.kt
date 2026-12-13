@@ -124,7 +124,8 @@ class AiModelSystem internal constructor(
             request.taskId.length > 256 ||
             messages.isEmpty() ||
             messages.size > 30 ||
-            messages.last().role != AiRole.USER
+            request.replyTargetIndices.isEmpty() ||
+            request.replyTargetIndices.any { messages.getOrNull(it)?.role != AiRole.USER }
         )
             return AiResult.Failure(AiError.INVALID_CONTEXT)
         val validated = messages.map { message ->
@@ -134,10 +135,14 @@ class AiModelSystem internal constructor(
         val blocked = validated.mapIndexed { index, message ->
             AiProtocol.blockedContextRow(message.text, validated.getOrNull(index - 1)?.text)
         }
-        if (blocked.last()) return AiResult.Failure(AiError.SAFETY_BLOCKED)
+        if (request.replyTargetIndices.any { blocked[it] }) return AiResult.Failure(AiError.SAFETY_BLOCKED)
         // Historical risks are omitted locally; never block a safe current message merely
         // because an unrelated historical row contains a credential or unsafe request.
-        val safeContext = validated.filterIndexed { index, _ -> !blocked[index] }
+        val safeIndices = validated.indices.filterNot { blocked[it] }
+        val safeContext = safeIndices.map { validated[it] }
+        val safeTargets = safeIndices.mapIndexedNotNull { index, original ->
+            index.takeIf { original in request.replyTargetIndices }
+        }
         val snapshot = try {
             synchronized(lock) { repository.load() }
         } catch (
@@ -199,7 +204,7 @@ class AiModelSystem internal constructor(
         fun fact(attempt: Int, code: String, attributes: () -> Map<String, String> = { emptyMap() }) {
             report?.invoke(attempt, code, if (observation != null) attributes() else emptyMap())
         }
-        val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
+        val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext, safeTargets)
         for (attempt in 1..3) {
             validity()?.let {
                 fact(attempt - 1, it.name)

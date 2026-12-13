@@ -141,14 +141,17 @@ internal object AiProtocol {
     fun preparePayloads(
         model: ModelSettings,
         personalization: Personalization,
-        context: List<AiMessage>
+        context: List<AiMessage>,
+        replyTargetIndices: List<Int>
     ): (Mode) -> JSONObject {
         val instructions = redact(personalization.instructions())
         val safe = context.map { AiMessage(it.role, redact(it.text)) }
         val mixed = safe.any { it.role == AiRole.USER } && safe.any { it.role == AiRole.ASSISTANT }
+        val targets = replyTargetIndices.joinToString("、") { (it + 1).toString() }
+        val targetInstruction = "本次回复目标为按顺序提供的聊天记录第${targets}条（不含系统提示），其余仅作为上下文。不要将后续己方消息当作待回复对象。"
         return { mode ->
             val schema = schema(mode)
-            var prompt = BASE + "\n\n" + instructions + "\n\n" +
+            var prompt = BASE + "\n\n" + targetInstruction + "\n\n" + instructions + "\n\n" +
                 if (mode == Mode.STRICT_JSON) STRICT else SIMPLE
             if (model.provider == AiProvider.DEEPSEEK)
                 prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。\n" +
@@ -158,9 +161,10 @@ internal object AiProtocol {
                 messages.put(
                     JSONObject().put("role", "user").put(
                         "content",
-                        safe.joinToString("\n") {
-                            (if (it.role == AiRole.USER) "对方(USER)：" else "己方(ASSISTANT)：") + it.text
-                        }
+                        safe.mapIndexed { index, message ->
+                            "${index + 1}. " +
+                                (if (message.role == AiRole.USER) "对方(USER)：" else "己方(ASSISTANT)：") + message.text
+                        }.joinToString("\n")
                     )
                 )
             } else safe.forEach {

@@ -1,9 +1,9 @@
 # Main 检查点
 
-## 消息证据最小必要治理｜P1-B 候选（CI_PENDING；设备 NOT_RUN）
+## 消息证据最小必要治理｜P2-A 候选（CI_PENDING；设备 NOT_RUN）
 
-- C01–C07经用户全部批准，C06方案A。专属分支 audit/message-evidence-contract-20261213；main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35。P1-A1 ba122d5b / 临时触发63af009b / CI49157541196 SUCCESS；P1-A2 6135e726 / CI49158667987 SUCCESS（五必需job通过，CodeQL原配置跳过）。临时workflow仅候选使用，正式整合前精确恢复届时main内容；T3不合入。
-- P1-B：原bindObservation在最后一个结构/方向不明行后截取后缀；旧OCR在此前识别无消费前缀。现由原MessageObservation.structurallyProvenSuffix派生唯一事实，原OCR recognitionCandidates与绑定直接消费；不删除观察原行、不改结构事实，不以正文失败截断，不伪造OCR完整，保留非空观察无后缀拒绝、STALE/作用域/实际裁剪/原预算/原历史/独立发送回执和安全门禁。原两个测试用例内扩充已证全范围、多截断、前缀排除、无候选及空后缀保护；测试登记不变。无新增生产文件、缓存、重试或独立状态；未实测截图/OCR请求次数。P1按需识别的阶段专属范围（正常已证旧消息在发前/回执不再无关识别、局部回执不依赖整批）仍依赖P3合同，留待联合施工；本批不提前放宽。CI_PENDING、设备NOT_RUN，原事故精确拒绝分支PARTIAL；P2–P6未施工。
+- C01–C07经用户全部批准，C06方案A。专项分支 audit/message-evidence-contract-20261213；main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35。P1-A1 ba122d5b / 临时触发63af009b / CI49157541196 SUCCESS；P1-A2 6135e726 / CI49158667987 SUCCESS；P1-B 76ca9945 / CI49160297818 SUCCESS（五必需job通过，CodeQL原配置跳过）。临时workflow仅候选，整合前恢复届时main；T3不合入。阶段专属发前/回执按需识别留P3。
+- P2-A：AiRequest显式不可变目标位置集合；事务按已选入站稳定身份及修订在真实上下文定位单目标，PENDING别名需匹配原触发合同，不再以末项角色或末项身份推断目标。AI校验非空合法目标索引及入站角色，沿原隐私安全筛选、受阻目标不提交、非目标历史过滤后映射实际序号，保持原顺序/正文、DeepSeek真实角色标注及其他provider原角色，系统提示明确目标；保留双协议、三次既有尝试、fallback及安全、授权、原持久去重/发送状态。不修改存储格式，不启用多来信覆盖核销，真实远端兼容/设备NOT_RUN。原AiModelSystemTest、MessageTransactionTest、RuntimeObservationContractTest原位迁移并补目标、过滤、原序、隐私、非法位置/角色、不可变集合断言，无新增测试文件或登记。CI_PENDING，P2-B实际覆盖事实、旧任务迁移、已读未覆盖及P3–P6仍待施工，事故精确拒绝分支PARTIAL。
 
 ## 当前专项｜NAV 公共导航治理正式整合（生产候选 CI_SUCCESS；main CI_PENDING；设备 NOT_RUN）
 

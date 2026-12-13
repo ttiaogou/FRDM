@@ -199,15 +199,18 @@ class AiMessage(
 )
 
 /** Caller supplies parser-admitted, ordered, text-only projections; no raw OCR rows or session ownership.
+ * Reply targets are explicit indices into that ordered context, not inferred from its last role.
  * AI validates format and privacy, not message recognition or projection coverage. */
 class AiRequest(
     val requestId: String,
     val taskId: String,
     messages: List<AiMessage>,
+    replyTargetIndices: Set<Int>,
     val diagnosticScope: (() -> String)? = null,
     val isCurrent: () -> Boolean
 ) {
     val messages = java.util.Collections.unmodifiableList(messages.toList())
+    val replyTargetIndices = java.util.Collections.unmodifiableSet(replyTargetIndices.toSet())
 }
 
 enum class AiError {

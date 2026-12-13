@@ -366,9 +366,10 @@ internal class MessageTransactionImpl(
     internal fun generationRequest(
         auth: ChildAuthorization,
         taskId: String,
-        messages: List<AiMessage>
+        messages: List<AiMessage>,
+        replyTargetIndices: Set<Int>
     ): AiRequest = AiRequest(
-        UUID.randomUUID().toString(), taskId, messages,
+        UUID.randomUUID().toString(), taskId, messages, replyTargetIndices,
         diagnosticScope = { auth.diagnosticWaitScope },
         isCurrent = { active(auth) }
     )
@@ -579,6 +580,7 @@ internal class MessageTransactionImpl(
                 if (generated == null && existing?.state != TaskState.FAILED && MomoComposer.resolve(initial.page) == null)
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 var context: List<ContextMessage> = emptyList()
+                var replyTargetIndices: Set<Int> = emptySet()
                 if (existing?.state != TaskState.FAILED) {
                     val trigger: MessageEvidence?
                     when (mode) {
@@ -592,9 +594,13 @@ internal class MessageTransactionImpl(
                             val stored = initial.context
                             context = if (mode.includeHistory && initial.existingContact) stored
                             else stored.filter { it.current && it.stableMessageId in unreadIds }
-                            if (context.lastOrNull()?.stableMessageId != trigger.stableMessageId ||
-                                context.lastOrNull()?.contentRevision != trigger.contentRevision
-                            )
+                            replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
+                                val message = context[index]
+                                message.direction == Direction.INCOMING &&
+                                    message.stableMessageId == trigger.stableMessageId &&
+                                    message.contentRevision == trigger.contentRevision
+                            }
+                            if (replyTargetIndices.size != 1)
                                 return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
                         }
                     }
@@ -629,6 +635,13 @@ internal class MessageTransactionImpl(
                     claim = owner
                     segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
                 } else {
+                    // An existing PENDING alias must still refer to the selected durable trigger.
+                    if (mode is MessageMode.Generated && replyTargetIndices.singleOrNull()?.let { index ->
+                            val selected = context[index]
+                            selected.stableMessageId == task.request.triggerMessageId &&
+                                selected.contentRevision == task.request.triggerRevision
+                        } != true
+                    ) return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
                     if (!active(auth)) return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
                     val acquired = data.claim(scope, taskId)
                     if (!acquired.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
@@ -645,7 +658,7 @@ internal class MessageTransactionImpl(
                                         ) AiRole.USER else AiRole.ASSISTANT,
                                         it.text
                                     )
-                                }
+                                }, replyTargetIndices
                             )
                             // Observe the caller's actual generation wait, with no invented total deadline.
                             val waitId = { aiRequest.requestId }
