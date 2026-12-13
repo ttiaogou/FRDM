@@ -186,7 +186,7 @@ internal class OcrPluginHost(
                     OcrPluginHostStage.PLUGIN_INFO_VERIFIED, attempt,
                     service.packageName, component, "engine=${info.engine};version=${info.versionName}"
                 ))
-                connection.markProxyVerified(proxy, descriptor)
+                connection.markProxyVerified(proxy)
                 binding = null // Transfer ownership only after successful verification.
                 return BoundOcrPlugin(descriptor, connection)
             } catch (error: Exception) {
@@ -216,9 +216,6 @@ internal class OcrPluginHost(
 
     fun installedVersionCode(packageName: String): Long? =
         if (isFreedomOcrPackage(packageName)) readOcrPackageRevision(appContext, packageName)?.versionCode else null
-
-    fun installedPackageRevision(packageName: String): OcrPackageRevision? =
-        if (isFreedomOcrPackage(packageName)) readOcrPackageRevision(appContext, packageName) else null
 
     /** Recheck the live installation before reusing or publishing a previously verified Binder. */
     internal fun cachedBindingFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? {
@@ -540,12 +537,9 @@ internal class BoundOcrPlugin internal constructor(
 
     internal fun acquireCallLease(proxy: OcrBinderSnapshot): Closeable? = binding.acquireCallLease(proxy)
 
-    internal fun markProxyVerified(
-        proxy: OcrBinderSnapshot,
-        updatedDescriptor: InstalledOcrPlugin? = null
-    ) {
-        binding.markProxyVerified(proxy, updatedDescriptor)
-        updatedDescriptor?.let { descriptor = it }
+    internal fun markProxyVerified(proxy: OcrBinderSnapshot, updatedDescriptor: InstalledOcrPlugin) {
+        binding.markProxyVerified(proxy)
+        descriptor = updatedDescriptor
     }
 
     internal fun isConnectionCurrent(): Boolean = binding.isConnectionCurrent()
@@ -841,10 +835,7 @@ internal class OcrPluginBinding(
         if (unbind) registration.close()
     }
 
-    internal fun markProxyVerified(
-        proxy: OcrBinderSnapshot,
-        updatedDescriptor: InstalledOcrPlugin? = null
-    ) {
+    internal fun markProxyVerified(proxy: OcrBinderSnapshot) {
         synchronized(stateLock) {
             check(isProxyCurrent(proxy)) { "Cannot verify a retired OCR Binder proxy" }
             verifiedProxyGeneration = proxy.proxyGeneration

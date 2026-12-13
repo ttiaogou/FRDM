@@ -52,6 +52,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             original.replace("startRecognition(bitmap, token)", "selectedBitmap = bitmap", 1),
             original.replace("manager.connectionStatus()", "manager.preflight()", 1),
             original.replace('filledAction(context, "选择图片并识别"', 'filledAction(context, "开始 OCR 识别"'),
+            original.replace("        beginImageSelection()\n    }", "        updateTestControls()\n    }", 1),
         ):
             target.write_text(invalid, encoding="utf-8")
             with self.subTest(source=invalid), self.assertRaises(AssertionError):
@@ -63,8 +64,8 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertNotIn("IDLE_UNBIND_DELAY_MS", manager)
         self.assertNotIn("idleUnbindRunnable", manager)
         self.assertNotIn("OCR Binder 空闲释放", manager)
-        self.assertIn("private val idleHandler = Handler(Looper.getMainLooper())", manager)
-        self.assertIn("diagnosticChannel?.finishAsync(idleHandler)", manager)
+        self.assertIn("private val mainHandler = Handler(Looper.getMainLooper())", manager)
+        self.assertIn("diagnosticChannel?.finishAsync(mainHandler)", manager)
         self.assertIn("fun startBackgroundPreflight(activity: Activity)", manager)
         self.assertIn("override fun close()", manager)
         close = manager.split("override fun close()", 1)[1].split("private fun isActiveRequestGeneration(", 1)[0]

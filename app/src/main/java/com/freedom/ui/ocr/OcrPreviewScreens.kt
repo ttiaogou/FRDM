@@ -74,8 +74,7 @@ class OcrPreviewScreens(
 
     @Volatile private var testGeneration = 0L
     private var managerStatus: TextView? = null
-    private var pluginRows: LinearLayout? = null
-    private val displayedPlugins = mutableMapOf<String, PluginRow>()
+    private var pluginDetail: TextView? = null
     private var testStatus: TextView? = null
     private var selectedImageStatus: TextView? = null
     private var selectedImagePreview: ImageView? = null
@@ -83,7 +82,6 @@ class OcrPreviewScreens(
     private var selectImageButton: TextView? = null
     private var cancelButton: TextView? = null
     private var managerSnapshot: ManagerSnapshot? = null
-    private var selectedPackage: String? = null
     private var selectedBitmap: Bitmap? = null
     private var selectionPending = false
     private var operationBusy = false
@@ -101,10 +99,8 @@ class OcrPreviewScreens(
     private var confirmationDialog: Dialog? = null
     private var pendingInstallApk: DownloadedOcrPluginApk? = null
 
-    private data class PluginRow(val container: LinearLayout, val title: TextView, val detail: TextView)
-
     private data class ManagerSnapshot(
-        val releases: List<OcrPluginReleaseMetadata>,
+        val release: OcrPluginReleaseMetadata?,
         val catalogError: String?,
         val installedVersionCode: Long?,
         val connectionStatus: OcrConnectionStatus,
@@ -127,7 +123,7 @@ class OcrPreviewScreens(
                 localRefreshGeneration = null
                 if (!isManagerCurrent(token)) return@post
                 publishManagerSnapshot(ManagerSnapshot(
-                    managerSnapshot?.releases.orEmpty(), managerSnapshot?.catalogError,
+                    managerSnapshot?.release, managerSnapshot?.catalogError,
                     installedVersion, connection, uninstallable,
                 ))
                 if (loadCatalog) refreshCatalog()
@@ -150,7 +146,7 @@ class OcrPreviewScreens(
                 // Network owns only release metadata. Never republish an earlier local snapshot.
                 managerSnapshot?.let { current ->
                     publishManagerSnapshot(current.copy(
-                        releases = result.getOrDefault(emptyList()),
+                        release = result.getOrNull()?.singleOrNull(),
                         catalogError = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
                     ))
                 }
@@ -170,83 +166,28 @@ class OcrPreviewScreens(
         !disposed && token == managerGeneration && managerView?.isAttachedToWindow == true
 
 
-    private fun renderManager(snapshot: ManagerSnapshot) {
-        val rows = pluginRows ?: return
-        val visiblePackages = mutableSetOf<String>()
-        fun addPluginRow(title: String, detail: String, packageName: String) {
-            if (visiblePackages.add(packageName)) {
-                updatePluginRow(rows, title, detail, packageName, visiblePackages.size - 1)
-            }
-        }
-        val status = ocrConnectionStatusText(snapshot.connectionStatus)
-        val notes = buildList {
-            if (snapshot.catalogError != null) add("发行目录读取失败：${snapshot.catalogError}")
-            if (!installer.catalogConfigured && snapshot.releases.isEmpty()) add("未配置在线发行目录；本机已安装状态仍可独立使用。")
-            if (installer.catalogConfigured && snapshot.releases.isEmpty() && snapshot.catalogError == null) add("发行目录当前没有可安装的 OCR 插件。")
-        }
-        val summary = listOf(status, *notes.toTypedArray()).joinToString("\n")
-        managerStatus?.let {
-            if (it.text.toString() != summary) it.text = summary
-            it.visibility = View.VISIBLE
-        }
-        val release = snapshot.releases.firstOrNull { it.packageName == MAIN_PLUGIN_PACKAGE }
-        val installedVersion = snapshot.installedVersionCode
-        addPluginRow(
-            title = "Freedom OCR",
-            detail = when {
-                installedVersion != null -> buildString {
-                    append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot.connectionStatus)}")
-                    if (release != null && release.versionCode > installedVersion) append(" · 可更新至 ${release.versionName}")
-                }
-                release != null -> "未安装 · 可获取 ${release.versionName}"
-                else -> "未安装 · 当前无可用发行版本"
-            },
-            packageName = MAIN_PLUGIN_PACKAGE,
-        )
-        (displayedPlugins.keys - visiblePackages).forEach { packageName ->
-            displayedPlugins.remove(packageName)?.let { rows.removeView(it.container) }
-        }
+    private fun catalogNote(snapshot: ManagerSnapshot?): String? = when {
+        !installer.catalogConfigured -> "在线发行目录未配置。"
+        snapshot?.catalogError != null -> "发行目录读取失败：${snapshot.catalogError}"
+        snapshot?.release == null -> "尚未取得在线发行版本。"
+        else -> null
     }
 
-    private fun updatePluginRow(
-        rows: LinearLayout,
-        title: String,
-        detail: String,
-        packageName: String,
-        index: Int
-    ) {
-        val item = displayedPlugins.getOrPut(packageName) {
-            val titleView = label(context, "", 14f, UiColors.background, true)
-            val detailView = label(context, "", 11f, UiColors.panelMuted)
-            val row = horizontal(context).apply {
-                setPadding(context.dp(2), context.dp(8), context.dp(2), context.dp(8))
-                val text = vertical(context)
-                text.addView(titleView, LinearLayout.LayoutParams(-1, context.dp(26)))
-                text.addView(detailView, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-                addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(
-                    label(context, "›", 25f, UiColors.panelMuted, gravity = Gravity.CENTER),
-                    LinearLayout.LayoutParams(context.dp(28), context.dp(42))
-                )
-                setOnClickListener {
-                    selectedPackage = packageName
-                    showPluginActions()
-                }
-                isClickable = true
-            }
-            val container = vertical(context).apply {
-                addView(row, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-                addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
-            }
-            PluginRow(container, titleView, detailView)
+    private fun renderManager(snapshot: ManagerSnapshot) {
+        val status = ocrConnectionStatusText(snapshot.connectionStatus)
+        managerStatus?.apply {
+            text = listOfNotNull(status, catalogNote(snapshot)).joinToString("\n")
+            visibility = View.VISIBLE
         }
-        val titleText = title.take(96)
-        val detailText = detail.take(240)
-        if (item.title.text.toString() != titleText) item.title.text = titleText
-        if (item.detail.text.toString() != detailText) item.detail.text = detailText
-        if (rows.indexOfChild(item.container) != index) {
-            rows.removeView(item.container)
-            rows.addView(item.container, index, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val release = snapshot.release
+        val installedVersion = snapshot.installedVersionCode
+        pluginDetail?.text = when {
+            installedVersion != null -> buildString {
+                append("已安装 versionCode=$installedVersion · $status")
+                if (release != null && release.versionCode > installedVersion) append(" · 可更新至 ${release.versionName}")
+            }
+            release != null -> "未安装 · 可获取 ${release.versionName}"
+            else -> "未安装"
         }
     }
 
@@ -283,9 +224,19 @@ class OcrPreviewScreens(
                 minHeight = context.dp(42)
             }
             addView(managerStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-            displayedPlugins.clear()
-            pluginRows = vertical(context)
-            addView(pluginRows, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(horizontal(context).apply {
+                setPadding(context.dp(2), context.dp(8), context.dp(2), context.dp(8))
+                addView(vertical(context).apply {
+                    addView(label(context, "Freedom OCR", 14f, UiColors.background, true),
+                        LinearLayout.LayoutParams(-1, context.dp(26)))
+                    addView(label(context, "正在读取本机状态…", 11f, UiColors.panelMuted).also { pluginDetail = it },
+                        LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(label(context, "›", 25f, UiColors.panelMuted, gravity = Gravity.CENTER),
+                    LinearLayout.LayoutParams(context.dp(28), context.dp(42)))
+                setOnClickListener { showPluginActions() }
+            }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
             addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
         }
         scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
@@ -431,6 +382,7 @@ class OcrPreviewScreens(
             if (testDialog?.isShowing != true && !disposed) closeTest(openManager = false)
         }
         updateTestControls()
+        beginImageSelection()
     }
 
     private fun beginImageSelection() {
@@ -629,10 +581,9 @@ class OcrPreviewScreens(
     private fun showPluginActions() {
         if (disposed) return
         closePluginActions()
-        val packageName = selectedPackage ?: MAIN_PLUGIN_PACKAGE
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(12)) }
         root.addView(header("OCR 插件操作") { closePluginActions() }, LinearLayout.LayoutParams(-1, context.dp(48)))
-        val title = label(context, packageName, 14f, UiColors.forest, true)
+        val title = label(context, "Freedom OCR", 14f, UiColors.forest, true)
         val status = label(context, "", 12f, UiColors.muted)
         pluginActionStatus = status
         root.addView(title, LinearLayout.LayoutParams(-1, context.dp(32)))
@@ -641,11 +592,11 @@ class OcrPreviewScreens(
         var installAction: String? = null
         val installButton = filledAction(context, "", pale = true) {
             if (!operationBusy) installAction?.let { action ->
-                confirmPluginAction(action) { startPluginInstall(packageName) }
+                confirmPluginAction(action) { startPluginInstall() }
             }
         }
         val uninstallButton = filledAction(context, "卸载插件", pale = true) {
-            if (!operationBusy) confirmPluginAction("卸载 OCR 插件") { requestPluginUninstall(packageName) }
+            if (!operationBusy) confirmPluginAction("卸载 OCR 插件") { requestPluginUninstall() }
         }
         val identityNote = label(context, "安装身份未通过核验；如需卸载，请使用 Android 系统应用设置。", 11f, UiColors.muted)
         listOf(installButton, uninstallButton).forEach {
@@ -653,7 +604,7 @@ class OcrPreviewScreens(
         }
         root.addView(identityNote, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(
-            filledAction(context, "重新扫描", pale = true) { refreshManager(loadCatalog = true) },
+            filledAction(context, "刷新", pale = true) { refreshManager(loadCatalog = true) },
             LinearLayout.LayoutParams(-1, context.dp(48)).apply { bottomMargin = context.dp(8) }
         )
         root.addView(
@@ -662,15 +613,16 @@ class OcrPreviewScreens(
         )
 
         renderPluginActionFields = { snapshot ->
-            val release = snapshot?.releases?.firstOrNull { it.packageName == packageName }
+            val release = snapshot?.release
             val installedVersion = snapshot?.installedVersionCode
-            title.text = release?.title ?: "Freedom OCR"
             status.text = buildString {
-                if (installedVersion != null) append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot?.connectionStatus ?: OcrConnectionStatus.NOT_CONNECTED)}")
-                else append("当前未发现已验证安装。")
+                when {
+                    snapshot == null -> append("正在读取本机状态…")
+                    installedVersion != null -> append("已安装 versionCode=$installedVersion · ${ocrConnectionStatusText(snapshot.connectionStatus)}")
+                    else -> append("当前未发现已安装插件。")
+                }
                 if (release != null) append("\n发行目录版本 ${release.versionName} (${release.versionCode})")
-                else if (installer.catalogConfigured.not()) append("\n在线发行目录未配置。")
-                else append("\n当前无可用发行版本。")
+                else catalogNote(snapshot)?.let { append("\n$it") }
             }
             installAction = if (release != null && (installedVersion == null || release.versionCode >= installedVersion)) {
                 when {
@@ -732,13 +684,13 @@ class OcrPreviewScreens(
         renderPluginActionFields = null
     }
 
-    private fun startPluginInstall(packageName: String) {
+    private fun startPluginInstall() {
         if (disposed || operationBusy) return
         operationBusy = true
         pluginActionStatus?.text = "正在通过 HTTPS 发行目录下载并校验插件…"
         val dialogAtStart = pluginActionsDialog
         networkWorker.submit {
-            val result = runCatching { installer.downloadPluginApk(packageName) }
+            val result = runCatching { installer.downloadPluginApk(MAIN_PLUGIN_PACKAGE) }
             mainHandler.post {
                 operationBusy = false
                 if (disposed ||
@@ -751,7 +703,7 @@ class OcrPreviewScreens(
                     runCatching { installer.requestSystemInstall(activity, apk, INSTALL_REQUEST_CODE) }
                         .fold(onSuccess = { action ->
                             pluginActionStatus?.text = when (action) {
-                                is OcrPluginInstallAction.InstallerOpened -> "已打开 Android 安装确认界面；返回后将重新扫描，不能据此确认安装成功。"
+                                is OcrPluginInstallAction.InstallerOpened -> "已打开 Android 安装确认界面；返回后将刷新，不能据此确认安装成功。"
                                 OcrPluginInstallAction.UnknownSourcesPermissionRequired -> {
                                     apk.file.delete()
                                     "Android 要求先在系统设置中允许本应用请求安装；返回后可再次下载并确认安装。"
@@ -769,14 +721,14 @@ class OcrPreviewScreens(
         }
     }
 
-    private fun requestPluginUninstall(packageName: String) {
+    private fun requestPluginUninstall() {
         try {
-            require(manager.canUninstallPlugin(packageName)) { "安装身份已变化，请重新扫描或使用系统设置" }
+            require(manager.canUninstallPlugin(MAIN_PLUGIN_PACKAGE)) { "安装身份已变化，请刷新或使用系统设置" }
             activity.startActivityForResult(
-                Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")),
+                Intent(Intent.ACTION_DELETE, Uri.parse("package:$MAIN_PLUGIN_PACKAGE")),
                 UNINSTALL_REQUEST_CODE,
             )
-            pluginActionStatus?.text = "已打开 Android 卸载确认界面；返回后将重新扫描。"
+            pluginActionStatus?.text = "已打开 Android 卸载确认界面；返回后将刷新。"
         } catch (failure: Exception) {
             pluginActionStatus?.text = failure.message ?: failure.javaClass.simpleName
         }
@@ -822,7 +774,7 @@ class OcrPreviewScreens(
         pendingManagerRefresh = null
         connectionSubscription?.close()
         connectionSubscription = null
-        displayedPlugins.clear()
+        pluginDetail = null
         closeTest(openManager = false)
         closePluginActions()
         reviewDialog?.dismiss()

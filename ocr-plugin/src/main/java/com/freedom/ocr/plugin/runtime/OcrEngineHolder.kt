@@ -36,9 +36,6 @@ internal class OcrEngineHolder(
     /** Lock-free snapshot for lifecycle callbacks; it never waits on inference ownership. */
     val currentCreationCount: Long get() = engineCreateCount
 
-    @Volatile var isLoaded: Boolean = false
-        private set
-
     internal data class Acquisition(
         val engine: PaddleOCR,
         val detMaxSideLimit: Int,
@@ -125,7 +122,6 @@ internal class OcrEngineHolder(
             Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=PADDLE_CREATE_SUCCESS;durationMs=${SystemClock.elapsedRealtime() - createStartedAt}")
             cachedKey = key
             cachedEngine = created
-            isLoaded = true
             engineCreateCount++
             return Acquisition(created, requestLimit, false, engineCreateCount)
         }
@@ -144,11 +140,10 @@ internal class OcrEngineHolder(
             runCatching { releaseLocked("INFERENCE_TIMEOUT") }.isSuccess
         }
 
-    private fun releaseLocked(reason: String): Boolean {
+    private fun releaseLocked(reason: String) {
         val old = cachedEngine
         cachedEngine = null
         cachedKey = null
-        isLoaded = false
         if (old != null) {
             val startedAt = SystemClock.elapsedRealtime()
             Log
@@ -162,9 +157,7 @@ internal class OcrEngineHolder(
                 Log.e(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_FAILED;reason=$reason;state=QUARANTINED", failure)
                 throw if (failure is OcrNativeCleanupFailure) failure else OcrNativeCleanupFailure("ENGINE", failure)
             }
-            return released.isSuccess
         }
-        return true
     }
 
     internal data class EngineKey(

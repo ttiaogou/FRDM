@@ -600,7 +600,7 @@ class OcrManager private constructor(
 
     /** Serializes startup preflight and OCR requests so one request cannot invalidate another's state. */
     private val operationGate = OcrOperationGate()
-    private val idleHandler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var connectionListener: (() -> Unit)? = null
     private val connectionChanged = Runnable {
         val listener = synchronized(lock) { connectionListener }
@@ -613,7 +613,7 @@ class OcrManager private constructor(
             synchronized(lock) {
                 if (connectionListener === listener) {
                     connectionListener = null
-                    idleHandler.removeCallbacks(connectionChanged)
+                    mainHandler.removeCallbacks(connectionChanged)
                 }
             }
         }
@@ -622,8 +622,8 @@ class OcrManager private constructor(
     /** Caller holds lock. Coalesce UI invalidations, never run a UI callback on a connection worker. */
     private fun notifyConnectionChangedLocked() {
         if (connectionListener == null) return
-        idleHandler.removeCallbacks(connectionChanged)
-        idleHandler.post(connectionChanged)
+        mainHandler.removeCallbacks(connectionChanged)
+        mainHandler.post(connectionChanged)
     }
     private var backgroundPreflightStarted = false
     private var backgroundPreflightThread: Thread? = null
@@ -1009,7 +1009,7 @@ class OcrManager private constructor(
                     throw failure
                 } finally {
                     runCatching { options.extras?.remove(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD) }
-                    runCatching { diagnosticChannel?.finishAsync(idleHandler) }
+                    runCatching { diagnosticChannel?.finishAsync(mainHandler) }
                     try {
                         transfer.finish()
                     } catch (finishFailure: Throwable) {

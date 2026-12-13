@@ -1,11 +1,11 @@
 # Main 检查点
 
-## 当前专项｜PLG-F04 管理界面直接化（候选，CI_PENDING）
+## 当前专项｜PLG-F05-A 固定单插件直接化与无消费者退役（候选，CI_PENDING）
 
-- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `4f653bd463c3b59c7a8e4b22a87dd512c4280520`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F03 固定候选 4f653bd463c3b59c7a8e4b22a87dd512c4280520，CI49069126218 completed/SUCCESS：架构、登记回归、配对 APK 构建及校验上传五 job 成功；CodeQL skipped，真实 Binder 并发及设备 NOT_RUN。
-- 已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F04 候选：R3-05，退役串行的本地→在线→旧快照再次发布及网络持有本地刷新占用。页面原 worker 负责本地读取与图像测试，独立单线程 networkWorker 只承担发行目录与 APK 下载；本地先发布，网络完成在主线程只更新当前快照的 release/error 字段，不覆盖任何本地安装、卸载准入或连接事实。原本地单在途及一个合并刷新保留，网络目录最多一个在途，恢复界面、系统安装卸载结果、测试返回及连接变化只刷新本地，首次进入/用户刷新才读取目录。现有 OcrManager 原锁下单页面可关闭的连接变化通知复用既有主线程 Handler 合并投递，实际 owner 状态变更处触发，页面只读 connectionStatus()/系统安装事实，不以观测、日志或目录作为准入。附着订阅、脱离/销毁释放、两执行器随页面销毁；无轮询、额外连接、平行权威状态或恢复机制。保留现有单图选择自动识别、安全及资源归属。F04 CI_PENDING，真实网络阻塞、界面/Binder 时序及设备 NOT_RUN；F05/F06 待验，不核销。
-- 生产源码净增56行（OcrManager +36、OcrPreviewScreens +20）；新增为当前明确需求所必需的可注销事实通知和独立网络 I/O 生命周期，不新增架构模块。现有测试登记不变；原架构本地优先保护迁至实际两执行路径与最新快照合并，增加原位反例。
-- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F04 节；MAIN-OCR-01、职责归属表及检查点同步。仅授权接口静态核查，无完整本地 Android/Gradle 环境；候选 CI 结果待回读，不冒充实际 UI/Binder/网络并发验证。F05/F06 待施工；临时触发配置仍仅在候选，Main 未授权合入。
+- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `ee0a0e2d09e6e26201da6320051dec1ba6238f90`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F04 固定候选 ee0a0e2d09e6e26201da6320051dec1ba6238f90，CI49070383544 completed/SUCCESS：架构、登记回归、配对 APK 构建及校验上传五 job 成功；CodeQL skipped，真实慢网络、Binder 及设备 NOT_RUN。
+- 已读 AGENTS.md、00/01/11/12/13/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F05-A 候选：F05-04/05/06，固定单插件 UI 原位退役 displayedPlugins/visiblePackages/selectedPackage/PluginRow/updatePluginRow 及动态行排序，单一固定行、固定安装卸载目标、单一发行元数据展示；不改外部发行目录 schema、安装版本/签名/hash 校验及系统确认。首页选择图片并识别打开原对话框后立即走现有 beginImageSelection，保留取消后重新选择和每次选择直接识别一次、图片资源和代次保护。目录尚无结果、未配置及读取失败如实区分，不冒充已确认无发行。退役内部 installedPackageRevision 包装、OcrPluginBinding.markProxyVerified 未消费参数、BoundOcrPlugin 更新描述符无调用依据的 nullable 默认分支、OcrEngineHolder.isLoaded 只写字段和 releaseLocked 无差异 Boolean 返回；保留真实描述符更新、APK 安装代次复核、引擎缓存、释放异常/隔离及生命周期保护。idleHandler 仅原对象更名 mainHandler，原诊断收尾和连接通知保持。无新模块、状态机、线程、缓存或协议变更。原架构用例保留并增加首击打开选择器反例及单插件结构保护，原测试登记不变。F05-A CI_PENDING、真机 NOT_RUN；不提前核销。
+- 生产净删64行（OcrPreviewScreens -48、OcrPluginHost -9、OcrEngineHolder -7、OcrManager 0）。当前累计相对 Main 预计净删325行，实际以候选 Git 差异为准。无完整本地 Android/Gradle 环境；候选 CI 结果待回读，不冒充 UI/Binder/资源并发验证。F05 余项：F05-B（F05-03）下载完成且页面失效时未移交 APK 释放、HTTP 失败出口；F05-C（F05-01/02）同步 getInfo 无完整恢复时间退出保证及已知安装身份失效后旧注册等待；F05-D（F05-07）引擎释放交错、全仓反向残留与九项最终复审；正式发行签名/授权资产及 MPL 对应源可获取性、真实 Android/Binder/网络/设备均保留待验证。最终仅删除候选临时 push 分支触发配置，保留有效发行目录和 URL 验证工作流改动。F06 待验。
+- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F05-A 节；MAIN-OCR-01 原位登记，职责归属表及检查点同步，不提前写核销索引；不合入 Main。
 
 ## 既有专项证据｜三专项统一整合（原记录，CI_PENDING）
 

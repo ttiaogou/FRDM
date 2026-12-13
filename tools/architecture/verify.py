@@ -426,6 +426,9 @@ def ocr_ui_boundary(root):
     assert "connectionButton" not in source and "recognizeButton" not in source, \
         "OCR UI must not keep separate connection or recognize buttons"
     assert 'filledAction(context, "选择图片并识别"' in source, "OCR UI needs a single image recognition entry"
+    test_entry = source.split("private fun showTest()", 1)[1].split("private fun beginImageSelection()", 1)[0]
+    assert "beginImageSelection()" in test_entry, "The management image action must open the picker directly"
+    assert not any(name in source for name in ("displayedPlugins", "visiblePackages", "selectedPackage", "updatePluginRow")), "Fixed OCR management must not retain generic multi-plugin row management"
     selected = re.search(r"(?ms)^    fun onImageSelected\(uri: Uri\?\) \{.*?^    \}", source)
     assert selected is not None and "startRecognition(bitmap, token)" in selected.group(), \
         "A successfully decoded selection must submit OCR directly"
