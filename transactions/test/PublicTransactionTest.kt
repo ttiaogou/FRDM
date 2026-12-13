@@ -1,6 +1,8 @@
 package com.freedom.transactions.navigation
 
 import com.freedom.accessibility.api.*
+import com.freedom.transactions.page.*
+import com.freedom.transactions.conversation.chatBackControl
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.runtime.api.*
@@ -118,27 +120,26 @@ class PublicTransactionTest {
 
     @Test fun returnControlsRequirePageContextAndUniqueClickableTarget() {
         val profile = checkNotNull(PageTree.read(profile()))
-        assertEquals(ScreenBounds(10, 10, 50, 60), backControl(profile, ReturnSource.PROFILE))
-        assertNull(backControl(profile, ReturnSource.CHAT))
+        assertEquals(ScreenBounds(10, 10, 50, 60), profileBackControl(profile))
+        assertNull(chatBackControl(profile))
         val flattened = page(node("", "FrameLayout", children = listOf(
             node("appbar_layout", "LinearLayout"),
             node("tabs", "HorizontalScrollView"),
             node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
         )))
         assertNotNull(profileSurface(flattened))
-        assertEquals(ScreenBounds(10, 10, 50, 60), backControl(checkNotNull(PageTree.read(flattened)), ReturnSource.PROFILE))
+        assertEquals(ScreenBounds(10, 10, 50, 60), profileBackControl(checkNotNull(PageTree.read(flattened))))
         val wrong = node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
-        assertNull(backControl(checkNotNull(PageTree.read(page(node("", "FrameLayout", children = listOf(wrong))))),
-            ReturnSource.PROFILE))
+        assertNull(profileBackControl(checkNotNull(PageTree.read(page(node("", "FrameLayout", children = listOf(wrong)))))))
         val button = node("", "ImageButton", ScreenBounds(10, 10, 50, 60), click = true)
         val chat = page(node("appbar_id", "FrameLayout", children = listOf(
             node("toolbar_id", "ViewGroup", children = listOf(button)))))
-        assertEquals(button.bounds, backControl(checkNotNull(PageTree.read(chat)), ReturnSource.CHAT))
+        assertEquals(button.bounds, chatBackControl(checkNotNull(PageTree.read(chat))))
         val flatChat = page(node("toolbar_id", "ViewGroup", children = listOf(button)))
-        assertEquals(button.bounds, backControl(checkNotNull(PageTree.read(flatChat)), ReturnSource.CHAT))
+        assertEquals(button.bounds, chatBackControl(checkNotNull(PageTree.read(flatChat))))
         val two = page(node("appbar_id", "FrameLayout", children = listOf(
             node("toolbar_id", "ViewGroup", children = listOf(button, button)))))
-        assertNull(backControl(checkNotNull(PageTree.read(two)), ReturnSource.CHAT))
+        assertNull(chatBackControl(checkNotNull(PageTree.read(two))))
     }
 
     @Test fun completeLargePageRetainsNavigationAndComposerEvidence() {
@@ -152,7 +153,7 @@ class PublicTransactionTest {
         val composer = node("editor_layout", "LinearLayout", children = listOf(editor, send))
         val large = page(node("", "FrameLayout", children = listOf(header, composer, deep) +
             List(1200) { node("", "View") }))
-        assertEquals(back.bounds, backControl(checkNotNull(PageTree.read(large)), ReturnSource.CHAT))
+        assertEquals(back.bounds, chatBackControl(checkNotNull(PageTree.read(large))))
         assertEquals(send.bounds, com.freedom.transactions.message.MomoComposer.resolve(large)?.send)
         val partial = large.copy(partialReason = ReadRejection.BUDGET_DEPTH)
         assertNull(PageTree.read(partial))
@@ -229,7 +230,7 @@ class PublicTransactionTest {
 
         val snapshot = partial(editor)
         val surface = checkNotNull(profileSurface(snapshot))
-        assertEquals(back.bounds, backControl(surface.tree, ReturnSource.PROFILE))
+        assertEquals(back.bounds, profileBackControl(surface.tree))
         assertEquals("12345678", profileId(surface).value)
         val offWindow = sampled("decoration", "TextView", 5, truncated = true, text = "prefix",
             bounds = ScreenBounds(-10, 20, 50, 60), textRead = NodeSnapshot.FieldRead.TRUNCATED)
@@ -259,7 +260,7 @@ class PublicTransactionTest {
         assertNull(PageTree.read(snapshot.copy(partialReason = ReadRejection.STALE)))
 
         val duplicate = sampled("iv_back", "ImageView", 5, bounds = back.bounds, click = true)
-        assertNull(backControl(checkNotNull(PageTree.read(partial(editor, listOf(duplicate)))), ReturnSource.PROFILE))
+        assertNull(profileBackControl(checkNotNull(PageTree.read(partial(editor, listOf(duplicate))))))
         val conflictingId = sampled("tv_user_id", "TextView", 5, text = "87654321")
         val conflict = profileId(checkNotNull(profileSurface(partial(editor, listOf(conflictingId)))))
         assertTrue(conflict.conflict)
@@ -375,7 +376,8 @@ class PublicTransactionTest {
     }
 
     @Test fun builtInReturnParsesPreparationOnceAndRechecksFreshControlIndependently() {
-        for (source in ReturnSource.entries) {
+        for (chat in listOf(true, false)) {
+            val locate: (PageTree) -> ScreenBounds? = if (chat) ::chatBackControl else ::profileBackControl
             val originalBounds = ScreenBounds(10, 10, 50, 60)
             val changedBounds = ScreenBounds(20, 20, 55, 65)
             class CountedChildren(private val nodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
@@ -390,15 +392,11 @@ class PublicTransactionTest {
             }
             fun sample(bounds: List<ScreenBounds>, version: Long): Pair<PageSnapshot, CountedChildren> {
                 val controls = bounds.map { region ->
-                    when (source) {
-                        ReturnSource.CHAT -> node("back", "ImageButton", region, click = true)
-                        ReturnSource.PROFILE -> node("iv_back", "ImageView", region, click = true)
-                    }
+                    if (chat) node("back", "ImageButton", region, click = true)
+                    else node("iv_back", "ImageView", region, click = true)
                 }
-                val branch = when (source) {
-                    ReturnSource.CHAT -> node("toolbar_id", "ViewGroup", children = controls)
-                    ReturnSource.PROFILE -> node("rl_toolbar", "RelativeLayout", children = controls)
-                }
+                val branch = if (chat) node("toolbar_id", "ViewGroup", children = controls)
+                    else node("rl_toolbar", "RelativeLayout", children = controls)
                 val root = node("root", "FrameLayout", children = listOf(branch))
                 // NodeSnapshot copies constructor lists. Install a read-only counting
                 // list over the already detached children only in this JVM fixture.
@@ -454,7 +452,9 @@ class PublicTransactionTest {
                     }
                 } as PublicRuntime
                 val nav = Navigation(gateway, TransactionAction(gateway))
-                assertNull(nav.returnTo(auth, source, ActionStep(), { true }, { false }))
+                assertNull(nav.returnToComponent(auth, ActionStep(), { true }, { false },
+                    { _, tree -> locate(tree) },
+                    { fresh -> PageTree.read(fresh, requireText = false)?.let(locate) }))
                 assertEquals("One structural traversal during preparation", 1, initialReads.traversals)
                 val expectedSubmissions = if (initialBounds.size == 1) 1 else 0
                 assertEquals(expectedSubmissions, submissions)
@@ -731,23 +731,25 @@ class PublicTransactionTest {
             val independentlyConfirmed = checkNotNull(nav.confirmed(auth, current, from))
             assertTrue(independentlyConfirmed.version > current.version)
             assertTrue(independentlyConfirmed.capturedAtMillis >= current.capturedAtMillis + 500L)
-            val back = checkNotNull(backControl(checkNotNull(PageTree.read(independentlyConfirmed)), ReturnSource.PROFILE))
+            val back = checkNotNull(profileBackControl(checkNotNull(PageTree.read(independentlyConfirmed))))
             val step = ActionStep()
             assertEquals(GestureStatus.NOT_DISPATCHED, actionConsumer.tap(auth, independentlyConfirmed, back, step) { fresh ->
-                PageTree.read(fresh)?.let { backControl(it, ReturnSource.PROFILE) }
+                PageTree.read(fresh)?.let(::profileBackControl)
             })
             assertFalse(step.submitted)
             assertEquals(ActionResult.Reason.ACTION_CHANNEL_BUSY, step.rejection)
             assertTrue(requests.isEmpty())
             assertFalse(facts.any { it.kind == RuntimeFactKind.WAIT_STARTED || it.kind == RuntimeFactKind.WAIT_ENDED })
             assertEquals(firstStatus, actionConsumer.tap(auth, independentlyConfirmed, back, step) { fresh ->
-                PageTree.read(fresh)?.let { backControl(it, ReturnSource.PROFILE) }
+                PageTree.read(fresh)?.let(::profileBackControl)
             })
             assertTrue(step.submitted)
             assertTrue(from(checkNotNull(nav.settledTransition(auth, from, to))))
             assertEquals(1, requests.size)
             assertFalse(runtime.isCurrent(root))
-            val returned = checkNotNull(nav.returnTo(auth, ReturnSource.PROFILE, step, from, to))
+            val returned = checkNotNull(nav.returnToComponent(auth, step, from, to,
+                { _, tree -> profileBackControl(tree) },
+                { fresh -> PageTree.read(fresh, requireText = false)?.let(::profileBackControl) }))
             assertTrue(to(returned))
             assertFalse(step.submitted)
             assertNull(step.status)

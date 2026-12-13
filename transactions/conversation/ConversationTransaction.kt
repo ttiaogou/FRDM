@@ -8,7 +8,8 @@ import com.freedom.gesture.api.GestureStatus
 import com.freedom.message.api.*
 import com.freedom.runtime.api.*
 import com.freedom.transactions.message.*
-import com.freedom.transactions.navigation.*
+import com.freedom.transactions.navigation.Navigation
+import com.freedom.transactions.page.*
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.profile.*
@@ -120,6 +121,17 @@ internal fun ChatSurface.matchesOrigin(name: String, window: Int?, anchors: Set<
  * to the message transaction's existing pre-input, pre-send and receipt checks. */
 internal fun ChatSurface.matchesMessageTarget(name: String, window: Int): Boolean =
     title == normalizedName(name) && windowId == window
+
+internal fun chatBackControl(tree: PageTree): ScreenBounds? {
+    val w = tree.window
+    return tree.visible.singleOrNull { e ->
+        tree.usable(e) && e.node.clickable &&
+            e.kind == "ImageButton" &&
+            (e.ancestor("toolbar_id") || e.ancestor("appbar_id")) &&
+            e.node.bounds.right <= w.left + (w.right - w.left) / 3 &&
+            e.node.bounds.bottom <= w.top + (w.bottom - w.top) / 5
+    }?.node?.bounds
+}
 
 internal fun chatSurface(page: PageSnapshot): ChatSurface? {
     val structure = MessageParser.chatPageStructure(page) ?: return null
@@ -339,7 +351,9 @@ internal class ConversationTransactionImpl(
                 final = ConversationResult(outcome, result.reason)
             }
             val outcome = checkNotNull(final)
-            val returned = nav.returnTo(auth, ReturnSource.CHAT, back, { sameChat(it) != null }, selected.sourceMatches)
+            val returned = nav.returnToComponent(auth, back, { sameChat(it) != null }, selected.sourceMatches,
+                { _, tree -> chatBackControl(tree) },
+                { fresh -> PageTree.read(fresh, requireText = false)?.let(::chatBackControl) })
                 ?: return outcome
             val status = when (outcome.outcome) {
                 ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY -> ChildResult.Status.COMPLETED

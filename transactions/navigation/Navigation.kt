@@ -5,146 +5,9 @@ import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
+import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.isLocalTreeLimitation
 import kotlin.random.Random
-
-/** Detached current-page tree, never a live platform node. */
-internal const val MOMO = "com.immomo.momo"
-
-internal fun ReadRejection.isLocalTreeLimitation() = when (this) {
-    ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_NODES,
-    ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD,
-    ReadRejection.BUDGET_TIME, ReadRejection.NODE_UNAVAILABLE,
-    ReadRejection.NOT_TARGET -> true
-    else -> false
-}
-
-internal fun ScreenBounds.valid() = left < right && top < bottom
-
-internal fun ScreenBounds.contains(other: ScreenBounds) =
-    valid() &&
-        other.valid() &&
-        left <= other.left &&
-        top <= other.top &&
-        right >= other.right &&
-        bottom >= other.bottom
-
-internal class Entry(
-    val node: NodeSnapshot,
-    val parents: List<NodeSnapshot>
-) {
-    val id get() = node.viewId
-        ?.takeIf { it.startsWith("$MOMO:id/") }
-        ?.substringAfterLast('/')
-        .orEmpty()
-    val kind get() = node.className?.substringAfterLast('.').orEmpty()
-
-    fun below(other: Entry) = other.node in parents
-
-    fun childOf(other: Entry) = parents.lastOrNull() === other.node
-
-    fun ancestor(id: String) = parents.any { it.viewId == "$MOMO:id/$id" }
-
-    fun label() = node.text?.trim()?.takeIf { it.isNotBlank() } ?: node.contentDescription?.trim().orEmpty()
-}
-
-internal class PageTree private constructor(
-    val page: PageSnapshot,
-    val entries: List<Entry>
-) {
-    val window get() = page.window.bounds
-    val visible by lazy { entries.filter { it.node.visibleToUser && it.node.bounds.valid() } }
-
-    fun usable(e: Entry) =
-        e.node.visibleToUser &&
-            e.node.enabled &&
-            window.contains(e.node.bounds) &&
-            e.parents.none { it.password || it.editable } &&
-            !e.node.password &&
-            !e.node.editable
-
-    companion object {
-        // Geometry-only callers already confirm their source/identity separately.
-        // Other consumers retain the full text evidence used by their parsers.
-        fun read(page: PageSnapshot, requireText: Boolean = true): PageTree? {
-            if (page.window.packageName != MOMO ||
-                !page.window.isActive ||
-                !page.window.bounds.valid()
-            ) return null
-            val partial = page.partialReason != null
-            if (partial && (page.sampledRevisionsUnchanged != true ||
-                    page.partialReason?.isLocalTreeLimitation() != true)
-            ) return null
-            val entries = ArrayList<Entry>()
-            var localOmission = false
-
-            fun visit(n: NodeSnapshot, parents: List<NodeSnapshot>): Boolean {
-                if (!partial && n.truncated) return false
-                if (partial) {
-                    // Profile identity also inspects raw siblings. The excluded
-                    // root's class and ID must therefore still be known.
-                    if (n.classNameRead != NodeSnapshot.FieldRead.COMPLETE ||
-                        n.viewIdRead != NodeSnapshot.FieldRead.COMPLETE
-                    ) return false
-                    if (n.password || n.editable) {
-                        // Only the descendants already excluded by this parser
-                        // may be missing. Do not infer exclusion for an unknown slot.
-                        if (n.text != null || n.contentDescription != null ||
-                            n.textRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.SUPPRESSED) ||
-                            n.contentDescriptionRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.SUPPRESSED)
-                        ) return false
-                        if (n.truncated) {
-                            if (n.directChildrenComplete != false || n.childGaps.isEmpty() ||
-                                n.childGaps.any { !it.reason.isLocalTreeLimitation() }
-                            ) return false
-                            localOmission = true
-                        } else if (n.directChildrenComplete != true || n.childGaps.isNotEmpty()) return false
-                        if (!n.password) entries += Entry(n, parents)
-                        return true
-                    }
-                    if (n.directChildrenComplete != true || n.childGaps.isNotEmpty()) return false
-                    if (n.textRead != NodeSnapshot.FieldRead.COMPLETE ||
-                        n.contentDescriptionRead != NodeSnapshot.FieldRead.COMPLETE
-                    ) {
-                        if (requireText || n.textRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.TRUNCATED) ||
-                            n.contentDescriptionRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.TRUNCATED)
-                        ) return false
-                        localOmission = true
-                    }
-                }
-                if (n.password || parents.any { it.password || it.editable }) return true
-                entries += Entry(n, parents)
-                return n.children.all { visit(it, parents + n) }
-            }
-            if (!visit(page.nodes, emptyList()) || partial && !localOmission) return null
-            // A detached structural proof is not a current page or write grant.
-            return PageTree(page, entries)
-        }
-    }
-}
-
-internal enum class ReturnSource { CHAT, PROFILE }
-
-internal fun backControl(
-    tree: PageTree,
-    source: ReturnSource
-): ScreenBounds? {
-    val w = tree.window
-    val visible = tree.visible
-    val profileHeader = visible.any { it.id == "appbar_layout" || it.id == "personal_root_image" }
-    return visible.singleOrNull { e ->
-        if (!tree.usable(e) || !e.node.clickable) return@singleOrNull false
-        when (source) {
-            ReturnSource.CHAT ->
-                e.kind == "ImageButton" &&
-                    (e.ancestor("toolbar_id") || e.ancestor("appbar_id")) &&
-                    e.node.bounds.right <= w.left + (w.right - w.left) / 3 &&
-                    e.node.bounds.bottom <= w.top + (w.bottom - w.top) / 5
-            ReturnSource.PROFILE ->
-                e.kind == "ImageView" && e.id == "iv_back" &&
-                    (profileHeader || e.ancestor("rl_toolbar"))
-        }
-    }?.node?.bounds
-}
 
 /** Navigation owns page transition evidence and verified return decisions.
  * The caller's action consumer owns local receipt association; no independent authorization. */
@@ -249,28 +112,16 @@ internal class Navigation(
         return confirmed(auth, first) { side(it) == arrived }
     }
 
-    fun returnTo(
-        auth: OperationAuthorization,
-        source: ReturnSource,
-        step: ActionStep,
-        sourceMatches: (PageSnapshot) -> Boolean,
-        destination: (PageSnapshot) -> Boolean
-    ): PageSnapshot? = returnWithControl(
-        auth, step, sourceMatches, destination,
-        { _, tree -> backControl(tree, source) },
-        { fresh -> PageTree.read(fresh, requireText = false)?.let { backControl(it, source) } }
-    )
-
     fun returnToComponent(
         auth: OperationAuthorization,
         step: ActionStep,
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean,
         control: (PageSnapshot) -> ScreenBounds?
-    ): PageSnapshot? = returnWithControl(auth, step, sourceMatches, destination,
+    ): PageSnapshot? = returnToComponent(auth, step, sourceMatches, destination,
         { page, _ -> control(page) }, control)
 
-    private fun returnWithControl(
+    internal fun returnToComponent(
         auth: OperationAuthorization,
         step: ActionStep,
         sourceMatches: (PageSnapshot) -> Boolean,
@@ -296,7 +147,7 @@ internal class Navigation(
             if (completedWithoutReturn)
                 runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", RuntimeFactNature.FAULT)
         }
-        // The structure gate and the built-in return locator consume this same sample.
+        // The structure gate and the caller's tree-based return locator consume this same sample.
         val tree = PageTree.read(page, requireText = false) ?: run {
             runtime.reportPageFact(auth, "RETURN_TREE_UNAVAILABLE", RuntimeFactNature.ANOMALY)
             return null

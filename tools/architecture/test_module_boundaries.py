@@ -767,7 +767,7 @@ class ModuleBoundariesTest(unittest.TestCase):
     def test_message_transaction_cannot_create_parallel_authority_or_module_owners(self):
         module = self.root / "transactions"
         for name in ("message/MessageTransaction.kt", "message/MomoComposer.kt", "test/MessageTransactionTest.kt",
-                     "navigation/Navigation.kt", "navigation/MessageInbox.kt", "profile/ProfileTransaction.kt",
+                     "navigation/Navigation.kt", "page/MessageInbox.kt", "page/PageTree.kt", "profile/ProfileTransaction.kt",
                      "action/TransactionAction.kt",
                      "conversation/ConversationTransaction.kt", "test/PublicTransactionTest.kt",
                      "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
@@ -814,7 +814,26 @@ class ModuleBoundariesTest(unittest.TestCase):
         navigation.write_text("internal class ActionStep {}", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Duplicate action consumer or checkpoint"):
             verify.transaction_boundary(self.root)
+        navigation.write_text("internal class PageTree {}", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Duplicate shared page tree"):
+            verify.transaction_boundary(self.root)
+        navigation.write_text("internal enum class ReturnSource { CHAT }", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Retired navigation page API"):
+            verify.transaction_boundary(self.root)
+        navigation.write_text("fun chatBackControl() = null", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Navigation must not own dedicated return locators"):
+            verify.transaction_boundary(self.root)
         navigation.write_text("package com.freedom.transactions.navigation", encoding="utf-8")
+        tree = module / "page/PageTree.kt"
+        tree.write_text("import com.freedom.transactions.navigation.Navigation", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Shared page dependency bypass"):
+            verify.transaction_boundary(self.root)
+        tree.write_text("package com.freedom.transactions.page", encoding="utf-8")
+        old_inbox = module / "navigation/MessageInbox.kt"
+        old_inbox.write_text("package com.freedom.transactions.navigation", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Retired navigation inbox path"):
+            verify.transaction_boundary(self.root)
+        old_inbox.unlink()
         adapter = module / "dynamic/DynamicText.kt"
         adapter.write_text("import com.freedom.runtime.api.CaptureRuntime\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")
         verify.transaction_boundary(self.root)
@@ -1139,8 +1158,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             with self.subTest(path=path, source=source), self.assertRaises(AssertionError):
                 verify.business_capability_boundary(self.root, [path])
         positives = {
-            "transactions/navigation/Navigation.kt": ("internal enum class ReturnSource { CHAT }\n"
-                "interface ComponentReturn {\n    fun onActionResult(receipt: Receipt)\n"
+            "transactions/navigation/Navigation.kt": ("interface ComponentReturn {\n    fun onActionResult(receipt: Receipt)\n"
                 "    fun returnTo(): PageSnapshot?\n}\ninternal class ComponentReturnImpl : ComponentReturn"),
             "app/src/main/java/com/freedom/ui/home/HomePage.kt": "(context.applicationContext as FreedomApplication).runtime",
             "business/example/Example.kt": "val child: ConversationTransaction",

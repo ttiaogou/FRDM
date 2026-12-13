@@ -1,8 +1,12 @@
 # Main 检查点
 
+## NAV-P3B 共享页面结构与专属定位归位（候选 CI_PENDING；设备 NOT_RUN）
+
+- 基线 `a3fdd67cdb1b7df153f673dab63c9b9e7dbe7fe7` CI49107120772 SUCCESS，G07A工程通过；用户已独立批准page目录。原PageTree/Entry/MOMO/几何/局部缺失分类迁入page/PageTree.kt，MessageInbox.kt仅包变更并实际删除旧路径，原requireText/requireRows、raw与过滤树合同不合并。CHAT/PROFILE原条件分别进入ConversationTransaction/ProfileTransaction专属locator；原ReturnSource/backControl/returnTo适配退役，共用原returnToComponent单流程，内部树/新鲜locator参数接线、不增公开接口，保留准备一次解析与独立fresh、原结构门禁、真实回读及全部安全条件。私聊/招呼双消费者、Gradle、原测试与架构准入/旧路径反证原位迁移；实际CI待验证。G07C、P4未施工；原始包未定位、设备未测，未核销；main与工作流不改。
+
 ## NAV-P3A 同样本重复解析消除（候选 CI_PENDING；设备 NOT_RUN）
 
-- 基线 `e8c692d12e2d26c4b221f34ff4fbc9e3b1b7a4aa` CI49105858423 SUCCESS（架构、全模块、登记及非法编译反证、双APK与签名交付；CodeQL原配置SKIPPED）。G07A：原 Navigation.returnTo 的CHAT/PROFILE初次PageTree门禁与backControl同一样本双解析，现一次PageTree供两者消费；私有共用流程保留现有结构门禁、原专用ComponentReturn接口和调用者专用locator、新样本独立解析及来源排他、当前页与最终运行层写权校验、原两次确认与等待。不引入跨样本缓存，不增加公开入口，不提前删除整树门禁。新增原PublicTransactionTest遍历计数与原/变化/消失/歧义控件反例，登记原位；测试代理直接执行真实locator，不冒充物理派发。首候选 4c9d1bd35418fad2b5ae986cab39b2ad4e2cf6bc CI49106640817 FAILURE：架构与双APK成功；job151056682704 的 transactions:testDebugUnitTest 78项中1项失败，PublicTransactionTest.kt:448 fresh遍历计数断言。源码 NodeSnapshot.children = Collections.unmodifiableList(ArrayList(children))，构造时复制计数列表，原计数未观测实际解析；仅JVM夹具以反射安装只读计数列表包装原不可变children，断言零起点和两次真实PageTree.read正控制，原准备一次/独立fresh一次/歧义零提交及各控件断言不改。无生产、工作流或登记变化。用户已独立批准G07B page目录与迁移，但原第63节及89节规定A通过后实施B；修正版CI_PENDING，G07B暂未施工，G07C不施工。原始故障包仍未取得、设备NOT_RUN，暂不核销。工作流及main不改。
+- 基线 `e8c692d12e2d26c4b221f34ff4fbc9e3b1b7a4aa` CI49105858423 SUCCESS（架构、全模块、登记及非法编译反证、双APK与签名交付；CodeQL原配置SKIPPED）。G07A：原 Navigation.returnTo 的CHAT/PROFILE初次PageTree门禁与backControl同一样本双解析，现一次PageTree供两者消费；私有共用流程保留现有结构门禁、原专用ComponentReturn接口和调用者专用locator、新样本独立解析及来源排他、当前页与最终运行层写权校验、原两次确认与等待。不引入跨样本缓存，不增加公开入口，不提前删除整树门禁。新增原PublicTransactionTest遍历计数与原/变化/消失/歧义控件反例，登记原位；测试代理直接执行真实locator，不冒充物理派发。首候选 4c9d1bd35418fad2b5ae986cab39b2ad4e2cf6bc CI49106640817 FAILURE：架构与双APK成功；job151056682704 的 transactions:testDebugUnitTest 78项中1项失败，PublicTransactionTest.kt:448 fresh遍历计数断言。源码 NodeSnapshot.children = Collections.unmodifiableList(ArrayList(children))，构造时复制计数列表，原计数未观测实际解析；仅JVM夹具以反射安装只读计数列表包装原不可变children，断言零起点和两次真实PageTree.read正控制，原准备一次/独立fresh一次/歧义零提交及各控件断言不改。无生产、工作流或登记变化。用户已独立批准G07B page目录与迁移，但原第63节及89节规定A通过后实施B；修正版 CI49107120772 SUCCESS，G07B候选施工见上，G07C不施工。原始故障包仍未取得、设备NOT_RUN，暂不核销。工作流及main不改。
 
 ## NAV-P2 通用事务动作消费与导航分离（固定候选 CI49105858423 SUCCESS；设备 NOT_RUN）
 

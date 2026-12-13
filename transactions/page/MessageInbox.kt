@@ -1,4 +1,4 @@
-package com.freedom.transactions.navigation
+package com.freedom.transactions.page
 
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead

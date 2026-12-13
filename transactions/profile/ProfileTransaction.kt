@@ -5,7 +5,8 @@ import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
-import com.freedom.transactions.navigation.*
+import com.freedom.transactions.navigation.Navigation
+import com.freedom.transactions.page.*
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
@@ -18,6 +19,16 @@ internal class ProfileSurface(
     val tree: PageTree,
     val pager: Entry?
 )
+
+internal fun profileBackControl(tree: PageTree): ScreenBounds? {
+    val visible = tree.visible
+    val profileHeader = visible.any { it.id == "appbar_layout" || it.id == "personal_root_image" }
+    return visible.singleOrNull { e ->
+        tree.usable(e) && e.node.clickable &&
+            e.kind == "ImageView" && e.id == "iv_back" &&
+            (profileHeader || e.ancestor("rl_toolbar"))
+    }?.node?.bounds
+}
 
 internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? {
     val tree = PageTree.read(page, requireText = false) ?: return null
@@ -391,9 +402,11 @@ internal class ProfileTransaction(
             if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
                 runCatching { runtime.reportPageFact(auth, "PROFILE_ID_" + result.outcome.name,
                     if (result.outcome == ProfileOutcome.MISSING) RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY) }
-            val returned = nav.returnTo(
-                auth, ReturnSource.PROFILE, back,
-                { it.window.windowId == profileWindow && profileSurface(it, requireText = false) != null }, origin
+            val returned = nav.returnToComponent(
+                auth, back,
+                { it.window.windowId == profileWindow && profileSurface(it, requireText = false) != null }, origin,
+                { _, tree -> profileBackControl(tree) },
+                { fresh -> PageTree.read(fresh, requireText = false)?.let(::profileBackControl) }
             )
                 ?: return result
             val ok = runtime.completeChild(auth, returned.version, result.completion())

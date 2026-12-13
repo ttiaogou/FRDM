@@ -18,7 +18,7 @@ import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.navigation.createComponentReturn
-import com.freedom.transactions.navigation.messageInboxWorkspace
+import com.freedom.transactions.page.messageInboxWorkspace
 import java.util.UUID
 
 /** Sole process construction entry. Configuration is read only when a new root starts. */
