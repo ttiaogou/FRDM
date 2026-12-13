@@ -1,6 +1,8 @@
 # Main 检查点
 
-## OCR 原生故障专项｜单元四（候选 CI_PENDING；设备 NOT_RUN）
+## OCR 原生故障专项｜单元四（原候选 CI_SUCCESS；整合 CI_PENDING；设备 NOT_RUN）
+
+- 最终整合：原候选 19673a24c37d1dcce19cd0163d79be3cc3333560 的CI49093103113 SUCCESS，架构52项通过、全模块Gradle执行成功、双APK及交付job成功，CodeQL原配置跳过。最新main 46e0bb58862d08626c8132b61fd0767ed8feb5f0 自共同基线仅更新AGENTS.md及00分片，两文件与专项22文件无交集；完整重读新版AGENTS及适用分片。保留main两份规范原Blob与专项全部7个提交，整合候选重新CI。B07原42项保留、新增9项均登记；RuntimeAuthorizationTest原40项保留，两个夹具仅同步时序；A01原禁止终止测试按已批准方案B迁移，原禁止反例保留并增加受限退出反例。设备NOT_RUN，首次故障触发未确认，MAIN-OCR-01不核销；不合入main。
 
 - 仓库ttiaogou/FRDM；main仍为424b2d6745a229d4807272cd25b5201e03748ec9；四单元施工基线cd86f9fd129af25d8110384d61f3ba7982d8256f。单元三CI49090439410 SUCCESS，前序各单元CI均通过，CodeQL原配置跳过。正式候选原领先6提交、无分叉；临时验证工作流不进入正式树。完整重读AGENTS及00/01/11/12/13/14/15分片，职责表1–4。
 - 正反交叉复核：固定20个原SDK源中的6项本地适配、14项生成，当前树无重叠路径；宿主OcrManager/OcrPluginHost/OcrRuntimeFacts、IPC及Manifest无专项变更；原物理槽、真实Binder死亡、有限重连、签名/代次核验、旧请求不重放继续有效。退出与安全退役只由故障身份CAS裁决，未增加线程或第二恢复体系。
