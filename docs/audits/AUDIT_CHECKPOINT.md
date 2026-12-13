@@ -2,7 +2,7 @@
 
 ## NAV-P1 公共导航提交语义权威（候选 CI_PENDING；设备 NOT_RUN）
 
-- 基线 main `f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42`，原基线 CI49095336743 SUCCESS；独立 `work/public-navigation-20261213`。原处拆分预约前拒绝与预约后不确定，不增加恢复机制、等待、调度器或写权；原真实回执与排空、发送独立回读不变。原拒绝等待、同步回执与真实异步等待测试迁移，新增运行层五种引擎返回/异常组合、消息 worker 明确未受理及未知结果持久化/回读保护，登记原位更新。候选未执行本地 Gradle/CI；不修改工作流，原始导航故障包未定位，设备 NOT_RUN。禁止提前核销或进入 P2；保留以下并行工程历史及有效未结事项。
+- 基线 main `f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42`，原基线 CI49095336743 SUCCESS；独立 `work/public-navigation-20261213`。原处拆分预约前拒绝与预约后不确定，不增加恢复机制、等待、调度器或写权；原真实回执与排空、发送独立回读不变。原拒绝等待、同步回执与真实异步等待测试迁移，新增运行层五种引擎返回/异常组合、消息 worker 明确未受理及未知结果持久化/回读保护，登记原位更新。首次候选 960855f0748a71076276b844abf439224da0f4b8 CI49102763653 FAILURE：架构与OCR APK通过；job151044419635及151044484762均在 runtime:compileDebugKotlin 因 SubmissionUnknown 误声明于 Admission 而失败，后续模块测试/交付未完成。原位将声明移回 ActionResult，Admission 恢复基线原文，其他生产逻辑和测试不改。用户批准临时分支自动触发：仅在现有 workflow push.branches 加入 work/public-navigation-20261213，正式整合前必须恢复 main 原触发配置。修正版 CI_PENDING，原始导航故障包未定位，设备 NOT_RUN。禁止提前核销或进入 P2；保留以下并行工程历史及有效未结事项。
 
 ## OCR 原生故障专项｜单元四（原候选 CI_SUCCESS；整合 CI_PENDING；设备 NOT_RUN）
 

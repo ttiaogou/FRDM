@@ -119,10 +119,6 @@ sealed interface Admission {
         val lease: OperationLease
     ) : Admission
 
-    /** The runtime reserved this request but the engine submission did not return a definite result. */
-    data class SubmissionUnknown(val actionId: String) : ActionResult
-
-    /** This request was not accepted. No receipt is expected for it. */
     data class Rejected(
         val reason: Reason
     ) : Admission
@@ -192,6 +188,10 @@ sealed interface ActionResult {
         val actionId: String
     ) : ActionResult
 
+    /** The runtime reserved this request but the engine submission did not return a definite result. */
+    data class SubmissionUnknown(val actionId: String) : ActionResult
+
+    /** This request was not accepted. No receipt is expected for it. */
     data class Rejected(
         val reason: Reason
     ) : ActionResult
