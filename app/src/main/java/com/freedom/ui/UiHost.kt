@@ -32,6 +32,8 @@ class UiHost(
     private val onOcrImagePicker: () -> Boolean,
     private val onOcrSystemInstall: (File, () -> OcrPluginInstallAction) -> OcrPluginInstallAction,
     private val onSystemBarsDark: (Boolean) -> Unit,
+    onImageImport: (() -> Unit)? = null,
+    onImageClear: (() -> Unit)? = null,
 ) : FrameLayout(context) {
     private lateinit var homePage: HomePage
     private var ocrScreens: OcrPreviewScreens? = null
@@ -68,6 +70,8 @@ class UiHost(
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
             onOpenExport = onExport,
+            onImageImport = onImageImport,
+            onImageClear = onImageClear,
             onUiEvent = onUiEvent
         )
         addView(homePage, LayoutParams(-1, -1))
@@ -229,7 +233,10 @@ class UiHost(
         ocrScreens?.onSystemPackageResult(requestCode, resultCode, data)
     }
 
+    fun refreshFollowUpSettings() = homePage.refreshFollowUpSettings()
+
     fun onHostResumed() {
+        refreshFollowUpSettings()
         refreshFloatingState()
         settingsMenu?.onHostResumed()
         ocrScreens?.onHostResumed()

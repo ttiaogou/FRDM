@@ -654,7 +654,8 @@ class ConversationData internal constructor(
         val old = s.privateReplies.singleOrNull { it.scope == scope }
             ?: return@synchronized PrivateReplyFollowUps.Progress()
         val next = old.copy(
-            image = if (imageDue && old.image == PrivateReplyFollowUps.Status.NOT_DUE)
+            image = if (imageDue && old.image == PrivateReplyFollowUps.Status.NOT_DUE &&
+                old.interception != PrivateReplyFollowUps.Status.COMPLETED)
                 PrivateReplyFollowUps.Status.PENDING else old.image,
             interception = if (interceptionDue && old.interception == PrivateReplyFollowUps.Status.NOT_DUE)
                 PrivateReplyFollowUps.Status.PENDING else old.interception

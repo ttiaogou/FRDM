@@ -73,7 +73,8 @@
       "cases": [
         "emptyIntegerUsesZeroAndRejectsOverflow",
         "packageNameFeedbackChecksOnlyTheEnteredFormat",
-        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe"
+        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe",
+        "privateReplyThresholdKeepsImageBeforeInterceptionAndRequiresResource"
       ],
       "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
     },

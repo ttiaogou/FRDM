@@ -35,4 +35,17 @@ class HomeInputValidationTest {
         assertTrue(greetingCardPage(false, -48f, 0f, 48f))
         assertFalse(greetingCardPage(true, 48f, 0f, 48f))
     }
+    @Test fun privateReplyThresholdKeepsImageBeforeInterceptionAndRequiresResource() {
+        fun settings(image: Int, interception: Int, resources: Set<String> = setOf("media")) =
+            com.freedom.PrivateReplyConfiguration.Settings(image, interception, resources)
+        assertNull(settings(3, 3).validationError())
+        assertNull(settings(3, 5).validationError())
+        assertNull(settings(3, 0).validationError())
+        assertNull(settings(0, 3, emptySet()).validationError())
+        assertNull(settings(0, 0, emptySet()).validationError())
+        assertTrue(settings(5, 3).validationError() != null)
+        assertTrue(settings(3, 0, emptySet()).validationError() != null)
+        assertTrue(settings(-1, 0).validationError() != null)
+    }
+
 }
