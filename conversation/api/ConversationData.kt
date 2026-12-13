@@ -47,7 +47,8 @@ interface ConversationReplies {
         unreadCount: Int? = null,
         latestIncomingRowIndex: Int? = null,
         replyRequested: Boolean = unreadCount != null || latestIncomingRowIndex != null,
-        admitted: LatestObservation? = null
+        admitted: LatestObservation? = null,
+        onAlignmentEvidence: ((String, Map<String, String>) -> Unit)? = null
     ): LatestObservation?
 
     fun enqueue(request: ReplyRequest): ReplyTask
@@ -347,9 +348,20 @@ class ConversationData internal constructor(
         unreadCount: Int?,
         latestIncomingRowIndex: Int?,
         replyRequested: Boolean,
-        admitted: LatestObservation?
-    ): LatestObservation? =
-        synchronized(lock) {
+        admitted: LatestObservation?,
+        onAlignmentEvidence: ((String, Map<String, String>) -> Unit)?
+    ): LatestObservation? {
+        // Temporary T1 facts are bounded and published only after the data lock.
+        val facts = onAlignmentEvidence?.let { mutableListOf<Pair<String, Map<String, String>>>() }
+        fun record(reason: String, fields: () -> Map<String, String> = { emptyMap() }) {
+            facts?.let { runCatching { it.add(reason to fields()) } }
+        }
+        fun rejected(reason: String): LatestObservation? {
+            record(reason)
+            return null
+        }
+        try {
+        return synchronized(lock) {
             val at = now();
             val s = state(at)
             if (evidence.size > MAX_MESSAGES) fail(DataError.CAPACITY)
@@ -358,7 +370,7 @@ class ConversationData internal constructor(
             ) fail(DataError.INVALID_EVIDENCE)
             if (evidence.any { it.stableMessageId != null || it.direction == Direction.UNKNOWN } ||
                 unreadCount != null && unreadCount <= 0
-            ) return@synchronized null
+            ) return@synchronized rejected("T1_ALIGN_INVALID_FRESH")
             val current = evidence.sortedBy { it.rowIndex }
             // A caller may identify the latest incoming row by independently verified preview evidence.
             // This is a row boundary, not a guessed unread quantity.
@@ -368,11 +380,11 @@ class ConversationData internal constructor(
                     (current.last().qualifiedText() == null &&
                         !(current.last().kind == Kind.EMOJI &&
                             !current.last().rawText.isNullOrBlank())))
-            ) return@synchronized null
+            ) return@synchronized rejected("T1_ALIGN_PREVIEW_UNPROVEN")
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
             if (current.isEmpty()) return@synchronized if (history.isEmpty())
-                LatestObservation(emptyList(), emptyList(), false) else null
+                LatestObservation(emptyList(), emptyList(), false) else rejected("T1_ALIGN_EMPTY_WITH_HISTORY")
 
             val chain = saved
                 ?.latestChainStart
@@ -393,7 +405,15 @@ class ConversationData internal constructor(
                 .sortedBy { it.rowIndex }
             val orderedHistory = chain.ifEmpty { previous }
             val previousAt = previous.maxOfOrNull { it.observedAtMillis } ?: 0L
-            if (current.any { it.observedAtMillis < previousAt }) return@synchronized null
+            record("T1_ALIGN_WINDOW") { mapOf(
+                "history_count" to history.size.toString(),
+                "previous_count" to previous.size.toString(),
+                "current_count" to current.size.toString(),
+                "admitted_count" to (admitted?.rows?.size?.toString() ?: "UNKNOWN"),
+                "chain_count" to chain.size.toString()
+            ) }
+            if (current.any { it.observedAtMillis < previousAt })
+                return@synchronized rejected("T1_ALIGN_TIME_REGRESSION")
 
             fun exact(
                 a: MessageEvidence,
@@ -451,6 +471,7 @@ class ConversationData internal constructor(
                     if (accepted.rowIndex == fresh.rowIndex) accepted
                     else fresh.withLocalIdentity(checkNotNull(accepted.stableMessageId))
                 }
+                record("T1_ALIGN_FAST_REUSED")
                 return@synchronized LatestObservation(rows, admitted.context, true, reused = true)
             }
 
@@ -465,7 +486,8 @@ class ConversationData internal constructor(
                 else -> emptyList()
             }
             val provenUnread = hinted.isNotEmpty()
-            if (replyRequested && history.isEmpty() && !provenUnread) return@synchronized null
+            if (replyRequested && history.isEmpty() && !provenUnread)
+                return@synchronized rejected("T1_ALIGN_UNREAD_UNPROVEN")
             val unreadStart = hinted.firstOrNull()?.let { first ->
                 current.indexOfFirst { it.rowIndex == first.rowIndex }
             } ?: current.size
@@ -479,11 +501,30 @@ class ConversationData internal constructor(
                 if (count <= 0 || count > current.size - fresh) continue
 
                 fun anchored(i: Int) = anchor(previous[old + i], current[fresh + i])
-                if ((0 until count).any(::anchored) &&
-                    (0 until count).all { i ->
+                // Observe the longest prefix-clipped hypothesis at fresh slot zero.
+                // The original any/all order and identity rule remain unchanged.
+                val reportSuffix = facts != null && fresh == 0 &&
+                    old == maxOf(0, previous.size - current.size)
+                val hasAnchor = (0 until count).any { i ->
+                    val anchoredPair = anchored(i)
+                    if (reportSuffix && i < 8) record("T1_ALIGN_SUFFIX_ANCHOR") {
+                        val a = previous[old + i]; val b = current[fresh + i]
+                        mapOf(
+                            "previous_slot" to a.rowIndex.toString(),
+                            "current_slot" to b.rowIndex.toString(),
+                            "anchor" to anchoredPair.toString(),
+                            "direction_equal" to (a.direction == b.direction).toString(),
+                            "kind_equal" to (a.kind == b.kind).toString(),
+                            "revision_equal" to (a.contentRevision == b.contentRevision).toString(),
+                            "qualified_equal" to (a.qualifiedText() == b.qualifiedText()).toString()
+                        )
+                    }
+                    anchoredPair
+                }
+                val compatible = hasAnchor && (0 until count).all { i ->
                         val a = previous[old + i];
                         val b = current[fresh + i]
-                        exact(a, b) ||
+                        val pairCompatible = exact(a, b) ||
                             i > 0 &&
                             i + 1 < count &&
                             a.direction == b.direction &&
@@ -494,15 +535,40 @@ class ConversationData internal constructor(
                             ) &&
                             anchored(i - 1) &&
                             anchored(i + 1)
+                        if (reportSuffix && !pairCompatible) record("T1_ALIGN_SUFFIX_PAIR_REJECTED") { mapOf(
+                            "previous_slot" to a.rowIndex.toString(),
+                            "current_slot" to b.rowIndex.toString(),
+                            "direction_equal" to (a.direction == b.direction).toString(),
+                            "previous_kind" to a.kind.name,
+                            "current_kind" to b.kind.name,
+                            "revision_equal" to (a.contentRevision == b.contentRevision).toString(),
+                            "qualified_equal" to (a.qualifiedText() == b.qualifiedText()).toString()
+                        ) }
+                        pairCompatible
                     }
-                ) matches += Triple(old, fresh, count)
+                if (reportSuffix) record("T1_ALIGN_SUFFIX") { mapOf(
+                    "previous_start" to old.toString(),
+                    "current_start" to fresh.toString(),
+                    "pair_count" to count.toString(),
+                    "has_anchor" to hasAnchor.toString(),
+                    "compatible" to (if (hasAnchor) compatible.toString() else "UNKNOWN")
+                ) }
+                if (compatible) matches += Triple(old, fresh, count)
             }
             // An independently aligned historical tail establishes new occurrences even
             // when the inbox count disagrees. A late anchor with no appended rows cannot
             // invent identities for the unaligned prefix.
-            val overlap = matches.filter { (_, fresh, count) ->
+            val eligible = matches.filter { (_, fresh, count) ->
                 fresh <= unreadStart || fresh + count < current.size
-            }.singleOrNull()
+            }
+            val overlap = eligible.singleOrNull()
+            record("T1_ALIGN_CANDIDATES") { mapOf(
+                "candidate_count" to matches.size.toString(),
+                "eligible_count" to eligible.size.toString(),
+                "overlap_count" to (overlap?.third?.toString() ?: "UNKNOWN"),
+                "previous_start" to (overlap?.first?.toString() ?: "UNKNOWN"),
+                "current_start" to (overlap?.second?.toString() ?: "UNKNOWN")
+            ) }
             val mapped = when {
                 overlap != null -> {
                     val (old, fresh, count) = overlap
@@ -519,10 +585,12 @@ class ConversationData internal constructor(
                     // identified range is usable. Equal content is not a message ID;
                     // if an old occurrence could be this one, do not invent a new ID.
                     val detached = current.drop(unreadStart)
-                    if (detached.any { row -> history.any { exact(it, row) } }) return@synchronized null
+                    if (detached.any { row -> history.any { exact(it, row) } })
+                        return@synchronized rejected("T1_ALIGN_DETACHED_IDENTITY_CONFLICT")
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
-                else -> return@synchronized null
+                else -> return@synchronized rejected(if (eligible.isEmpty())
+                    "T1_ALIGN_NO_ELIGIBLE_OVERLAP" else "T1_ALIGN_AMBIGUOUS_OVERLAP")
             }
             val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
             else emptyList()
@@ -564,8 +632,18 @@ class ConversationData internal constructor(
                 else -> hinted
             }
             val selectedIndices = selected.mapTo(HashSet()) { it.rowIndex }
+            record("T1_ALIGN_MAPPED") { mapOf(
+                "mapped_count" to mapped.size.toString(),
+                "context_count" to context.size.toString()
+            ) }
             LatestObservation(mapped, context, history.isNotEmpty(), mapped.filter { it.rowIndex in selectedIndices })
         }
+        } finally {
+            facts?.forEach { (reason, fields) ->
+                runCatching { onAlignmentEvidence?.invoke(reason, fields) }
+            }
+        }
+    }
 
     /** New task and trigger uniqueness are persisted together. A new task ID cannot bypass an
      * existing claim for the same message, including an OCR content revision. */

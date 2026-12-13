@@ -386,6 +386,28 @@ class ConversationDataTest {
         assertEquals(listOf("未见过的最新未读"), detached.context.map { it.text })
         assertTrue(detached.existingContact)
         assertNull(f.restart().reconcileLatest(f.scope, rows("stale", "一样"), 1))
+        // Temporary T1: classifications must not change data results or write history.
+        val audit = Fixture()
+        audit.observe(audit.row(null, "甲", 0), audit.row(null, "乙", 1), audit.row(null, "乙", 2))
+        audit.time++
+        val diagnostic = mutableListOf<Pair<String, Map<String, String>>>()
+        val writesBefore = audit.disk.successfulWrites
+        assertNull(audit.data.reconcileLatest(audit.scope, listOf(
+            audit.row(null, "乙", 0, "ambiguous"), audit.row(null, "乙", 1, "ambiguous")
+        ), onAlignmentEvidence = { reason, fields -> diagnostic += reason to fields }))
+        assertTrue(diagnostic.single { it.first == "T1_ALIGN_CANDIDATES" }.second
+            .getValue("eligible_count").toInt() > 1)
+        assertTrue(diagnostic.any { it.first == "T1_ALIGN_AMBIGUOUS_OVERLAP" })
+        assertEquals(writesBefore, audit.disk.successfulWrites)
+        diagnostic.clear()
+        assertNull(audit.data.reconcileLatest(audit.scope, listOf(audit.row(null, "丙", 0, "different")),
+            onAlignmentEvidence = { reason, fields -> diagnostic += reason to fields }))
+        assertEquals("0", diagnostic.single { it.first == "T1_ALIGN_CANDIDATES" }.second["eligible_count"])
+        assertTrue(diagnostic.any { it.first == "T1_ALIGN_NO_ELIGIBLE_OVERLAP" })
+        assertEquals(writesBefore, audit.disk.successfulWrites)
+        assertNull(audit.data.reconcileLatest(audit.scope, listOf(audit.row(null, "丙", 0, "different")),
+            onAlignmentEvidence = { _, _ -> error("diagnostics unavailable") }))
+        assertEquals(writesBefore, audit.disk.successfulWrites)
         val other = ConversationScope("momo", "other", "contact", "conversation")
         val isolated = f.restart().reconcileLatest(other, rows("isolated", "甲"), 1)!!
         assertFalse(isolated.existingContact)

@@ -429,7 +429,8 @@ data class ObservationRecord(
             frameAttempt: Int?,
             receiptSample: Int?,
             rowIndex: Int?,
-            normalProgressEvidence: Boolean
+            normalProgressEvidence: Boolean,
+            diagnosticFields: Map<String, String> = emptyMap()
         ): ObservationRecord {
             if (outcome == null) {
                 return ObservationRecord(
@@ -441,6 +442,7 @@ data class ObservationRecord(
                         frameAttempt?.let { put("frame_attempt", it.toString()) }
                         receiptSample?.let { put("receipt_sample", it.toString()) }
                         rowIndex?.let { put("row_index", it.toString()) }
+                        putAll(diagnosticFields)
                     },
                     nonSensitiveContentConfirmed = true, nonFaultNature = ObservationNature.NORMAL
                 )

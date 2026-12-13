@@ -183,7 +183,8 @@ object MessageParser {
         previous: MessageObservation? = null,
         admittedPartialRows: Set<Int> = emptySet(),
         onRecognition: ((Int, String) -> Unit)? = null,
+        onEvidence: ((Int, String, Map<String, String>) -> Unit)? = null,
         callerCurrent: () -> Boolean
     ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, previous,
-        admittedPartialRows, callerCurrent, onRecognition)
+        admittedPartialRows, callerCurrent, onRecognition, onEvidence)
 }

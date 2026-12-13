@@ -104,7 +104,8 @@ class MessageFact(
     val receiptSample: Int? = null,
     val pageVersion: Long? = null,
     val windowId: Int? = null,
-    val rowIndex: Int? = null
+    val rowIndex: Int? = null,
+    val diagnosticFields: Map<String, String> = emptyMap()
 ) {
     val normalProgressEvidence: Boolean
         get() = messageProgressEvidence(outcome, reason)
@@ -397,7 +398,8 @@ internal class MessageTransactionImpl(
             val taskDigest = messageHash(taskId)
             val transactionId = messageHash(auth.token)
             val diagnosticScope = auth.diagnosticScope
-            fun report(reason: String, attempt: Int, page: PageSnapshot?, rowIndex: Int?) {
+            fun report(reason: String, attempt: Int, page: PageSnapshot?, rowIndex: Int?,
+                       fields: Map<String, String>) {
                 runCatching {
                     publishFact(null, reason) {
                         MessageFact(null, reason, taskDigest, auth.generation.value,
@@ -407,7 +409,9 @@ internal class MessageTransactionImpl(
                             receiptSample = receiptSample.takeIf { observe != null },
                             pageVersion = if (observe != null) page?.version else null,
                             windowId = if (observe != null) page?.window?.windowId else null,
-                            rowIndex = rowIndex.takeIf { observe != null })
+                            rowIndex = rowIndex.takeIf { observe != null },
+                            diagnosticFields = if (observe != null && reason.startsWith("T1_") && page != null)
+                                fields + ("window_revision" to page.windowRevision.toString()) else fields)
                     }
                 }
             }
@@ -415,7 +419,7 @@ internal class MessageTransactionImpl(
         } else null
         // Reuse the actual frame only while the runtime still owns that exact snapshot.
         if (previous != null && active(auth) && runtime.isPageCurrent(auth, previous.page)) {
-            fact?.invoke("FRAME_REUSED", 0, previous.page, null)
+            fact?.invoke("FRAME_REUSED", 0, previous.page, null, emptyMap())
             return previous
         }
         // Detached recognition evidence belongs to this one bounded frame call.
@@ -430,7 +434,7 @@ internal class MessageTransactionImpl(
         repeat(3) { attempt ->
             val number = attempt + 1
             if (!active(auth)) {
-                fact?.invoke("FRAME_AUTH_NOT_CURRENT", number, null, null)
+                fact?.invoke("FRAME_AUTH_NOT_CURRENT", number, null, null, emptyMap())
                 return null
             }
             var page: PageSnapshot? = null
@@ -451,7 +455,10 @@ internal class MessageTransactionImpl(
                 val source = recognitionSource
                 val observed = MessageParser.parse(current, capture, auth, ocr, source,
                     admittedPartialRows = admittedPartialRows,
-                    onRecognition = fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row) } }) { active(auth) }
+                    onRecognition = fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row, emptyMap()) } },
+                    onEvidence = fact?.takeIf { observe != null && receiptSample == null }?.let { report ->
+                        { row: Int, reason: String, fields: Map<String, String> -> report(reason, number, current, row, fields) }
+                    }) { active(auth) }
                 if (observed.ocrStatus !in setOf(OcrBatchStatus.STALE, OcrBatchStatus.FAILED) &&
                     observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
                 ) {
@@ -471,13 +478,22 @@ internal class MessageTransactionImpl(
                     observed, proof, scope,
                     UUID.randomUUID().toString(), System.currentTimeMillis()
                 ) { bindRejection = it } ?: return@attemptResult bindRejection
+                if (observe != null && receiptSample == null) fact?.invoke("T1_FRAME_BIND", number, current, null, mapOf(
+                    "observed_rows" to observed.rows.size.toString(),
+                    "bound_rows" to raw.size.toString(),
+                    "first_bound_slot" to (raw.firstOrNull()?.rowIndex?.toString() ?: "UNKNOWN"),
+                    "admitted_partial_count" to admittedPartialRows.size.toString()
+                ))
                 val previewRow = previewIncoming(raw, latestIncomingPreview)
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_ALIGN"
                 // Initial intake and independent receipt samples have no admitted
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.
                 val evidence = data.reconcileLatest(scope, raw, unreadCount, previewRow?.rowIndex,
-                    replyRequested, admitted)
+                    replyRequested, admitted,
+                    onAlignmentEvidence = fact?.takeIf { observe != null && receiptSample == null }?.let { report ->
+                        { reason: String, fields: Map<String, String> -> report(reason, number, current, null, fields) }
+                    })
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
                 // A saved result remains data even when its page is subsequently
                 // invalidated. Do not reuse unread selection or receipt evidence
@@ -488,7 +504,7 @@ internal class MessageTransactionImpl(
                         .mapTo(HashSet()) { it.rowIndex }
                 }
                 if (!replyRequested && receiptSample == null) admitted = evidence
-                fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current, null)
+                fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current, null, emptyMap())
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
                 // Wrapped outgoing confirmation is exclusively a receipt concern.
                 // Do not reconstruct or grade outgoing OCR on intake or pre-write frames.
@@ -505,10 +521,10 @@ internal class MessageTransactionImpl(
                         ) null
                         else verifiedWrappedText(row.rawText, row.textProjection, row.ocrEvidence)?.let { row.rowIndex to it }
                     }.toMap() else emptyMap()
-                fact?.invoke("FRAME_READY", number, current, null)
+                fact?.invoke("FRAME_READY", number, current, null, emptyMap())
                 return Frame(current, evidence, wrapped, observed)
             }
-            fact?.invoke(rejection, number, page, null)
+            fact?.invoke(rejection, number, page, null, emptyMap())
             if (attempt < 2) pause()
         }
         return null
@@ -736,7 +752,22 @@ internal class MessageTransactionImpl(
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution failKnown("INPUT_" + entered.status.name)
                     val ready = frame(auth, taskId, "BEFORE_SEND", previous = before) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
-                    if (!ready.matches(expected, generatedReply))
+                    val readyMatches = ready.matches(expected, generatedReply)
+                    if (observe != null) runCatching {
+                        publishFact(null, "T1_SEND_FRAME_MATCH") {
+                            MessageFact(null, "T1_SEND_FRAME_MATCH", messageHash(taskId), auth.generation.value,
+                                messageHash(auth.token), auth.diagnosticScope, framePhase = "BEFORE_SEND",
+                                pageVersion = ready.page.version, windowId = ready.page.window.windowId,
+                                diagnosticFields = mapOf(
+                                    "comparison" to (if (generatedReply) "PROJECTION" else "BASELINE"),
+                                    "matches" to readyMatches.toString(),
+                                    "expected_rows" to expected.rows.size.toString(),
+                                    "current_rows" to ready.rows.size.toString(),
+                                    "window_revision" to ready.page.windowRevision.toString()
+                                ))
+                        }
+                    }
+                    if (!readyMatches)
                         return@execution failKnown("CONVERSATION_CHANGED")
                     val controls = MomoComposer.resolve(ready.page) ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                     val button = controls.send ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")

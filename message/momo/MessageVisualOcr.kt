@@ -36,7 +36,8 @@ internal object MessageVisualOcr {
         previous: MessageObservation?,
         admittedPartialRows: Set<Int>,
         callerCurrent: () -> Boolean,
-        onRecognition: ((Int, String) -> Unit)?
+        onRecognition: ((Int, String) -> Unit)?,
+        onEvidence: ((Int, String, Map<String, String>) -> Unit)?
     ): MessageObservation {
         fun fact(row: Int, reason: String) {
             onRecognition?.let { sink -> runCatching { sink(row, reason) } }
@@ -133,7 +134,39 @@ internal object MessageVisualOcr {
                     if (crop !== frame.bitmap) crop.recycle()
                 }
                 if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
-                completed += update(row, projection, fingerprint)
+                val updated = update(row, projection, fingerprint)
+                completed += updated
+                // Temporary T1: compare existing digests, never recapture or recognize.
+                // Same observation slot is not a stable message identity.
+                onEvidence?.let { sink -> runCatching {
+                    val prior = previous?.takeIf { old ->
+                        old.id.generation == native.id.generation &&
+                            old.id.connection == native.id.connection &&
+                            old.id.configuration == native.id.configuration &&
+                            old.id.windowId == native.id.windowId &&
+                            old.id.version < native.id.version
+                    }?.rows?.singleOrNull { it.rowIndex == row.rowIndex }
+                    val priorPixels = prior?.cropDigest
+                    sink(row.rowIndex, "T1_OCR_PRIOR", mapOf(
+                        "prior_kind" to (prior?.kind?.name ?: "UNKNOWN"),
+                        "prior_coverage" to (prior?.projectionStatus?.name ?: "UNKNOWN"),
+                        "prior_quality" to (prior?.quality?.name ?: "UNKNOWN"),
+                        "prior_admitted" to (prior?.let { it.rowIndex in admittedPartialRows }?.toString() ?: "UNKNOWN"),
+                        "prior_failure" to (prior?.ocrEvidence?.let { it.failure?.name ?: "NONE" } ?: "UNKNOWN"),
+                        "diagnostic_pixels_equal" to (if (priorPixels != null && fingerprint != null)
+                            (priorPixels == fingerprint).toString() else "UNKNOWN"),
+                        "same_slot_visual_equal" to (prior?.let { it.visualIdentity == row.visualIdentity }?.toString() ?: "UNKNOWN")
+                    ))
+                    sink(row.rowIndex, "T1_OCR_RESULT", mapOf(
+                        "kind" to updated.kind.name,
+                        "coverage" to updated.projectionStatus.name,
+                        "quality" to updated.quality.name,
+                        "failure" to (updated.ocrEvidence?.let { it.failure?.name ?: "NONE" } ?: "UNKNOWN"),
+                        "execution_failure" to (updated.ocrEvidence?.let { it.executionFailure?.name ?: "NONE" } ?: "UNKNOWN"),
+                        "same_slot_revision_equal" to (prior?.let { it.contentRevision == updated.contentRevision }?.toString() ?: "UNKNOWN"),
+                        "same_slot_projection_equal" to (prior?.let { it.textProjection == updated.textProjection }?.toString() ?: "UNKNOWN")
+                    ))
+                } }
             }
             if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
             completed.reverse()

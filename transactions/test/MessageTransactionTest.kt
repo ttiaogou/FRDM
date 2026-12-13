@@ -541,10 +541,11 @@ class MessageTransactionTest {
                         unreadCount: Int?,
                         latestIncomingRowIndex: Int?,
                         replyRequested: Boolean,
-                        admitted: LatestObservation?
+                        admitted: LatestObservation?,
+                        onAlignmentEvidence: ((String, Map<String, String>) -> Unit)?
                     ): LatestObservation? {
                         val result = data.reconcileLatest(scope, evidence, unreadCount,
-                            latestIncomingRowIndex, replyRequested, admitted)
+                            latestIncomingRowIndex, replyRequested, admitted, onAlignmentEvidence)
                         if (preparedThisInvocation && !revisionDuringReuse && result?.reused == true) {
                             assertNotNull(admitted)
                             revisionDuringReuse = true

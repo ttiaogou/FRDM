@@ -294,7 +294,8 @@ class FreedomApplication : Application() {
                             ),
                             framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
                             receiptSample = fact.receiptSample, rowIndex = fact.rowIndex,
-                            normalProgressEvidence = fact.normalProgressEvidence
+                            normalProgressEvidence = fact.normalProgressEvidence,
+                            diagnosticFields = fact.diagnosticFields
                         ).withRoundOrigin(origin), runtimeHandoff = true
                     )
                     Unit

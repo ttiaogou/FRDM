@@ -1908,7 +1908,7 @@ class RuntimeObservationContractTest {
                                 pageIdentity = fact.pageVersion?.let { "page-$it" },
                                 windowIdentity = fact.windowId?.let { "window-$it" }),
                             fact.framePhase, fact.frameAttempt, fact.receiptSample, fact.rowIndex,
-                            fact.normalProgressEvidence)
+                            fact.normalProgressEvidence, fact.diagnosticFields)
                             .withRoundOrigin(parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)),
                             pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
                     }
@@ -1937,6 +1937,10 @@ class RuntimeObservationContractTest {
                 assertEquals(TaskState.COMPLETED, data.task(scope, "message-send")!!.state)
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
                 assertTrue(messageFacts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+                val matchEvidence = messageFacts.single { it.reason == "T1_SEND_FRAME_MATCH" }
+                assertEquals("true", matchEvidence.diagnosticFields["matches"])
+                assertEquals("BASELINE", matchEvidence.diagnosticFields["comparison"])
+                assertTrue(messageFacts.none { it.receiptSample != null && it.reason.startsWith("T1_") })
 
                 source.display(chat(true, hasEditor = false))
                 val (refusedAuth, refused) = probe.executor.submit<Pair<ChildAuthorization, MessageResult>> {
