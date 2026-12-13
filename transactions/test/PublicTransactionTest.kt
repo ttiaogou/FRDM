@@ -668,4 +668,20 @@ class PublicTransactionTest {
         assertNull(chatSurface(page(node("", "FrameLayout", children = listOf(title)))))
         assertNull(chatSurface(profile()))
     }
+
+    @Test fun interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion() {
+        val title = node("tv_title", "TextView", ScreenBounds(0, 400, 400, 450), "拦截消息")
+        fun switch(checked: Boolean?) = NodeSnapshot("android.widget.CompoundButton", "$MOMO:id/btn_switch",
+            null, null, ScreenBounds(320, 470, 380, 520), true, true, emptyList(), false,
+            enabled = true, checkable = true, checked = checked)
+        fun popup(checked: Boolean?) = page(node("", "FrameLayout", children = listOf(title, switch(checked))))
+        val policy = com.freedom.transactions.conversation.InterceptionPage
+        assertEquals(switch(false).bounds, policy.offSwitch(popup(false)))
+        assertNull(policy.offSwitch(popup(true)))
+        assertNull(policy.offSwitch(popup(null)))
+        assertEquals(ScreenBounds(0, 0, 400, 400), policy.dismiss(popup(true)))
+        assertNull(policy.dismiss(popup(false)))
+        assertNull(policy.offSwitch(page(node("", "FrameLayout", children = listOf(switch(false))))))
+    }
+
 }

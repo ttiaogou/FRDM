@@ -186,4 +186,12 @@ object MessageParser {
         callerCurrent: () -> Boolean
     ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, previous,
         admittedPartialRows, callerCurrent, onRecognition)
+
+    /** Read the already-proven outgoing image's status icon through the existing capture capability. */
+    enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
+
+    fun imageStatus(page: PageSnapshot, runtime: CaptureRuntime, authorization: OperationAuthorization,
+                    region: ScreenBounds, clickable: Boolean): ImageStatus =
+        MessageVisualOcr.imageStatus(page, runtime, authorization, region, clickable)
+
 }

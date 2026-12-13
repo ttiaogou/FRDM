@@ -1,0 +1,198 @@
+package com.freedom.transactions.conversation
+
+import android.os.Looper
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.runtime.api.*
+import com.freedom.transactions.navigation.*
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** One authorized chat's interception setting; never owns a root lease or a scheduler. */
+internal class InterceptionTransaction(
+    private val runtime: PublicRuntime,
+    private val parentMatches: (PageSnapshot) -> Boolean
+) : RuntimeTransaction {
+    override val id = UUID.randomUUID().toString()
+    override val needsPageText = true
+    private val nav = Navigation(runtime)
+    private val busy = AtomicBoolean()
+    private enum class Stage { OPEN, CONTROL, ENABLE, DISMISS, BACK, DONE }
+    private var stage = Stage.OPEN
+    private var step = ActionStep()
+    private var owner: ChildAuthorization? = null
+    private var returned: ChildResult? = null
+
+    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+
+    override fun confirmsScopedPage(page: PageSnapshot): Boolean = when (stage) {
+        Stage.OPEN -> parentMatches(page) || InterceptionPage.settings(page) != null
+        Stage.CONTROL -> InterceptionPage.settings(page) != null || InterceptionPage.checked(page) != null
+        Stage.ENABLE, Stage.DISMISS -> InterceptionPage.checked(page) != null || InterceptionPage.settings(page) != null
+        Stage.BACK -> InterceptionPage.settings(page) != null || parentMatches(page)
+        Stage.DONE -> parentMatches(page)
+    }
+
+    private fun next(value: Stage) {
+        stage = value
+        step = ActionStep()
+    }
+
+    private fun pending(reason: String) = ChildResult(ChildResult.Status.UNKNOWN, false, reason)
+
+    /** A forward step is retried only from a freshly settled source, not old bounds.
+     * The runtime still refuses a new action while the physical channel is occupied. */
+    private fun move(auth: ChildAuthorization, locate: (PageSnapshot) -> ScreenBounds?,
+                     arrived: (PageSnapshot) -> Boolean): Boolean {
+        val source: (PageSnapshot) -> Boolean = { locate(it) != null }
+        if (step.submitted) {
+            val settled = nav.settledTransition(auth, source, arrived) ?: return false
+            if (arrived(settled)) return true
+            step = ActionStep()
+        }
+        val page = nav.readExistingOrFresh(auth, source) ?: return false
+        val target = locate(page) ?: return false
+        if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) return false
+        return nav.settledTransition(auth, source, arrived)?.let(arrived) == true
+    }
+
+    /** Worker entry. A non-returned result is local progress, not a runtime handoff. */
+    fun execute(auth: ChildAuthorization): ChildResult {
+        if (Looper.myLooper() == Looper.getMainLooper() || auth.owner != id ||
+            !busy.compareAndSet(false, true)) return pending("WORKER_OR_INVOCATION_BUSY")
+        try {
+            if (owner != null && owner !== auth || !nav.active(auth))
+                return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_REVOKED")
+            owner = auth
+            returned?.let { return it }
+            repeat(8) {
+                when (stage) {
+                    Stage.OPEN -> {
+                        if (!move(auth, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
+                                { InterceptionPage.settings(it) != null })) return pending("SETTINGS_PENDING")
+                        next(Stage.CONTROL)
+                    }
+                    Stage.CONTROL -> {
+                        val page = nav.read(auth) { InterceptionPage.settings(it) != null ||
+                            (step.submitted && InterceptionPage.checked(it) != null) }
+                            ?: return pending("CONTROL_PENDING")
+                        if (InterceptionPage.settingsOn(page) == true) next(Stage.BACK)
+                        else if (move(auth, { p ->
+                                if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
+                            }, { InterceptionPage.checked(it) != null })) next(Stage.ENABLE)
+                        else return pending("CONTROL_PENDING")
+                    }
+                    Stage.ENABLE -> {
+                        val page = nav.read(auth) { InterceptionPage.checked(it) != null }
+                            ?: return pending("SWITCH_PENDING")
+                        if (InterceptionPage.checked(page) == true ||
+                            move(auth, InterceptionPage::offSwitch, { InterceptionPage.checked(it) == true }))
+                            next(Stage.DISMISS)
+                        else return pending("SWITCH_PENDING")
+                    }
+                    Stage.DISMISS -> {
+                        val page = nav.returnToComponent(auth, step,
+                            { InterceptionPage.checked(it) == true },
+                            { InterceptionPage.settings(it) != null }, InterceptionPage::dismiss)
+                            ?: return pending("DISMISS_PENDING")
+                        next(if (InterceptionPage.settingsOn(page) == false) Stage.CONTROL else Stage.BACK)
+                    }
+                    Stage.BACK -> {
+                        val page = nav.returnToComponent(auth, step,
+                            { InterceptionPage.settings(it) != null && InterceptionPage.settingsOn(it) != false },
+                            parentMatches, InterceptionPage::back)
+                            ?: return pending("RETURN_PENDING")
+                        next(Stage.DONE)
+                        val result = ChildResult(ChildResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")
+                        if (runtime.completeChild(auth, page.version, result)) {
+                            returned = result
+                            return result
+                        }
+                        return pending("HANDOFF_PENDING")
+                    }
+                    Stage.DONE -> {
+                        val page = nav.read(auth, parentMatches) ?: return pending("RETURN_PENDING")
+                        val result = ChildResult(ChildResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")
+                        if (runtime.completeChild(auth, page.version, result)) {
+                            returned = result
+                            return result
+                        }
+                        return pending("HANDOFF_PENDING")
+                    }
+                }
+            }
+            return pending("INTERCEPTION_PROGRESS")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return ChildResult(ChildResult.Status.CANCELLED, false, "INTERRUPTED")
+        } finally {
+            busy.set(false)
+        }
+    }
+}
+
+/** PP-DEV's observed component contract, expressed on Main's detached tree. */
+internal object InterceptionPage {
+    private fun unique(tree: PageTree, id: String, kind: String, clickable: Boolean = false): Entry? =
+        tree.entries.singleOrNull { it.id == id && it.kind == kind && tree.usable(it) &&
+            (!clickable || it.node.clickable) }
+
+    fun avatar(page: PageSnapshot): ScreenBounds? = PageTree.read(page, requireText = false)?.let {
+        unique(it, "chat_toolbar_avatar", "ImageView", true)?.node?.bounds
+    }
+
+    private fun row(tree: PageTree) = unique(tree, "setting_layout_harass", "LinearLayout", true)
+
+    fun settings(page: PageSnapshot): ScreenBounds? = PageTree.read(page)?.let {
+        // A modal is a different step even if the underlying settings row remains exposed.
+        if (unique(it, "tv_title", "TextView")?.label() == "拦截消息") null else row(it)?.node?.bounds
+    }
+
+    fun settingsOn(page: PageSnapshot): Boolean? {
+        val tree = PageTree.read(page) ?: return null
+        val row = row(tree) ?: return null
+        val status = tree.entries.singleOrNull { it.id == "tv_harass_status" && it.kind == "TextView" &&
+            it.below(row) && tree.usable(it) } ?: return null
+        return when (status.node.text?.trim().orEmpty()) {
+            "已开启" -> true
+            "" -> if (status.node.textRead == com.freedom.accessibility.api.NodeSnapshot.FieldRead.COMPLETE ||
+                page.partialReason == null) false else null
+            else -> null
+        }
+    }
+
+    private fun switch(tree: PageTree): Entry? {
+        if (unique(tree, "tv_title", "TextView")?.label() != "拦截消息") return null
+        return unique(tree, "btn_switch", "CompoundButton")?.takeIf { it.node.checkable == true }
+    }
+
+    fun checked(page: PageSnapshot): Boolean? = PageTree.read(page)?.let { switch(it)?.node?.checked }
+
+    fun offSwitch(page: PageSnapshot): ScreenBounds? = PageTree.read(page)?.let {
+        switch(it)?.takeIf { e -> e.node.checked == false }?.node?.bounds
+    }
+
+    fun dismiss(page: PageSnapshot): ScreenBounds? {
+        val tree = PageTree.read(page) ?: return null
+        if (switch(tree)?.node?.checked != true) return null
+        val title = unique(tree, "tv_title", "TextView") ?: return null
+        val root = page.nodes.bounds
+        return ScreenBounds(root.left, root.top, root.right, title.node.bounds.top)
+            .takeIf { tree.window.contains(it) && root.contains(it) }
+    }
+
+    fun back(page: PageSnapshot): ScreenBounds? {
+        val tree = PageTree.read(page) ?: return null
+        if (row(tree) == null || settings(page) == null) return null
+        val root = page.nodes.bounds
+        return tree.entries.singleOrNull { e ->
+            val b = e.node.bounds
+            val parent = e.parents.lastOrNull()
+            e.kind == "ImageButton" && e.node.viewId.isNullOrBlank() && e.node.clickable &&
+                tree.usable(e) && parent != null && parent.visibleToUser && parent.enabled &&
+                parent.bounds.contains(b) && root.contains(b) &&
+                b.right <= root.left + (root.right - root.left) / 3 &&
+                b.bottom <= root.top + (root.bottom - root.top) / 5
+        }?.node?.bounds
+    }
+}

@@ -1035,4 +1035,16 @@ class MessageParserTest {
             assertNull(run("？").text)
         }
     }
+
+    @Test fun imageStatusColorsRequirePositiveConsistentEvidence() {
+        fun pixels(rgb: Int) = IntArray(100) { rgb }
+        assertEquals(MessageParser.ImageStatus.SUCCESS, MessageVisualOcr.classifyImageStatus(pixels(0x00e89020), false))
+        assertEquals(MessageParser.ImageStatus.SUCCESS, MessageVisualOcr.classifyImageStatus(pixels(0x0020ba40), false))
+        assertEquals(MessageParser.ImageStatus.FAILED, MessageVisualOcr.classifyImageStatus(pixels(0x00e02080), true))
+        assertEquals(MessageParser.ImageStatus.UNKNOWN, MessageVisualOcr.classifyImageStatus(pixels(0x00e89020), true))
+        assertEquals(MessageParser.ImageStatus.UNKNOWN, MessageVisualOcr.classifyImageStatus(pixels(0x00808080), false))
+        assertEquals(MessageParser.ImageStatus.UNKNOWN, MessageVisualOcr.classifyImageStatus(
+            IntArray(100) { if (it < 50) 0x00e89020 else 0x00e02080 }, false))
+    }
+
 }

@@ -966,4 +966,21 @@ class MessageTransactionTest {
         assertSame(punctuationIncoming, unreadTrigger(listOf(punctuationIncoming, tailEmoji)))
         assertTrue(allUnreadNonText(listOf(tailEmoji), 1))
     }
+
+    @Test fun freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer() {
+        fun album(title: String, count: String, duplicates: Boolean = false): PageSnapshot {
+            val heading = node("tab_title", ScreenBounds(100, 0, 400, 80), "android.widget.TextView", label = title)
+            val pick = node("iv_item_select", ScreenBounds(100, 100, 160, 160), "android.view.View", clickable = true)
+            val finish = node("finish", ScreenBounds(800, 0, 990, 80), "android.widget.TextView",
+                label = count, clickable = true)
+            return page(listOf(heading, pick, finish) + if (duplicates) listOf(pick) else emptyList())
+        }
+        assertNotNull(ImageAlbumPage.select(album("Freedom", "发送"), true))
+        assertNull(ImageAlbumPage.select(album("Freedom", "发送(1)"), true))
+        assertNull(ImageAlbumPage.select(album("Freedom", "发送", true), true))
+        assertNotNull(ImageAlbumPage.send(album("Freedom", "发送（1）")))
+        assertNull(ImageAlbumPage.send(album("Freedom", "发送(2)")))
+        assertNull(ImageAlbumPage.send(album("相机", "发送(1)")))
+    }
+
 }

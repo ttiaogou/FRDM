@@ -455,7 +455,8 @@
         "coloredWordsArePreservedByExactIndependentCompositionAtEitherEdge",
         "coloredTextConflictOrMissingEvidenceCannotDeleteOrDuplicateOriginalWords",
         "edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage",
-        "completeLargeChatPageIsNotTruncatedAgainByTheParser"
+        "completeLargeChatPageIsNotTruncatedAgainByTheParser",
+        "imageStatusColorsRequirePositiveConsistentEvidence"
       ]
     },
     {
@@ -708,7 +709,8 @@
         "directionUncertaintyCutsOffOnlyUnprovenPrefix",
         "composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel",
         "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt",
-        "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer"
+        "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer",
+        "freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer"
       ]
     },
     {
@@ -733,7 +735,8 @@
         "navigationReadPreservesLastActualFailureWithoutPromotingPartial",
         "pageTreePreservesOnlyProvenExcludedDescendantOmissions",
         "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority",
-        "selectedRowGeometryDoesNotRequireUnrelatedText"
+        "selectedRowGeometryDoesNotRequireUnrelatedText",
+        "interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion"
       ]
     },
     {
