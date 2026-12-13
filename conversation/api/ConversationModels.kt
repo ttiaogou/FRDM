@@ -163,6 +163,10 @@ class MessageEvidence(
             observedAtMillis, messageAtMillis, projectionCoverage, projectionConfidence
         )
 
+    /** The original positively identified nontext classes require no generated reply. */
+    val nonReplyMedia: Boolean get() = direction == Direction.INCOMING && stableMessageId != null &&
+        kind in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI)
+
     /** Consume the admitted projection. Coverage NONE includes legacy rows without
      * admission; direction and kind are upstream results, not reclassified here.
      * Quality and confidence are diagnostics, never a second body admission gate.
@@ -190,7 +194,9 @@ class LatestObservation internal constructor(
     val existingContact: Boolean,
     replyRows: List<MessageEvidence> = emptyList(),
     /** The data owner proved the admitted result still applies to this continuation. */
-    val reused: Boolean = false
+    val reused: Boolean = false,
+    /** The identified intake has only previously settled or nonreply media rows. */
+    val replySettled: Boolean = false
 ) {
     val rows = immutable(rows)
     val context = immutable(context)
@@ -203,7 +209,9 @@ class ContextMessage internal constructor(
     val text: String,
     val stableMessageId: String?,
     val contentRevision: String,
-    val current: Boolean
+    val current: Boolean,
+    /** Local safety evidence from the actual ordered history; never serialized to the provider. */
+    val precedingText: String? = null
 )
 
 enum class TaskState { PENDING, EXECUTING, COMPLETED, FAILED, SEND_UNKNOWN }
@@ -216,23 +224,24 @@ class ConversationDataException(
     val code: DataError
 ) : IllegalStateException(code.name)
 
-/** For a fixed message, triggerMessageId and triggerRevision are both null.
- * Otherwise the caller must supply a verified stable message identity, not the screen row key. */
+/** An empty target list denotes a fixed reply. Generated tasks freeze the exact
+ * ordered, verified inbound identities and revisions, not screen row keys. */
 class ReplyRequest(
     val scope: ConversationScope,
     val taskId: String,
-    val triggerMessageId: String?,
-    val triggerRevision: String?
+    replyTargets: List<BaselineRow>
 ) {
+    val replyTargets = immutable(replyTargets)
+
     init {
         requireId(taskId)
-        require((triggerMessageId == null) == (triggerRevision == null))
-        triggerMessageId?.let(::requireId);
-        triggerRevision?.let(::requireHash)
+        require(this.replyTargets.size <= 30 &&
+            this.replyTargets.map { it.messageId }.distinct().size == this.replyTargets.size)
     }
 }
 
-/** Before-dispatch ordered stable message evidence, never screen geometry or raw text. */
+/** Stable message identity and revision, shared by reply targets and send baselines.
+ * Neither use carries screen geometry or raw text. */
 data class BaselineRow(
     val messageId: String,
     val revision: String
@@ -278,9 +287,22 @@ class ReplyTask internal constructor(
     val cooldownUntilMillis: Long,
     segments: List<ReplySegment>,
     val continuationBaseline: SendBaseline? = null,
-    val continuationProjection: String? = null
+    val continuationProjection: String? = null,
+    val generation: Generation? = null,
+    rejectedTargetIds: List<String> = emptyList()
 ) {
+    enum class Generation { REMOTE, LOCAL_FALLBACK, INPUT_REJECTED, SAFETY_REJECTED }
+
     val segments = immutable(segments)
+    val rejectedTargetIds = immutable(rejectedTargetIds)
+    val safetyTerminal: Boolean get() = state == TaskState.FAILED &&
+        generation in setOf(Generation.INPUT_REJECTED, Generation.SAFETY_REJECTED)
+    internal val reservedTargets: List<BaselineRow> get() =
+        if (generation == Generation.INPUT_REJECTED)
+            request.replyTargets.filter { it.messageId in rejectedTargetIds }
+        else request.replyTargets
+    val completedReplyTargets: List<BaselineRow> get() =
+        if (state == TaskState.COMPLETED && segments.isNotEmpty()) request.replyTargets else emptyList()
 }
 
 class ClaimResult internal constructor(

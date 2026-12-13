@@ -690,7 +690,9 @@
         "mergedCodecPreservesBothLegacyV8LayoutsAndCombinedV9Records",
         "privateReplyCountIsAtomicDeduplicatedAndIndependentOfGreetingsAndExpiry",
         "privateFollowUpCompletionRequiresExactImageAttemptAndPreservesOrderAcrossRestart",
-        "privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies"
+        "privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies",
+        "draftBasisUsesFrozenTargetsAndOrderedHistoryAcrossRestart",
+        "integratedCodecAndPrivateBatchCountPreserveBothContracts"
       ]
     },
     {
@@ -720,7 +722,8 @@
         "freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer",
         "imageAppendProofRequiresNewExactOutgoingAndLocalStatus",
         "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart",
-        "imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay"
+        "imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay",
+        "interleavedIncomingDoesNotInvalidateDraftOrHideReceipt"
       ]
     },
     {
@@ -789,7 +792,8 @@
         "returnedSelectionContinuesUpwardWhenVisibleContentChanges",
         "nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows",
         "listAvatarBelongsToItsOwnCompleteSelectedRow",
-        "drainedScrollNoProgressConfirmsFaultOnlyForCompletedReceipt"
+        "drainedScrollNoProgressConfirmsFaultOnlyForCompletedReceipt",
+        "successfulBatchYieldsRetainedVisitUntilNextRound"
       ]
     },
     {
@@ -899,7 +903,8 @@
         "normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend",
         "durableCountLostAcknowledgementReloadsWithoutOpeningAnotherConversation",
         "pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart",
-        "changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered"
+        "changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered",
+        "retainedReplyObligationYieldsAndLostAccountingAckDoesNotCountTwice"
       ]
     },
     {

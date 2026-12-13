@@ -1353,7 +1353,7 @@ class RuntimeObservationContractTest {
         val executor = Executors.newSingleThreadExecutor()
         val scope = ConversationScope("momo", "account", "contact", "conversation")
         try {
-            data.enqueue(ReplyRequest(scope, "storage-test", null, null))
+            data.enqueue(ReplyRequest(scope, "storage-test", emptyList()))
             val claim = data.claim(scope, "storage-test").task
             val claimId = checkNotNull(claim.claimId)
             val before = saves.get()
@@ -1386,7 +1386,7 @@ class RuntimeObservationContractTest {
             val sequences = successful.map { (it.second as ObservationSubmission.Accepted).sequence }
             assertTrue(sequences.zipWithNext().all { it.first < it.second })
 
-            data.enqueue(ReplyRequest(scope, "failed-storage", null, null))
+            data.enqueue(ReplyRequest(scope, "failed-storage", emptyList()))
             val failing = data.claim(scope, "failed-storage").task
             failSave.set(true)
             val beforeFailure = saves.get()
@@ -1718,7 +1718,7 @@ class RuntimeObservationContractTest {
             assertValidated(probe.observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
                 ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId, transactionId = leaf),
                 emptyMap(), ObservationNature.NORMAL, null, businessId = "private-messages"), runtimeHandoff = true))
-            fun request(id: String) = AiRequest(id, "task-$id", listOf(AiMessage(AiRole.USER, "今天开心吗")),
+            fun request(id: String) = AiRequest(id, "task-$id", listOf(AiMessage(AiRole.USER, "今天开心吗")), setOf(0),
                 diagnosticScope = { scope }) { active.get() }
             val generated = probe.executor.submit<AiResult> { model.generate(request("success")) }
             probe.awaitBlocked()

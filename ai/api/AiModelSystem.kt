@@ -124,20 +124,33 @@ class AiModelSystem internal constructor(
             request.taskId.length > 256 ||
             messages.isEmpty() ||
             messages.size > 30 ||
-            messages.last().role != AiRole.USER
+            request.replyTargetIndices.isEmpty() ||
+            request.replyTargetIndices.any { messages.getOrNull(it)?.role != AiRole.USER }
         )
             return AiResult.Failure(AiError.INVALID_CONTEXT)
         val validated = messages.map { message ->
             val text = AiProtocol.safeText(message.text) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
-            AiMessage(message.role, text)
+            val preceding = message.precedingText?.let {
+                AiProtocol.safeText(it) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
+            }
+            AiMessage(message.role, text, preceding)
         }
         val blocked = validated.mapIndexed { index, message ->
-            AiProtocol.blockedContextRow(message.text, validated.getOrNull(index - 1)?.text)
+            val adjacent = validated.getOrNull(index - 1)?.text
+            val preceding = message.precedingText ?: adjacent
+            AiProtocol.blockedContextRow(message.text, preceding) ||
+                adjacent != preceding && AiProtocol.blockedContextRow(message.text, adjacent)
         }
-        if (blocked.last()) return AiResult.Failure(AiError.SAFETY_BLOCKED)
+        val blockedTargets = request.replyTargetIndices.filterTo(HashSet()) { blocked[it] }
+        if (blockedTargets.isNotEmpty()) return AiResult.Failure(AiError.SAFETY_BLOCKED,
+            blockedTargetIndices = blockedTargets)
         // Historical risks are omitted locally; never block a safe current message merely
         // because an unrelated historical row contains a credential or unsafe request.
-        val safeContext = validated.filterIndexed { index, _ -> !blocked[index] }
+        val safeIndices = validated.indices.filterNot { blocked[it] }
+        val safeContext = safeIndices.map { validated[it] }
+        val safeTargets = safeIndices.mapIndexedNotNull { index, original ->
+            index.takeIf { original in request.replyTargetIndices }
+        }
         val snapshot = try {
             synchronized(lock) { repository.load() }
         } catch (
@@ -199,7 +212,7 @@ class AiModelSystem internal constructor(
         fun fact(attempt: Int, code: String, attributes: () -> Map<String, String> = { emptyMap() }) {
             report?.invoke(attempt, code, if (observation != null) attributes() else emptyMap())
         }
-        val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
+        val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext, safeTargets)
         for (attempt in 1..3) {
             validity()?.let {
                 fact(attempt - 1, it.name)

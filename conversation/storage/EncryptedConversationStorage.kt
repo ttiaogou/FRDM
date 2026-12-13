@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(12);
+            d.writeInt(13);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -150,14 +150,19 @@ internal object ConversationCodec {
                     m.projectionConfidence?.let(d::writeFloat)
                 }
                 d.nullable(h.latestChainStart)
+                d.writeInt(h.pendingReplyIds.size)
+                h.pendingReplyIds.forEach(d::writeUTF)
             }
             d.writeInt(state.tasks.size)
             state.tasks.forEach { t ->
                 val r = t.request
                 d.scope(r.scope);
                 d.writeUTF(r.taskId);
-                d.nullable(r.triggerMessageId);
-                d.nullable(r.triggerRevision)
+                d.writeInt(r.replyTargets.size)
+                r.replyTargets.forEach { target ->
+                    d.writeUTF(target.messageId)
+                    d.writeUTF(target.revision)
+                }
                 d.writeUTF(t.state.name);
                 d.nullable(t.claimId);
                 d.writeInt(t.attempt)
@@ -195,6 +200,9 @@ internal object ConversationCodec {
                     }
                 }
                 d.nullable(t.continuationProjection)
+                d.nullable(t.generation?.name)
+                d.writeInt(t.rejectedTargetIds.size)
+                t.rejectedTargetIds.forEach(d::writeUTF)
             }
             d.writeInt(state.visits.size)
             state.visits.forEach { v ->
@@ -236,10 +244,22 @@ internal object ConversationCodec {
     }
 
     fun decode(bytes: ByteArray): State {
-        check(bytes.size <= MAX_BYTES)
-        return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
+        check(bytes.size in 4..MAX_BYTES)
+        val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
+        check(version in 1..13)
+        if (version !in 10..11) return decodeLayout(bytes, messageLayout = version == 13)
+        // Two independent historical candidates reused these numbers. Accept
+        // only one complete authenticated, validated layout; never guess.
+        val main = try { decodeLayout(bytes, messageLayout = false) } catch (_: Exception) { null }
+        val message = try { decodeLayout(bytes, messageLayout = true) } catch (_: Exception) { null }
+        check((main == null) != (message == null))
+        return main ?: checkNotNull(message)
+    }
+
+    private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
+        DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..12)
+            check(version in 1..13)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -267,10 +287,22 @@ internal object ConversationCodec {
                     )
                 }
                 val chainStart = if (version >= 5) d.nullable() else null
-                History(scope, first, messages, chainStart)
+                val pending = if (messageLayout && version >= 11) List(d.count(MAX_MESSAGES)) { d.readUTF() } else emptyList()
+                History(scope, first, messages, chainStart, pending)
             }
             val tasks = List(d.count(MAX_TASKS)) {
-                val request = ReplyRequest(d.scope(), d.readUTF(), d.nullable(), d.nullable())
+                val scope = d.scope()
+                val taskId = d.readUTF()
+                val targets = if (messageLayout && version >= 10) List(d.count(30)) {
+                    BaselineRow(d.readUTF(), d.readUTF())
+                } else {
+                    // Older tasks prove only their single recorded trigger.
+                    val id = d.nullable()
+                    val revision = d.nullable()
+                    check((id == null) == (revision == null))
+                    if (id == null) emptyList() else listOf(BaselineRow(id, checkNotNull(revision)))
+                }
+                val request = ReplyRequest(scope, taskId, targets)
                 val state = TaskState.valueOf(d.readUTF());
                 val claim = d.nullable();
                 val attempt = d.readInt()
@@ -301,7 +333,10 @@ internal object ConversationCodec {
                     }
                 ) else null
                 val projection = if (version >= 4) d.nullable() else null
-                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection)
+                val generation = if (messageLayout && version >= 11) d.nullable()?.let { ReplyTask.Generation.valueOf(it) } else null
+                val rejected = if (messageLayout && version >= 11) List(d.count(30)) { d.readUTF() } else emptyList()
+                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection,
+                    generation, rejected)
             }
             val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
                 VisitCheckpoint(
@@ -349,8 +384,8 @@ internal object ConversationCodec {
                 return State(histories, tasks, visits, identities, rounds, privateReplies).also(::validate)
             }
             when {
-                version >= 10 -> finish(identities(), rounds(), privateReplies())
-                version == 9 -> finish(identities(), rounds())
+                version >= 12 || version >= 10 && !messageLayout -> finish(identities(), rounds(), privateReplies())
+                version >= 9 -> finish(identities(), rounds())
                 version == 8 -> {
                     // Main v8 stored identities; the isolated RG candidate v8 stored rounds.
                     // Accept only a complete, unambiguous authenticated layout.
@@ -366,7 +401,6 @@ internal object ConversationCodec {
                 else -> finish(emptyList(), emptyList())
             }
         }
-    }
 
     private fun validate(s: State) {
         check(s.privateReplies.size <= MAX_IDENTITIES)
@@ -405,14 +439,10 @@ internal object ConversationCodec {
                 .distinct()
                 .size == s.tasks.size
         )
-        check(
-            s.tasks
-                .filter { it.request.triggerMessageId != null }
-                .map {
-                    it.request.scope to it.request.triggerMessageId
-                }.distinct()
-                .size == s.tasks.count { it.request.triggerMessageId != null }
-        )
+        val reservedTargets = HashSet<Pair<ConversationScope, String>>()
+        s.tasks.forEach { task ->
+            check(task.reservedTargets.all { reservedTargets.add(task.request.scope to it.messageId) })
+        }
         s.histories.forEach { h ->
             check(h.firstRecordedAtMillis > 0)
             check(
@@ -423,6 +453,12 @@ internal object ConversationCodec {
             )
             val stable = h.rows.mapNotNull { it.stableMessageId }
             check(stable.distinct().size == stable.size)
+            check(h.pendingReplyIds.size <= MAX_MESSAGES && h.pendingReplyIds.distinct().size == h.pendingReplyIds.size)
+            if (h.pendingReplyIds.isNotEmpty()) {
+                val incomingIds = h.rows.filter { it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM }
+                    .mapNotNullTo(HashSet()) { it.stableMessageId }
+                check(h.pendingReplyIds.all { it in incomingIds && (h.scope to it) !in reservedTargets })
+            }
             h.latestChainStart?.let { start ->
                 val index = h.rows.indexOfFirst { it.stableMessageId == start }
                 check(index >= 0 && h.rows.drop(index).all { it.stableMessageId != null })
@@ -436,6 +472,19 @@ internal object ConversationCodec {
                     t.cooldownUntilMillis >= 0 &&
                     t.segments.size <= MAX_SEGMENTS
             )
+            val targetIds = t.request.replyTargets.map { it.messageId }
+            check(t.rejectedTargetIds.distinct().size == t.rejectedTargetIds.size &&
+                targetIds.containsAll(t.rejectedTargetIds))
+            when (t.generation) {
+                null -> check(t.rejectedTargetIds.isEmpty())
+                ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK ->
+                    check(targetIds.isNotEmpty() && t.segments.isNotEmpty() && t.rejectedTargetIds.isEmpty())
+                ReplyTask.Generation.INPUT_REJECTED ->
+                    check(t.safetyTerminal && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
+                ReplyTask.Generation.SAFETY_REJECTED ->
+                    check(t.safetyTerminal && t.segments.isEmpty() && targetIds.isNotEmpty() &&
+                        t.rejectedTargetIds.toSet() == targetIds.toSet())
+            }
             check((t.continuationBaseline == null) == (t.continuationProjection == null))
             t.continuationProjection?.let(::requireHash)
             t.claimId?.let(::requireId)

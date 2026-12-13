@@ -486,11 +486,12 @@ internal class PrivateMessagesBusiness(
                     // A failed cleanup preserves the durable visit for later recovery.
                     val cleared = runCatching {
                         val actual = visits().singleOrNull { it.taskId == active.visit.taskId }
-                        actual == null || data.clearVisit(actual)
+                        actual == null || data.clearVisit(actual, completed = true)
                     }.getOrDefault(false)
                     if (!cleared) traversal.defer()
                 } else traversal.defer()
-                if (!runtime.isPageCurrent(auth, page) || !traversal.returned(active.selection.hint)) return false
+                if (!runtime.isPageCurrent(auth, page) ||
+                    !traversal.returned(active.selection.hint)) return false
                 flight = null
                 return true
             }
@@ -514,12 +515,13 @@ internal class PrivateMessagesBusiness(
                     is Decision.Scroll -> return submitScroll(auth, inbox, next)
                     is Decision.HistoryExhausted -> {
                         for (visit in next.absent) {
-                            if (!runtime.isPageCurrent(auth, page) ||
-                                !runCatching { data.clearVisit(visit) }.getOrDefault(false)
-                            ) {
+                            if (!runtime.isPageCurrent(auth, page)) {
                                 traversal.defer()
                                 break
                             }
+                            // A retained obligation defers this round, not the cleanup
+                            // of other independently absent locators.
+                            if (!runCatching { data.clearVisit(visit) }.getOrDefault(false)) traversal.defer()
                         }
                         return finishRound(auth, inbox)
                     }

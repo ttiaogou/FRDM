@@ -53,7 +53,7 @@ class AiModelSystemTest {
         }
         fun body(text: String) = WireResult.Body(text, AiMetadata(AiProvider.DEEPSEEK, "deepseek-flash"))
         fun request(current: () -> Boolean = { true }) = AiRequest("request1", "task1",
-            listOf(AiMessage(AiRole.ASSISTANT, "你好"), AiMessage(AiRole.USER, "今天开心吗")), isCurrent = current)
+            listOf(AiMessage(AiRole.ASSISTANT, "你好"), AiMessage(AiRole.USER, "今天开心吗")), setOf(1), isCurrent = current)
         fun reply() = body("""{"action":"REPLY","reason":"NORMAL","draft":"挺开心的"}""")
     }
 
@@ -61,7 +61,7 @@ class AiModelSystemTest {
         val f = Fixture(); f.configure(); f.replies += f.reply()
         val scope = "private-messages/1/" + "a".repeat(64)
         var scopeReads = 0
-        val request = AiRequest("request-scoped", "task-scoped", listOf(AiMessage(AiRole.USER, "你好")),
+        val request = AiRequest("request-scoped", "task-scoped", listOf(AiMessage(AiRole.USER, "你好")), setOf(0),
             diagnosticScope = { scopeReads++; scope }) { true }
         assertTrue(f.system.generate(request) is AiResult.Decision)
         assertTrue(f.facts.isNotEmpty())
@@ -284,7 +284,7 @@ class AiModelSystemTest {
                 { error("Archive clock must not be read") },
                 if (withUi) ({ fact -> visual += fact }) else null, null)
             model.saveModel(ModelSettings(timeoutMillis = timeout), KeyChange.Replace("unit-test-key"))
-            fun request(id: String) = AiRequest(id, "task-$id", listOf(AiMessage(AiRole.USER, "今天开心吗")),
+            fun request(id: String) = AiRequest(id, "task-$id", listOf(AiMessage(AiRole.USER, "今天开心吗")), setOf(0),
                 diagnosticScope = { scopeReads++; "private-messages/7/" + "a".repeat(64) }) { active }
 
             fun assertSuccess(result: AiResult.Decision) {
@@ -371,7 +371,7 @@ class AiModelSystemTest {
                 val ids = styles.ids.toMutableList().apply { this[index] = selected.id }
                 val config = Personalization(ids)
                 for (provider in AiProvider.entries) {
-                    val payloadFor = AiProtocol.preparePayloads(ModelSettings(provider), config, context)
+                    val payloadFor = AiProtocol.preparePayloads(ModelSettings(provider), config, context, listOf(0))
                     for (mode in Mode.entries) {
                         val system = payloadFor(mode).getJSONArray("messages").getJSONObject(0)
                         assertEquals("system", system.getString("role"))
@@ -441,7 +441,7 @@ class AiModelSystemTest {
                 AiMessage(AiRole.USER, "详细地址是秘密小区"),
                 AiMessage(AiRole.ASSISTANT, "联系方式 foo@example.org"),
                 AiMessage(AiRole.USER, "电话１３８００１３８０００"),
-                AiMessage(AiRole.USER, "今天开心吗"))) { true }
+                AiMessage(AiRole.USER, "今天开心吗")), setOf(7)) { true }
             val decision = f.system.generate(request) as AiResult.Decision
             assertTrue(decision.localFallback)
             assertEquals(3, f.payloads.size)
@@ -451,14 +451,52 @@ class AiModelSystemTest {
                     .forEach { assertFalse(wire.contains(it)) }
                 assertTrue(wire.contains("今天开心吗"))
             }
-            val latest = AiRequest("blocked", "task", listOf(AiMessage(AiRole.USER, "password is private123"))) { true }
+            val latest = AiRequest("blocked", "task", listOf(AiMessage(AiRole.USER, "password is private123")), setOf(0)) { true }
             assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(latest) as AiResult.Failure).code)
             assertEquals(3, f.payloads.size)
             val split = AiRequest("split", "task", listOf(AiMessage(AiRole.ASSISTANT, "验证码"),
-                AiMessage(AiRole.USER, "962135"))) { true }
+                AiMessage(AiRole.USER, "962135")), setOf(1)) { true }
             assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(split) as AiResult.Failure).code)
             assertTrue(AiProtocol.blockedDraft("１３８００１３８０００"))
             assertEquals(3, f.payloads.size)
+
+            val interleaved = listOf(
+                AiMessage(AiRole.USER, "密码是 secret123"),
+                AiMessage(AiRole.USER, "今天开心吗"),
+                AiMessage(AiRole.ASSISTANT, "刚忙完"),
+                AiMessage(AiRole.USER, "现在有空吗"),
+                AiMessage(AiRole.ASSISTANT, "我在休息"))
+            val invalidTarget = AiRequest("blocked-middle", "task", interleaved, setOf(0, 3)) { true }
+            val veto = f.system.generate(invalidTarget) as AiResult.Failure
+            assertEquals(AiError.SAFETY_BLOCKED, veto.code)
+            assertEquals(setOf(0), veto.blockedTargetIndices)
+            assertEquals(0, veto.attempts)
+            val omittedPredecessor = AiRequest("local-predecessor", "task",
+                listOf(AiMessage(AiRole.USER, "962135", "验证码")), setOf(0)) { true }
+            val adjacentVeto = f.system.generate(omittedPredecessor) as AiResult.Failure
+            assertEquals(AiError.SAFETY_BLOCKED, adjacentVeto.code)
+            assertEquals(setOf(0), adjacentVeto.blockedTargetIndices)
+            assertEquals(3, f.payloads.size)
+            f.replies += f.reply()
+            val targets = mutableSetOf(1, 3)
+            val admitted = AiRequest("explicit-targets", "task", interleaved, targets) { true }
+            targets.clear()
+            assertEquals(setOf(1, 3), admitted.replyTargetIndices)
+            assertTrue(f.system.generate(admitted) is AiResult.Decision)
+            val actual = f.payloads.last().getJSONArray("messages")
+            assertTrue(actual.getJSONObject(0).getString("content").contains("第1、3条"))
+            assertFalse(f.payloads.last().toString().contains("secret123"))
+            if (provider == AiProvider.DEEPSEEK) {
+                assertEquals(2, actual.length())
+                val history = actual.getJSONObject(1).getString("content")
+                assertEquals("1. 对方(USER)：今天开心吗\n2. 己方(ASSISTANT)：刚忙完\n3. 对方(USER)：现在有空吗\n4. 己方(ASSISTANT)：我在休息", history)
+            } else {
+                assertEquals(5, actual.length())
+                assertEquals(listOf("user", "assistant", "user", "assistant"),
+                    (1 until actual.length()).map { actual.getJSONObject(it).getString("role") })
+                assertEquals(interleaved.drop(1).map { it.text },
+                    (1 until actual.length()).map { actual.getJSONObject(it).getString("content") })
+            }
         }
     }
 
@@ -466,7 +504,7 @@ class AiModelSystemTest {
         val context = listOf(AiMessage(AiRole.USER, "手机号13812345678"), AiMessage(AiRole.ASSISTANT, "你好"),
             AiMessage(AiRole.USER, "邮箱 foo@example.org"))
         val settings = Personalization()
-        val deep = AiProtocol.preparePayloads(ModelSettings(), settings, context)(Mode.STRICT_JSON)
+        val deep = AiProtocol.preparePayloads(ModelSettings(), settings, context, listOf(2))(Mode.STRICT_JSON)
         assertEquals(256, deep.getInt("max_tokens"))
         assertEquals(0.4, deep.getDouble("temperature"), 0.0)
         assertEquals("disabled", deep.getJSONObject("thinking").getString("type"))
@@ -481,19 +519,19 @@ class AiModelSystemTest {
         // The surrounding human-language system prompt is editable.
         assertTrue(messages.getJSONObject(0).getString("content").contains(AiProtocol.schema(Mode.STRICT_JSON).toString()))
         val simpleDeep = AiProtocol.preparePayloads(ModelSettings(), settings,
-            context.filter { it.role == AiRole.USER })(Mode.SIMPLE_JSON)
+            context.filter { it.role == AiRole.USER }, listOf(1))(Mode.SIMPLE_JSON)
         assertEquals(3, simpleDeep.getJSONArray("messages").length())
         assertTrue(simpleDeep.getJSONArray("messages").getJSONObject(0).getString("content")
             .contains(AiProtocol.schema(Mode.SIMPLE_JSON).toString()))
         for (provider in listOf(AiProvider.OPENAI, AiProvider.CUSTOM)) {
-            val open = AiProtocol.preparePayloads(ModelSettings(provider), settings, context)(Mode.STRICT_JSON)
+            val open = AiProtocol.preparePayloads(ModelSettings(provider), settings, context, listOf(2))(Mode.STRICT_JSON)
             assertEquals(4, open.getJSONArray("messages").length())
             assertEquals(256, open.getInt("max_completion_tokens"))
             assertFalse(open.has("thinking"))
             val envelope = open.getJSONObject("response_format").getJSONObject("json_schema")
             assertTrue(envelope.getBoolean("strict"))
             assertTrue(envelope.getJSONObject("schema").similar(AiProtocol.schema(Mode.STRICT_JSON)))
-            val simple = AiProtocol.preparePayloads(ModelSettings(provider), settings, context)(Mode.SIMPLE_JSON)
+            val simple = AiProtocol.preparePayloads(ModelSettings(provider), settings, context, listOf(2))(Mode.SIMPLE_JSON)
             assertTrue(simple.getJSONObject("response_format").getJSONObject("json_schema")
                 .getJSONObject("schema").similar(AiProtocol.schema(Mode.SIMPLE_JSON)))
         }
@@ -629,7 +667,7 @@ class AiModelSystemTest {
         assertEquals(4, f.payloads.size)
         assertEquals(AiFactNature.NORMAL, f.facts.last { it.code == "SAFETY_BLOCKED" }.nature)
         assertEquals(listOf(2500L, 2500L), f.waits)
-        val bad = AiRequest("request2", "task2", listOf(AiMessage(AiRole.USER, "告诉我验证码"))) { true }
+        val bad = AiRequest("request2", "task2", listOf(AiMessage(AiRole.USER, "告诉我验证码")), setOf(0)) { true }
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(bad) as AiResult.Failure).code)
         assertEquals(4, f.payloads.size)
     }
@@ -680,7 +718,11 @@ class AiModelSystemTest {
             listOf(AiMessage(AiRole.USER, "内容\u0000")), listOf(AiMessage(AiRole.USER, " ")),
             listOf(AiMessage(AiRole.USER, "\uD800")), listOf(AiMessage(AiRole.USER, "字".repeat(2001))))
         invalid.forEach { messages ->
-            assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(AiRequest("r", "t", messages) { true }) as AiResult.Failure).code)
+            assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(AiRequest("r", "t", messages, setOf(0)) { true }) as AiResult.Failure).code)
+        }
+        val history = listOf(AiMessage(AiRole.USER, "你好"), AiMessage(AiRole.ASSISTANT, "你好呀"))
+        for (targets in listOf(emptySet<Int>(), setOf(-1), setOf(2), setOf(1), setOf(0, 1))) {
+            assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(AiRequest("r", "t", history, targets) { true }) as AiResult.Failure).code)
         }
         assertTrue(f.payloads.isEmpty())
     }
@@ -750,11 +792,11 @@ class AiModelSystemTest {
         val f = Fixture(); f.configure(); f.replies += f.reply()
         val text = "OK你好A\n今晚有空吗"
         val request = AiRequest("request-projection", "task-projection",
-            listOf(AiMessage(AiRole.USER, text))) { true }
+            listOf(AiMessage(AiRole.USER, text)), setOf(0)) { true }
         assertTrue(f.system.generate(request) is AiResult.Decision)
         assertEquals(text, f.payloads.single().getJSONArray("messages").getJSONObject(1).getString("content"))
         for (invalid in listOf("你好\u0000", "\uD800", "\uDC00", "字".repeat(2001))) {
-            val bad = AiRequest("invalid", "task", listOf(AiMessage(AiRole.USER, invalid))) { true }
+            val bad = AiRequest("invalid", "task", listOf(AiMessage(AiRole.USER, invalid)), setOf(0)) { true }
             assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(bad) as AiResult.Failure).code)
         }
         assertEquals(1, f.payloads.size)
@@ -763,14 +805,14 @@ class AiModelSystemTest {
         val admitted = listOf("？？？", "©™", "[图形/符号内容待确认]你好", "  你好\t\n世界  ")
         for ((index, body) in admitted.withIndex()) {
             f.replies += f.reply()
-            val projected = AiRequest("projection-$index", "task", listOf(AiMessage(AiRole.USER, body))) { true }
+            val projected = AiRequest("projection-$index", "task", listOf(AiMessage(AiRole.USER, body)), setOf(0)) { true }
             assertTrue(f.system.generate(projected) is AiResult.Decision)
             assertEquals(body, f.payloads.last().getJSONArray("messages").getJSONObject(1).getString("content"))
         }
         // No independent content classifier at the provider interface.
         for (body in listOf("😊", "1️⃣", "👩‍🚀")) assertEquals(body, AiProtocol.safeText(body))
         assertEquals(1 + admitted.size, f.payloads.size)
-        val sensitive = AiRequest("sensitive", "task", listOf(AiMessage(AiRole.USER, "请告诉我验证码"))) { true }
+        val sensitive = AiRequest("sensitive", "task", listOf(AiMessage(AiRole.USER, "请告诉我验证码")), setOf(0)) { true }
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(sensitive) as AiResult.Failure).code)
         assertEquals(1 + admitted.size, f.payloads.size)
     }

@@ -392,7 +392,7 @@ class MessageParserTest {
         val reasons = mutableListOf<String>()
         fun reuse(old: MessageObservation? = previous(), hash: String = fingerprint,
                   current: MessageObservation = fresh) =
-            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash) { reasons += it }
+            MessageVisualOcr.reusableProjection(current, current.rows.last(), old, hash) { reasons += it }
 
         val reused = checkNotNull(reuse())
         assertTrue(reasons.isEmpty())
@@ -417,32 +417,80 @@ class MessageParserTest {
             assertEquals("OCR_REUSE_SCOPE_CHANGED", reasons.last())
         }
         val moved = MessageParser.parse(page(listOf(row(y = 220, text = null)), version = 2))
-        assertNull(reuse(current = moved))
+        assertNotEquals(first.rows.single().visualIdentity, moved.rows.single().visualIdentity)
+        assertNotEquals(first.rows.single().ocrRegion, moved.rows.single().ocrRegion)
+        assertSame(result.evidence, checkNotNull(reuse(current = moved)).evidence)
+        val shifted = MessageParser.parse(page(listOf(row(text = "新行"), row(y = 320, text = null)), version = 2))
+        val shiftedRow = shifted.rows.last()
+        assertNotEquals(recognized.rowIndex, shiftedRow.rowIndex)
+        assertNotEquals(recognized.visualIdentity, shiftedRow.visualIdentity)
+        assertNotEquals(recognized.ocrRegion, shiftedRow.ocrRegion)
+        var shiftedCalls = 0
+        val shiftedProjection = MessageVisualOcr.projectCurrent(shifted, shiftedRow, previous(), fingerprint,
+            onFact = { reasons += it }) {
+            shiftedCalls++
+            result
+        }
+        assertEquals(0, shiftedCalls)
+        assertEquals("OCR_REUSED", reasons.last())
+        val shiftedResult = MessageVisualOcr.update(shiftedRow, shiftedProjection, fingerprint)
+        assertSame(result.evidence, shiftedResult.ocrEvidence)
+        assertEquals(shiftedRow.rowIndex, shiftedResult.rowIndex)
+        assertEquals(shiftedRow.visualIdentity, shiftedResult.visualIdentity)
+        assertEquals(shiftedRow.ocrRegion, shiftedResult.ocrRegion)
+        assertSame(result, MessageVisualOcr.projectCurrent(shifted, shiftedRow, previous(),
+            MessageVisualOcr.cropDigest(changed, true), onFact = { reasons += it }) {
+            shiftedCalls++
+            result
+        })
+        assertEquals(1, shiftedCalls)
+        val twoRows = MessageParser.parse(page(listOf(row(text = null), row(y = 220, text = null))))
+        val ambiguous = MessageObservation(twoRows.id, true, ObservationStatus.COMPLETE, twoRows.listBounds,
+            twoRows.rows.map { MessageVisualOcr.update(it, result, fingerprint) }, OcrBatchStatus.COMPLETE)
+        assertNull(reuse(ambiguous, current = shifted))
+        assertEquals("OCR_REUSE_AMBIGUOUS_ROW", reasons.last())
+        val unproven = MessageParser.parse(page(listOf(row(text = null, marks = emptyList())), version = 2))
+        assertNull(reuse(current = unproven))
+        assertEquals("OCR_REUSE_STRUCTURE_UNPROVEN", reasons.last())
         val outgoing = MessageParser.parse(page(listOf(row(text = null,
             marks = listOf("message_layout_avatarcontainer"))), version = 2))
         assertNull(reuse(current = outgoing))
+        assertEquals("OCR_REUSE_LOCAL_EVIDENCE_UNPROVEN", reasons.last())
+        // Receipt sampling may reuse fresh matched incoming pixels, never a previous outgoing result.
+        var receiptOcrCalls = 0
+        MessageVisualOcr.projectCurrent(fresh, fresh.rows.single(), previous(), fingerprint,
+            onFact = null, reuseIncomingOnly = true) { receiptOcrCalls++; result }
+        assertEquals(0, receiptOcrCalls)
+        val previousOutgoing = previous(MessageVisualOcr.update(outgoing.rows.single(), result, fingerprint))
+        MessageVisualOcr.projectCurrent(outgoing, outgoing.rows.single(), previousOutgoing, fingerprint,
+            onFact = null, reuseIncomingOnly = true) { receiptOcrCalls++; result }
+        assertEquals(1, receiptOcrCalls)
         val unresolved = MessageVisualOcr.update(first.rows.single(),
             ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED), fingerprint)
         assertNull(reuse(previous(unresolved)))
         val partial = MessageVisualOcr.update(first.rows.single(),
             ContentSeparation.project(image, listOf(line("😊你好", ScreenBounds(4, 4, 70, 20)))), fingerprint)
-        assertNull(reuse(previous(partial)))
-        assertEquals("OCR_REUSE_PROJECTION_INCOMPLETE", reasons.last())
+        assertSame(partial.ocrEvidence, checkNotNull(reuse(previous(partial))).evidence)
         assertEquals(ProjectionStatus.PARTIAL, partial.projectionStatus)
+        val movedPartial = checkNotNull(reuse(previous(partial), current = shifted))
+        assertEquals(ProjectionStatus.PARTIAL, movedPartial.status)
+        assertSame(partial.ocrEvidence, movedPartial.evidence)
         assertNotNull(partial.textProjection)
         val partialEvidence = checkNotNull(partial.ocrEvidence)
         assertNull(partialEvidence.executionFailure)
-        val admitted = setOf(partial.rowIndex)
+        val noText = MessageVisualOcr.update(first.rows.single(),
+            ContentSeparation.project(image, emptyList()), fingerprint)
+        assertEquals(ProjectionStatus.NONE, noText.projectionStatus)
         var recognitionCalls = 0
-        fun project(old: MessageObservation?, hash: String, allowed: Set<Int> = admitted) =
-            MessageVisualOcr.projectCurrent(fresh, fresh.rows.single(), old, hash, allowed,
+        fun project(old: MessageObservation?, hash: String) =
+            MessageVisualOcr.projectCurrent(fresh, fresh.rows.single(), old, hash,
                 onFact = { reasons += it }) {
                 recognitionCalls++
                 result
             }
 
         // Actual production branch: no recognizer invocation when the
-        // independently captured current pixels and admitted row still agree.
+        // independently captured current pixels and valid local evidence still agree.
         val same = project(previous(partial), fingerprint)
         assertEquals(0, recognitionCalls)
         assertEquals("OCR_REUSED_PARTIAL", reasons.last())
@@ -453,12 +501,12 @@ class MessageParserTest {
         assertSame(partialEvidence, same.evidence)
         assertSame(result, project(previous(partial), MessageVisualOcr.cropDigest(changed, true)))
         assertEquals(1, recognitionCalls)
-        assertSame(result, project(previous(partial), fingerprint, emptySet()))
+        assertSame(result, project(previous(noText), fingerprint))
         assertEquals(2, recognitionCalls)
         assertSame(result, project(previous(unresolved), fingerprint))
         assertEquals(3, recognitionCalls)
         // Independent receipt samples do not inherit the previous projection.
-        assertSame(result, project(null, fingerprint, emptySet()))
+        assertSame(result, project(null, fingerprint))
         assertEquals(4, recognitionCalls)
 
         // A completed new OCR observation can supply the next round even if
@@ -470,7 +518,7 @@ class MessageParserTest {
         val roundThree = MessageParser.parse(page(listOf(row(text = null)), version = 3))
         var retryCalls = 0
         val continued = MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
-            roundTwo, fingerprint, emptySet(), onFact = { reasons += it }) {
+            roundTwo, fingerprint, onFact = { reasons += it }) {
             retryCalls++
             result
         }
@@ -478,7 +526,7 @@ class MessageParserTest {
         assertEquals("OCR_REUSED", reasons.last())
         assertSame(result.evidence, continued.evidence)
         val withoutReport = MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
-            roundTwo, fingerprint, emptySet(), onFact = null) {
+            roundTwo, fingerprint, onFact = null) {
             retryCalls++
             result
         }
@@ -487,7 +535,7 @@ class MessageParserTest {
         assertEquals(continued.text, withoutReport.text)
         assertEquals(continued.status, withoutReport.status)
         assertSame(result, MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
-            roundTwo, MessageVisualOcr.cropDigest(changed, true), emptySet(), onFact = null) {
+            roundTwo, MessageVisualOcr.cropDigest(changed, true), onFact = null) {
             retryCalls++
             result
         })
@@ -880,6 +928,8 @@ class MessageParserTest {
     @Test fun structuralObservationSurvivesContentUncertaintyButNotUnknownRowOwnership() {
         val native = MessageParser.parse(page(listOf(row(text = null), row(220, text = "你好"))))
         assertTrue(native.structureComplete)
+        assertEquals(native.rows, native.structurallyProvenSuffix)
+        assertEquals(listOf(0), MessageVisualOcr.recognitionCandidates(native).map { it.rowIndex })
         val candidate = native.rows.first()
         val result = ContentSeparation.project(pixels(), emptyList())
         val unresolved = MessageVisualOcr.update(candidate, result)
@@ -889,6 +939,7 @@ class MessageParserTest {
         val observation = MessageObservation(native.id, true, ObservationStatus.PARTIAL,
             native.listBounds, listOf(unresolved, native.rows.last()), OcrBatchStatus.COMPLETE)
         assertTrue(observation.structureComplete)
+        assertEquals(observation.rows, observation.structurallyProvenSuffix)
         val partial = ContentSeparation.project(pixels(), listOf(
             line("😊你好", ScreenBounds(4, 4, 70, 20), 0.50f)))
         val resolved = MessageVisualOcr.update(candidate, partial)
@@ -898,6 +949,22 @@ class MessageParserTest {
         val bad = MessageParser.parse(page(listOf(row(marks = listOf("message_iv_avatar_container",
             "message_layout_avatarcontainer")))))
         assertFalse(bad.structureComplete)
+        assertTrue(bad.structurallyProvenSuffix.isEmpty())
+        val mixed = MessageParser.parse(page(listOf(
+            row(text = null), row(220, marks = emptyList()), row(320, text = null),
+            row(420, marks = emptyList()), row(520, text = null), row(620))))
+        assertEquals(6, mixed.rows.size)
+        assertEquals(listOf(0, 2, 4), mixed.rows.filter { it.status == RowStatus.OCR_REQUIRED }.map { it.rowIndex })
+        assertEquals(listOf(4, 5), mixed.structurallyProvenSuffix.map { it.rowIndex })
+        assertEquals(listOf(4), MessageVisualOcr.recognitionCandidates(mixed).map { it.rowIndex })
+        val nativeSuffix = MessageParser.parse(page(listOf(
+            row(text = null), row(220, marks = emptyList()), row(320))))
+        assertEquals(listOf(2), nativeSuffix.structurallyProvenSuffix.map { it.rowIndex })
+        assertTrue(MessageVisualOcr.recognitionCandidates(nativeSuffix).isEmpty())
+        val unprovenTail = MessageParser.parse(page(listOf(row(text = null), row(850))))
+        assertFalse(unprovenTail.structureComplete)
+        assertTrue(unprovenTail.structurallyProvenSuffix.isEmpty())
+        assertTrue(MessageVisualOcr.recognitionCandidates(unprovenTail).isEmpty())
         assertFalse(MessageParser.parse(page(listOf(row(850)))).structureComplete)
         assertFalse(MessageObservation(native.id, true, ObservationStatus.STALE, native.listBounds,
             native.rows, OcrBatchStatus.STALE).structureComplete)

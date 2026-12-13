@@ -195,19 +195,24 @@ enum class AiRole { USER, ASSISTANT }
 
 class AiMessage(
     val role: AiRole,
-    val text: String
+    val text: String,
+    /** Local-only evidence for adjacent credential checks, not provider context. */
+    val precedingText: String? = null
 )
 
 /** Caller supplies parser-admitted, ordered, text-only projections; no raw OCR rows or session ownership.
+ * Reply targets are explicit indices into that ordered context, not inferred from its last role.
  * AI validates format and privacy, not message recognition or projection coverage. */
 class AiRequest(
     val requestId: String,
     val taskId: String,
     messages: List<AiMessage>,
+    replyTargetIndices: Set<Int>,
     val diagnosticScope: (() -> String)? = null,
     val isCurrent: () -> Boolean
 ) {
     val messages = java.util.Collections.unmodifiableList(messages.toList())
+    val replyTargetIndices = java.util.Collections.unmodifiableSet(replyTargetIndices.toSet())
 }
 
 enum class AiError {
@@ -267,8 +272,11 @@ sealed interface AiResult {
         val code: AiError,
         val attempts: Int = 0,
         val transient: Boolean = false,
-        val metadata: AiMetadata? = null
-    ) : AiResult
+        val metadata: AiMetadata? = null,
+        blockedTargetIndices: Set<Int> = emptySet()
+    ) : AiResult {
+        val blockedTargetIndices = java.util.Collections.unmodifiableSet(blockedTargetIndices.toSet())
+    }
 }
 
 /** Fixed, redacted facts only. No prompt, response, URL or credential. */
