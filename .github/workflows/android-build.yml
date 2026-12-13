@@ -1,8 +1,8 @@
-name: Freedom CI
+name: Freedom CI — T7 final timing and regression audit
 
 on:
   push:
-    branches: [main]
+    branches: [audit/ci-efficiency-t7-20261213]
   workflow_dispatch:
 
 permissions:
@@ -35,10 +35,20 @@ jobs:
         run: python3 tools/architecture/verify.py
 
   test:
-    name: "Groups 2–3 — Action safety and business closures"
+    name: "T7 full tests (${{ matrix.mode }}, pair ${{ matrix.pair }})"
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline, candidate]
+        pair: [1, 2, 3]
+        include:
+          - mode: wait-profile
+            pair: 4
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.mode == 'baseline' && 'a4ba87d10f8e5b49fe66c20d12e12e9a26355d35' || '0ea363addcaba50d2895c71508f538a9d67d0764' }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -59,19 +69,141 @@ jobs:
           key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
           restore-keys: |
             ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
+      - name: Prepare T2-R JVM wait recording for all test tasks
+        if: ${{ matrix.mode == 'wait-profile' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t2r-jfr"
+          cat > "$RUNNER_TEMP/t2r-waits.init.gradle" <<'GRADLE'
+          gradle.beforeProject { p ->
+              p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { task ->
+                  def dir = new File(System.getenv('RUNNER_TEMP'), 't2r-jfr/' + p.path.replace(':', '_') + '/' + task.name)
+                  dir.mkdirs()
+                  task.jvmArgs("-XX:StartFlightRecording=settings=" + new File(System.getenv("RUNNER_TEMP"), "t2r-waits.jfc").absolutePath + ",dumponexit=true,filename=" + dir.absolutePath)
+              }
+          }
+          GRADLE
+          jfr configure --input profile.jfc --output "$RUNNER_TEMP/t2r-waits.jfc" 'jdk.ThreadSleep#enabled=true' 'jdk.ThreadSleep#threshold=1ms' 'jdk.ThreadPark#enabled=true' 'jdk.ThreadPark#threshold=10ms' 'jdk.JavaMonitorWait#enabled=true' 'jdk.JavaMonitorWait#threshold=10ms' 'jdk.InitialEnvironmentVariable#enabled=false' 'jdk.InitialSystemProperty#enabled=false'
       - name: Run all current module tests
         # Re-execute each test task, while allowing compilation and resource cache hits.
-        run: gradle --daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
+        env:
+          TRIAL_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          daemon_flag=--no-daemon
+          if [[ "$TRIAL_MODE" != baseline ]]; then daemon_flag=--daemon; fi
+          extra=()
+          if [[ "$TRIAL_MODE" == wait-profile ]]; then extra+=(--init-script "$RUNNER_TEMP/t2r-waits.init.gradle"); fi
+          git rev-parse HEAD
+          /usr/bin/time -f "T7_TEST_SECONDS=%e" gradle "$daemon_flag" --profile "${extra[@]}" --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Verify real compiler rejects forbidden cross-module access
-        run: python3 tools/architecture/verify.py --compile-boundary-probe
+        run: |
+          /usr/bin/time -f "T7_PROBE_SECONDS=%e" python3 tools/architecture/verify.py --compile-boundary-probe
+          test ! -e business/private-messages/main/ArchitectureCompileProbe.kt
+      - name: Record T2-R test case and module timing evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import csv, pathlib, xml.etree.ElementTree as ET
+          from collections import defaultdict
+          out = pathlib.Path("build/ci-efficiency-evidence")
+          out.mkdir(parents=True, exist_ok=True)
+          rows = []
+          totals = defaultdict(lambda: [0, 0.0, 0, 0, 0])
+          for file in sorted(pathlib.Path(".").glob("**/build/test-results/**/TEST-*.xml")):
+              module = file.as_posix().split("/build/test-results/")[0]
+              for case in ET.parse(file).getroot().iter("testcase"):
+                  sec = float(case.get("time", "0"))
+                  status = next((x for x in ("failure", "error", "skipped") if case.find(x) is not None), "passed")
+                  rows.append((module, case.get("classname"), case.get("name"), sec, status))
+                  value = totals[module]
+                  value[0] += 1
+                  value[1] += sec
+                  if status in ("failure", "error", "skipped"):
+                      value[("failure", "error", "skipped").index(status) + 2] += 1
+          rows.sort(key=lambda row: row[3], reverse=True)
+          with (out / "testcases.tsv").open("w", newline="") as f:
+              w = csv.writer(f, delimiter="\t")
+              w.writerow(["module", "class", "case", "seconds", "status"])
+              w.writerows(rows)
+          with (out / "modules.tsv").open("w", newline="") as f:
+              w = csv.writer(f, delimiter="\t")
+              w.writerow(["module", "count", "sum_seconds", "failures", "errors", "skipped"])
+              for module, values in sorted(totals.items(), key=lambda row: row[1][1], reverse=True):
+                  w.writerow([module, *values])
+                  print("T2R_MODULE", module, *values)
+          for module, cls, case, sec, status in rows[:50]:
+              print(f"T2R_CASE {sec:.3f}s {cls}.{case} [{status}]")
+          if not rows:
+              raise SystemExit("Missing test result evidence")
+          PY
+      - name: Summarize T2-R JVM wait recordings
+        if: ${{ always() && matrix.mode == 'wait-profile' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections, csv, json, os, pathlib, re, subprocess
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t2r-jfr"
+          out = pathlib.Path("build/ci-efficiency-evidence")
+          out.mkdir(parents=True, exist_ok=True)
+          totals = collections.defaultdict(lambda: [0, 0.0, 0.0])
+          coverage = collections.Counter()
+          files = sorted(root.rglob("*.jfr"))
+          if not files:
+              raise SystemExit("Missing JVM recordings")
+          for file in files:
+              module, task = file.relative_to(root).parts[:2]
+              coverage[(module, task)] += 1
+              raw = subprocess.check_output(["jfr", "print", "--json", "--events", "jdk.ThreadSleep,jdk.ThreadPark,jdk.JavaMonitorWait", "--stack-depth", "64", str(file)], text=True)
+              for event in json.loads(raw)["recording"]["events"]:
+                  v = event["values"]
+                  duration = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", v.get("duration") or "")
+                  if not duration:
+                      continue
+                  h, m, sec = duration.groups()
+                  elapsed = int(h or 0)*3600 + int(m or 0)*60 + float(sec or 0)
+                  stack = []
+                  for frame in (v.get("stackTrace") or {}).get("frames") or []:
+                      method = frame.get("method") or {}
+                      owner = (method.get("type") or {}).get("name", "").replace("/", ".")
+                      if owner.startswith("com.freedom."):
+                          stack.append(owner + "." + method.get("name", "?") + ":" + str(frame.get("lineNumber", -1)))
+                  key = (module, task, event["type"], " <- ".join(stack[:8]) or "(no application frame)")
+                  row = totals[key]
+                  row[0] += 1
+                  row[1] += elapsed
+                  row[2] = max(row[2], elapsed)
+          rows = sorted(totals.items(), key=lambda item: item[1][1], reverse=True)
+          with (out / "jvm-wait-stacks.tsv").open("w", newline="") as f:
+              w = csv.writer(f, delimiter="\t")
+              w.writerow(["module", "task", "event", "stack", "count", "sum_seconds", "max_seconds"])
+              for key, value in rows:
+                  w.writerow([*key, *value])
+          with (out / "jfr-coverage.tsv").open("w", newline="") as f:
+              w = csv.writer(f, delimiter="\t")
+              w.writerow(["module", "task", "recordings"])
+              for key, count in sorted(coverage.items()):
+                  w.writerow([*key, count])
+                  print("T2R_JFR_COVERAGE", *key, count)
+          print(f"T2R_RECORDINGS={len(files)} T2R_WAIT_STACKS={len(rows)}")
+          for key, value in [r for r in rows if r[0][-1] != "(no application frame)"][:80]:
+              print(f"T2R_WAIT {key[0]} {key[1]} {key[2]} count={value[0]} total={value[1]:.3f}s max={value[2]:.3f}s {key[3]}")
+          if not rows:
+              raise SystemExit("Missing JVM wait events")
+          PY
+      - name: Record Gradle process state
+        if: always()
+        run: gradle --status
       - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gradle-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          name: T7-test-reports-${{ matrix.mode }}-${{ matrix.pair }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            build/ci-efficiency-evidence/**
+            build/reports/profile/**
             gesture/build/test-results/**
             gesture/build/reports/tests/**
             accessibility/build/test-results/**
@@ -109,6 +241,88 @@ jobs:
             app/build/test-results/**
             app/build/reports/tests/**
           if-no-files-found: warn
+          retention-days: 14
+
+
+  regression-counterexample:
+    name: "T7 counterexample (${{ matrix.case }})"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [navigation-spacing, duplicate-return, message-wait]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0ea363addcaba50d2895c71508f538a9d67d0764
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: true
+      - name: Require targeted test to reject one deliberate regression
+        env:
+          COUNTEREXAMPLE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib
+          variants = {
+              "navigation-spacing": ("transactions/navigation/Navigation.kt",
+                  "page.capturedAtMillis - previous.capturedAtMillis >= 500L",
+                  "page.capturedAtMillis - previous.capturedAtMillis >= 0L",
+                  "com.freedom.transactions.navigation.PublicTransactionTest.navigationSettlesChangingSideWithinOriginalBudget"),
+              "duplicate-return": ("transactions/dynamic/PersonalDynamicTransaction.kt",
+                  "finish(auth, arrived)", "finish(auth)",
+                  "com.freedom.transactions.dynamic.DynamicReadingTest.personalEntryMissingControlRechecksAndReturnsLocalFailure"),
+              "message-wait": ("transactions/message/MessageTransaction.kt",
+                  "samplingPause(Random.nextLong(500, 701))", "Unit",
+                  "com.freedom.transactions.message.MessageTransactionTest.generationUsesCurrentAuthorizationNotCurrentConversationPage"),
+          }
+          name, before, after, test = variants[os.environ["COUNTEREXAMPLE"]]
+          path = pathlib.Path(name)
+          source = path.read_text()
+          assert source.count(before) == 1, "counterexample anchor changed"
+          path.write_text(source.replace(before, after))
+          pathlib.Path("t7-mutated-path.txt").write_text(name)
+          pathlib.Path("t7-target-test.txt").write_text(test)
+          PY
+          trap 'git restore -- "$(cat t7-mutated-path.txt)"; rm -f t7-mutated-path.txt t7-target-test.txt' EXIT
+          target="$(cat t7-target-test.txt)"
+          set +e
+          gradle --no-daemon --no-build-cache :transactions:testDebugUnitTest --rerun --tests "$target" 2>&1 | tee t7-counterexample.log
+          status=${PIPESTATUS[0]}
+          set -e
+          test "$status" -ne 0
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          expected = pathlib.Path("t7-target-test.txt").read_text()
+          cases = [c for p in pathlib.Path("transactions/build/test-results").rglob("TEST-*.xml")
+                     for c in ET.parse(p).getroot().iter("testcase")]
+          assert len(cases) == 1, "targeted test result missing or ambiguous"
+          case = cases[0]
+          assert case.get("classname") + "." + case.get("name") == expected
+          failure = case.find("failure")
+          assert failure is not None and "AssertionError" in failure.get("type", ""), "not a behavioral assertion failure"
+          print("T7_COUNTEREXAMPLE_REJECTED", expected, failure.get("message"))
+          PY
+      - name: Upload counterexample evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: T7-counterexample-${{ matrix.case }}-${{ github.run_id }}
+          path: |
+            t7-counterexample.log
+            transactions/build/test-results/**
+          if-no-files-found: error
           retention-days: 14
 
   # Independent APK builds with fixed signing; runner-local signing keeps the pair together.
@@ -251,7 +465,7 @@ jobs:
   # No delivery artifacts until all current required gates pass.
   publish-apks:
     name: "Group 4 — Publish checked APKs"
-    needs: [arch-guard, test, build-paired-apks]
+    needs: [arch-guard, test, regression-counterexample, build-paired-apks]
     runs-on: ubuntu-latest
     steps:
       - name: Download paired build output
