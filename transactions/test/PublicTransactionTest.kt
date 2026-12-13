@@ -1044,6 +1044,52 @@ class PublicTransactionTest {
         assertEquals(intercept, nextPrivateFollowUp(both.copy(image = notDue), 0, 3))
         assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = notDue), 3, 5))
         assertNull(nextPrivateFollowUp(both.copy(image = notDue, interception = notDue), 3, 3))
+
+        // The direct parent sees the host's configured count, not just the one
+        // selected picture visible in the album. A pending durable count is enough
+        // to reconstruct missing intent, but not to authorize an invalid resource.
+        for (resourceCount in listOf(0, 2)) {
+            val evidence = profile()
+            val auth = ChildAuthorization::class.java.getDeclaredConstructor(
+                String::class.java, String::class.java, RuntimeGeneration::class.java,
+                String::class.java, String::class.java, String::class.java)
+                .newInstance("parent", "conversation", evidence.generation, "test", "child", "root")
+            var progress = PrivateReplyFollowUps.Progress(count = 3)
+            var arms = 0
+            val data = java.lang.reflect.Proxy.newProxyInstance(PrivateReplyFollowUps::class.java.classLoader,
+                arrayOf(PrivateReplyFollowUps::class.java)) { _, method, args ->
+                when (method.name) {
+                    "privateReplyProgress" -> progress
+                    "armPrivateFollowUps" -> {
+                        assertEquals(true, args[1])
+                        assertEquals(true, args[2])
+                        arms++
+                        progress = both
+                        progress
+                    }
+                    else -> error("Unexpected data call: " + method.name)
+                }
+            } as PrivateReplyFollowUps
+            val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+                arrayOf(PublicRuntime::class.java)) { _, method, _ ->
+                error("Invalid resource count must not reach runtime: " + method.name)
+            } as PublicRuntime
+            val config = ConversationEntry.FollowUps(data, 3, 3, resourceCount) { _, _, _, _ ->
+                error("No visual read")
+            }
+            val conversation = createConversationTransaction(gateway,
+                ConversationEntry("目标", null, { false }, { null }, { null }, {}),
+                MessageRequest("resource-count", MessageMode.Fixed("unused")),
+                { error("No message child") }, config)
+            val advance = conversation.javaClass.getDeclaredMethod("advanceFollowUps",
+                ChildAuthorization::class.java, ConversationScope::class.java, ConversationEntry.FollowUps::class.java)
+                .apply { isAccessible = true }
+            val result = advance.invoke(conversation, auth, ConversationScope(MOMO, "12345678"), config) as ConversationResult
+            assertEquals(ConversationOutcome.FAILED, result.outcome)
+            assertEquals("IMAGE_RESOURCE_COUNT_UNAVAILABLE", result.reason)
+            assertEquals(1, arms)
+            assertEquals(both, progress)
+        }
     }
 
 

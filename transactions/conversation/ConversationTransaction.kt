@@ -289,10 +289,24 @@ internal class ConversationTransactionImpl(
         repeat(2) {
             if (followUpChild == null) {
                 val saved = config.data.privateReplyProgress(scope)
-                val progress = if (config.imageThreshold == 0 &&
-                    saved.image == PrivateReplyFollowUps.Status.PENDING && saved.imageAttempt == null)
-                    config.data.withdrawPrivateFollowUps(scope, image = true, interception = false)
+                val withdrawImage = config.imageThreshold == 0 &&
+                    saved.image == PrivateReplyFollowUps.Status.PENDING && saved.imageAttempt == null
+                val withdrawInterception = config.interceptionThreshold == 0 &&
+                    saved.interception == PrivateReplyFollowUps.Status.PENDING
+                var progress = if (withdrawImage || withdrawInterception)
+                    config.data.withdrawPrivateFollowUps(scope, withdrawImage, withdrawInterception)
                 else saved
+                // The durable reply count already belongs to this contact. Reconcile
+                // eligibility here even after a restart between confirm and arm.
+                val imageDue = config.imageThreshold > 0 && progress.count >= config.imageThreshold &&
+                    progress.image == PrivateReplyFollowUps.Status.NOT_DUE &&
+                    progress.interception != PrivateReplyFollowUps.Status.COMPLETED
+                val interceptionDue = config.interceptionThreshold > 0 &&
+                    progress.count >= config.interceptionThreshold &&
+                    progress.interception == PrivateReplyFollowUps.Status.NOT_DUE &&
+                    progress.image != PrivateReplyFollowUps.Status.PENDING
+                if (imageDue || interceptionDue)
+                    progress = config.data.armPrivateFollowUps(scope, imageDue, interceptionDue)
                 val action = nextPrivateFollowUp(progress, config.imageThreshold, config.interceptionThreshold)
                     ?: return null
                 if (action == PrivateFollowUpAction.IMAGE && progress.imageAttempt == null &&
@@ -355,14 +369,8 @@ internal class ConversationTransactionImpl(
             followUpAuth = null
             followUpReceipt = null
             if (!recorded) return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_RECORD_UNCONFIRMED")
-            // A previously withdrawn interception is eligible again only after the
-            // confirmed image result is durably consumed on this later visit.
-            if (image && config.interceptionThreshold > 0) {
-                val progress = config.data.privateReplyProgress(scope)
-                if (progress.interception == PrivateReplyFollowUps.Status.NOT_DUE &&
-                    progress.count >= config.interceptionThreshold)
-                    config.data.armPrivateFollowUps(scope, imageDue = false, interceptionDue = true)
-            }
+            // The next iteration reads the newly committed progress and reconciles
+            // interception eligibility only after a confirmed image result.
         }
         return null
     }
@@ -478,12 +486,6 @@ internal class ConversationTransactionImpl(
                 val result = checkNotNull(messageResult)
                 if (followUps != null && result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
                     val scope = ConversationScope(MOMO, checkNotNull(contactId))
-                    if (followUpChild == null) {
-                        val count = followUps.data.privateReplyProgress(scope).count
-                        followUps.data.armPrivateFollowUps(scope,
-                            followUps.imageThreshold > 0 && count >= followUps.imageThreshold,
-                            followUps.interceptionThreshold > 0 && count >= followUps.interceptionThreshold)
-                    }
                     val deferred = advanceFollowUps(auth, scope, followUps)
                     if (deferred?.outcome == ConversationOutcome.RETRYABLE) return deferred
                     if (deferred != null) final = deferred

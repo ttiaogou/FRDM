@@ -218,10 +218,11 @@ internal object InterceptionPage {
 
     private fun row(tree: PageTree) = unique(tree, "setting_layout_harass", "LinearLayout", true)
 
-    fun settings(page: PageSnapshot): ScreenBounds? = PageTree.read(page)?.let {
+    private fun settings(tree: PageTree): ScreenBounds? =
         // A modal is a different step even if the underlying settings row remains exposed.
-        if (unique(it, "tv_title", "TextView")?.label() == "拦截消息") null else row(it)?.node?.bounds
-    }
+        if (unique(tree, "tv_title", "TextView")?.label() == "拦截消息") null else row(tree)?.node?.bounds
+
+    fun settings(page: PageSnapshot): ScreenBounds? = PageTree.read(page)?.let(::settings)
 
     fun settingsOn(page: PageSnapshot): Boolean? {
         val tree = PageTree.read(page) ?: return null
@@ -258,7 +259,7 @@ internal object InterceptionPage {
 
     fun back(page: PageSnapshot): ScreenBounds? {
         val tree = PageTree.read(page) ?: return null
-        if (row(tree) == null || settings(page) == null) return null
+        if (settings(tree) == null) return null
         val root = page.nodes.bounds
         return tree.entries.singleOrNull { e ->
             val b = e.node.bounds

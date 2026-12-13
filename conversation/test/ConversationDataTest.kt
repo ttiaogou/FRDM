@@ -1150,6 +1150,13 @@ class ConversationDataTest {
         f.disk.failAfterSave = false
         val recovered = f.restart()
         assertEquals(1, recovered.privateReplyProgress(scope).count)
+        // Crash after the final text receipt but before the parent arms follow-ups.
+        // Reconcile from the durable count; no second text dispatch or count increment.
+        val pendingAfterRestart = recovered.armPrivateFollowUps(scope, true, true)
+        assertEquals(1, pendingAfterRestart.count)
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, pendingAfterRestart.image)
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, pendingAfterRestart.interception)
+        assertEquals(pendingAfterRestart, f.restart().privateReplyProgress(scope))
         recovered.confirm(ticket, receipt)
         assertEquals(1, recovered.privateReplyProgress(scope).count)
         assertTrue(recovered.clearVisit(visit))
