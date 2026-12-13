@@ -303,6 +303,13 @@ class MessageTransactionTest {
             reportFacts = false, fixedMode = true)
     }
 
+    @Test fun fixedSendDistinguishesUnacceptedAndUnknownSubmission() {
+        for (mode in listOf("BUSY", "UNKNOWN_UNCONFIRMED", "UNKNOWN_CONFIRMED")) {
+            verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true,
+                reportFacts = true, fixedMode = true, submissionMode = mode)
+        }
+    }
+
     private fun verifyOriginalDraftRecovery(
         includeHistory: Boolean,
         generateFirst: Boolean = false,
@@ -310,7 +317,8 @@ class MessageTransactionTest {
         partialFields: Boolean = false,
         reportFacts: Boolean = true,
         reportUi: Boolean = false,
-        fixedMode: Boolean = false
+        fixedMode: Boolean = false,
+        submissionMode: String = "ACCEPTED"
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -446,12 +454,21 @@ class MessageTransactionTest {
                     assertEquals(ScreenBounds(target.left, target.top, target.right, target.bottom), actual)
                     assertEquals(MomoComposer.resolve(current)?.editor, expectedDraft?.first)
                     assertEquals(typed, expectedDraft?.second)
+                    if (submissionMode == "BUSY") return ActionResult.Rejected(ActionResult.Reason.ACTION_CHANNEL_BUSY)
+                    if (submissionMode == "UNKNOWN_UNCONFIRMED") {
+                        transaction.onActionResult(RuntimeActionReceipt(authorization, pageVersion,
+                            com.freedom.gesture.api.GestureResult(request.id, com.freedom.gesture.api.GestureStatus.UNKNOWN)))
+                        return ActionResult.SubmissionUnknown(request.id)
+                    }
                     sends++
                     typed = ""
                     source.display(chat(true, sent = true))
                     transaction.onActionResult(RuntimeActionReceipt(authorization, pageVersion,
-                        com.freedom.gesture.api.GestureResult(request.id, com.freedom.gesture.api.GestureStatus.COMPLETED)))
-                    return ActionResult.Submitted(request.id)
+                        com.freedom.gesture.api.GestureResult(request.id,
+                            if (submissionMode == "UNKNOWN_CONFIRMED") com.freedom.gesture.api.GestureStatus.UNKNOWN
+                            else com.freedom.gesture.api.GestureStatus.COMPLETED)))
+                    return if (submissionMode == "UNKNOWN_CONFIRMED") ActionResult.SubmissionUnknown(request.id)
+                        else ActionResult.Submitted(request.id)
                 }
             }
             val editorRuntime = object : EditorRuntime by runtime {
@@ -575,6 +592,38 @@ class MessageTransactionTest {
             if (fixedMode) {
                 val data = restart()
                 val (auth, result) = invoke(data, "fixed-send", false)
+                if (submissionMode != "ACCEPTED") {
+                    val persisted = restart()
+                    val task = checkNotNull(persisted.task(scope, "fixed-send"))
+                    assertEquals(0, modelCalls)
+                    assertEquals(listOf("回"), writes)
+                    when (submissionMode) {
+                        "BUSY" -> {
+                            assertEquals(MessageOutcome.RETRYABLE, result.outcome)
+                            assertEquals("SUBMISSION_ACTION_CHANNEL_BUSY", result.reason)
+                            assertEquals(0, sends)
+                            assertEquals(TaskState.FAILED, task.state)
+                            assertEquals(SegmentState.PREPARED, task.segments.single().state)
+                            assertNull(persisted.unresolvedDispatch(scope, "fixed-send"))
+                            assertFalse(facts.any { it.framePhase == "AFTER_SEND" })
+                        }
+                        "UNKNOWN_UNCONFIRMED" -> {
+                            assertEquals(MessageOutcome.SEND_UNKNOWN, result.outcome)
+                            assertEquals(0, sends)
+                            assertEquals(TaskState.SEND_UNKNOWN, task.state)
+                            assertNotNull(persisted.unresolvedDispatch(scope, "fixed-send"))
+                        }
+                        "UNKNOWN_CONFIRMED" -> {
+                            assertEquals(MessageOutcome.SENT, result.outcome)
+                            assertEquals(1, sends)
+                            assertEquals(1, result.confirmedSegments)
+                            assertEquals(TaskState.COMPLETED, task.state)
+                            assertTrue(facts.any { it.framePhase == "AFTER_SEND" &&
+                                it.receiptSample == 2 && it.reason == "FRAME_READY" })
+                        }
+                    }
+                    return
+                }
                 assertEquals(MessageOutcome.SENT, result.outcome)
                 assertEquals(1, result.confirmedSegments)
                 assertTrue(result.returnedToParent)

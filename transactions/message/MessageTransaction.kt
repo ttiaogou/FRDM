@@ -14,8 +14,8 @@ import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.*
 import java.security.MessageDigest
 import java.util.UUID
-import com.freedom.transactions.navigation.ActionStep
-import com.freedom.transactions.navigation.Navigation
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
@@ -313,7 +313,7 @@ internal class MessageTransactionImpl(
 
     private val running = AtomicBoolean(false)
 
-    private val nav = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
 
     private class Handoff(
         val auth: ChildAuthorization,
@@ -322,7 +322,7 @@ internal class MessageTransactionImpl(
 
     @Volatile private var handoff: Handoff? = null
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean =
         if (handoff == null) target.matches(page) else target.parentMatches(page)
@@ -773,20 +773,25 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "FINAL_EVIDENCE_STALE", confirmedCount)
                     }
                     val step = ActionStep()
-                    val gesture = nav.submit(auth, ready.page, intent, step, controls.editor to text) { fresh ->
-                        val proof = target.prove(fresh)
-                        if (proof == null || proof.scope != scope || !proof.directChat || !proof.atLatest ||
-                            requiresOriginalRevision && fresh.windowRevision != ready.page.windowRevision
-                        ) null
-                        else {
-                            val current = MomoComposer.resolve(fresh)
-                            val observed = MessageParser.parse(fresh)
-                            if (current != null && current.editor == controls.editor &&
-                                observed.chatCandidate == raw.chatCandidate &&
-                                observed.status == raw.status && observed.listBounds == raw.listBounds &&
-                                rowFacts(observed) == baseline
-                            ) current.send else null
+                    val gesture = try {
+                        actionConsumer.submit(auth, ready.page, intent, step, controls.editor to text) { fresh ->
+                            val proof = target.prove(fresh)
+                            if (proof == null || proof.scope != scope || !proof.directChat || !proof.atLatest ||
+                                requiresOriginalRevision && fresh.windowRevision != ready.page.windowRevision
+                            ) null
+                            else {
+                                val current = MomoComposer.resolve(fresh)
+                                val observed = MessageParser.parse(fresh)
+                                if (current != null && current.editor == controls.editor &&
+                                    observed.chatCandidate == raw.chatCandidate &&
+                                    observed.status == raw.status && observed.listBounds == raw.listBounds &&
+                                    rowFacts(observed) == baseline
+                                ) current.send else null
+                            }
                         }
+                    } finally {
+                        // The durable ticket and independent readback own subsequent send recovery.
+                        actionConsumer.retire(step)
                     }
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
                         data.confirmNotDispatched(ticket)

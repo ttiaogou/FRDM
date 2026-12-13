@@ -238,6 +238,8 @@ class DynamicReadingTest {
 
     private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
         var now = 1_000L
+        // Capture time includes actual navigation waits; the reading-plan clock stays simulated.
+        private val captureStartNanos = System.nanoTime()
         private var sequence = 0L
         private var scene = "feed"
         private var evidence: PageSnapshot? = null
@@ -284,7 +286,8 @@ class DynamicReadingTest {
                     val version = ++sequence
                     val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
                         window, true, false, emptyList(), false)
-                        else if (scene == "feed") raw else modifyDetail(raw), version, now,
+                        else if (scene == "feed") raw else modifyDetail(raw), version,
+                        now + (System.nanoTime() - captureStartNanos) / 1_000_000L,
                         partial = if (partial) ReadRejection.BUDGET_FIELD else null)
                         .let { if (partial) it.copy(windowRevisionAfterCapture = version,
                             windowRevisionAtDeliveryCheck = version) else it }
@@ -958,14 +961,61 @@ class DynamicReadingTest {
         }
         val invalid = checkNotNull(com.freedom.transactions.profile.profileShell(profileSnapshot("动态未知", false)))
         check(com.freedom.transactions.profile.personalDynamicTab(invalid) == null)
+        check(com.freedom.transactions.profile.profileTabSelection(invalid) == false)
+        // An actual selected dynamic tab identifies this page even when its
+        // count is unavailable; the original parent still owns count eligibility.
+        val unknownCount = profileSnapshot("动态未知", true)
+        val unknownCountShell = checkNotNull(com.freedom.transactions.profile.profileShell(unknownCount))
+        check(com.freedom.transactions.profile.personalDynamicTab(unknownCountShell) == null)
+        check(com.freedom.transactions.profile.profileTabSelection(unknownCountShell) == true)
+        check(PersonalFeed.matches(unknownCount))
+        check(PersonalFeed.read(unknownCount)?.regions?.isNotEmpty() == true)
         val list = checkNotNull(PersonalFeed.read(profileSnapshot("动态18", true)))
         check(list.regions.isNotEmpty() && list.scroll != null && !list.end)
         check(list.regions.contains(ScreenBounds(30, 302, 690, 343)))
         val selectedButNotClickable = profileSnapshot("动态18", true, tabClickable = false)
+        // Return preparation reuses the proven tree of the same page; the fresh
+        // locator independently parses its own sample with the original conditions.
+        val preparedTree = checkNotNull(com.freedom.transactions.page.PageTree.read(
+            selectedButNotClickable, requireText = false))
+        val preparedShell = checkNotNull(com.freedom.transactions.profile.profileShell(
+            preparedTree, requireText = false))
+        check(preparedShell.tree === preparedTree)
+        val freshShell = checkNotNull(com.freedom.transactions.profile.profileShell(
+            selectedButNotClickable, requireText = false))
+        check(freshShell.tree !== preparedTree)
+        check(com.freedom.transactions.profile.profileAboutTab(preparedShell) == ScreenBounds(0, 56, 360, 156))
+        check(com.freedom.transactions.profile.profileAboutTab(preparedShell) ==
+            com.freedom.transactions.profile.profileAboutTab(freshShell))
+        val moved = selectedButNotClickable.copy(nodes = selectedButNotClickable.nodes.transform {
+            if (it.text == "关于他") it.copyNode(text = "未知") else it
+        }, version = selectedButNotClickable.version + 1)
+        check(com.freedom.transactions.profile.profileShell(moved, requireText = false)
+            ?.let { com.freedom.transactions.profile.profileAboutTab(it) } == null)
         val selectedTab = checkNotNull(com.freedom.transactions.profile.personalDynamicTab(
             checkNotNull(com.freedom.transactions.profile.profileShell(selectedButNotClickable))
         ))
         check(selectedTab.selected && selectedTab.count == 18 && selectedTab.bounds == null)
+        check(com.freedom.transactions.profile.profileTabSelection(preparedShell) == true)
+        for (selection in listOf(false, true)) {
+            val uncertain = selectedButNotClickable.copy(nodes = selectedButNotClickable.nodes.transform { node ->
+                if (node.className?.endsWith("Tab") == true ||
+                    node.viewId == "com.immomo.momo:id/tv_tab_title") node.copyNode(selected = selection)
+                else node
+            })
+            val shell = checkNotNull(com.freedom.transactions.profile.profileShell(uncertain))
+            check(com.freedom.transactions.profile.profileTabSelection(shell) == null)
+            check(!PersonalFeed.matches(uncertain))
+            check(PersonalFeed.read(uncertain) == null)
+        }
+        val conflictingUntitled = selectedButNotClickable.copy(nodes = selectedButNotClickable.nodes.transform { node ->
+            if (node.className?.endsWith("Tab") == true && node.children.any { it.text == "关于他" })
+                node.copyNode(children = emptyList(), selected = true)
+            else node
+        })
+        check(com.freedom.transactions.profile.profileTabSelection(checkNotNull(
+            com.freedom.transactions.profile.profileShell(conflictingUntitled))) == null)
+        check(!PersonalFeed.matches(conflictingUntitled))
         check(PersonalFeed.read(selectedButNotClickable)?.regions?.isNotEmpty() == true)
         for (marker in listOf("已加载全部", "双向关注后可查看更多动态")) {
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker))?.end == true)
@@ -984,17 +1034,20 @@ class DynamicReadingTest {
             textRead = NodeSnapshot.FieldRead.SUPPRESSED, contentDescriptionRead = NodeSnapshot.FieldRead.SUPPRESSED,
             childGaps = listOf(omission))
 
-        fun sampled(insideList: Boolean, visible: Boolean): PageSnapshot {
+        fun sampled(insideList: Boolean, visible: Boolean, truncateSelectedTitle: Boolean = false): PageSnapshot {
             val original = profileSnapshot("动态18", true)
             fun copy(node: NodeSnapshot, index: Int): NodeSnapshot {
                 val children = node.children.mapIndexed { i, child -> copy(child, i) }.toMutableList()
                 if ((insideList && node.isList()) || (!insideList && index == -1))
                     children += excluded(children.size, visible)
                 val protected = node.editable || node.password
-                val textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE
+                val titleCut = truncateSelectedTitle && node.viewId == "com.immomo.momo:id/tv_tab_title" &&
+                    node.selected
+                val textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED
+                    else if (titleCut) NodeSnapshot.FieldRead.TRUNCATED else NodeSnapshot.FieldRead.COMPLETE
                 return NodeSnapshot(node.className, node.viewId, node.text.takeUnless { protected },
                     node.contentDescription.takeUnless { protected }, node.bounds, node.visibleToUser,
-                    node.clickable, children, children.any { it.truncated },
+                    node.clickable, children, titleCut || children.any { it.truncated },
                     editable = node.editable, enabled = node.enabled, password = node.password,
                     longClickable = node.longClickable, scrollable = node.scrollable, selected = node.selected,
                     canScrollForward = node.canScrollForward, canScrollBackward = node.canScrollBackward,
@@ -1009,6 +1062,10 @@ class DynamicReadingTest {
 
         val cut = sampled(insideList = false, visible = true)
         check(PersonalFeed.matches(cut))
+        val titleCut = sampled(insideList = false, visible = true, truncateSelectedTitle = true)
+        val uncertainShell = checkNotNull(com.freedom.transactions.profile.profileShell(titleCut, requireText = false))
+        check(com.freedom.transactions.profile.profileTabSelection(uncertainShell) == null)
+        check(!PersonalFeed.matches(titleCut) && PersonalFeed.read(titleCut) == null)
         val safe = checkNotNull(PersonalFeed.read(cut))
         check(safe.regions.isNotEmpty())
         val scroll = checkNotNull(safe.scroll)
@@ -1134,6 +1191,7 @@ class DynamicReadingTest {
         }
         val plan = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(seed))
         var now = 1000L
+        private val captureStartNanos = System.nanoTime()
         var selected = false
         var entryStatus = GestureStatus.COMPLETED
         var swipeStatus = GestureStatus.COMPLETED
@@ -1144,6 +1202,8 @@ class DynamicReadingTest {
         var blockEntry = false
         var entryMissingSamples = 0
         var unknownPage = false
+        // null = original fixture; false = no selected tab; true = conflicting tabs.
+        var ambiguousSelection: Boolean? = null
         var parentSamples = 0
         var blockCurrent = false
         var rejectChild = false
@@ -1181,12 +1241,16 @@ class DynamicReadingTest {
                             scrollable = !blockScroll
                         )
                     }
+                } else if (ambiguousSelection != null && (node.className?.endsWith("Tab") == true ||
+                    node.viewId == "com.immomo.momo:id/tv_tab_title")) {
+                    node.copyNode(selected = checkNotNull(ambiguousSelection))
                 } else if (blocked && node.className?.endsWith("Tab") == true &&
                     node.children.any { it.text == "动态18" }) {
                     node.copyNode(enabled = false)
                 } else node
             }
-            return snapshot(if (unknownPage) root.copyNode(children = emptyList()) else root, ++version, now)
+            return snapshot(if (unknownPage) root.copyNode(children = emptyList()) else root, ++version,
+                now + (System.nanoTime() - captureStartNanos) / 1_000_000L)
         }
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -1455,6 +1519,16 @@ class DynamicReadingTest {
         h.advance()
         check(h.outcome == null && h.requests.size == submitted)
         h.unknownPage = false
+        // The profile shell remains present. Loss of selection or two selected
+        // titles is not a returned parent, even with a complete snapshot.
+        for (selection in listOf(false, true)) {
+            h.ambiguousSelection = selection
+            val uncertain = h.page()
+            check(!h.visit.confirmsScopedPage(uncertain))
+            h.advance()
+            check(h.outcome == null && h.requests.size == submitted && h.grants == 0)
+        }
+        h.ambiguousSelection = null
         h.parentSamples = 1
         h.advance()
         check(h.outcome == null && h.requests.size == submitted && h.selected)

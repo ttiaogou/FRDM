@@ -23,7 +23,8 @@ import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeTransaction
-import com.freedom.transactions.navigation.ActionStep
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.navigation.Navigation
 import java.util.UUID
 import java.util.concurrent.FutureTask
@@ -69,7 +70,8 @@ internal class DynamicReadingTransaction(
         var stableVersion = 0L
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
-    private val nav = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val nav = Navigation(runtime, actionConsumer)
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     private var owner: ChildAuthorization? = null
@@ -97,7 +99,7 @@ internal class DynamicReadingTransaction(
             if (receipt.authorization === it.owner && receipt.pageVersion == it.version && receipt.result.id == it.id)
                 it.status = receipt.result.status
         }
-        nav.receipt(receipt)
+        actionConsumer.receipt(receipt)
     }
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean {
@@ -493,13 +495,10 @@ internal class DynamicReadingTransaction(
         }
         return when (submitted) {
             is ActionResult.Submitted -> 250L
+            is ActionResult.SubmissionUnknown -> null
             is ActionResult.Rejected -> {
-                if (submitted.reason == ActionResult.Reason.ACTION_PENDING) {
-                    if (step.status == null) step.status = GestureStatus.UNKNOWN
-                } else {
-                    pending = null
-                    if (kind == Kind.COMMENTS) returnRequested = true
-                }
+                pending = null
+                if (kind == Kind.COMMENTS) returnRequested = true
                 null
             }
         }

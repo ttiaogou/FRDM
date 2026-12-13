@@ -188,7 +188,7 @@ def execution_public_symbols(path, source):
         "input/api/TextInput.kt": {"TextInput", "InputStatus", "InputResult"},
         "business/received-greetings/main/GreetingConfiguration.kt": {"GreetingSetting", "GreetingSettings", "GreetingConfiguration"},
         "business/received-greetings/main/ReceivedGreetingsBusiness.kt": {"createReceivedGreetingsBusiness"},
-        "transactions/navigation/MessageInbox.kt": {"messageInboxWorkspace"},
+        "transactions/page/MessageInbox.kt": {"messageInboxWorkspace"},
         "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
         "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt": {"createDynamicBrowsingBusiness"},
         "business/nearby-browse/main/NearbyBrowseBusiness.kt": {"createNearbyBrowseBusiness"},
@@ -1110,15 +1110,30 @@ def transaction_boundary(root):
     }, "Public transaction dependency boundary"
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert {module / name for name in (
-        "message/MessageTransaction.kt", "message/MomoComposer.kt", "navigation/Navigation.kt", "navigation/MessageInbox.kt",
+        "message/MessageTransaction.kt", "message/MomoComposer.kt", "navigation/Navigation.kt", "page/MessageInbox.kt", "page/PageTree.kt",
+        "action/TransactionAction.kt",
         "profile/ProfileTransaction.kt", "conversation/ConversationTransaction.kt",
         "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
         "dynamic/DynamicText.kt", "dynamic/PersonalDynamicTransaction.kt"
     )} <= sources, "Missing public transaction implementation"
+    assert not (module / "navigation/MessageInbox.kt").exists(), "Retired navigation inbox path"
     for path in sources:
         ownership = path.relative_to(module).parts[0]
-        assert ownership in {"message", "navigation", "profile", "conversation", "dynamic"}, "Unexpected transaction ownership"
+        assert ownership in {"message", "navigation", "profile", "conversation", "dynamic", "action", "page"}, "Unexpected transaction ownership"
+        if ownership == "action":
+            assert path == module / "action/TransactionAction.kt", "Unapproved transaction action file"
+        if ownership == "page":
+            assert path in {module / "page/PageTree.kt", module / "page/MessageInbox.kt"}, "Unapproved transaction page file"
         source = code_without_comments(path.read_text(encoding="utf-8"))
+        assert not re.search(r"\bReturnSource\b|\bcom\.freedom\.transactions\.navigation\.(?:PageTree|Entry|MOMO|valid|contains|isLocalTreeLimitation|messageInboxWorkspace)\b", source), "Retired navigation page API"
+        if path != module / "page/PageTree.kt":
+            assert not re.search(r"\bclass\s+PageTree\b", source), "Duplicate shared page tree"
+        if ownership == "navigation":
+            assert not re.search(r"\b(?:chatBackControl|profileBackControl)\b|\bfun\s+backControl\s*\(", source), "Navigation must not own dedicated return locators"
+        if ownership == "page":
+            assert all(imp.startswith("com.freedom.accessibility.api.") or imp == "com.freedom.runtime.api.PageSnapshot"
+                for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Shared page dependency bypass"
+            assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|submitAction|refreshPage|RuntimeTransaction|GestureIntentRequest)\b", source), "Shared page must remain detached evidence"
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
@@ -1133,8 +1148,16 @@ def transaction_boundary(root):
             assert not re.search(r"\bcapturePage\b", source), "Only dynamic text adapter may read OCR crops"
         if path.relative_to(module).as_posix() not in {"conversation/ConversationTransaction.kt", "profile/ProfileTransaction.kt", "dynamic/PersonalDynamicTransaction.kt"}:
             assert not re.search(r"\bauthorizeChild\b", source), "Only the direct parent may authorize these children"
-        if ownership in {"profile", "conversation"}:
-            assert not re.search(r"\bsubmitAction\b", source), "Profile/detail navigation must reuse shared navigation"
+        if ownership in {"profile", "conversation", "message", "navigation"}:
+            assert not re.search(r"\bsubmitAction\b", source), "Transaction must reuse the shared action consumer"
+        if ownership in {"message", "action"}:
+            assert not re.search(r"\bcom\.freedom\.transactions\.navigation\b|\bNavigation\b", source), "Non-navigation action consumer must not depend on navigation"
+        if ownership == "action":
+            assert all(imp.startswith(("com.freedom.accessibility.api.", "com.freedom.core.accessibility.api.",
+                "com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.", "com.freedom.runtime.api."))
+                for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Action consumer dependency bypass"
+        else:
+            assert not re.search(r"\bclass\s+(?:TransactionAction|ActionStep)\b", source), "Duplicate action consumer or checkpoint"
         assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager|OcrRecognition|OcrManagement)\s*\(", source), "Public child must consume existing shared owners"
     assert (module / "test/MessageTransactionTest.kt").is_file(), "Missing shared message transaction protection"
     assert (module / "test/PublicTransactionTest.kt").is_file(), "Missing public navigation/profile protection"
@@ -1177,7 +1200,7 @@ def private_messages_boundary(root):
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 "com.freedom.conversation.api.", "com.freedom.transactions.conversation.",
-                "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.navigation.messageInboxWorkspace", f"Private messages implementation dependency: {imp}"
+                "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.page.messageInboxWorkspace", f"Private messages implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
     assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
     for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):
@@ -1405,7 +1428,7 @@ def received_greetings_boundary(root, paths):
             assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
         else:
             assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
-                       or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.navigation.messageInboxWorkspace"} for i in imports), "Greeting main business dependency"
+                       or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.page.messageInboxWorkspace"} for i in imports), "Greeting main business dependency"
             assert not re.search(r"\b(?:SharedPreferences|PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|com\.freedom\.business\.privatemessages\.", code), "Greeting main business must not own configuration storage or other business"
             assert re.search(r"^internal class ReceivedGreetingsBusiness\b", code, re.M) and re.search(r"^fun createReceivedGreetingsBusiness\([\s\S]*?\): RuntimeBusiness\s*=", code, re.M), "Greeting main business capability must remain internal"
     assert (module / "test/GreetingListTest.kt").is_file(), "Missing B02 protection"
@@ -1441,7 +1464,7 @@ def nearby_browse_boundary(root):
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imported in re.findall(r"^import\s+([\w.]+)", source, re.M):
             assert imported.startswith(("com.freedom.accessibility.api.", "com.freedom.runtime.api.",
-                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.navigation.ComponentReturn", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.profile.ProfileVisitTransaction", "java.util.UUID", "kotlin.random.Random"})), f"Nearby dependency bypass: {path}: {imported}"
+                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "java.util.UUID", "kotlin.random.Random"})), f"Nearby dependency bypass: {path}: {imported}"
         if path.name == "NearbyPage.kt":
             assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
     assert (module / "test/NearbyPageTest.kt").is_file(), "Missing nearby admission protection"
@@ -1487,10 +1510,10 @@ def business_capability_boundary(root, paths):
             assert re.search(r"^internal class ComponentReturnImpl\b", source, re.M), "Component return implementation exposed"
         else:
             assert not re.search(r"\bComponentReturnImpl\b", source), f"Navigation implementation bypass: {path}"
-            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt",
-                            "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt", "business/nearby-browse/main/NearbyBrowseBusiness.kt"}:
+            if path not in {"business/received-greetings/main/ReceivedGreetingsBusiness.kt",
+                            "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
                 assert not re.search(r"\b(?:ComponentReturn|createComponentReturn)\b", source), f"Component return access bypass: {path}"
-        if path not in {"transactions/navigation/MessageInbox.kt", "business/private-messages/main/Inbox.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
+        if path not in {"transactions/page/MessageInbox.kt", "business/private-messages/main/Inbox.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
             assert not re.search(r"\bmessageInboxWorkspace\b", source), f"Message inbox recognition bypass: {path}"
         if path == pm:
             assert re.search(r"^internal class PrivateMessagesBusiness\b", source, re.M), "Private messages implementation exposed"

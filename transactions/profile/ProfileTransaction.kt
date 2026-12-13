@@ -5,7 +5,10 @@ import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
-import com.freedom.transactions.navigation.*
+import com.freedom.transactions.navigation.Navigation
+import com.freedom.transactions.page.*
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
@@ -17,8 +20,22 @@ internal class ProfileSurface(
     val pager: Entry?
 )
 
-internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? {
-    val tree = PageTree.read(page, requireText = false) ?: return null
+internal fun profileBackControl(tree: PageTree): ScreenBounds? {
+    val visible = tree.visible
+    val profileHeader = visible.any { it.id == "appbar_layout" || it.id == "personal_root_image" }
+    return visible.singleOrNull { e ->
+        tree.usable(e) && e.node.clickable &&
+            e.kind == "ImageView" && e.id == "iv_back" &&
+            (profileHeader || e.ancestor("rl_toolbar"))
+    }?.node?.bounds
+}
+
+internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? =
+    PageTree.read(page, requireText = false)?.let { profileShell(it, requireText) }
+
+/** Consume the already proved structure of this exact detached sample. */
+internal fun profileShell(tree: PageTree, requireText: Boolean): ProfileSurface? {
+    val page = tree.page
     val v = tree.visible
     // Identity, labels and scrolling consume visible, non-protected text.
     // Off-screen text does not participate in these original searches.
@@ -184,7 +201,7 @@ internal class ProfileResult(
 /** Positive profile-tab evidence from the real tabs hierarchy, not the text node's coordinates. */
 internal data class PersonalTab(val count: Int, val bounds: ScreenBounds?, val selected: Boolean)
 
-internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
+private fun profileTabTitles(surface: ProfileSurface): Pair<Entry, List<Entry>>? {
     val tree = surface.tree
     val tabs = tree.visible.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" } ?: return null
     val titles = tree.visible.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
@@ -192,6 +209,30 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
             it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE
         }
     ) return null
+    return tabs to titles
+}
+
+/** Actual selected tab: dynamic (true), about (false), or unconfirmed (null).
+ * Count, enabled and click eligibility do not prove selection. */
+internal fun profileTabSelection(surface: ProfileSurface): Boolean? {
+    val (tabs, titles) = profileTabTitles(surface) ?: return null
+    val tabCandidates = surface.tree.visible.filter { it.below(tabs) && it.kind.endsWith("Tab") }
+    val selected = titles.singleOrNull { title ->
+        title.node.selected || tabCandidates.any { title.below(it) && it.node.selected }
+    } ?: return null
+    val tab = tabCandidates.singleOrNull { selected.below(it) } ?: return null
+    // A second selected tab with no readable title still conflicts.
+    if (tabCandidates.any { it.node !== tab.node && it.node.selected }) return null
+    return when {
+        titles.singleOrNull { it.label().startsWith("动态") } === selected -> true
+        titles.singleOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } === selected -> false
+        else -> null
+    }
+}
+
+internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
+    val tree = surface.tree
+    val (tabs, titles) = profileTabTitles(surface) ?: return null
     val title = titles.singleOrNull { it.label().startsWith("动态") } ?: return null
     val value = Regex("""^动态\s*(\d*)$""").matchEntire(title.label())?.groupValues?.get(1) ?: return null
     val count = if (value.isEmpty()) 0 else value.toIntOrNull() ?: return null
@@ -205,12 +246,7 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
 
 internal fun profileAboutTab(surface: ProfileSurface): ScreenBounds? {
     val tree = surface.tree
-    val tabs = tree.visible.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" } ?: return null
-    val titles = tree.visible.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
-    if (tree.page.partialReason != null && titles.any {
-            it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE
-        }
-    ) return null
+    val (tabs, titles) = profileTabTitles(surface) ?: return null
     val title = titles.singleOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
     return tree.visible.singleOrNull { it.below(tabs) && title.below(it) &&
         it.kind.endsWith("Tab") && it.node.clickable && tree.usable(it) &&
@@ -246,9 +282,10 @@ internal class ProfileTransaction(
     override val needsPageText = true
 
 
-    private val nav = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val nav = Navigation(runtime, actionConsumer)
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     private val busy = AtomicBoolean(false)
     private val entry = ActionStep()
@@ -293,7 +330,7 @@ internal class ProfileTransaction(
                         runtime.reportPageFact(auth, "PROFILE_AVATAR_UNAVAILABLE", RuntimeFactNature.NORMAL)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
-                        val status = nav.tap(auth, source, target, entry) { fresh ->
+                        val status = actionConsumer.tap(auth, source, target, entry) { fresh ->
                             if (origin(fresh)) avatar(fresh) else null
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
@@ -306,6 +343,7 @@ internal class ProfileTransaction(
                         profileSurface(it, requireText = false) != null &&
                             (profileWindow == null || it.window.windowId == profileWindow)
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    actionConsumer.retire(entry)
                     if (origin(current)) {
                         if (entry.status == GestureStatus.COMPLETED)
                             runtime.reportPageFact(auth, "PROFILE_ENTRY_NO_PROGRESS", RuntimeFactNature.FAULT)
@@ -321,7 +359,7 @@ internal class ProfileTransaction(
                             if (viewport == null) {
                                 runtime.reportPageFact(auth, "PROFILE_VIEWPORT_UNAVAILABLE", RuntimeFactNature.ANOMALY)
                             } else {
-                                val status = nav.swipeUp(auth, current, viewport, scroll) { fresh ->
+                                val status = actionConsumer.swipeUp(auth, current, viewport, scroll) { fresh ->
                                     if (fresh.window.windowId != current.window.windowId || origin(fresh)) null
                                     else profileSurface(fresh)?.takeIf {
                                         val identity = profileId(it)
@@ -339,6 +377,7 @@ internal class ProfileTransaction(
                                 } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                             }
                         }
+                        actionConsumer.retire(scroll)
                         readout = when {
                             found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
                                 ProfileResult(ProfileOutcome.CONFLICT)
@@ -386,9 +425,11 @@ internal class ProfileTransaction(
             if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
                 runCatching { runtime.reportPageFact(auth, "PROFILE_ID_" + result.outcome.name,
                     if (result.outcome == ProfileOutcome.MISSING) RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY) }
-            val returned = nav.returnTo(
-                auth, ReturnSource.PROFILE, back,
-                { it.window.windowId == profileWindow && profileSurface(it, requireText = false) != null }, origin
+            val returned = nav.returnToComponent(
+                auth, back,
+                { it.window.windowId == profileWindow && profileSurface(it, requireText = false) != null }, origin,
+                { _, tree -> profileBackControl(tree) },
+                { fresh -> PageTree.read(fresh, requireText = false)?.let(::profileBackControl) }
             )
                 ?: return result
             val ok = runtime.completeChild(auth, returned.version, result.completion())

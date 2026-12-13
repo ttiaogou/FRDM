@@ -187,9 +187,9 @@ internal class DynamicBrowsingBusiness(
         }
         return when (result) {
             is ActionResult.Submitted -> ListStep.Scrolling
+            is ActionResult.SubmissionUnknown -> ListStep.Waiting
             is ActionResult.Rejected -> {
-                // A submission exception may leave the runtime's physical action unresolved.
-                if (result.reason != ActionResult.Reason.ACTION_PENDING) pending = null
+                pending = null
                 ListStep.Waiting
             }
         }

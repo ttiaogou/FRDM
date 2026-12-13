@@ -5,7 +5,7 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
-import com.freedom.transactions.navigation.messageInboxWorkspace
+import com.freedom.transactions.page.messageInboxWorkspace
 
 private const val MOMO = "com.immomo.momo"
 

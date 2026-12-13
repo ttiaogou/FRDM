@@ -1,4 +1,4 @@
-package com.freedom.transactions.navigation
+package com.freedom.transactions.page
 
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
@@ -25,7 +25,6 @@ private fun ScreenBounds.intersects(b: ScreenBounds) =
 
 private fun NodeSnapshot.visibleIn(b: ScreenBounds) =
     visibleToUser &&
-        enabled &&
         !password &&
         !editable &&
         b.contains(bounds)
@@ -95,13 +94,18 @@ fun messageInboxWorkspace(
     if (!walk(page.nodes, emptyList()) || partial && !localOmission)
         return reject(if (partial) "INBOX_PARTIAL_TREE" else "INBOX_TRUNCATED_TREE")
 
-    val visible = entries.filter { it.first.visibleIn(w.bounds) }
+    val visible = entries.filter { it.first.enabled && it.first.visibleIn(w.bounds) }
     fun under(p: Pair<NodeSnapshot, List<NodeSnapshot>>, id: String) =
         p.second.any { it.id(id) }
 
-    val list = visible.singleOrNull { p ->
+    // Covered structural absence is exclusion; unavailable candidates are not.
+    val listCandidates = entries.filter { p ->
         p.first.id("recyclerview") && p.first.kind("RecyclerView") &&
             under(p, "pagertabcontent") && !under(p, "active_rv")
+    }
+    if (listCandidates.isEmpty()) return reject("INBOX_LIST_EXCLUDED")
+    val list = listCandidates.singleOrNull { p ->
+        p.first.enabled && p.first.visibleIn(w.bounds)
     }?.first ?: return reject("INBOX_LIST_STRUCTURE")
     // This function also returns the original list for row consumers. Its raw
     // subtree must be complete, not only the filtered workspace entries.
@@ -110,10 +114,15 @@ fun messageInboxWorkspace(
 
     // PP-DEV's three independent routes, using the actual Main snapshot hierarchy.
     // Rows and their actionability are deliberately not page-identity evidence.
-    val top = visible.any { p ->
-        p.first.id("tab_title") && p.first.kind("TextView") &&
-            p.first.selected && p.first.label() == "消息" && under(p, "tablayout_id")
+    // Selection is a page fact even when that title cannot be operated.
+    // Keep the original window/ancestry, uniqueness and sampled-field gates.
+    // An unavailable or unread title is not evidence that another tab is selected.
+    val selectedTitles = entries.filter { p ->
+        p.first.visibleIn(w.bounds) &&
+            p.first.id("tab_title") && p.first.kind("TextView") &&
+            p.first.selected && under(p, "tablayout_id")
     }
+    val top = selectedTitles.any { it.first.label() == "消息" }
     val bottom = visible.any { (n, _) ->
         n.id("maintab_layout_chat") && n.selected && n.clickable
     }
@@ -124,11 +133,8 @@ fun messageInboxWorkspace(
         n.id("action_jump_contact") && n.clickable && !n.bounds.intersects(list.bounds)
     }
     // Explicit greetings selection is negative evidence, not an absent message label.
-    val otherTop = visible.any { p ->
-        p.first.id("tab_title") && p.first.kind("TextView") && p.first.selected &&
-            p.first.label() in setOf("招呼", "收到的招呼") && under(p, "tablayout_id")
-    }
-    if (otherTop) return reject(if (partial) "INBOX_OTHER_TAB_CONFIRMED" else "INBOX_ANCHOR_STRUCTURE")
+    val otherTop = selectedTitles.any { it.first.label() in setOf("招呼", "收到的招呼") }
+    if (otherTop) return reject("INBOX_OTHER_TAB_CONFIRMED")
     if (!(top || bottom || (search && contacts))) return reject("INBOX_ANCHOR_STRUCTURE")
     return list to entries
 }

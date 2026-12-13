@@ -18,7 +18,7 @@ import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.navigation.createComponentReturn
-import com.freedom.transactions.navigation.messageInboxWorkspace
+import com.freedom.transactions.page.messageInboxWorkspace
 import java.util.UUID
 
 /** Sole process construction entry. Configuration is read only when a new root starts. */
@@ -272,8 +272,14 @@ internal class ReceivedGreetingsBusiness(
             ending = Ending(lease, checkpoint, outcome)
         }
         val arrived = returnNavigation.returnTo(lease,
-            GreetingList::matches,
-            { messageInboxWorkspace(it, requireRows = false) != null },
+            { page ->
+                if (!GreetingList.matches(page)) false else {
+                    var rejection: String? = null
+                    messageInboxWorkspace(page, requireRows = false) { rejection = it }
+                    rejection == "INBOX_LIST_EXCLUDED" || rejection == "INBOX_OTHER_TAB_CONFIRMED"
+                }
+            },
+            { page -> messageInboxWorkspace(page, requireRows = false) != null && GreetingList.excludes(page) },
             GreetingList::backControl)
         // With private messages registered, the existing runtime handoff releases this root
         // on the actual destination. Without that module, Navigation confirms and we release.
@@ -335,9 +341,9 @@ internal class ReceivedGreetingsBusiness(
         }
         return when (result) {
             is ActionResult.Submitted -> 500L
+            is ActionResult.SubmissionUnknown -> null
             is ActionResult.Rejected -> {
-                if (result.reason != ActionResult.Reason.ACTION_PENDING) scroll = null
-                else pending.status = GestureStatus.UNKNOWN
+                scroll = null
                 null
             }
         }

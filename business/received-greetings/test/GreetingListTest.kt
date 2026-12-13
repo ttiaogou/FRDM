@@ -93,6 +93,20 @@ class GreetingListTest {
                 .copy(windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
         }
         val raw = fixture("greeting-list")
+        fun disableTitle(node: NodeSnapshot): NodeSnapshot = NodeSnapshot(
+            node.className, node.viewId, node.text, node.contentDescription, node.bounds,
+            node.visibleToUser, node.clickable, node.children.map(::disableTitle), node.truncated,
+            editable = node.editable, enabled = node.enabled && node.text?.startsWith("收到的招呼") != true,
+            password = node.password, scrollable = node.scrollable,
+            canScrollForward = node.canScrollForward, canScrollBackward = node.canScrollBackward)
+        val disabledTitle = disableTitle(raw)
+        check(GreetingList.matches(page(disabledTitle)))
+        check(GreetingList.backControl(page(disabledTitle)) == list.back?.bounds)
+        check(GreetingList.matches(sampled(disabledTitle, { false })))
+        check(!GreetingList.excludes(page(disabledTitle)))
+        check(GreetingList.excludes(page(messagesPage())))
+        check(GreetingList.excludes(sampled(messagesPage(), { false })))
+        check(!GreetingList.excludes(sampled(messagesPage(), { false }, unknown = true)))
         val local = sampled(raw, { false })
         val classOutside = sampled(raw, { false }, unrelatedClass = true)
         check(GreetingList.matches(classOutside) && GreetingList.read(classOutside) != null)
@@ -107,6 +121,7 @@ class GreetingListTest {
         check(GreetingList.backControl(rowMissing) == list.back?.bounds)
         val unknownTitle = sampled(raw, { it.text?.startsWith("收到的招呼") == true })
         check(!GreetingList.matches(unknownTitle))
+        check(!GreetingList.excludes(unknownTitle))
         check(!GreetingList.matches(sampled(raw, { false }, unknown = true)))
         check(!GreetingList.matches(local.copy(windowRevisionAtDeliveryCheck = 2L)))
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
@@ -117,6 +132,7 @@ class GreetingListTest {
             error("Admission must not create child")
         }
         check(business.admissionRejection(rowMissing) == null)
+        check(business.admissionRejection(page(disabledTitle)) == null)
         check(business.admissionRejection(unknownTitle) == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN)
     }
 
@@ -274,7 +290,8 @@ class GreetingListTest {
         private val screens: List<NodeSnapshot>,
         private val failed: Set<String> = emptySet(),
         val data: RoundMemory = RoundMemory(),
-        private val noReply: Set<String> = emptySet()
+        private val noReply: Set<String> = emptySet(),
+        private val asynchronousReturn: Boolean = false
     ) {
         private var sequence = 1L
         private var index = 0
@@ -285,7 +302,10 @@ class GreetingListTest {
         val selected = mutableListOf<String>()
         var swipes = 0
         var returns = 0
+        var unresolvedArrival = false
+        val pageFacts = mutableListOf<String>()
         private var returnActionId: String? = null
+        private val returnWaitEntered = java.util.concurrent.CountDownLatch(1)
         private val returnWaitFacts = mutableListOf<List<Any?>>()
         private val returnWaitContexts = mutableListOf<Boolean>()
         private val returnTimeline = mutableListOf<String>()
@@ -302,8 +322,13 @@ class GreetingListTest {
                 "isPageCurrent" -> owns(args[0]) && args[1] === evidence
                 "refreshPage" -> {
                     sequence++
-                    evidence = page(if (arrived) messagesPage() else screens[index])
-                        .copy(version = sequence, capturedAtMillis = sequence * 600)
+                    val root = if (!arrived) screens[index] else messagesPage().let {
+                        if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
+                            "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
+                            null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
+                            enabled = false))
+                    }
+                    evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600)
                     AccessibilityReadResult.Success(evidence)
                 }
                 "authorizeChild" -> {
@@ -349,8 +374,17 @@ class GreetingListTest {
                         }
                         else -> error("Unexpected gesture")
                     }
-                    business.onActionResult(RuntimeActionReceipt(lease, evidence.version,
-                        GestureResult(request.id, GestureStatus.COMPLETED)))
+                    val receipt = RuntimeActionReceipt(lease, evidence.version,
+                        GestureResult(request.id, GestureStatus.COMPLETED))
+                    if (asynchronousReturn && request.intent is GestureIntent.Tap) {
+                        // Hold the test platform receipt until navigation enters its real wait.
+                        Thread {
+                            check(returnWaitEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                            business.onActionResult(receipt)
+                        }.apply { isDaemon = true; start() }
+                    } else {
+                        business.onActionResult(receipt)
+                    }
                     ActionResult.Submitted(request.id)
                 }
                 "reportWaitFact" -> {
@@ -364,8 +398,10 @@ class GreetingListTest {
                     val (reason, outcome) = result
                     returnWaitFacts.add(listOf(args[0], id, args[2], reason, args[4], args[5], outcome, args[6]))
                     returnTimeline += args[2].toString()
+                    if (args[2] == RuntimeFactKind.WAIT_STARTED) returnWaitEntered.countDown()
                     Unit
                 }
+                "reportPageFact" -> { pageFacts += args[1] as String; Unit }
                 "release" -> {
                     check(owns(args[0]) && arrived && childAuth == null)
                     check(returnActionId != null)
@@ -425,24 +461,31 @@ class GreetingListTest {
             repeat(80) { if (released == null) business.execute(lease) }
             check(released != null && returns == 1)
             val actionId = checkNotNull(returnActionId)
-            // Preserve the exact wait context, identity, duration, terminal
-            // result and pre-release order as independent observation assertions.
-            check(returnWaitContexts == listOf(true, true))
-            check(returnTimeline == listOf(RuntimeFactKind.WAIT_STARTED.name,
-                RuntimeFactKind.WAIT_ENDED.name, "RELEASE"))
-            check(returnWaitFacts.size == 2)
-            val started = returnWaitFacts[0]
-            val ended = returnWaitFacts[1]
-            check(started[0] === lease && ended[0] === lease)
-            check(started[7] == actionId && ended[7] == actionId)
-            check(started[1] is String && started[1] == ended[1])
-            check(started[2] == RuntimeFactKind.WAIT_STARTED && ended[2] == RuntimeFactKind.WAIT_ENDED)
-            check(started[3] == "AWAIT_ACTION_RECEIPT")
-            check(started[4] == "NAVIGATION_RECEIPT" && started[5] == 8000L)
-            check(started[6] == RuntimeFactOutcome.UNKNOWN)
-            check(ended[3] == GestureStatus.COMPLETED.name)
-            check(ended[4] == null && ended[5] == null)
-            check(ended[6] == RuntimeFactOutcome.SUCCESS)
+            if (asynchronousReturn) {
+                // Preserve the exact wait context, identity, duration, terminal
+                // result and pre-release order as independent observation assertions.
+                check(returnWaitContexts == listOf(true, true))
+                check(returnTimeline == listOf(RuntimeFactKind.WAIT_STARTED.name,
+                    RuntimeFactKind.WAIT_ENDED.name, "RELEASE"))
+                check(returnWaitFacts.size == 2)
+                val started = returnWaitFacts[0]
+                val ended = returnWaitFacts[1]
+                check(started[0] === lease && ended[0] === lease)
+                check(started[7] == actionId && ended[7] == actionId)
+                check(started[1] is String && started[1] == ended[1])
+                check(started[2] == RuntimeFactKind.WAIT_STARTED && ended[2] == RuntimeFactKind.WAIT_ENDED)
+                check(started[3] == "AWAIT_ACTION_RECEIPT")
+                check(started[4] == "TRANSACTION_ACTION_RECEIPT" && started[5] == 8000L)
+                check(started[6] == RuntimeFactOutcome.UNKNOWN)
+                check(ended[3] == GestureStatus.COMPLETED.name)
+                check(ended[4] == null && ended[5] == null)
+                check(ended[6] == RuntimeFactOutcome.SUCCESS)
+            } else {
+                // A synchronous receipt is already authoritative before submit returns.
+                check(returnWaitContexts.isEmpty())
+                check(returnWaitFacts.isEmpty())
+                check(returnTimeline == listOf("RELEASE"))
+            }
             check(business.roundOutcomeOnHandoff(lease, evidence) { runtime.isPageCurrent(lease, evidence) } == released)
         }
     }
@@ -450,7 +493,8 @@ class GreetingListTest {
     @Test fun normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit() {
         val first = viewport(1, 3, true)
         val second = viewport(4, 3, false)
-        val limited = RoundHarness(GreetingSettings(roundLimit = 5), listOf(first, second))
+        val limited = RoundHarness(GreetingSettings(roundLimit = 5), listOf(first, second),
+            asynchronousReturn = true)
         limited.run()
         check(limited.selected == (1..5).map { "用户$it" } && limited.swipes == 1)
         check(limited.saved.isEmpty() && limited.released == RuntimeRoundOutcome.COMPLETE)
@@ -469,6 +513,19 @@ class GreetingListTest {
         val empty = RoundHarness(GreetingSettings(roundLimit = 5), listOf(viewport(1, 0, false)))
         empty.run()
         check(empty.selected.isEmpty() && empty.released == RuntimeRoundOutcome.COMPLETE)
+
+        // Positive inbox evidence plus an unexcluded greeting candidate is
+        // not a confirmed return; completing it later must not re-dispatch.
+        val uncertain = RoundHarness(GreetingSettings(roundLimit = 1), listOf(viewport(1, 0, false)))
+        uncertain.unresolvedArrival = true
+        repeat(8) { if (uncertain.returns == 0) uncertain.step() }
+        check(uncertain.returns == 1 && uncertain.released == null)
+        check(uncertain.pageFacts.contains("PAGE_MATCH_UNCONFIRMED"))
+        check(!GreetingList.matches(uncertain.evidence) && !GreetingList.excludes(uncertain.evidence))
+        check(com.freedom.transactions.page.messageInboxWorkspace(uncertain.evidence, requireRows = false) != null)
+        uncertain.unresolvedArrival = false
+        repeat(8) { if (uncertain.released == null) uncertain.step() }
+        check(uncertain.released == RuntimeRoundOutcome.COMPLETE && uncertain.returns == 1)
     }
 
     @Test fun skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount() {

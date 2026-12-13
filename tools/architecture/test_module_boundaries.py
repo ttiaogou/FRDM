@@ -767,7 +767,8 @@ class ModuleBoundariesTest(unittest.TestCase):
     def test_message_transaction_cannot_create_parallel_authority_or_module_owners(self):
         module = self.root / "transactions"
         for name in ("message/MessageTransaction.kt", "message/MomoComposer.kt", "test/MessageTransactionTest.kt",
-                     "navigation/Navigation.kt", "navigation/MessageInbox.kt", "profile/ProfileTransaction.kt",
+                     "navigation/Navigation.kt", "page/MessageInbox.kt", "page/PageTree.kt", "profile/ProfileTransaction.kt",
+                     "action/TransactionAction.kt",
                      "conversation/ConversationTransaction.kt", "test/PublicTransactionTest.kt",
                      "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
                      "dynamic/DynamicText.kt", "dynamic/PersonalDynamicTransaction.kt", "test/DynamicReadingTest.kt",
@@ -784,7 +785,8 @@ class ModuleBoundariesTest(unittest.TestCase):
         path = module / "message/MessageTransaction.kt"
         for source in ("import com.freedom.ai.generation.AiHttp", "runtime.requestAdmission(id)",
                        "runtime.authorizeChild(parent, version, child, callback)", "val storage = ConversationData(context)",
-                       "val engine = GestureEngine()", "runtime.operateEditor(auth, page, target, op)"):
+                       "val engine = GestureEngine()", "runtime.operateEditor(auth, page, target, op)",
+                       "import com.freedom.transactions.navigation.Navigation", "runtime.submitAction(auth, version, request)"):
             path.write_text(source, encoding="utf-8")
             with self.subTest(source=source):
                 with self.assertRaises(AssertionError):
@@ -800,6 +802,38 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.transaction_boundary(self.root)
             candidate.write_text("package com.freedom.transactions", encoding="utf-8")
 
+        consumer = module / "action/TransactionAction.kt"
+        consumer.write_text("import com.freedom.transactions.navigation.Navigation", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "must not depend on navigation"):
+            verify.transaction_boundary(self.root)
+        consumer.write_text("import com.freedom.transactions.profile.ProfileTransaction", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Action consumer dependency bypass"):
+            verify.transaction_boundary(self.root)
+        consumer.write_text("package com.freedom.transactions.action", encoding="utf-8")
+        navigation = module / "navigation/Navigation.kt"
+        navigation.write_text("internal class ActionStep {}", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Duplicate action consumer or checkpoint"):
+            verify.transaction_boundary(self.root)
+        navigation.write_text("internal class PageTree {}", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Duplicate shared page tree"):
+            verify.transaction_boundary(self.root)
+        navigation.write_text("internal enum class ReturnSource { CHAT }", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Retired navigation page API"):
+            verify.transaction_boundary(self.root)
+        navigation.write_text("fun chatBackControl() = null", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Navigation must not own dedicated return locators"):
+            verify.transaction_boundary(self.root)
+        navigation.write_text("package com.freedom.transactions.navigation", encoding="utf-8")
+        tree = module / "page/PageTree.kt"
+        tree.write_text("import com.freedom.transactions.navigation.Navigation", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Shared page dependency bypass"):
+            verify.transaction_boundary(self.root)
+        tree.write_text("package com.freedom.transactions.page", encoding="utf-8")
+        old_inbox = module / "navigation/MessageInbox.kt"
+        old_inbox.write_text("package com.freedom.transactions.navigation", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Retired navigation inbox path"):
+            verify.transaction_boundary(self.root)
+        old_inbox.unlink()
         adapter = module / "dynamic/DynamicText.kt"
         adapter.write_text("import com.freedom.runtime.api.CaptureRuntime\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")
         verify.transaction_boundary(self.root)
@@ -1128,8 +1162,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             with self.subTest(path=path, source=source), self.assertRaises(AssertionError):
                 verify.business_capability_boundary(self.root, [path])
         positives = {
-            "transactions/navigation/Navigation.kt": ("internal enum class ReturnSource { CHAT }\n"
-                "interface ComponentReturn {\n    fun onActionResult(receipt: Receipt)\n"
+            "transactions/navigation/Navigation.kt": ("interface ComponentReturn {\n    fun onActionResult(receipt: Receipt)\n"
                 "    fun returnTo(): PageSnapshot?\n}\ninternal class ComponentReturnImpl : ComponentReturn"),
             "app/src/main/java/com/freedom/ui/home/HomePage.kt": "(context.applicationContext as FreedomApplication).runtime",
             "business/example/Example.kt": "val child: ConversationTransaction",
@@ -1140,6 +1173,54 @@ class ModuleBoundariesTest(unittest.TestCase):
             candidate.parent.mkdir(parents=True, exist_ok=True)
             candidate.write_text(source, encoding="utf-8")
         verify.business_capability_boundary(self.root, list(positives))
+
+        # Previously permitted but retired consumers must no longer import or
+        # construct the public return adapter, even through a qualified name.
+        for path in ("transactions/dynamic/DynamicReadingTransaction.kt",
+                     "business/nearby-browse/main/NearbyBrowseBusiness.kt"):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            for source in (
+                "import com.freedom.transactions.navigation.ComponentReturn",
+                "import com.freedom.transactions.navigation.createComponentReturn",
+                "private val navigation = com.freedom.transactions.navigation.createComponentReturn(runtime)",
+            ):
+                candidate.write_text(source, encoding="utf-8")
+                with self.subTest(path=path, source=source), self.assertRaisesRegex(AssertionError, "Component return access bypass"):
+                    verify.business_capability_boundary(self.root, [path])
+            candidate.unlink()
+
+        # Actual consumers retain their existing capability.
+        for path, prefix in (
+            ("business/received-greetings/main/ReceivedGreetingsBusiness.kt", ""),
+            ("business/dynamic-browsing/main/DynamicBrowsingBusiness.kt",
+             "internal class DynamicBrowsingBusiness {}\nfun createDynamicBrowsingBusiness(): RuntimeBusiness = TODO()\n"),
+        ):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(prefix + "private val navigation = createComponentReturn(runtime)", encoding="utf-8")
+            verify.business_capability_boundary(self.root, [path])
+
+        # The nearby-specific import gate independently rejects the same old
+        # permissions while continuing to allow its profile visit contract.
+        nearby = self.root / "business/nearby-browse"
+        main = nearby / "main"
+        main.mkdir(parents=True, exist_ok=True)
+        (main / "NearbyPage.kt").write_text("package com.freedom.business.nearbybrowse", encoding="utf-8")
+        test = nearby / "test/NearbyPageTest.kt"
+        test.parent.mkdir(parents=True, exist_ok=True)
+        test.write_text("", encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
+        (self.root / "app/build.gradle").write_text("", encoding="utf-8")
+        (self.root / verify.RUNTIME_HOST).write_text("runtimeImpl.register(createNearbyBrowseBusiness(runtimeImpl) { })", encoding="utf-8")
+        candidate = main / "NearbyBrowseBusiness.kt"
+        allowed = "import com.freedom.transactions.profile.ProfileVisitTransaction"
+        candidate.write_text(allowed, encoding="utf-8")
+        verify.nearby_browse_boundary(self.root)
+        for symbol in ("ComponentReturn", "createComponentReturn"):
+            candidate.write_text(allowed + "\nimport com.freedom.transactions.navigation." + symbol, encoding="utf-8")
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(AssertionError, "Nearby dependency bypass"):
+                verify.nearby_browse_boundary(self.root)
 
     def test_private_messages_retirement_rejects_remaining_process_reference(self):
         (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")

@@ -723,7 +723,7 @@ class ObservationTest {
                     fact("ACTION_RESULT", "UNKNOWN", " ").attributes)
                 assertEquals(mapOf("wait_phase" to "ENDED", "wait_end_reason" to "ENGINE_REJECTED"),
                     fact("ACTION_SUBMISSION", "FAILURE", "ENGINE_REJECTED").attributes)
-                assertTrue(fact("ACTION_SUBMISSION", "FAILURE", "ACTION_PENDING").attributes.isEmpty())
+                assertTrue(fact("ACTION_SUBMISSION", "FAILURE", "ACTION_CHANNEL_BUSY").attributes.isEmpty())
                 assertTrue(fact("WAIT_STARTED", "UNKNOWN", "REQUESTED", leaf, "AI_GENERATION", 9000).attributes.isEmpty())
                 assertTrue(fact("ACTION_REQUESTED", owner = action.copy(transactionId = null)).attributes.isEmpty())
                 val partial = ObservationRecord.fromRuntime("ACTION_RESULT", "UNKNOWN", null,
@@ -3101,7 +3101,7 @@ class ObservationTest {
                     pipeline.recent(0, 256).last().metric)
                 fact("ADMISSION", leaf)
                 start(physical, "GESTURE_RESULT")
-                start(caller, "NAVIGATION_RECEIPT", "8000")
+                start(caller, "TRANSACTION_ACTION_RECEIPT", "8000")
                 tick(1000)
                 val budget = mapOf("wait_phase" to "CHANGED", "wait_stage" to "PLATFORM_CALLBACK_WAIT",
                     "wait_limit_ms" to "3000")

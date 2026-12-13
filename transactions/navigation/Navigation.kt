@@ -1,223 +1,20 @@
 package com.freedom.transactions.navigation
 
 import com.freedom.accessibility.api.*
-import com.freedom.core.accessibility.api.ScreenRect
-import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
-import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
+import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.isLocalTreeLimitation
 import kotlin.random.Random
 
-/** Detached current-page tree, never a live platform node. */
-internal const val MOMO = "com.immomo.momo"
-
-internal fun ReadRejection.isLocalTreeLimitation() = when (this) {
-    ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_NODES,
-    ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD,
-    ReadRejection.BUDGET_TIME, ReadRejection.NODE_UNAVAILABLE,
-    ReadRejection.NOT_TARGET -> true
-    else -> false
-}
-
-internal fun ScreenBounds.valid() = left < right && top < bottom
-
-internal fun ScreenBounds.contains(other: ScreenBounds) =
-    valid() &&
-        other.valid() &&
-        left <= other.left &&
-        top <= other.top &&
-        right >= other.right &&
-        bottom >= other.bottom
-
-internal fun ScreenBounds.rect() = ScreenRect(left, top, right, bottom)
-
-internal class Entry(
-    val node: NodeSnapshot,
-    val parents: List<NodeSnapshot>
-) {
-    val id get() = node.viewId
-        ?.takeIf { it.startsWith("$MOMO:id/") }
-        ?.substringAfterLast('/')
-        .orEmpty()
-    val kind get() = node.className?.substringAfterLast('.').orEmpty()
-
-    fun below(other: Entry) = other.node in parents
-
-    fun childOf(other: Entry) = parents.lastOrNull() === other.node
-
-    fun ancestor(id: String) = parents.any { it.viewId == "$MOMO:id/$id" }
-
-    fun label() = node.text?.trim()?.takeIf { it.isNotBlank() } ?: node.contentDescription?.trim().orEmpty()
-}
-
-internal class PageTree private constructor(
-    val page: PageSnapshot,
-    val entries: List<Entry>
-) {
-    val window get() = page.window.bounds
-    val visible by lazy { entries.filter { it.node.visibleToUser && it.node.bounds.valid() } }
-
-    fun usable(e: Entry) =
-        e.node.visibleToUser &&
-            e.node.enabled &&
-            window.contains(e.node.bounds) &&
-            e.parents.none { it.password || it.editable } &&
-            !e.node.password &&
-            !e.node.editable
-
-    companion object {
-        // Geometry-only callers already confirm their source/identity separately.
-        // Other consumers retain the full text evidence used by their parsers.
-        fun read(page: PageSnapshot, requireText: Boolean = true): PageTree? {
-            if (page.window.packageName != MOMO ||
-                !page.window.isActive ||
-                !page.window.bounds.valid()
-            ) return null
-            val partial = page.partialReason != null
-            if (partial && (page.sampledRevisionsUnchanged != true ||
-                    page.partialReason?.isLocalTreeLimitation() != true)
-            ) return null
-            val entries = ArrayList<Entry>()
-            var localOmission = false
-
-            fun visit(n: NodeSnapshot, parents: List<NodeSnapshot>): Boolean {
-                if (!partial && n.truncated) return false
-                if (partial) {
-                    // Profile identity also inspects raw siblings. The excluded
-                    // root's class and ID must therefore still be known.
-                    if (n.classNameRead != NodeSnapshot.FieldRead.COMPLETE ||
-                        n.viewIdRead != NodeSnapshot.FieldRead.COMPLETE
-                    ) return false
-                    if (n.password || n.editable) {
-                        // Only the descendants already excluded by this parser
-                        // may be missing. Do not infer exclusion for an unknown slot.
-                        if (n.text != null || n.contentDescription != null ||
-                            n.textRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.SUPPRESSED) ||
-                            n.contentDescriptionRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.SUPPRESSED)
-                        ) return false
-                        if (n.truncated) {
-                            if (n.directChildrenComplete != false || n.childGaps.isEmpty() ||
-                                n.childGaps.any { !it.reason.isLocalTreeLimitation() }
-                            ) return false
-                            localOmission = true
-                        } else if (n.directChildrenComplete != true || n.childGaps.isNotEmpty()) return false
-                        if (!n.password) entries += Entry(n, parents)
-                        return true
-                    }
-                    if (n.directChildrenComplete != true || n.childGaps.isNotEmpty()) return false
-                    if (n.textRead != NodeSnapshot.FieldRead.COMPLETE ||
-                        n.contentDescriptionRead != NodeSnapshot.FieldRead.COMPLETE
-                    ) {
-                        if (requireText || n.textRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.TRUNCATED) ||
-                            n.contentDescriptionRead !in setOf(NodeSnapshot.FieldRead.COMPLETE, NodeSnapshot.FieldRead.TRUNCATED)
-                        ) return false
-                        localOmission = true
-                    }
-                }
-                if (n.password || parents.any { it.password || it.editable }) return true
-                entries += Entry(n, parents)
-                return n.children.all { visit(it, parents + n) }
-            }
-            if (!visit(page.nodes, emptyList()) || partial && !localOmission) return null
-            // A detached structural proof is not a current page or write grant.
-            return PageTree(page, entries)
-        }
-    }
-}
-
-internal enum class ReturnSource { CHAT, PROFILE }
-
-internal fun backControl(
-    tree: PageTree,
-    source: ReturnSource
-): ScreenBounds? {
-    val w = tree.window
-    val visible = tree.visible
-    val profileHeader = visible.any { it.id == "appbar_layout" || it.id == "personal_root_image" }
-    return visible.singleOrNull { e ->
-        if (!tree.usable(e) || !e.node.clickable) return@singleOrNull false
-        when (source) {
-            ReturnSource.CHAT ->
-                e.kind == "ImageButton" &&
-                    (e.ancestor("toolbar_id") || e.ancestor("appbar_id")) &&
-                    e.node.bounds.right <= w.left + (w.right - w.left) / 3 &&
-                    e.node.bounds.bottom <= w.top + (w.bottom - w.top) / 5
-            ReturnSource.PROFILE ->
-                e.kind == "ImageView" && e.id == "iv_back" &&
-                    (profileHeader || e.ancestor("rl_toolbar"))
-        }
-    }?.node?.bounds
-}
-
-/** One physical action checkpoint. Unknown submission is never proof of non-dispatch. */
-internal class ActionStep {
-    @Volatile var submitted = false
-        private set
-
-    @Volatile var status: GestureStatus? = null
-        private set
-
-    var rejection: ActionResult.Reason? = null
-        private set
-
-    fun reserve() {
-        submitted = true
-        status = null
-        rejection = null
-    }
-
-    fun settle(value: GestureStatus) {
-        status = value
-        if (value == GestureStatus.NOT_DISPATCHED) submitted = false
-    }
-
-    fun reject(reason: ActionResult.Reason): GestureStatus {
-        rejection = reason
-        val result = if (reason == ActionResult.Reason.ACTION_PENDING)
-            GestureStatus.UNKNOWN else GestureStatus.NOT_DISPATCHED
-        settle(result)
-        return result
-    }
-
-    /** Only navigation may call after two fresh source-only observations and a free channel.
-     * A subsequent return is a new verified action, not a replay of the old coordinates. */
-    fun reopenConfirmedReturn() {
-        submitted = false
-        status = null
-        rejection = null
-    }
-}
-
-/** Reuses the caller's leaf capability, runtime receipts and existing physical gesture host.
- * No scheduler, no independent authorization, no system-level navigation fallback. */
+/** Navigation owns page transition evidence and verified return decisions.
+ * The caller's action consumer owns local receipt association; no independent authorization. */
 internal class Navigation(
-    private val runtime: PublicRuntime
+    private val runtime: PublicRuntime,
+    private val actionConsumer: TransactionAction
 ) {
-    private class Pending(
-        val auth: OperationAuthorization,
-        val pageVersion: Long,
-        val id: String,
-        val step: ActionStep
-    ) {
-        val result = CompletableFuture<GestureStatus>()
-    }
-
-    @Volatile private var pending: Pending? = null
-
-    @Synchronized fun receipt(receipt: RuntimeActionReceipt) {
-        val p = pending ?: return
-        if (receipt.authorization === p.auth &&
-            receipt.pageVersion == p.pageVersion &&
-            receipt.result.id == p.id
-        ) {
-            p.step.settle(receipt.result.status)
-            p.result.complete(receipt.result.status)
-        }
-    }
-
     fun active(auth: OperationAuthorization) = !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
     /** Preparation can consume existing current evidence. Result confirmation still
@@ -292,150 +89,61 @@ internal class Navigation(
         auth: OperationAuthorization,
         first: PageSnapshot? = null,
         accept: (PageSnapshot) -> Boolean
-    ): PageSnapshot? {
-        val observed = first ?: read(auth, accept) ?: return null
-        Thread.sleep(Random.nextLong(500, 701))
-        return read(auth) { it.version > observed.version && it.window == observed.window && accept(it) }
+    ): PageSnapshot? = confirmSide(auth, first) { if (accept(it)) true else null }
+
+    private fun transitionSide(
+        page: PageSnapshot,
+        source: (PageSnapshot) -> Boolean,
+        destination: (PageSnapshot) -> Boolean
+    ): Boolean? {
+        val from = source(page)
+        val to = destination(page)
+        return if (from == to) null else to
     }
 
-    /** An unchanged source and an arrived destination must each have two matching samples.
-     * A source sample followed by a destination sample is not stable arrival. */
+    /** Keep one candidate within the existing confirmation read budget.
+     * A different observed side starts a new pair, not another read budget. */
+    private fun confirmSide(
+        auth: OperationAuthorization,
+        first: PageSnapshot?,
+        side: (PageSnapshot) -> Boolean?
+    ): PageSnapshot? {
+        val observed = first ?: read(auth) { side(it) != null } ?: return null
+        if (!active(auth) || !runtime.isPageCurrent(auth, observed)) return null
+        var candidateSide = side(observed) ?: return null
+        var candidate: PageSnapshot? = observed
+        var lastVersion = observed.version
+        Thread.sleep(Random.nextLong(500, 701))
+        return read(auth) { page ->
+            // A shared result or older version cannot become a second observation.
+            if (!runtime.isPageCurrent(auth, page) || page.version <= lastVersion) return@read false
+            lastVersion = page.version
+            val currentSide = if (page.generation == observed.generation &&
+                page.connectionGeneration == observed.connectionGeneration &&
+                page.configurationGeneration == observed.configurationGeneration &&
+                page.window == observed.window
+            ) side(page) else null
+            if (currentSide == null) {
+                candidate = null
+                return@read false
+            }
+            val previous = candidate
+            if (previous == null || currentSide != candidateSide) {
+                candidate = page
+                candidateSide = currentSide
+                return@read false
+            }
+            page.capturedAtMillis - previous.capturedAtMillis >= 500L
+        }
+    }
+
+    /** An unchanged source and an arrived destination each require two independent
+     * matching observations. A changed side does not consume a new retry budget. */
     fun settledTransition(
         auth: OperationAuthorization,
         source: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean
-    ): PageSnapshot? {
-        fun side(page: PageSnapshot): Boolean? {
-            val from = source(page)
-            val to = destination(page)
-            return if (from == to) null else to
-        }
-        val first = read(auth) { side(it) != null } ?: return null
-        val arrived = side(first) ?: return null
-        return confirmed(auth, first) { side(it) == arrived }
-    }
-
-    fun tap(
-        auth: OperationAuthorization,
-        page: PageSnapshot,
-        target: ScreenBounds,
-        step: ActionStep,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
-    ): GestureStatus {
-        if (!page.window.bounds.contains(target)) return GestureStatus.NOT_DISPATCHED
-        return perform(
-            auth, page, GestureIntent.Tap(target.rect(), target.rect(), 90L),
-            step, "transaction-tap", locateTarget
-        )
-    }
-
-    fun swipeUp(
-        auth: OperationAuthorization,
-        page: PageSnapshot,
-        viewport: ScreenBounds,
-        step: ActionStep,
-        description: String = "profile-id-scroll",
-        locateTarget: (PageSnapshot) -> ScreenBounds?
-    ): GestureStatus {
-        if (!page.window.bounds.contains(viewport)) return GestureStatus.NOT_DISPATCHED
-        return perform(
-            auth, page, GestureIntent.VerticalSwipe(viewport.rect(), VerticalSwipeDirection.UP, 520L),
-            step, description, locateTarget
-        )
-    }
-
-    private fun perform(
-        auth: OperationAuthorization,
-        page: PageSnapshot,
-        intent: GestureIntent,
-        step: ActionStep,
-        description: String,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
-    ): GestureStatus {
-        if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
-        if (!active(auth) || !runtime.isPageCurrent(auth, page)) return GestureStatus.NOT_DISPATCHED
-        val coordinate = runtime.gestureCoordinates(auth, page) ?: return GestureStatus.NOT_DISPATCHED
-        return submit(
-            auth, page,
-            GestureIntentRequest(UUID.randomUUID().toString(), intent, GestureExecutionContext(coordinate), description),
-            step, locateTarget = locateTarget
-        )
-    }
-
-    /** Shared physical receipt wait; durable send reservation remains with MessageTransaction. */
-    fun submit(
-        auth: OperationAuthorization,
-        page: PageSnapshot,
-        request: GestureIntentRequest,
-        step: ActionStep,
-        expectedDraft: Pair<EditorTarget, String>? = null,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
-    ): GestureStatus {
-        if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
-        val p = synchronized(this) {
-            Pending(auth, page.version, request.id, step).also {
-                pending = it
-                step.reserve()
-            }
-        }
-        try {
-            when (val submitted = runtime.submitAction(auth, page.version, request, expectedDraft, locateTarget)) {
-                is ActionResult.Rejected -> {
-                    val status = synchronized(this) {
-                        if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
-                        else step.reject(submitted.reason)
-                    }
-                    if (status == GestureStatus.NOT_DISPATCHED) return status
-                }
-                is ActionResult.Submitted -> Unit
-            }
-            // The caller's receipt wait is distinct from the engine callback budget.
-            val limitMs = TimeUnit.SECONDS.toMillis(8)
-            val waitId = { "navigation-receipt/${request.id}" }
-            runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_STARTED,
-                { "AWAIT_ACTION_RECEIPT" to RuntimeFactOutcome.UNKNOWN }, waitObject = "NAVIGATION_RECEIPT",
-                waitLimitMs = limitMs, actionId = request.id)
-            var received: GestureStatus? = null
-            var endReason = "WAIT_ABORTED"
-            return try {
-                p.result.get(limitMs, TimeUnit.MILLISECONDS).also { received = it }
-            } catch (_: TimeoutException) {
-                endReason = "ACTION_RECEIPT_TIMEOUT"
-                if (active(auth)) runtime.reportPageFact(auth, "ACTION_RECEIPT_TIMEOUT", RuntimeFactNature.FAULT)
-                GestureStatus.UNKNOWN
-            } catch (interrupted: InterruptedException) {
-                endReason = "INTERRUPTED"
-                throw interrupted
-            } finally {
-                runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_ENDED, {
-                    val status = received
-                    val outcome = when (status) {
-                        GestureStatus.COMPLETED -> RuntimeFactOutcome.SUCCESS
-                        GestureStatus.CANCELLED -> RuntimeFactOutcome.CANCELLED
-                        GestureStatus.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
-                        null -> if (endReason == "INTERRUPTED") RuntimeFactOutcome.CANCELLED else RuntimeFactOutcome.UNKNOWN
-                        else -> RuntimeFactOutcome.FAILURE
-                    }
-                    (status?.name ?: endReason) to outcome
-                }, actionId = request.id)
-            }
-        } finally {
-            // Preserve late receipts only for their exact action/authorization.
-            synchronized(this) {
-                if (pending === p && (p.result.isDone || !step.submitted)) pending = null
-            }
-        }
-    }
-
-    fun returnTo(
-        auth: OperationAuthorization,
-        source: ReturnSource,
-        step: ActionStep,
-        sourceMatches: (PageSnapshot) -> Boolean,
-        destination: (PageSnapshot) -> Boolean
-    ): PageSnapshot? = returnToComponent(auth, step, sourceMatches, destination) { page ->
-        PageTree.read(page, requireText = false)?.let { backControl(it, source) }
-    }
+    ): PageSnapshot? = confirmSide(auth, null) { transitionSide(it, source, destination) }
 
     fun returnToComponent(
         auth: OperationAuthorization,
@@ -443,47 +151,64 @@ internal class Navigation(
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean,
         control: (PageSnapshot) -> ScreenBounds?
+    ): PageSnapshot? = returnToComponent(auth, step, sourceMatches, destination,
+        { page, _ -> control(page) }, control)
+
+    internal fun returnToComponent(
+        auth: OperationAuthorization,
+        step: ActionStep,
+        sourceMatches: (PageSnapshot) -> Boolean,
+        destination: (PageSnapshot) -> Boolean,
+        preparedControl: (PageSnapshot, PageTree) -> ScreenBounds?,
+        freshControl: (PageSnapshot) -> ScreenBounds?
     ): PageSnapshot? {
-        val destinationOnly: (PageSnapshot) -> Boolean = { destination(it) && !sourceMatches(it) }
-        val sourceOnly: (PageSnapshot) -> Boolean = { sourceMatches(it) && !destination(it) }
+        val side: (PageSnapshot) -> Boolean? = { transitionSide(it, sourceMatches, destination) }
+        val destinationOnly: (PageSnapshot) -> Boolean = { side(it) == true }
+        val sourceOnly: (PageSnapshot) -> Boolean = { side(it) == false }
         // Initial source preparation can reuse current evidence; arrival and
         // reserved-action recovery still require independent observations.
         val existing = if (!step.submitted && active(auth)) runtime.currentPage(auth)
             ?.takeIf { sourceOnly(it) && runtime.isPageCurrent(auth, it) } else null
-        var page = existing ?: read(auth) { destinationOnly(it) || sourceOnly(it) } ?: return null
-        if (destinationOnly(page)) return confirmed(auth, page, destinationOnly)
+        var page = existing ?: read(auth) { side(it) != null } ?: return null
         if (step.submitted) {
-            // read/confirmed require runtime.isPageCurrent: an unresolved physical action
-            // cannot open another dispatch. Reconfirm source and current control before retry.
-            page = confirmed(auth, page, sourceOnly) ?: return null
-            val completedWithoutReturn = synchronized(this) {
-                val completed = step.status == GestureStatus.COMPLETED
-                if (pending?.step === step) pending = null
-                step.reopenConfirmedReturn()
-                completed
+            // The reserved return may arrive while the source is being rechecked.
+            // Only a confirmed source can reopen the local checkpoint for another action.
+            page = confirmSide(auth, page, side) ?: return null
+            if (destinationOnly(page)) {
+                actionConsumer.clearReturnCheckpoint(step)
+                return page
             }
+            val completedWithoutReturn = actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED
             if (completedWithoutReturn)
                 runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", RuntimeFactNature.FAULT)
+        } else if (destinationOnly(page)) {
+            return confirmed(auth, page, destinationOnly)?.also {
+                actionConsumer.clearReturnCheckpoint(step)
+            }
         }
-        if (PageTree.read(page, requireText = false) == null) {
+        // The structure gate and the caller's tree-based return locator consume this same sample.
+        val tree = PageTree.read(page, requireText = false) ?: run {
             runtime.reportPageFact(auth, "RETURN_TREE_UNAVAILABLE", RuntimeFactNature.ANOMALY)
             return null
         }
-        val target = control(page) ?: run {
+        val target = preparedControl(page, tree) ?: run {
             runtime.reportPageFact(auth, "RETURN_CONTROL_UNAVAILABLE", RuntimeFactNature.ANOMALY)
             return null
         }
-        val status = tap(auth, page, target, step) { fresh ->
-            if (sourceOnly(fresh)) control(fresh) else null
+        val status = actionConsumer.tap(auth, page, target, step) { fresh ->
+            // The runtime's final target proof uses its own fresh sample, never this tree.
+            if (sourceOnly(fresh)) freshControl(fresh) else null
         }
         if (status == GestureStatus.NOT_DISPATCHED) return null
         // Even completed physical gestures are not a return receipt.
-        return confirmed(auth, accept = destinationOnly)
+        return confirmed(auth, accept = destinationOnly)?.also {
+            actionConsumer.clearReturnCheckpoint(step)
+        }
     }
 }
 
 /** Public component-based return only. The authorized child declares source, control and
- * destination; the existing Navigation owns dispatch, receipts and stable return evidence. */
+ * destination; Navigation owns stable return evidence and uses the caller's action consumer. */
 interface ComponentReturn {
     fun onActionResult(receipt: RuntimeActionReceipt)
     fun returnTo(
@@ -497,10 +222,11 @@ interface ComponentReturn {
 fun createComponentReturn(runtime: PublicRuntime): ComponentReturn = ComponentReturnImpl(runtime)
 
 internal class ComponentReturnImpl(runtime: PublicRuntime) : ComponentReturn {
-    private val navigation = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val navigation = Navigation(runtime, actionConsumer)
     private val step = ActionStep()
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = navigation.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     override fun returnTo(
         auth: OperationAuthorization,

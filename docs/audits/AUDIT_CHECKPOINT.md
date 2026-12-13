@@ -1,5 +1,12 @@
 # Main 检查点
 
+## 当前专项｜NAV 公共导航治理正式整合（生产候选 CI_SUCCESS；main CI_PENDING；设备 NOT_RUN）
+
+- 基线 main `f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42`，固定专项生产候选 `8eed434848a71433b67c3ca5eddecb0e1126bf40`；E1完成，V1/V2/V3源码裁决。固定生产候选 8eed434848a71433b67c3ca5eddecb0e1126bf40 / CI49131297292 SUCCESS（五必需job通过，CodeQL原配置SKIPPED）；E1核验29份XML、709 Gradle用例零失败/错误/跳过，52 Python通过，登记755→761、零删除；四项非法访问编译拒绝及正常编译恢复，双APK签名/哈希与发布通过；App 26 DEX定向旧符号零残留（专项交接第110节）。
+- P1 CI49103707267、P2 CI49105858423、P3A CI49107120772、P3B CI49116198674、P4A CI49117388155、P4B CI49119530811、P4C CI49123061477、P5 CI49130012664、P6 CI49131297292 均SUCCESS；固定SHA与历史失败/修复证据留原台账及Git。26来源/10G/22B/40D/12N组级对账，非穷尽组合实证。
+- 退役旧混合提交、导航动作消费/页面定义/路径/返回适配、childOf及多余ComponentReturn许可；保留物理回执/排空、独立fresh、原有限等待、逐级结果、普通跨根交接及附近两段合同。V1组合排他、V2重复共享采集join及等待参数合理性（后续专项）、V3真实注册招呼持久CAS组合竞态、旧版新增反例未实跑、原始故障包未定位、设备NOT_RUN保留，不宣称原断言全部穷尽或历史故障核销。main整合CI_PENDING。
+- 用户授权正式整合；原main workflow blob `7569497222473b39052d3565e50efe7385109302` 精确恢复，生产与测试不再修改。其他专项检查点及核销索引原样保留；待main CI实际核验，不宣称正式APK设备验收完成。
+
 ## 私聊后续功能专项｜第三批最终收口（候选，CI_PENDING，设备 NOT_RUN）
 
 - 仓库 ttiaogou/FRDM；分支 feature/private-follow-up-extraction-20261213；Main f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42，PP-DEV b61a5b7eed16bdbefa381ceb5146ae64a2ac4412，均未修改。第二批起点 0524d24bf71e11edccf7039060d24f733354a6f9，CI49121300545 SUCCESS；固定生产候选 2c443c4a64ad7185d4de8b601413c12c9aff11cf。
