@@ -325,6 +325,7 @@ class PublicTransactionTest {
                 "submitAction" -> {
                     val request = args[2] as GestureIntentRequest
                     submitted += request.id
+                    if (request.id == "retired") Thread.currentThread().interrupt()
                     if (request.id == "next") {
                         consumer.receipt(receipt(auth, evidence.version, "late", GestureStatus.CANCELLED))
                         assertEquals(GestureStatus.COMPLETED, late.status)
@@ -365,6 +366,7 @@ class PublicTransactionTest {
         consumer.receipt(receipt(auth, evidence.version + 1, "late", GestureStatus.COMPLETED))
         consumer.receipt(receipt(auth, evidence.version, "wrong", GestureStatus.COMPLETED))
         assertNull(late.status)
+        consumer.retire(current) // Retiring an unrelated local step must preserve the exact late receipt.
         consumer.receipt(receipt(auth, evidence.version, "late", GestureStatus.COMPLETED))
         assertEquals(GestureStatus.COMPLETED, late.status)
         consumer.retire(late)
@@ -377,6 +379,21 @@ class PublicTransactionTest {
         assertFalse(current.submitted)
         consumer.receipt(receipt(auth, evidence.version, "next", GestureStatus.COMPLETED))
         assertNull(current.status)
+
+        val retired = ActionStep()
+        try {
+            consumer.submit(auth, evidence, request("retired"), retired) { screen }
+            fail("Expected interrupted receipt wait")
+        } catch (_: InterruptedException) {
+            assertTrue(retired.submitted)
+            assertNull(retired.status)
+        } finally {
+            Thread.interrupted()
+        }
+        consumer.retire(retired)
+        consumer.receipt(receipt(auth, evidence.version, "retired", GestureStatus.NOT_DISPATCHED))
+        assertTrue("Retirement is local, not proof of non-dispatch", retired.submitted)
+        assertNull(retired.status)
     }
 
     @Test fun builtInReturnParsesPreparationOnceAndRechecksFreshControlIndependently() {

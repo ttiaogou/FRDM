@@ -40,6 +40,7 @@ internal class InterceptionTransaction(
     }
 
     private fun next(value: Stage) {
+        actionConsumer.retire(step)
         stage = value
         step = ActionStep()
     }
@@ -54,6 +55,7 @@ internal class InterceptionTransaction(
         if (step.submitted) {
             val settled = nav.settledTransition(auth, source, arrived) ?: return false
             if (arrived(settled)) return true
+            actionConsumer.retire(step)
             step = ActionStep()
         }
         val page = nav.readExistingOrFresh(auth, source) ?: return false
@@ -65,6 +67,7 @@ internal class InterceptionTransaction(
     private fun handBack(auth: ChildAuthorization, page: PageSnapshot,
                          result: ChildResult = ChildResult(ChildResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): ChildResult {
         if (!runtime.completeChild(auth, page.version, result)) return pending("HANDOFF_PENDING")
+        actionConsumer.retire(step)
         returned = result
         return result
     }

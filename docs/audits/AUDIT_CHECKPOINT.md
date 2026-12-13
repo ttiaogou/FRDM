@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 私聊双目标专项｜P0 通过；P1 局部动作检查点退役（候选 CI_PENDING，设备 NOT_RUN）
+
+- 专项分支 feature/private-follow-up-extraction-20261213；施工基线 b1ddc4f9ef583f6997111a40aede0d0dadb8b33c，CI49153725720 SUCCESS；原整合 CI49152938358 因测试旧 rect 调用编译失败，原位保留坐标断言后重新通过。Main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35 未改。AGENTS.md 与00分片原Blob不变，继承完整阅读。
+- P1：图片/拦截子事务直接复用既有 TransactionAction.retire，独立页面证据允许切换阶段时退役普通局部检查点；首次图片 SEND→VERIFY 保留 sendAttempt 精确关联，明确未派发消费后才清理该关联，真实交还成功后清理本地关联。无物理释放、授权、公共动作实现或业务状态合同变更。原 A03 用例原位增强：非关联检查点退役不得丢失迟到回执、实际未消费关联退役后不得消费旧回执；不新增测试文件或降低原断言。P2终态/活性、P3发送成功回执后才准许原消息重试、历史证据与拦截取消合同仍待施工；不核销，临时工作流不得进入Main。
+
 ## 当前专项｜NAV 公共导航治理正式整合（生产候选 CI_SUCCESS；main CI_PENDING；设备 NOT_RUN）
 
 - 基线 main `f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42`，固定专项生产候选 `8eed434848a71433b67c3ca5eddecb0e1126bf40`；E1完成，V1/V2/V3源码裁决。固定生产候选 8eed434848a71433b67c3ca5eddecb0e1126bf40 / CI49131297292 SUCCESS（五必需job通过，CodeQL原配置SKIPPED）；E1核验29份XML、709 Gradle用例零失败/错误/跳过，52 Python通过，登记755→761、零删除；四项非法访问编译拒绝及正常编译恢复，双APK签名/哈希与发布通过；App 26 DEX定向旧符号零残留（专项交接第110节）。

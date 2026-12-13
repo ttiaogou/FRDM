@@ -67,6 +67,8 @@ internal class ImageSendTransaction(
     }
 
     private fun next(value: Stage) {
+        // The irreversible send keeps its exact receipt association across VERIFY.
+        if (step !== sendAttempt) actionConsumer.retire(step)
         stage = value
         step = ActionStep()
     }
@@ -83,6 +85,8 @@ internal class ImageSendTransaction(
 
     private fun handBack(auth: ChildAuthorization, page: PageSnapshot, result: ChildResult): ChildResult {
         if (!runtime.completeChild(auth, page.version, result)) return pending("HANDOFF_PENDING")
+        actionConsumer.retire(step)
+        sendAttempt?.let(actionConsumer::retire)
         returned = result
         return result
     }
@@ -100,6 +104,7 @@ internal class ImageSendTransaction(
             val settled = nav.settledTransition(auth, source, arrived) ?: return null
             if (arrived(settled)) return settled
             if (stage == Stage.SELECT) selectionRetried = true
+            actionConsumer.retire(step)
             step = ActionStep()
         }
         val page = nav.readExistingOrFresh(auth, source) ?: return null
@@ -225,6 +230,7 @@ internal class ImageSendTransaction(
                         if (restoredCheckpoint == null && attempt == null) return pending("SEND_DISPATCH_UNCONFIRMED")
                         if (attempt != null && !attempt.submitted && attempt.status == GestureStatus.NOT_DISPATCHED) {
                             if (!releaseKnownNonDispatch()) return pending("IMAGE_RESERVATION_PENDING")
+                            actionConsumer.retire(attempt)
                             sendAttempt = null
                             next(Stage.SEND)
                             return pending("SEND_NOT_DISPATCHED")
@@ -298,7 +304,10 @@ internal class ImageSendTransaction(
                             retryWindow = null
                             next(Stage.VERIFY)
                         } else {
-                            if (step.status == GestureStatus.COMPLETED) step = ActionStep()
+                            if (step.status == GestureStatus.COMPLETED) {
+                                actionConsumer.retire(step)
+                                step = ActionStep()
+                            }
                             return pending("RETRY_CONFIRM_PENDING")
                         }
                     }
