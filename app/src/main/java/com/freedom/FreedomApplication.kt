@@ -313,7 +313,7 @@ class FreedomApplication : Application() {
 
     private fun privateConversationTransaction(entry: ConversationEntry, request: MessageRequest): ConversationTransaction {
         val config = PrivateReplyConfiguration(this).read() ?: error("PRIVATE_REPLY_CONFIGURATION_UNAVAILABLE")
-        val followUps = ConversationEntry.FollowUps(conversationData, config.image, config.interception) {
+        val followUps = ConversationEntry.FollowUps(conversationData, config.image, config.interception, config.resources.size) {
             page, auth, region, clickable -> MessageParser.imageStatus(page, runtimeImpl, auth, region, clickable)
         }
         return createConversationTransaction(runtimeImpl, entry, request, ::messageTransaction, followUps) { source, locate ->

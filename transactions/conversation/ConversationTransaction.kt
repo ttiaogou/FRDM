@@ -43,10 +43,11 @@ class ConversationEntry(
         val data: PrivateReplyFollowUps,
         val imageThreshold: Int,
         val interceptionThreshold: Int,
+        val imageResourceCount: Int,
         val readImageStatus: (PageSnapshot, OperationAuthorization, ScreenBounds, Boolean) -> MessageParser.ImageStatus
     ) {
         init {
-            require(imageThreshold >= 0 && interceptionThreshold >= 0)
+            require(imageThreshold >= 0 && interceptionThreshold >= 0 && imageResourceCount >= 0)
             require(imageThreshold == 0 || interceptionThreshold == 0 || imageThreshold <= interceptionThreshold)
         }
     }
@@ -290,6 +291,9 @@ internal class ConversationTransactionImpl(
                 val progress = config.data.privateReplyProgress(scope)
                 val action = nextPrivateFollowUp(progress, config.imageThreshold, config.interceptionThreshold)
                     ?: return null
+                if (action == PrivateFollowUpAction.IMAGE && progress.imageAttempt == null &&
+                    config.imageResourceCount != 1)
+                    return ConversationResult(ConversationOutcome.FAILED, "IMAGE_RESOURCE_COUNT_UNAVAILABLE")
                 val parentPage: (PageSnapshot) -> Boolean = { sameChat(it) != null }
                 val page = nav.readExistingOrFresh(auth, parentPage)
                     ?: return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_SOURCE_UNCONFIRMED")

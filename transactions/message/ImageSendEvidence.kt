@@ -69,7 +69,7 @@ internal object ImageSendEvidence {
         return Baseline(count, start, preceding)
     }
 
-    fun appended(page: PageSnapshot, baseline: Baseline, restored: Boolean = false): Proof? {
+    fun appended(page: PageSnapshot, baseline: Baseline): Proof? {
         val tree = PageTree.read(page, requireText = false) ?: return null
         val list = list(tree) ?: return null
         val count = list.node.rowCount ?: return null
@@ -80,8 +80,13 @@ internal object ImageSendEvidence {
         val byIndex = indexed.toMap()
         val parsed = MessageParser.parse(page)
         val preceding = byIndex[baseline.start - 1]
-        if (restored && baseline.start > 0 && (preceding == null || baseline.preceding == null)) return null
-        if (preceding != null && baseline.preceding != null && boundary(parsed, preceding) != baseline.preceding) return null
+        if (baseline.start > 0) {
+            val expected = baseline.preceding ?: return null
+            // Non-text media may share an empty-content revision. Matching that digest
+            // does not prove that the same predecessor survived a replacement.
+            if (expected.kind !in setOf(MessageKind.TEXT, MessageKind.EMOJI)) return null
+            if (preceding == null || boundary(parsed, preceding) != expected) return null
+        }
         // Preserve unknown candidates: an unclassified possible outgoing image must not disappear.
         val candidates = rows.filter { row ->
             val i = index(row.node)

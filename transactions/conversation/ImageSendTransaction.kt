@@ -77,7 +77,7 @@ internal class ImageSendTransaction(
     }
     private fun pending(reason: String) = ChildResult(ChildResult.Status.UNKNOWN, false, reason)
     private fun proof(page: PageSnapshot): ImageSendEvidence.Proof? =
-        if (original(page)) baseline?.let { ImageSendEvidence.appended(page, it, restoredCheckpoint != null) } else null
+        if (original(page)) baseline?.let { ImageSendEvidence.appended(page, it) } else null
 
     private fun releaseKnownNonDispatch(): Boolean {
         val reserved = checkpoint ?: return true

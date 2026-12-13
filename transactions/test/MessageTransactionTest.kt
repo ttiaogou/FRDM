@@ -1113,6 +1113,19 @@ class MessageTransactionTest {
             message(2, true, direct = true), message(3, false, incoming = true)), baseline)?.index)
         val noRows = checkNotNull(ImageSendEvidence.baseline(chat(30)))
         assertEquals(30, noRows.count)
+        val restored = checkNotNull(ImageSendEvidence.restore(ImageSendEvidence.checkpoint("text-boundary", baseline)))
+        assertEquals(ImageSendEvidence.Status.SUCCESS,
+            ImageSendEvidence.appended(chat(2, old, message(1, true)), restored)?.status)
+        assertNull(ImageSendEvidence.appended(chat(2, message(0, false, text = "替换正文"), message(1, true)), restored))
+        assertNull(ImageSendEvidence.appended(chat(2, message(1, true)), restored))
+        assertEquals(2, ImageSendEvidence.appended(chat(4, old,
+            message(1, true, incoming = true), message(2, true), message(3, false, incoming = true)), restored)?.index)
+        val mediaBaseline = checkNotNull(ImageSendEvidence.baseline(chat(1, message(0, true))))
+        val mediaRestored = checkNotNull(ImageSendEvidence.restore(ImageSendEvidence.checkpoint("media-boundary", mediaBaseline)))
+        // Same-kind media has no distinguishing content revision; a replacement
+        // cannot be accepted just because its row structure and digest match.
+        assertNull(ImageSendEvidence.appended(chat(2, message(0, true, direct = true), message(1, true)), mediaRestored))
+        assertNull(ImageSendEvidence.appended(chat(2, message(0, true), message(1, true)), mediaBaseline))
     }
 
     @Test fun imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay() {

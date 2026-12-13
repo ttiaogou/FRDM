@@ -1141,7 +1141,7 @@ class PublicTransactionTest {
                         recordCalls++
                         return failRecord()
                     }
-                }, 1, 1, { _, _, _, _ -> error("No new image read") })
+                }, 1, 1, 1, { _, _, _, _ -> error("No new image read") })
             }
             val conversation = config?.let {
                 createConversationTransaction(runtime,
