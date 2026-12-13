@@ -201,7 +201,7 @@ internal class ProfileResult(
 /** Positive profile-tab evidence from the real tabs hierarchy, not the text node's coordinates. */
 internal data class PersonalTab(val count: Int, val bounds: ScreenBounds?, val selected: Boolean)
 
-internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
+private fun profileTabTitles(surface: ProfileSurface): Pair<Entry, List<Entry>>? {
     val tree = surface.tree
     val tabs = tree.visible.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" } ?: return null
     val titles = tree.visible.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
@@ -209,6 +209,30 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
             it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE
         }
     ) return null
+    return tabs to titles
+}
+
+/** Actual selected tab: dynamic (true), about (false), or unconfirmed (null).
+ * Count, enabled and click eligibility do not prove selection. */
+internal fun profileTabSelection(surface: ProfileSurface): Boolean? {
+    val (tabs, titles) = profileTabTitles(surface) ?: return null
+    val tabCandidates = surface.tree.visible.filter { it.below(tabs) && it.kind.endsWith("Tab") }
+    val selected = titles.singleOrNull { title ->
+        title.node.selected || tabCandidates.any { title.below(it) && it.node.selected }
+    } ?: return null
+    val tab = tabCandidates.singleOrNull { selected.below(it) } ?: return null
+    // A second selected tab with no readable title still conflicts.
+    if (tabCandidates.any { it.node !== tab.node && it.node.selected }) return null
+    return when {
+        titles.singleOrNull { it.label().startsWith("动态") } === selected -> true
+        titles.singleOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } === selected -> false
+        else -> null
+    }
+}
+
+internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
+    val tree = surface.tree
+    val (tabs, titles) = profileTabTitles(surface) ?: return null
     val title = titles.singleOrNull { it.label().startsWith("动态") } ?: return null
     val value = Regex("""^动态\s*(\d*)$""").matchEntire(title.label())?.groupValues?.get(1) ?: return null
     val count = if (value.isEmpty()) 0 else value.toIntOrNull() ?: return null
@@ -222,12 +246,7 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
 
 internal fun profileAboutTab(surface: ProfileSurface): ScreenBounds? {
     val tree = surface.tree
-    val tabs = tree.visible.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" } ?: return null
-    val titles = tree.visible.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
-    if (tree.page.partialReason != null && titles.any {
-            it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE
-        }
-    ) return null
+    val (tabs, titles) = profileTabTitles(surface) ?: return null
     val title = titles.singleOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
     return tree.visible.singleOrNull { it.below(tabs) && title.below(it) &&
         it.kind.endsWith("Tab") && it.node.clickable && tree.usable(it) &&

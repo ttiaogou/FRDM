@@ -1,6 +1,10 @@
 # Main 检查点
 
-## NAV-P4A 页面证据及同样本门禁（候选 CI_PENDING；设备 NOT_RUN）
+## NAV-P4B 局部页面匹配/排除/未知（候选 CI_PENDING；设备 NOT_RUN）
+
+- P4A固定候选 `5f0e7441e498d92f8ef4c500853bce79a1b530b0` CI49117388155 SUCCESS，必需五job通过，CodeQL按原配置SKIPPED。原个人动态 origin(profileSurface) 正向资料壳不等于选中关于；PersonalFeed.matches false可能是动态标签缺证或计数不可解析，原settledTransition/意外父页/returnToComponent将其当排除。原profile tabs结构抽取同一局部字段合同，新增internal profileTabSelection：实际唯一选中动态/关于为true/false，缺失/冲突/相关字段缺证为null，不以count、enabled或clickable裁决身份。PersonalFeed身份/读取与count解耦，仍由parent原personalDynamicTab计数准入；同一window及原origin身份正向和明确关于共同证明返回，实际动态正向证明来源。个人动态进入/新鲜locator/settledTransition/意外父页/returnToComponent/scoped调用原位消费该证据，scoped对外仍Boolean正向。原两样本、当前权、真实回执、物理排空、raw门禁和原动作/计数预算保留；无新重试、状态、目录或公开接口。原B03 personalTabCountAndTerminalMarkersAreScopedToTheActualList、personalUnknownOrTransientParentDoesNotEndVisit增加实际标签三态、count无关、缺选/冲突不推进；原断言保留、登记不变。其他会话/资料跨页面、动态详情父源callback、招呼返回的外部Boolean负证据未证明等效，动态首页同一选中类别的互斥可直接消费正向，不全局加三态门禁。C07和原raw/过滤门禁保留；G05尚未总核销，P5未启动。原始观测包未定位、设备NOT_RUN，main与workflow不改。
+
+## NAV-P4A 页面证据及同样本门禁（固定候选 CI49117388155 SUCCESS；设备 NOT_RUN）
 
 - G07B固定候选 `d83c6cc6ae2f9540d4c0b1935d816d40145af04e` CI49116198674 SUCCESS，必需五job通过，CodeQL按原配置SKIPPED。G05：MessageInbox选中标题是结构身份，不要求enabled；唯一列表、可见几何/保护分支、选中标题相关字段/稳定partial、其他锚点与raw row合同保持；disabled消息正向、disabled招呼排他、标题缺证UNKNOWN均经原业务准入/读取夹具追加断言。G07C：PersonalDynamicTransaction.finish原PageTree门禁与profileShell重复解析同一准备样本，原profileShell拆为原page入口及internal同树消费，实际控件规则不改、fresh独立读取；原B03追加同树、fresh及标题变化反例。动态详情、动态首页和招呼raw与过滤树partial/保护分支覆盖不同，缺等价证据不删除整树门禁。C07原runtime guard不改，原RA firstDispatchUsesFreshTargetEvidenceInsteadOfOriginalContentRevision追加竞争UNKNOWN实际派发反证，保留其余7场景。全局boolean/跨调用排他语义未证等效不强改，G05余项尚未核销、P5未启动。无新增目录/文件/接口、测试文件/具名用例及ledger不变；无新等待/重试/补偿/工作流变化；main不改、原始包缺失、设备NOT_RUN。
 
