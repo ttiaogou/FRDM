@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, verify/ocr-native-fault-truthfulness-20261213]
   workflow_dispatch:
 
 permissions:
