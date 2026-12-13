@@ -40,6 +40,7 @@ internal class ImageSendTransaction(
     @Volatile private var originalWindow: Int? = null
     private var selectionRetried = false
     @Volatile private var retryWindow: Int? = null
+    private var retryUsed = false
     private var returned: ChildResult? = null
     private var terminal: ChildResult? = null
 
@@ -268,6 +269,12 @@ internal class ImageSendTransaction(
                             ImageSendEvidence.Status.SENDING -> return handBackUnknown(auth, page, "IMAGE_SENDING")
                             ImageSendEvidence.Status.FAILED -> {
                                 if (ImageSendEvidence.offline(page)) return handBackUnknown(auth, page, "IMAGE_OFFLINE")
+                                // A write-ahead record is not a completed send-button receipt.
+                                // Restore may read evidence, never initiate a resend of an old message.
+                                if (restoredCheckpoint != null || attempt?.status != GestureStatus.COMPLETED)
+                                    return handBackUnknown(auth, page, "IMAGE_RETRY_SEND_UNCONFIRMED")
+                                if (retryUsed) return handBackUnknown(auth, page, "IMAGE_RETRY_EXHAUSTED")
+                                retryUsed = true
                                 next(Stage.RETRY_OPEN)
                             }
                             ImageSendEvidence.Status.UNKNOWN -> {

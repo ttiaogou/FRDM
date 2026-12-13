@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 私聊双目标专项｜P2-C通过；P3-A 原失败图片重试准入（候选 CI_PENDING，设备 NOT_RUN）
+
+- 基线 54f22d73c2800bc18d1f884c217904b41712bd38 / CI49158694588 SUCCESS；专项分支 feature/private-follow-up-extraction-20261213；Main 与 PP-DEV 不动。D-P05用户已裁决：仅本次发送按钮实际成功回执、原消息明确失败且已有重试组件可恢复；历史预约不是实际发送动作证明，不重新打开相册或重新选图。
+- P3-A 原ImageSendTransaction仅在首次精确COMPLETED回执且非历史恢复、节点已确认失败、非离线时进入既有RETRY_OPEN/RETRY_CONFIRM；当前实例最多一次恢复尝试（保守有界施工选择），再次失败返回UNKNOWN保留原检查点，不添加新动作链或补偿。已提交重试后无进展仍按P2终止。原A03回放增加同次重试成功、一次失败终止、发送回执UNKNOWN禁止重试、历史失败禁止重试；保留旧离线/历史成功/核销失败断言。真实设备NOT_RUN。
+- P3后续：D-P03资源数量准入、D-P04历史边界证据反证、D-P07本次剩余拦截取消及关闭配置合同、其他最小必要性闭合仍待施工；P2-C端到端主业务/会话与真实存储故障未实跑，不冒称核销。临时工作流不得带入Main。
+
 ## 私聊双目标专项｜P2-B通过；P2-C 逐级终态、排空与活性反例（候选 CI_PENDING，设备 NOT_RUN）
 
 - 基线 496d28befde0d0735674b3f34c8901c98d9044a1 / CI49157748237 SUCCESS；专项分支 feature/private-follow-up-extraction-20261213，Main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35 与 PP-DEV b61a5b7eed16bdbefa381ceb5146ae64a2ac4412 不动；AGENTS.md、00、职责归属表重核。

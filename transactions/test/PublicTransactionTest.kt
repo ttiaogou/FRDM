@@ -1056,7 +1056,8 @@ class PublicTransactionTest {
         create: (PublicRuntime) -> RuntimeTransaction,
         beforeTap: (Int) -> Unit = {},
         expectedReturn: Boolean = true,
-        recordFailure: (() -> Boolean)? = null
+        recordFailure: (() -> Boolean)? = null,
+        tapStatus: (Int) -> GestureStatus = { GestureStatus.COMPLETED }
     ): ChildResult {
         val source = object : AccessibilityClient {
             @Volatile var shown = initial
@@ -1105,7 +1106,7 @@ class PublicTransactionTest {
                     beforeTap(index)
                     requests += request
                     source.display(steps[index].second)
-                    listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                    listener.onResult(GestureResult(request.id, tapStatus(index)))
                     listener.onDrained(request.id)
                     return true
                 }
@@ -1296,8 +1297,8 @@ class PublicTransactionTest {
             return raw("message_root", "RelativeLayout", ScreenBounds(0, 100, 400, 280),
                 listOf(avatar, content), row = 0)
         }
-        fun chat(sent: Boolean = false, offline: Boolean = false): PageSnapshot {
-            val rows = if (sent) listOf(image(offline)) else emptyList()
+        fun chat(sent: Boolean = false, offline: Boolean = false, failed: Boolean = offline): PageSnapshot {
+            val rows = if (sent) listOf(image(failed)) else emptyList()
             val list = NodeSnapshot("androidx.recyclerview.widget.RecyclerView", "$MOMO:id/message_chat_recycler_view",
                 null, null, ScreenBounds(0, 90, 400, 700), true, false, rows, false,
                 enabled = true, rowCount = rows.size)
@@ -1333,6 +1334,34 @@ class PublicTransactionTest {
                     { error("Confirmed dispatch must not release reservation") }, parentMatches)
             }, { index -> if (index == 4) assertNotNull(checkpoint) else assertNull(checkpoint) })
         val saved = checkNotNull(checkpoint)
+        val failed = chat(sent = true, failed = true)
+        val icon = ScreenBounds(270, 135, 310, 185)
+        val confirm = ScreenBounds(220, 480, 350, 530)
+        fun dialogButton(id: String, label: String, bounds: ScreenBounds) =
+            NodeSnapshot("android.widget.Button", id, label, null, bounds, true, true, emptyList(), false,
+                enabled = true, hasClickAction = true)
+        val dialog = surface(4, node("parentPanel", "LinearLayoutCompat", ScreenBounds(40, 250, 360, 560),
+            className = "androidx.appcompat.widget.LinearLayoutCompat", children = listOf(
+                node("alertTitle", "TextView", ScreenBounds(60, 270, 340, 320), "提示"),
+                NodeSnapshot("android.widget.TextView", "android:id/message", "重发该消息？", null,
+                    ScreenBounds(60, 340, 340, 400), true, false, emptyList(), false, enabled = true),
+                node("buttons", "LinearLayout", ScreenBounds(50, 450, 355, 550), children = listOf(
+                    dialogButton("android:id/button2", "取消", ScreenBounds(60, 480, 190, 530)),
+                    dialogButton("android:id/button1", "确认", confirm))))))
+        assertEquals(confirm, ImageSendEvidence.retryConfirm(dialog))
+        val firstSend = listOf(entry.bounds to surface(2, selector), selector.bounds to surface(3, directory),
+            directory.bounds to album(false), pick.bounds to album(true), finish to failed)
+        fun retryChild(runtime: PublicRuntime) = ImageSendTransaction(runtime,
+            { _, _, _, _ -> error("No visual request for confirmed row") }, null, { true },
+            { error("Possible dispatch must retain reservation") }, parentMatches)
+        replayFollowUp(initial, firstSend + listOf(icon to dialog, confirm to sent),
+            ChildResult.Status.COMPLETED, ::retryChild)
+        val exhausted = replayFollowUp(initial, firstSend + listOf(icon to dialog, confirm to failed),
+            ChildResult.Status.UNKNOWN, ::retryChild)
+        assertEquals("IMAGE_RETRY_EXHAUSTED", exhausted.reason)
+        val unconfirmed = replayFollowUp(initial, firstSend, ChildResult.Status.UNKNOWN, ::retryChild,
+            tapStatus = { if (it == 4) GestureStatus.UNKNOWN else GestureStatus.COMPLETED })
+        assertEquals("IMAGE_RETRY_SEND_UNCONFIRMED", unconfirmed.reason)
         val unchanged = replayFollowUp(initial, listOf(entry.bounds to initial), ChildResult.Status.FAILED,
             { runtime -> ImageSendTransaction(runtime, { _, _, _, _ -> error("No image status read") },
                 null, { error("No image reservation") }, { error("No image release") }, parentMatches) })
@@ -1358,6 +1387,8 @@ class PublicTransactionTest {
         fun restore(runtime: PublicRuntime) = ImageSendTransaction(runtime,
             { _, _, _, _ -> error("No visual request for these node facts") }, saved,
             { error("Restored attempt must not reserve again") }, { error("Restored attempt must not release") }, parentMatches)
+        val restoredFailed = replayFollowUp(failed, emptyList(), ChildResult.Status.UNKNOWN, ::restore)
+        assertEquals("IMAGE_RETRY_SEND_UNCONFIRMED", restoredFailed.reason)
         val offline = replayFollowUp(chat(true, true), emptyList(), ChildResult.Status.UNKNOWN, ::restore)
         assertEquals("IMAGE_OFFLINE", offline.reason)
         val unknown = replayFollowUp(initial, emptyList(), ChildResult.Status.UNKNOWN, ::restore)
