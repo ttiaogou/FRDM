@@ -74,6 +74,8 @@ internal class DynamicReadingTransaction(
     @Volatile private var pending: Pending? = null
     private var owner: ChildAuthorization? = null
     @Volatile private var entered: ReadingKind? = null
+    private var enteredPosition: com.freedom.reading.ImagePosition? = null
+    private var enteredWindowId: Int? = null
     private var phase: ReadingKind? = null
     private var started = 0L
     private var deadline = 0L
@@ -147,6 +149,8 @@ internal class DynamicReadingTransaction(
                     status != GestureStatus.NOT_DISPATCHED && observed != null &&
                         observed.kind != ReadingKind.IMAGE_COMMENTS && !atSource -> {
                         entered = observed.kind
+                        enteredPosition = observed.position
+                        enteredWindowId = page.window.windowId
                         pending = null
                     }
                     atSource -> {
@@ -210,6 +214,7 @@ internal class DynamicReadingTransaction(
                                 unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
                             }
                         }
+                        if (p.kind == Kind.HORIZONTAL && progressed) enteredPosition = surface.position
                         // A changed image outside the intended adjacent turn is not a
                         // confirmed reading progression. Do not risk revisiting images.
                         if (p.kind == Kind.HORIZONTAL && !progressed && surface.position != p.before?.position) {
@@ -226,9 +231,15 @@ internal class DynamicReadingTransaction(
                     observed?.kind == ReadingKind.IMAGE_COMMENTS -> {
                         pending = null
                         if (observed.readingEvidenceComplete && status != GestureStatus.NOT_DISPATCHED &&
-                            (observed.position == null || p.before?.position == null || observed.position == p.before.position)
+                            observed.position != null && p.before?.position != null &&
+                            observed.position == p.before.position && page.window.windowId == enteredWindowId
                         ) {
-                            phase = null
+                            // The comment surface is an internal phase of this same image.
+                            // Preserve the original deadline and do not synthesize a request receipt.
+                            phase = ReadingKind.IMAGE_COMMENTS
+                            commentAttempted = true
+                            actions = emptyList()
+                            index = 0
                         } else {
                             // The owned surface is confirmed, but the requested comment
                             // entry is not. Do not read it or wait on the old image index.
@@ -261,6 +272,18 @@ internal class DynamicReadingTransaction(
                     }
                 }
             }
+        }
+        if (pending == null && entered == ReadingKind.IMAGE && phase == ReadingKind.IMAGE &&
+            observed?.kind == ReadingKind.IMAGE_COMMENTS && commentWanted &&
+            observed.readingEvidenceComplete && enteredPosition != null &&
+            observed.position == enteredPosition && page.window.windowId == enteredWindowId
+        ) {
+            // The same authorized image may reach its comments panel independently of a
+            // submitted comment tap. It is still bounded by the image visit's original timer.
+            phase = ReadingKind.IMAGE_COMMENTS
+            commentAttempted = true
+            actions = emptyList()
+            index = 0
         }
         if (returnRequested) return finish(auth)
         if (entered == null) {

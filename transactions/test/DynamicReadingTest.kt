@@ -914,7 +914,9 @@ class DynamicReadingTest {
         check(failures == listOf("DYNAMIC_CAPTURE_UNAVAILABLE"))
     }
 
-    private fun profileSnapshot(label: String, selected: Boolean, terminal: String? = null, outside: Boolean = false): PageSnapshot {
+    private fun profileSnapshot(label: String, selected: Boolean, terminal: String? = null,
+                                outside: Boolean = false, tabClickable: Boolean = true,
+                                userId: String? = null): PageSnapshot {
         fun node(kind: String, bounds: ScreenBounds, id: String? = null, text: String? = null,
                  children: List<NodeSnapshot> = emptyList(), click: Boolean = false, active: Boolean = false) =
             NodeSnapshot("android.widget." + kind, id?.let { "com.immomo.momo:id/" + it },
@@ -922,7 +924,7 @@ class DynamicReadingTest {
         fun tab(title: String, bounds: ScreenBounds, active: Boolean) =
             node("ActionBar\$Tab", bounds, children = listOf(
                 node("TextView", bounds, "tv_tab_title", title, active = active)
-            ), click = true, active = active)
+            ), click = if (title.startsWith("动态")) tabClickable else true, active = active)
         val tabs = node("HorizontalScrollView", ScreenBounds(0, 56, 720, 156), "tabs", children = listOf(
             tab("关于他", ScreenBounds(0, 56, 360, 156), !selected),
             tab(label, ScreenBounds(360, 56, 720, 156), selected)
@@ -936,6 +938,7 @@ class DynamicReadingTest {
             node("TextView", ScreenBounds(40, 1300, 680, 1350),
                 if (it == "已加载全部") "loading_more_text" else null, it)
         }
+        val identity = userId?.let { node("TextView", ScreenBounds(20, 180, 400, 220), "tv_user_id", "陌陌号：$it") }
         val feed = original.copyNode(children = original.children + listOfNotNull(marker?.takeUnless { outside }))
         val hidden = original.copyNode(bounds = ScreenBounds(720, 156, 720, 1486), children = emptyList())
         val pager = node("ViewPager", ScreenBounds(0, 156, 720, 1486), "pagertabcontent", children = listOf(hidden, feed))
@@ -943,7 +946,7 @@ class DynamicReadingTest {
             node("ImageView", window, "personal_root_image"),
             node("LinearLayout", ScreenBounds(0, 0, 720, 156), "appbar_layout", children = listOf(tabs)),
             pager
-        ) + listOfNotNull(marker?.takeIf { outside })))
+        ) + listOfNotNull(marker?.takeIf { outside }, identity)))
     }
 
     @Test fun personalTabCountAndTerminalMarkersAreScopedToTheActualList() {
@@ -960,10 +963,47 @@ class DynamicReadingTest {
         val list = checkNotNull(PersonalFeed.read(profileSnapshot("动态18", true)))
         check(list.regions.isNotEmpty() && list.scroll != null && !list.end)
         check(list.regions.contains(ScreenBounds(30, 302, 690, 343)))
+        val selectedButNotClickable = profileSnapshot("动态18", true, tabClickable = false)
+        val selectedTab = checkNotNull(com.freedom.transactions.profile.personalDynamicTab(
+            checkNotNull(com.freedom.transactions.profile.profileShell(selectedButNotClickable))
+        ))
+        check(selectedTab.selected && selectedTab.count == 18 && selectedTab.bounds == null)
+        check(PersonalFeed.read(selectedButNotClickable)?.regions?.isNotEmpty() == true)
         for (marker in listOf("已加载全部", "双向关注后可查看更多动态")) {
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker))?.end == true)
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker, outside = true))?.end == false)
         }
+    }
+
+    @Test fun profileArrivalWithoutEntryRequiresTheParentBoundIdentity() {
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, _, _ -> error("Identity check must not perform runtime work") }
+            as PublicRuntime
+        val visit = com.freedom.transactions.profile.ProfileTransaction(
+            runtime, { false }, { null }, expectedId = "12345678", browseDynamics = true
+        )
+        check(visit.confirmsScopedPage(profileSnapshot("关于他", false, userId = "12345678")))
+        check(visit.confirmsScopedPage(profileSnapshot("动态18", true, userId = "12345678")))
+        check(!visit.confirmsScopedPage(profileSnapshot("关于他", false, userId = "87654321")))
+        check(!visit.confirmsScopedPage(profileSnapshot("动态18", true, userId = "87654321")))
+        check(!visit.confirmsScopedPage(profileSnapshot("关于他", false)))
+    }
+
+    @Test fun personalFeedArrivalRequiresTheVerifiedProfileAndNotTabClickability() {
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, _, _ -> error("Page proof must not perform runtime work") }
+            as PublicRuntime
+        val visit = PersonalDynamicTransaction(runtime, 18, 1, { false }, { _, _ ->
+            object : DynamicDetailTransaction {
+                override val id = "unused-detail"
+                override fun execute(auth: ChildAuthorization): Long? = null
+            }
+        }, expectedProfileId = "12345678")
+        check(visit.confirmsScopedPage(profileSnapshot("动态18", true,
+            tabClickable = false, userId = "12345678")))
+        check(!visit.confirmsScopedPage(profileSnapshot("动态18", true,
+            tabClickable = false, userId = "87654321")))
+        check(!visit.confirmsScopedPage(profileSnapshot("动态18", true, tabClickable = false)))
     }
 
     @Test fun personalListSeparatesFilteredIdentityFromRawGeometryCoverage() {
@@ -1258,6 +1298,16 @@ class DynamicReadingTest {
         check(unavailable.outcome == ChildResult(ChildResult.Status.FAILED, true,
             "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"))
         check(unavailable.faults.isEmpty())
+    }
+
+    @Test fun alreadySelectedPersonalFeedIsAcceptedWithoutSubmittingTheTabAction() {
+        val h = PersonalHarness(ListReadingAction.SWIPE)
+        h.selected = true
+        h.advance()
+        check(h.requests.isEmpty())
+        check(h.grants == 0)
+        check(h.outcome == null)
+        check(h.reads == 2)
     }
 
     @Test fun personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity() {

@@ -7,6 +7,9 @@ import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.chatSurface
 import com.freedom.transactions.conversation.matchesOrigin
 import com.freedom.transactions.conversation.matchesMessageTarget
+import com.freedom.transactions.conversation.createConversationTransaction
+import com.freedom.transactions.message.MessageMode
+import com.freedom.transactions.message.MessageRequest
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
@@ -51,6 +54,27 @@ class PublicTransactionTest {
         assertTrue(runCatching {
             ConversationEntry("目标", null, { true }, { null }, { null }, {}, " ")
         }.isFailure)
+    }
+
+    @Test fun authorizedConversationAcceptsItsAlreadyArrivedDestinationWithoutAnEntryReceipt() {
+        val runtime = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, _, _ -> error("Page proof must not perform runtime work") }
+            as PublicRuntime
+        val entry = ConversationEntry("目标", "12345678", { false }, { null }, null, {})
+        val transaction = createConversationTransaction(runtime, entry,
+            MessageRequest("reply-task", MessageMode.Generated(1, includeHistory = true)), createMessage = {
+            error("No message transaction is created during page proof")
+        })
+        val destination = page(node("", "FrameLayout", children = listOf(
+            node("chat_user_name", "TextView", text = "目标"),
+            node("message_ed_msgeditor", "EditText", editable = true)
+        )))
+        assertTrue(transaction.confirmsScopedPage(destination))
+        val wrong = page(node("", "FrameLayout", children = listOf(
+            node("chat_user_name", "TextView", text = "其他"),
+            node("message_ed_msgeditor", "EditText", editable = true)
+        )))
+        assertFalse(transaction.confirmsScopedPage(wrong))
     }
 
     @Test fun profileEntryUsesOwnedListAvatarWithoutConversationMessages() {

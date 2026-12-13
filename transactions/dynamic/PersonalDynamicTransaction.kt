@@ -12,6 +12,7 @@ import com.freedom.transactions.navigation.ActionStep
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
+import com.freedom.transactions.profile.profileId
 import com.freedom.transactions.profile.profileShell
 import java.util.UUID
 import kotlin.math.ln
@@ -99,6 +100,7 @@ internal class PersonalDynamicTransaction(
     private val windowId: Int,
     private val origin: (PageSnapshot) -> Boolean,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
+    private val expectedProfileId: String? = null,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default
 ) : RuntimeTransaction {
@@ -121,13 +123,18 @@ internal class PersonalDynamicTransaction(
     override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean =
-        origin(page) != (entry.submitted && sourceMatches(page))
+        origin(page) != sourceMatches(page)
 
-    private fun sourceMatches(page: PageSnapshot): Boolean =
-        page.window.windowId == windowId && PersonalFeed.matches(page)
+    private fun sourceMatches(page: PageSnapshot): Boolean {
+        if (page.window.windowId != windowId || !PersonalFeed.matches(page)) return false
+        val expected = expectedProfileId ?: return true
+        val surface = profileShell(page, requireText = false) ?: return false
+        val identity = profileId(surface)
+        return !identity.conflict && identity.value == expected
+    }
 
     private fun feed(page: PageSnapshot): PersonalFeed? =
-        if (page.window.windowId == windowId) PersonalFeed.read(page) else null
+        if (sourceMatches(page)) PersonalFeed.read(page) else null
 
     fun execute(auth: ChildAuthorization) {
         if (Thread.currentThread().isInterrupted || auth.owner != id || owner?.let { it !== auth } == true) return
@@ -143,8 +150,11 @@ internal class PersonalDynamicTransaction(
         if (ending) { finish(auth); return }
         var confirmedEntry: PageSnapshot? = null
         if (plan == null) {
-            if (!entry.submitted) {
-                var page = nav.readExistingOrFresh(auth, origin) ?: return
+            val observed = nav.readExistingOrFresh(auth) { origin(it) || sourceMatches(it) } ?: return
+            val arrived = if (sourceMatches(observed)) {
+                nav.confirmed(auth, observed, ::sourceMatches) ?: return
+            } else {
+                var page = observed.takeIf(origin) ?: return
                 var tab = profileShell(page, requireText = false)?.let(::personalDynamicTab)
                 if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
                     // Recheck the actual parent using the existing navigation confirmation.
@@ -163,15 +173,17 @@ internal class PersonalDynamicTransaction(
                     finish(auth)
                     return
                 }
-                val target = tab.bounds?.takeUnless { tab.selected } ?: return
-                val status = nav.tap(auth, page, target, entry) { fresh ->
-                    if (origin(fresh)) profileShell(fresh, requireText = false)?.let(::personalDynamicTab)
-                        ?.takeIf { it.count > 10 && !it.selected }?.bounds
-                    else null
+                if (!entry.submitted) {
+                    val target = tab.bounds?.takeUnless { tab.selected } ?: return
+                    val status = nav.tap(auth, page, target, entry) { fresh ->
+                        if (origin(fresh)) profileShell(fresh, requireText = false)?.let(::personalDynamicTab)
+                            ?.takeIf { it.count > 10 && !it.selected }?.bounds
+                        else null
+                    }
+                    if (status == GestureStatus.NOT_DISPATCHED) return
                 }
-                if (status == GestureStatus.NOT_DISPATCHED) return
+                nav.settledTransition(auth, origin, ::sourceMatches) ?: return
             }
-            val arrived = nav.settledTransition(auth, origin, ::sourceMatches) ?: return
             if (origin(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"

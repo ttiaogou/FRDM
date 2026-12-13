@@ -181,8 +181,7 @@ internal class ConversationTransactionImpl(
     private var final: ConversationResult? = null
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean =
-        selected.sourceMatches(page) !=
-            (entry.submitted && sameChat(page) != null)
+        selected.sourceMatches(page) != (sameChat(page) != null)
 
     private fun sameChat(page: PageSnapshot): ChatSurface? {
         val surface = chatSurface(page) ?: return null
@@ -196,13 +195,15 @@ internal class ConversationTransactionImpl(
     private fun captureIdentity(
         auth: ChildAuthorization,
         source: (PageSnapshot) -> Boolean,
-        avatar: (PageSnapshot) -> ScreenBounds?
+        avatar: (PageSnapshot) -> ScreenBounds?,
+        force: Boolean = false
     ): ConversationResult? {
-        if (final == null && (contactId == null || profileAuth != null)) {
+        if (final == null && (force || contactId == null || profileAuth != null)) {
             if (profile == null) {
                 val page = nav.readExistingOrFresh(auth, source) ?: return retry("SOURCE_NOT_CONFIRMED")
                 val child = ProfileTransaction(
-                    runtime, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail
+                    runtime, source, avatar, selected.expectedContactId ?: selected.matchedContactId ?: contactId,
+                    selected.browsePersonalDynamics, createDetail
                 )
                 val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
                     contactId = child.resultFor(owner)
@@ -241,12 +242,26 @@ internal class ConversationTransactionImpl(
             authorization = auth
             if (profileAuth == null && messageAuth == null && !nav.active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
-            if (selected.locateSelectedAvatar != null) {
-                captureIdentity(auth, selected.sourceMatches, selected::avatarBounds)?.let { return it }
-            }
+            var arrivedAlready = false
             if (final == null && chatWindow == null) {
-                if (!entry.submitted) {
-                    val page = nav.readExistingOrFresh(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
+                val observed = nav.readExistingOrFresh(auth) {
+                    selected.sourceMatches(it) || sameChat(it) != null
+                } ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                if (sameChat(observed) != null) {
+                    arrivedAlready = true
+                    val page = nav.confirmed(auth, observed) { sameChat(it) != null }
+                        ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                    val surface = checkNotNull(sameChat(page))
+                    chatWindow = page.window.windowId
+                    originalAnchors = surface.anchors
+                } else if (!entry.submitted) {
+                    val page = observed.takeIf(selected.sourceMatches)
+                        ?: return retry("SOURCE_NOT_CONFIRMED")
+                    if (selected.locateSelectedAvatar != null) {
+                        captureIdentity(auth, selected.sourceMatches, selected::avatarBounds)
+                            ?.let { return it }
+                        if (final != null) return checkNotNull(final)
+                    }
                     val tree = PageTree.read(page, requireText = false) ?: return retry("SOURCE_INCOMPLETE")
                     val region = selected.entryBounds(page, tree)
                     if (region == null) {
@@ -261,7 +276,7 @@ internal class ConversationTransactionImpl(
                         if (status == GestureStatus.NOT_DISPATCHED) final = retry("ENTRY_NOT_DISPATCHED")
                     }
                 }
-                if (final == null) {
+                if (final == null && chatWindow == null) {
                     // Receipt status is not the destination. A verified unchanged source
                     // hands back a deferred visit instead of reserving a child forever.
                     val page = nav.settledTransition(auth, selected.sourceMatches) { sameChat(it) != null }
@@ -277,8 +292,18 @@ internal class ConversationTransactionImpl(
                     }
                 }
             }
+            if (selected.locateSelectedAvatar != null) {
+                val directChat = chatWindow != null
+                captureIdentity(
+                    auth,
+                    if (directChat) ({ sameChat(it) != null }) else selected.sourceMatches,
+                    if (directChat) ({ sameChat(it)?.peerAvatar() }) else selected::avatarBounds,
+                    force = arrivedAlready
+                )?.let { return it }
+            }
             if (selected.locateSelectedAvatar == null) {
-                captureIdentity(auth, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
+                captureIdentity(auth, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() },
+                    force = arrivedAlready)?.let { return it }
             }
             if (final == null && (messageResult == null || messageAuth != null)) {
                 if (message == null) {
