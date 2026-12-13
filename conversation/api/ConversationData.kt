@@ -164,7 +164,8 @@ class ConversationData internal constructor(
             next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
             next.visits.size > MAX_VISITS || next.rounds.size > MAX_ROUNDS ||
-            next.identities.size > MAX_IDENTITIES
+            next.identities.size > MAX_IDENTITIES || next.privateReplies.size > MAX_IDENTITIES ||
+            next.privateReplies.sumOf { it.receiptHashes.size.toLong() } > MAX_PRIVATE_RECEIPTS
         ) {
             fact(DataFactKind.CAPACITY_REACHED, taskId);
             fail(DataError.CAPACITY)
@@ -623,6 +624,11 @@ class ConversationData internal constructor(
             state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
         }
 
+    /** Confirmed private-chat text sends, not visits, input fragments or retained task count. */
+    fun successfulPrivateReplyCount(scope: ConversationScope): Int = synchronized(lock) {
+        state(now()).privateReplies.singleOrNull { it.scope == scope }?.receiptHashes?.size ?: 0
+    }
+
     /** Same-conversation unresolved reservations, not a scheduler or replay queue. */
     override fun unknownTasks(scope: ConversationScope): List<ReplyTask> =
         synchronized(lock) {
@@ -832,7 +838,23 @@ class ConversationData internal constructor(
                 baseline = if (status == TaskState.COMPLETED) null else continuation,
                 projection = if (status == TaskState.COMPLETED) null else projection
             )
-            replace(s, t, next);
+            // The existing durable visit binds the send to its actual main business.
+            // A greeting or fixed reply must not contribute to the private-chat threshold.
+            val privateVisit = ticket.scope.accountId == ConversationScope.LOCAL_PARTITION &&
+                s.visits.any { visit ->
+                    visit.owner == "private-messages" && visit.platform == ticket.scope.platform &&
+                        visit.contactId == ticket.scope.contactId &&
+                        (visit.replyTaskId ?: visit.taskId) == ticket.taskId
+                }
+            val previous = s.privateReplies.singleOrNull { it.scope == ticket.scope }
+            val receiptHash = hashText(receipt.receiptId)
+            val ledgers = if (privateVisit && receiptHash !in previous?.receiptHashes.orEmpty()) {
+                val updatedLedger = PrivateReplyLedger(ticket.scope, previous?.receiptHashes.orEmpty() + receiptHash)
+                s.privateReplies.filterNot { it.scope == ticket.scope } + updatedLedger
+            } else s.privateReplies
+            // Publish count and authoritative send receipt in the same encrypted atomic write.
+            persist(s.copy(tasks = s.tasks.map { if (it === t) next else it }, privateReplies = ledgers),
+                next.request.taskId)
             fact(DataFactKind.SEND_CONFIRMED, next.request.taskId, ticket.dispatchId)
             if (status == TaskState.COMPLETED) fact(DataFactKind.TASK_COMPLETED, next.request.taskId)
             next

@@ -1123,4 +1123,41 @@ class ConversationDataTest {
         assertEquals(listOf(identity), combined.identities)
         assertEquals(listOf(round), combined.rounds)
     }
+    @Test fun privateReplyCountIsAtomicDeduplicatedAndIndependentOfGreetingsAndExpiry() {
+        val f = Fixture()
+        val scope = ConversationScope("momo", "12345678")
+        fun prepare(owner: String, id: String): Pair<VisitCheckpoint, DispatchTicket> {
+            val original = f.data.rememberVisit(VisitCheckpoint(owner, scope.platform, id,
+                hashText("name"), hashText("row-" + id), null))
+            val visit = f.data.bindVisit(original, scope.contactId)
+            f.data.enqueue(ReplyRequest(scope, id, null, null))
+            val task = f.data.claim(scope, id).task
+            f.data.prepare(scope, id, task.claimId!!, listOf("回复"))
+            return visit to f.data.reserveDispatch(scope, id, task.claimId!!, 0, "回复", "dispatch-" + id)
+        }
+        val (greeting, greetingTicket) = prepare("received-greetings", "greeting")
+        f.data.confirm(greetingTicket, f.receipt("greeting-receipt", "greeting-message"))
+        assertEquals(0, f.data.successfulPrivateReplyCount(scope))
+        assertTrue(f.data.clearVisit(greeting))
+        val (visit, ticket) = prepare("private-messages", "private")
+        val receipt = f.receipt("private-receipt", "private-message")
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { f.data.confirm(ticket, receipt) }
+        f.disk.failSave = false
+        assertEquals(0, f.restart().successfulPrivateReplyCount(scope))
+        f.disk.failAfterSave = true
+        fails(DataError.STORAGE_FAILED) { f.data.confirm(ticket, receipt) }
+        f.disk.failAfterSave = false
+        val recovered = f.restart()
+        assertEquals(1, recovered.successfulPrivateReplyCount(scope))
+        recovered.confirm(ticket, receipt)
+        assertEquals(1, recovered.successfulPrivateReplyCount(scope))
+        assertTrue(recovered.clearVisit(visit))
+        f.time += RETENTION_MS + 1
+        val expired = f.restart()
+        assertNull(expired.task(scope, "private"))
+        assertEquals(1, expired.successfulPrivateReplyCount(scope))
+        assertEquals(0, expired.successfulPrivateReplyCount(ConversationScope("momo", "87654321")))
+    }
+
 }

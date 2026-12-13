@@ -9,6 +9,7 @@ internal const val MAX_TASKS = 1024
 internal const val MAX_VISITS = 512
 internal const val MAX_IDENTITIES = 8192
 internal const val MAX_ROUNDS = 32
+internal const val MAX_PRIVATE_RECEIPTS = 65536
 internal const val MAX_SEGMENTS = 30
 internal const val MAX_BYTES = 8 * 1024 * 1024
 
@@ -32,12 +33,20 @@ internal data class ContactIdentity(
     }
 }
 
+/** Confirmed private-chat receipt facts outlive the transient reply-task/history retention.
+ * Scope includes the existing platform/account/contact partition. No raw message or receipt is stored. */
+internal data class PrivateReplyLedger(
+    val scope: ConversationScope,
+    val receiptHashes: Set<String>
+)
+
 internal data class State(
     val histories: List<History> = emptyList(),
     val tasks: List<ReplyTask> = emptyList(),
     val visits: List<VisitCheckpoint> = emptyList(),
     val identities: List<ContactIdentity> = emptyList(),
-    val rounds: List<VisitRoundCheckpoint> = emptyList()
+    val rounds: List<VisitRoundCheckpoint> = emptyList(),
+    val privateReplies: List<PrivateReplyLedger> = emptyList()
 )
 
 internal interface ConversationStorage {
