@@ -5,10 +5,11 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Independent of the engine and native cancellation locks. A phase token remains live until
- * the actual acquisition or inference AND its cleanup have returned. Escalation is irreversible.
+ * the actual acquisition or inference AND its cleanup have returned. An escalated request
+ * can never succeed; only its proven engine retirement can lift its own process quarantine.
  */
 internal class OcrEngineRecoveryGuard(
-    private val processFailure: AtomicReference<String?>,
+    private val processFailure: AtomicReference<Failure?>,
     private val startedAtMs: Long,
     private val nowMs: () -> Long,
     private val escalate: (String) -> Unit,
@@ -16,14 +17,15 @@ internal class OcrEngineRecoveryGuard(
     private val inferenceDeadline: OcrInferenceDeadline? = null,
 ) {
     enum class Phase { INFERENCE, COLD_LOAD }
+    class Failure(val reason: String)
 
     private val lock = Any()
     private var finished = false
-    private var escalationReason: String? = null
+    private var escalation: Failure? = null
 
     fun escalateIfDue(): Boolean {
         val reason = synchronized(lock) {
-            if (finished || escalationReason != null) return false
+            if (finished || escalation != null) return false
             dueReasonLocked()?.also(::claimLocked)
         } ?: return false
         // Diagnostics stay outside the guard lock; isolation has already been published.
@@ -48,7 +50,7 @@ internal class OcrEngineRecoveryGuard(
 
     private fun escalateOnce(reason: String): Boolean {
         val claimed = synchronized(lock) {
-            if (finished || escalationReason != null) false else {
+            if (finished || escalation != null) false else {
                 claimLocked(reason)
                 true
             }
@@ -62,25 +64,34 @@ internal class OcrEngineRecoveryGuard(
     // Called only under lock: publish the existing process quarantine before the
     // service worker can finish and release its physical request slot. No I/O here.
     private fun claimLocked(reason: String) {
-        escalationReason = reason
-        processFailure.compareAndSet(null, reason)
+        val failure = Failure(reason)
+        escalation = failure
+        processFailure.compareAndSet(null, failure)
     }
 
-    fun failureReason(): String? = synchronized(lock) { escalationReason }
+    fun failureReason(): String? = synchronized(lock) { escalation?.reason }
 
-    /** Only the actual service worker may finish this guard, after cleanup. */
-    fun finish(): Boolean {
+    /** Only the physical owner under engineLock may finish after the native call returned.
+     * The optional proof retires the old engine (or confirms its completed retirement).
+     * Keep quarantine throughout that work; an old token cannot clear a newer failure.
+     */
+    fun finish(retireAfterHardExit: (() -> Boolean)? = null): Boolean {
         var reason: String? = null
-        val safeExit = synchronized(lock) {
-            if (!finished && escalationReason == null) {
-                reason = dueReasonLocked()?.also(::claimLocked)
-            }
+        val failure = synchronized(lock) {
+            if (finished) return escalation == null
+            if (escalation == null) reason = dueReasonLocked()?.also(::claimLocked)
             finished = true
-            escalationReason == null
+            escalation
         }
         // A delayed watchdog cannot authorize late success; keep the same one-shot claim.
         reason?.let(escalate)
-        return safeExit
+        if (failure == null) return true
+        if ((failure.reason == "EXIT_GRACE_EXPIRED" || failure.reason == "COLD_LOAD_DEADLINE_EXPIRED") &&
+            processFailure.get() === failure && retireAfterHardExit?.invoke() == true
+        ) {
+            processFailure.compareAndSet(failure, null)
+        }
+        return false
     }
 
     companion object {
