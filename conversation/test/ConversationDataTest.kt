@@ -1368,6 +1368,103 @@ class ConversationDataTest {
         assertEquals(listOf(identity), combined.identities)
         assertEquals(listOf(round), combined.rounds)
     }
+    @Test fun absentVisitRetainsUnknownReservationAndOriginalPrivateCountAcrossRestart() {
+        val f = Fixture()
+        val scope = ConversationScope("momo", "12345678")
+        val visit = f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint("private-messages", scope.platform,
+            "original", hashText("name"), hashText("row"), 1)), scope.contactId)
+        val admitted = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "来信")), 1))
+        val target = admitted.rows.single().let { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
+        val baseline = SendBaseline(listOf(target))
+        f.data.enqueue(ReplyRequest(scope, visit.taskId, listOf(target)))
+        val claim = f.data.claim(scope, visit.taskId).task.claimId!!
+        val projection = checkNotNull(f.data.draftBasis(scope, visit.taskId, baseline))
+        f.data.prepare(scope, visit.taskId, claim, listOf("回复"), baseline, projection, ReplyTask.Generation.REMOTE)
+        val ticket = f.data.reserveDispatch(scope, visit.taskId, claim, 0, "回复", "dispatch", baseline)
+        assertTrue(f.disk.load().histories.single().pendingReplyIds.isEmpty())
+        val restored = f.restart()
+        val before = f.disk.successfulWrites
+        assertFalse(restored.clearVisit(visit))
+        assertFalse(restored.clearVisit(visit, completed = true))
+        assertEquals(before, f.disk.successfulWrites)
+        assertEquals(listOf(visit), restored.pendingVisits("private-messages", scope.platform))
+        val other = restored.rememberVisit(VisitCheckpoint("private-messages", scope.platform,
+            "absent", hashText("other"), hashText("other-row"), null))
+        assertTrue(restored.clearVisit(other))
+        val newcomer = restored.bindVisit(restored.rememberVisit(VisitCheckpoint("received-greetings",
+            scope.platform, "new-visit", hashText("name"), hashText("new-row"), 1)), scope.contactId)
+        val receipt = f.receipt("private-receipt", "private-message")
+        f.time += RETENTION_MS + 1
+        val expired = f.restart()
+        assertFalse(expired.clearVisit(visit))
+        assertEquals(ticket.dispatchId, expired.unresolvedDispatch(scope, visit.taskId)!!.dispatchId)
+        assertEquals(0, expired.privateReplyProgress(scope).count)
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { expired.confirm(ticket, receipt) }
+        f.disk.failSave = false
+        assertEquals(0, f.restart().privateReplyProgress(scope).count)
+        f.disk.failAfterSave = true
+        fails(DataError.STORAGE_FAILED) { f.restart().confirm(ticket, receipt) }
+        f.disk.failAfterSave = false
+        val final = f.restart()
+        assertEquals(TaskState.COMPLETED, final.task(scope, visit.taskId)!!.state)
+        assertEquals(listOf(target), final.task(scope, visit.taskId)!!.completedReplyTargets)
+        assertEquals(1, final.privateReplyProgress(scope).count)
+        final.confirm(ticket, receipt)
+        assertEquals(1, final.privateReplyProgress(scope).count)
+        val progress = final.armPrivateFollowUps(scope, true, true)
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, progress.image)
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, progress.interception)
+        assertTrue(final.clearVisit(visit, completed = true))
+        assertTrue(final.pendingVisits("private-messages", scope.platform).isEmpty())
+        assertEquals(listOf(newcomer), final.pendingVisits("received-greetings", scope.platform))
+        assertEquals(1, f.restart().privateReplyProgress(scope).count)
+    }
+
+    @Test fun absentVisitRetainsOnlyResumableSavedDraftAndKeepsOrdinaryRetirement() {
+        val f = Fixture()
+        val scope = ConversationScope("momo", "12345678")
+        val visit = f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint("private-messages", scope.platform,
+            "visit", hashText("name"), hashText("row"), 1)), scope.contactId)
+        val admitted = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "来信")), 1))
+        val target = admitted.rows.single().let { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
+        val baseline = SendBaseline(listOf(target))
+        f.data.enqueue(ReplyRequest(scope, visit.taskId, listOf(target)))
+        val claim = f.data.claim(scope, visit.taskId).task.claimId!!
+        val projection = checkNotNull(f.data.draftBasis(scope, visit.taskId, baseline))
+        f.data.prepare(scope, visit.taskId, claim, listOf("第一段", "第二段"), baseline,
+            projection, ReplyTask.Generation.REMOTE)
+        val ticket = f.data.reserveDispatch(scope, visit.taskId, claim, 0, "第一段", "first", baseline)
+        f.time++
+        val after = checkNotNull(f.data.reconcileLatest(scope, listOf(
+            f.row(null, "来信", batch = "after"),
+            f.row(null, "第一段", 1, "after", direction = Direction.OUTGOING))))
+        val continuation = SendBaseline(after.rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
+        val sent = after.rows.last()
+        f.data.confirm(ticket, SendReceipt("first-receipt", checkNotNull(sent.stableMessageId),
+            sent.contentRevision, "第一段"), continuation, projection)
+        f.data.failBeforeDispatch(scope, visit.taskId, claim)
+        val restored = f.restart()
+        assertFalse(restored.clearVisit(visit))
+        assertEquals(listOf(visit), restored.pendingVisits("private-messages", scope.platform))
+        assertEquals(SegmentState.CONFIRMED, restored.task(scope, visit.taskId)!!.segments.first().state)
+        assertEquals("第二段", restored.task(scope, visit.taskId)!!.segments.last().originalText)
+        assertEquals(0, restored.privateReplyProgress(scope).count)
+        val empty = restored.bindVisit(restored.rememberVisit(VisitCheckpoint("private-messages", scope.platform,
+            "empty", hashText("empty-name"), hashText("empty-row"), null)), "87654321")
+        assertTrue(restored.clearVisit(empty))
+        // Once the original history retention boundary expires the saved draft
+        // no longer has the evidence required for safe continuation.
+        f.time += RETENTION_MS + 1
+        val expired = f.restart()
+        assertTrue(expired.clearVisit(visit))
+        assertTrue(expired.pendingVisits("private-messages", scope.platform).isEmpty())
+        val task = checkNotNull(expired.task(scope, visit.taskId))
+        assertEquals(TaskState.FAILED, task.state)
+        assertEquals("first-receipt", task.segments.first().receiptId)
+        assertEquals(0, expired.privateReplyProgress(scope).count)
+    }
+
     @Test fun privateReplyCountIsAtomicDeduplicatedAndIndependentOfGreetingsAndExpiry() {
         val f = Fixture()
         val scope = ConversationScope("momo", "12345678")

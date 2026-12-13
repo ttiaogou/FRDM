@@ -380,6 +380,11 @@ class MessageTransactionTest {
         verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, interleaved = true)
     }
 
+    @Test fun unknownPrivateSendRecoveredFromAnotherVisitKeepsOriginalCountAfterAbsentScan() {
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true,
+            submissionMode = "UNKNOWN_UNCONFIRMED", absentUnknownRecovery = true)
+    }
+
     private fun verifyOriginalDraftRecovery(
         includeHistory: Boolean,
         generateFirst: Boolean = false,
@@ -389,7 +394,8 @@ class MessageTransactionTest {
         reportUi: Boolean = false,
         fixedMode: Boolean = false,
         submissionMode: String = "ACCEPTED",
-        interleaved: Boolean = false
+        interleaved: Boolean = false,
+        absentUnknownRecovery: Boolean = false
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -464,7 +470,7 @@ class MessageTransactionTest {
                 baseline(incoming), checkNotNull(first.draftBasis(scope, "original", baseline(incoming))), ReplyTask.Generation.REMOTE)
             first.failBeforeDispatch(scope, "original", checkNotNull(claimed.claimId))
         }
-        val recoveryVisit = if (fixedMode) null else first.bindVisit(first.rememberVisit(VisitCheckpoint("parent", scope.platform,
+        val recoveryVisit = if (fixedMode) null else first.bindVisit(first.rememberVisit(VisitCheckpoint(if (absentUnknownRecovery) "private-messages" else "parent", scope.platform,
             if (generateFirst) "original" else "visit",
             messageHash("peer"), messageHash("row"), 1)), scope.contactId)
 
@@ -797,6 +803,46 @@ class MessageTransactionTest {
             if (generateFirst && !deferGenerated) {
                 val data = restart()
                 val (_, completed) = invoke(data, visit.taskId, false)
+                if (absentUnknownRecovery) {
+                    assertEquals(MessageOutcome.SEND_UNKNOWN, completed.outcome)
+                    assertTrue(completed.returnedToParent)
+                    assertEquals(TaskState.SEND_UNKNOWN, data.task(scope, visit.taskId)!!.state)
+                    assertEquals(0, data.privateReplyProgress(scope).count)
+                    assertFalse(data.hasPendingReply(scope, visit.taskId))
+                    val saved = restart()
+                    assertFalse(saved.clearVisit(visit))
+                    assertEquals(listOf(visit), saved.pendingVisits("private-messages", scope.platform))
+                    // An independently admitted greeting later opens the same
+                    // contact. The real worker consumes the old unknown ticket.
+                    val newcomer = saved.bindVisit(saved.rememberVisit(VisitCheckpoint("received-greetings",
+                        scope.platform, "later-visit", messageHash("peer"), messageHash("later"), 1)), scope.contactId)
+                    runtime.stop()
+                    lease.set(null)
+                    source.display(chat(true, sent = true))
+                    typed = ""
+                    runtime.start()
+                    val deadline = System.nanoTime() + 5_000_000_000L
+                    while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
+                    parent = checkNotNull(lease.get())
+                    val durable = restart()
+                    val (_, checked) = invoke(durable, newcomer.taskId, false)
+                    assertEquals(MessageOutcome.RETRYABLE, checked.outcome)
+                    assertEquals("PREVIOUS_SEND_RECHECKED", checked.reason)
+                    assertTrue(checked.returnedToParent)
+                    assertEquals(TaskState.COMPLETED, durable.task(scope, visit.taskId)!!.state)
+                    assertEquals(1, durable.privateReplyProgress(scope).count)
+                    assertNull(durable.task(scope, newcomer.taskId))
+                    assertEquals(listOf("回"), writes)
+                    assertEquals(1, modelCalls)
+                    assertEquals(0, sends)
+                    assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
+                    val (_, replay) = invoke(durable, visit.taskId, true)
+                    assertEquals(MessageOutcome.ALREADY_COMPLETED, replay.outcome)
+                    assertEquals(1, durable.privateReplyProgress(scope).count)
+                    assertTrue(durable.clearVisit(visit, completed = true))
+                    assertEquals(listOf(newcomer), restart().pendingVisits("received-greetings", scope.platform))
+                    return
+                }
                 assertEquals(MessageOutcome.SENT, completed.outcome)
                 assertTrue(completed.returnedToParent)
                 assertEquals(ChildResult.Status.COMPLETED, consumed.single().first.status)
@@ -917,6 +963,10 @@ class MessageTransactionTest {
             assertEquals(0, sends)
             assertFalse(runtime.isCurrent(oldAuth))
 
+            // A full list scan that cannot find this locator must not detach
+            // the admitted, recoverable saved draft before the next visit.
+            assertFalse(data.clearVisit(pending))
+            assertEquals(listOf(pending), restart().pendingVisits("parent", scope.platform))
             // Another legitimate authorization, with current composer evidence.
             // Use the original durable association after a simulated restart.
             runtime.stop()

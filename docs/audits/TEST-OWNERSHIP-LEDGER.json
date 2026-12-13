@@ -694,7 +694,9 @@
         "draftBasisUsesFrozenTargetsAndOrderedHistoryAcrossRestart",
         "integratedCodecAndPrivateBatchCountPreserveBothContracts",
         "interceptionTerminatesUnsentPrivateTasksWithoutErasingReceiptsOrUnknownReservations",
-        "contextProjectionIsOnlyMaterializedByItsConsumerAndRetainsTheOriginalSnapshot"
+        "contextProjectionIsOnlyMaterializedByItsConsumerAndRetainsTheOriginalSnapshot",
+        "absentVisitRetainsUnknownReservationAndOriginalPrivateCountAcrossRestart",
+        "absentVisitRetainsOnlyResumableSavedDraftAndKeepsOrdinaryRetirement"
       ]
     },
     {
@@ -726,7 +728,8 @@
         "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart",
         "imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay",
         "interleavedIncomingDoesNotInvalidateDraftOrHideReceipt",
-        "unrelatedNativeIncomingCorrectionDoesNotInvalidateTheNecessarySendBoundary"
+        "unrelatedNativeIncomingCorrectionDoesNotInvalidateTheNecessarySendBoundary",
+        "unknownPrivateSendRecoveredFromAnotherVisitKeepsOriginalCountAfterAbsentScan"
       ]
     },
     {

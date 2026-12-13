@@ -336,6 +336,13 @@ class ConversationData internal constructor(
                 if (closed != s) persist(closed, visit.taskId)
                 return@synchronized closed.visits.none { it.sameKey(old) }
             }
+            // A missing list locator is not proof that a write-ahead send
+            // or an admitted saved draft has ceased to belong to this visit.
+            val task = scope?.let { actualScope -> s.tasks.singleOrNull {
+                it.request.scope == actualScope && it.request.taskId == (old.replyTaskId ?: old.taskId)
+            } }
+            if (task != null && (task.state == TaskState.SEND_UNKNOWN || recoverableDraft(s, task)))
+                return@synchronized false
             if (pendingFor(s, old)) return@synchronized completed
             persist(s.copy(visits = s.visits.filterNot { it === old }), visit.taskId)
             true
@@ -752,35 +759,50 @@ class ConversationData internal constructor(
         boundary: SendBaseline
     ): String? = synchronized(lock) {
         val s = state(now())
-        val task = find(s, scope, taskId)
-        val history = s.histories.singleOrNull { it.scope == scope }
+        draftBasis(s, find(s, scope, taskId), boundary)
+    }
+
+    /** The existing continuation proof also determines whether a missing
+     * locator still owns a resumable saved draft. No new page or replay authority. */
+    private fun recoverableDraft(s: State, task: ReplyTask): Boolean {
+        if (task.state !in setOf(TaskState.FAILED, TaskState.EXECUTING) ||
+            task.segments.none { it.state == SegmentState.PREPARED } ||
+            task.segments.any { it.state == SegmentState.PREPARED && it.originalText == null } ||
+            task.continuationProjection == null ||
+            s.histories.none { it.scope == task.request.scope }) return false
+        val boundary = task.continuationBaseline ?: return false
+        return draftBasis(s, task, boundary) != null
+    }
+
+    private fun draftBasis(s: State, task: ReplyTask, boundary: SendBaseline): String? {
+        val history = s.histories.singleOrNull { it.scope == task.request.scope }
         val chain = history?.let { h ->
             h.latestChainStart?.let { start -> h.rows.dropWhile { it.stableMessageId != start } }
         }.orEmpty()
         val tail = boundary.rows.lastOrNull()
         val after = if (tail == null) chain else {
             val at = chain.indexOfFirst { it.stableMessageId == tail.messageId && it.contentRevision == tail.revision }
-            if (at < 0) return@synchronized null
+            if (at < 0) return null
             chain.drop(at + 1)
         }
-        if (after.any { it.direction != Direction.INCOMING }) return@synchronized null
+        if (after.any { it.direction != Direction.INCOMING }) return null
         val byId = chain.associateBy { it.stableMessageId }
         val targets = task.request.replyTargets.map { target ->
-            val row = byId[target.messageId] ?: return@synchronized null
+            val row = byId[target.messageId] ?: return null
             if (row.direction != Direction.INCOMING || row.contentRevision != target.revision ||
-                row.qualifiedText() == null) return@synchronized null
+                row.qualifiedText() == null) return null
             row
         }
         val current = draftTargetProjection(targets)
         val saved = task.continuationProjection
-        if (saved == null || saved == current) return@synchronized current
+        if (saved == null || saved == current) return current
         // Revalidate legacy checkpoints using their exact original digest.
-        val checkpoint = task.continuationBaseline ?: return@synchronized null
+        val checkpoint = task.continuationBaseline ?: return null
         val previous = checkpoint.rows.map { item ->
             byId[item.messageId]?.takeIf { it.contentRevision == item.revision }
-                ?: return@synchronized null
+                ?: return null
         }
-        if (legacyContinuationProjection(previous) == saved) current else null
+        return if (legacyContinuationProjection(previous) == saved) current else null
     }
 
     override fun task(
