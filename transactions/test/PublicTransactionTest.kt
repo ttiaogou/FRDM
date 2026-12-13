@@ -17,7 +17,6 @@ import com.freedom.conversation.api.ConversationScope
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.DataError
 import com.freedom.conversation.api.PrivateReplyFollowUps
-import com.freedom.transactions.conversation.InterceptionTransaction
 import com.freedom.transactions.conversation.ImageSendTransaction
 import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.transactions.conversation.chatSurface
@@ -1011,39 +1010,17 @@ class PublicTransactionTest {
         assertNull(chatSurface(profile()))
     }
 
-    @Test fun interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion() {
-        val title = node("tv_title", "TextView", ScreenBounds(0, 400, 400, 450), "拦截消息")
-        fun switch(checked: Boolean?) = NodeSnapshot("android.widget.CompoundButton", "$MOMO:id/btn_switch",
-            null, null, ScreenBounds(320, 470, 380, 520), true, true, emptyList(), false,
-            enabled = true, checkable = true, checked = checked)
-        fun popup(checked: Boolean?) = page(node("", "FrameLayout", children = listOf(title, switch(checked))))
-        val policy = com.freedom.transactions.conversation.InterceptionPage
-        assertEquals(switch(false).bounds, policy.offSwitch(popup(false)))
-        assertNull(policy.offSwitch(popup(true)))
-        assertNull(policy.offSwitch(popup(null)))
-        assertEquals(ScreenBounds(0, 0, 400, 400), policy.dismiss(popup(true)))
-        assertNull(policy.dismiss(popup(false)))
-        assertNull(policy.offSwitch(page(node("", "FrameLayout", children = listOf(switch(false))))))
-    }
-
     @Test fun privateFollowUpOrderUsesOnlyPendingEnabledChildren() {
-        val pending = com.freedom.conversation.api.PrivateReplyFollowUps.Status.PENDING
-        val completed = com.freedom.conversation.api.PrivateReplyFollowUps.Status.COMPLETED
-        val both = com.freedom.conversation.api.PrivateReplyFollowUps.Progress(3, pending, pending)
+        val pending = PrivateReplyFollowUps.Status.PENDING
+        val completed = PrivateReplyFollowUps.Status.COMPLETED
+        val notDue = PrivateReplyFollowUps.Status.NOT_DUE
+        val both = PrivateReplyFollowUps.Progress(3, pending, notDue)
         val image = com.freedom.transactions.conversation.PrivateFollowUpAction.IMAGE
-        val intercept = com.freedom.transactions.conversation.PrivateFollowUpAction.INTERCEPTION
-        assertEquals(image, nextPrivateFollowUp(both, 3, 3))
-        assertEquals(intercept, nextPrivateFollowUp(both.copy(image = completed), 3, 3))
-        assertNull(nextPrivateFollowUp(both, 0, 3))
-        assertEquals(image, nextPrivateFollowUp(both.copy(imageAttempt = "historical"), 0, 3))
-        assertNull(nextPrivateFollowUp(both.copy(image = completed), 3, 0))
-        assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = completed), 3, 3))
-        val notDue = com.freedom.conversation.api.PrivateReplyFollowUps.Status.NOT_DUE
-        assertEquals(image, nextPrivateFollowUp(both.copy(interception = notDue), 3, 5))
-        assertEquals(image, nextPrivateFollowUp(both.copy(interception = notDue), 3, 0))
-        assertEquals(intercept, nextPrivateFollowUp(both.copy(image = notDue), 0, 3))
-        assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = notDue), 3, 5))
-        assertNull(nextPrivateFollowUp(both.copy(image = notDue, interception = notDue), 3, 3))
+        assertEquals(image, nextPrivateFollowUp(both, 3))
+        assertNull(nextPrivateFollowUp(both, 0))
+        assertEquals(image, nextPrivateFollowUp(both.copy(imageAttempt = "historical"), 0))
+        assertNull(nextPrivateFollowUp(both.copy(image = completed), 3))
+        assertNull(nextPrivateFollowUp(both.copy(image = notDue), 3))
 
         // The direct parent sees the host's configured count, not just the one
         // selected picture visible in the album. A pending durable count is enough
@@ -1062,7 +1039,7 @@ class PublicTransactionTest {
                     "privateReplyProgress" -> progress
                     "armPrivateFollowUps" -> {
                         assertEquals(true, args[1])
-                        assertEquals(true, args[2])
+                        assertEquals(false, args[2])
                         arms++
                         progress = both
                         progress
@@ -1074,7 +1051,7 @@ class PublicTransactionTest {
                 arrayOf(PublicRuntime::class.java)) { _, method, _ ->
                 error("Invalid resource count must not reach runtime: " + method.name)
             } as PublicRuntime
-            val config = ConversationEntry.FollowUps(data, 3, 3, resourceCount) { _, _, _, _ ->
+            val config = ConversationEntry.FollowUps(data, 3, resourceCount) { _, _, _, _ ->
                 error("No visual read")
             }
             val conversation = createConversationTransaction(gateway,
@@ -1170,7 +1147,6 @@ class PublicTransactionTest {
             val consumed = mutableListOf<ChildResult>()
             val scope = ConversationScope(MOMO, "12345678")
             var recordCalls = 0
-            var withdrawals = 0
             // The actual conversation parent is placed at its child-result boundary.
             // Only the incoming platform facts and persistence rejection are scripted;
             // no fabricated leaf result or alternate consumer is used.
@@ -1181,25 +1157,17 @@ class PublicTransactionTest {
                     override fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean,
                         interceptionDue: Boolean): PrivateReplyFollowUps.Progress = error("No re-arm")
                     override fun withdrawPrivateFollowUps(scope: ConversationScope, image: Boolean,
-                        interception: Boolean): PrivateReplyFollowUps.Progress {
-                        assertEquals(ConversationScope(MOMO, "12345678"), scope)
-                        assertFalse(image)
-                        assertTrue(interception)
-                        assertTrue(child is ImageSendTransaction)
-                        withdrawals++
-                        return PrivateReplyFollowUps.Progress(3, PrivateReplyFollowUps.Status.PENDING,
-                            PrivateReplyFollowUps.Status.NOT_DUE, (child as ImageSendTransaction).checkpoint)
-                    }
+                        interception: Boolean): PrivateReplyFollowUps.Progress = error("No withdrawal after image terminal")
                     override fun reservePrivateImage(scope: ConversationScope, checkpoint: String) = error("No new reservation")
                     override fun releasePrivateImage(scope: ConversationScope, checkpoint: String) = error("No release")
                     override fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String?): Boolean {
                         assertEquals(ConversationScope(MOMO, "12345678"), scope)
-                        assertEquals(child is ImageSendTransaction, image)
-                        assertEquals((child as? ImageSendTransaction)?.checkpoint, checkpoint)
+                        assertTrue(image)
+                        assertEquals((child as ImageSendTransaction).checkpoint, checkpoint)
                         recordCalls++
                         return failRecord()
                     }
-                }, 1, 1, 1, { _, _, _, _ -> error("No new image read") })
+                }, 1, 1, { _, _, _, _ -> error("No new image read") })
             }
             val conversation = config?.let {
                 createConversationTransaction(runtime,
@@ -1261,9 +1229,6 @@ class PublicTransactionTest {
                     assertEquals(result.reason, outcome.reason)
                     assertEquals(0, recordCalls)
                 }
-                assertEquals(if (child is ImageSendTransaction &&
-                    (expected == ChildResult.Status.UNKNOWN ||
-                        expected != ChildResult.Status.COMPLETED && child.checkpoint != null)) 1 else 0, withdrawals)
                 assertTrue(runtime.isCurrent(directParent))
                 assertEquals(steps.size, requests.size)
                 for (field in listOf("followUpChild", "followUpAuth")) {
@@ -1274,66 +1239,6 @@ class PublicTransactionTest {
             }
             return result
         }
-    }
-
-    @Test fun interceptionFiveActionsReturnAndAlreadyOnNeverToggles() {
-        val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(330, 10, 390, 70), click = true)
-        val title = node("chat_user_name", "TextView", ScreenBounds(100, 10, 300, 70), "目标")
-        val chat = page(node("", "FrameLayout", children = listOf(title, avatar)))
-        val missingAvatar = page(node("", "FrameLayout", children = listOf(title)))
-        val back = node("", "ImageButton", ScreenBounds(10, 15, 60, 65), click = true)
-        fun settings(on: Boolean, hasBack: Boolean = true) = page(node("", "FrameLayout", children = listOf(
-            node("", "LinearLayout", ScreenBounds(0, 0, 400, 80), children = if (hasBack) listOf(back) else emptyList()),
-            node("setting_layout_harass", "LinearLayout", ScreenBounds(0, 200, 400, 280), click = true,
-                children = listOf(node("tv_harass_status", "TextView", ScreenBounds(280, 210, 380, 260),
-                    if (on) "已开启" else "")))))).let { it.copy(window = it.window.copy(windowId = 2)) }
-        val popupTitle = node("tv_title", "TextView", ScreenBounds(0, 400, 400, 450), "拦截消息")
-        val switchBounds = ScreenBounds(320, 470, 380, 520)
-        fun popup(checked: Boolean) = page(node("", "FrameLayout", children = listOf(popupTitle,
-            NodeSnapshot("android.widget.CompoundButton", "$MOMO:id/btn_switch", null, null,
-                switchBounds, true, true, emptyList(), false, enabled = true,
-                checkable = true, checked = checked)))).let { it.copy(window = it.window.copy(windowId = 3)) }
-        val parentMatches: (PageSnapshot) -> Boolean = { p ->
-            p.window.windowId == 1 && p.nodes.children.any { it.viewId == title.viewId }
-        }
-        val row = ScreenBounds(0, 200, 400, 280)
-        replayFollowUp(chat, listOf(avatar.bounds to settings(false), row to popup(false),
-            switchBounds to popup(true), ScreenBounds(0, 0, 400, 400) to settings(true),
-            back.bounds to chat), ChildResult.Status.COMPLETED, { InterceptionTransaction(it, parentMatches) })
-        replayFollowUp(chat, listOf(avatar.bounds to settings(true), back.bounds to chat),
-            ChildResult.Status.COMPLETED, { InterceptionTransaction(it, parentMatches) })
-        val absent = replayFollowUp(missingAvatar, emptyList(), ChildResult.Status.FAILED,
-            { InterceptionTransaction(it, parentMatches) })
-        assertEquals("INTERCEPTION_ENTRY_UNAVAILABLE", absent.reason)
-        val unchanged = replayFollowUp(chat, listOf(avatar.bounds to chat), ChildResult.Status.FAILED,
-            { InterceptionTransaction(it, parentMatches) })
-        assertEquals("INTERCEPTION_OPEN_NO_PROGRESS", unchanged.reason)
-        val settingsUnchanged = settings(false)
-        val returnedFailure = replayFollowUp(chat, listOf(avatar.bounds to settingsUnchanged,
-            row to settingsUnchanged, back.bounds to chat), ChildResult.Status.FAILED,
-            { InterceptionTransaction(it, parentMatches) })
-        assertEquals("INTERCEPTION_CONTROL_NO_PROGRESS", returnedFailure.reason)
-        val withoutBack = settings(false, hasBack = false)
-        val notReturned = replayFollowUp(chat, listOf(avatar.bounds to withoutBack, row to withoutBack),
-            ChildResult.Status.FAILED, { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
-        assertEquals("INTERCEPTION_CONTROL_NO_PROGRESS", notReturned.reason)
-        replayFollowUp(chat, listOf(avatar.bounds to withoutBack, row to withoutBack),
-            ChildResult.Status.FAILED, { InterceptionTransaction(it, parentMatches) },
-            expectedReturn = false, recordFailure = { error("Failure must not be recorded as success") })
-        replayFollowUp(chat, listOf(avatar.bounds to settings(true), back.bounds to chat),
-            ChildResult.Status.COMPLETED, { InterceptionTransaction(it, parentMatches) },
-            recordFailure = { false })
-        replayFollowUp(chat, listOf(avatar.bounds to settings(true), back.bounds to chat),
-            ChildResult.Status.COMPLETED, { InterceptionTransaction(it, parentMatches) },
-            recordFailure = { throw ConversationDataException(DataError.STORAGE_FAILED) })
-        val missingReturn = settings(true, hasBack = false)
-        val missing = replayFollowUp(chat, listOf(avatar.bounds to missingReturn), ChildResult.Status.UNKNOWN,
-            { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
-        assertEquals("INTERCEPTION_RETURN_UNCONFIRMED", missing.reason)
-        val unchangedReturn = settings(true)
-        val stuck = replayFollowUp(chat, listOf(avatar.bounds to unchangedReturn, back.bounds to unchangedReturn),
-            ChildResult.Status.UNKNOWN, { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
-        assertEquals("INTERCEPTION_RETURN_UNCONFIRMED", stuck.reason)
     }
 
     @Test fun imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult() {
@@ -1459,6 +1364,8 @@ class PublicTransactionTest {
         replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore)
         replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore,
             recordFailure = { false })
+        replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore,
+            recordFailure = { throw ConversationDataException(DataError.STORAGE_FAILED) })
         assertEquals(saved, checkpoint)
     }
 

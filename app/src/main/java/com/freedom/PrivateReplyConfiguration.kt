@@ -7,11 +7,9 @@ import android.content.SharedPreferences
 internal class PrivateReplyConfiguration(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("private-reply-follow-ups", Context.MODE_PRIVATE)
 
-    data class Settings(val image: Int, val interception: Int, val resources: Set<String>) {
+    data class Settings(val image: Int, val resources: Set<String>) {
         fun validationError(): String? = when {
-            image < 0 || interception < 0 -> "请输入大于或等于 0 的数字"
-            image > 0 && interception > 0 && image > interception ->
-                "图片发送阈值大于消息拦截阈值；拦截会先阻断后续回复"
+            image < 0 -> "请输入大于或等于 0 的数字"
             image > 0 && resources.isEmpty() -> "请先导入至少一张图片"
             else -> null
         }
@@ -24,18 +22,18 @@ internal class PrivateReplyConfiguration(context: Context) {
         fun number(key: String): Int = if (!all.containsKey(key)) 0 else all[key] as Int
         val resources = if (!all.containsKey(RESOURCES)) emptySet() else
             (all[RESOURCES] as Set<*>).map { it as String }.toSet()
-        Settings(number(IMAGE), number(INTERCEPTION), resources).takeIf { it.validationError() == null }
+        Settings(number(IMAGE), resources).takeIf { it.validationError() == null }
     } catch (_: RuntimeException) {
         null
     }
 
     /** User-editable values are independently configured and default to disabled. */
-    fun saveThreshold(image: Boolean, value: Int): String? = synchronized(lock) {
+    fun saveThreshold(value: Int): String? = synchronized(lock) {
         val current = readUnlocked() ?: return@synchronized "配置不可读取"
-        val next = if (image) current.copy(image = value) else current.copy(interception = value)
+        val next = current.copy(image = value)
         next.validationError()?.let { return@synchronized it }
         try {
-            preferences.edit().putInt(if (image) IMAGE else INTERCEPTION, value).apply()
+            preferences.edit().putInt(IMAGE, value).apply()
             null
         } catch (_: RuntimeException) {
             "配置保存失败"
@@ -60,7 +58,6 @@ internal class PrivateReplyConfiguration(context: Context) {
     private companion object {
         val lock = Any()
         const val IMAGE = "image_send_threshold"
-        const val INTERCEPTION = "message_interception_threshold"
         const val RESOURCES = "image_resources"
     }
 }

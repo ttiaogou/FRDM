@@ -749,9 +749,7 @@
         "pageTreePreservesOnlyProvenExcludedDescendantOmissions",
         "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority",
         "selectedRowGeometryDoesNotRequireUnrelatedText",
-        "interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion",
         "privateFollowUpOrderUsesOnlyPendingEnabledChildren",
-        "interceptionFiveActionsReturnAndAlreadyOnNeverToggles",
         "imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult"
       ]
     },
