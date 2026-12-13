@@ -814,6 +814,9 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("business/example/Example.kt", "val data: ConversationReplies"),
             ("transactions/message/MessageTransaction.kt", "val data: ConversationVisits"),
             ("transactions/message/MessageTransaction.kt", "val data: VisitRounds"),
+            ("transactions/message/ImageSendTransaction.kt", "val data: PrivateReplyFollowUps"),
+            ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: PrivateReplyFollowUps"),
+            ("app/src/main/java/com/freedom/ui/Other.kt", "val data: PrivateReplyFollowUps"),
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: VisitRounds"),
             ("runtime/control/PublicRuntimeImpl.kt", "val checkpoint: VisitRoundCheckpoint"),
             ("business/example/Example.kt", "val ocr: OcrManagement"),
@@ -833,6 +836,7 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.independent_capability_boundary(self.root, [path])
         allowed = {
             "transactions/message/MessageTransaction.kt": "val ai: AiReplyGenerator; val data: ConversationReplies; val ocr: OcrRecognition",
+            "transactions/conversation/ConversationTransaction.kt": "val followUps: PrivateReplyFollowUps",
             "business/example/Example.kt": "val visits: ConversationVisits; val ocr: OcrRecognition",
             "app/src/main/IndependentImageReader.kt": "val recognizer: OcrRecognition",
             "business/received-greetings/main/ReceivedGreetingsBusiness.kt": "val visits: VisitRounds; val round: VisitRoundCheckpoint",

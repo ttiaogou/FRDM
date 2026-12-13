@@ -143,6 +143,24 @@ flowchart TD
 
 ## 5. 既有详细职责及治理证据
 
+### 私聊后续功能候选（PM-FOLLOW-UP-01，未合入 main）
+
+固定生产候选 `2c443c4a64ad7185d4de8b601413c12c9aff11cf`，沿用第1–3节批准的现有模块与授权链。以下是本专项新增的局部职责，尚待最终回归及真机验收，不将候选认定为 main 已验收能力。
+
+| 现有职责 | 专项新增范围及唯一状态 |
+|---|---|
+| app / UI、资源 | 独立阈值（0禁用）、Freedom相册导入/删除应用自有副本；配置所有权仅在PrivateReplyConfiguration，资源只由ImagePoolMediaStore管理 |
+| app / FreedomApplication | 私聊工厂注入配置与现有会话数据/图片只读能力，招呼工厂原样；不执行阈值决策及子事务 |
+| transactions/conversation | 父事务在确认完整回复后判断阈值，按图片优先授权两个独立子事务，消费真实归还并记录完成；InterceptionTransaction持有拦截局部阶段及开关/返回证据 |
+| transactions/message | ImageSendTransaction持有相册/选择/发送/结果局部状态；ImageSendEvidence消费公共消息方向与媒体证据并确认本次新增图片，不创建第二个解析或截图入口 |
+| message | 原MessageParser的局部图片状态只读裁决，复用既有截图能力；不负责发送、授权、阈值及存储 |
+| conversation | 同原完整文字回复的确认原子提交累计私聊回复；独立图片/拦截待办和完成、图片写前未决证据及版本读取归原加密数据所有者，PrivateReplyFollowUps为父事务的被动窄能力 |
+| runtime / navigation | 原操作授权、动作回执、真实返回及归还；无新增调度、租约或恢复系统 |
+
+候选局部调用关系：私聊主业务 → 公共会话事务 → 文字回复 / 图片发送 / 消息拦截（逐个授权）→ 公共运行及导航；公共会话父事务消费现有conversation数据，图片视觉结果消费message只读能力。子事务互不调用、不共享局部可变状态；成功返回原会话后，原会话事务负责返回主列表。图片未决仅允许对原持久边界重新核实，不由重启自动重发。
+
+
+
 > 整合核验说明：本轮保留 Main 已批准总表、总架构图和权威状态归属；候选详细职责核验基线 `6508abcb9beec1d960e9ece8d673b06af99b207e`（CI49007324698 SUCCESS），F05/T14本轮证据见对应行及检查点，均为未合入 main 的施工成果或待验收证据，不提前改写 main 验收状态。
 
 | 目录 | 权威职责 |

@@ -1,5 +1,15 @@
 # Main 检查点
 
+## 私聊后续功能专项｜第二批（候选，CI_PENDING，设备 NOT_RUN）
+
+- 仓库 ttiaogou/FRDM；分支 feature/private-follow-up-extraction-20261213；Main f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42，PP-DEV b61a5b7eed16bdbefa381ceb5146ae64a2ac4412，均未修改。第二批起点 0524d24bf71e11edccf7039060d24f733354a6f9，CI49121300545 SUCCESS；固定生产候选 2c443c4a64ad7185d4de8b601413c12c9aff11cf。
+- PP-DEV AiReplyObservationRuntime.kt:5999 起以整次回复的 finalSendConfirmationId 计数，不以Main分段消息数量计数。现有ConversationData.confirm在任务真实COMPLETED转移及绑定的private-messages访问内原子累计，保留去重/跨任务清理/持久化异常；招呼无计数。原加密Codec v11兼容读取v1–v10；旧分支数据和配置不自动迁移，Main历史未登记计数不反推。数据计数与状态候选CI49122270990、49122569225 SUCCESS。
+- 原主页两行恢复阈值编辑、0禁用、图片阈值不得大于开启的拦截阈值、图片先导入；Freedom媒体仅导入应用自有副本并按内容哈希去重，清空最后资源同时关闭图片阈值，API26–28不擅自扩大权限。单张导入上限64MiB；保留原唯一选中组件语义，不擅自挑选多张图片中的任意一张。
+- 公共会话父事务按私聊配置快照和实际完成计数决定两个独立子事务，图片优先；招呼工厂原样。现有统一授权、导航、回执及截图保留；新增被动PrivateReplyFollowUps数据能力并精确登记仅宿主与会话父事务可消费，原架构门禁不放宽。图片写前存储必要的原消息边界（无原文/坐标），已知未派发释放，重启只核实不重发；未知返回实际父会话后延期。拦截依据实际开关，不重复翻转。
+- 新增第二批5项既有文件测试：ConversationDataTest 2项（回复计数/持久完成与排序）；HomeInputValidationTest 1项（阈值/资源）；PublicTransactionTest 1项（待办顺序）；MessageTransactionTest 1项（图片边界恢复）；原A01反例增加专属数据权限负向。无新增测试文件。整合CI49123068174已通过架构组，其余尚待最终结果。
+- 第三批必须完成历史保护逐断言等效、真实父子授权与点击完整回放、局部失败出口/存储容量、图片及拦截真实设备、回归与删除反证。65536个去重收据及现有8MiB存储上限的长期行为待核实，不冒充无容量风险。临时分支CI触发不带入main，尚未授权合并。
+
+
 ## OCR 原生故障专项｜单元四（原候选 CI_SUCCESS；整合 CI_PENDING；设备 NOT_RUN）
 
 - 最终整合：原候选 19673a24c37d1dcce19cd0163d79be3cc3333560 的CI49093103113 SUCCESS，架构52项通过、全模块Gradle执行成功、双APK及交付job成功，CodeQL原配置跳过。最新main 46e0bb58862d08626c8132b61fd0767ed8feb5f0 自共同基线仅更新AGENTS.md及00分片，两文件与专项22文件无交集；完整重读新版AGENTS及适用分片。保留main两份规范原Blob与专项全部7个提交，整合候选重新CI。B07原42项保留、新增9项均登记；RuntimeAuthorizationTest原40项保留，两个夹具仅同步时序；A01原禁止终止测试按已批准方案B迁移，原禁止反例保留并增加受限退出反例。设备NOT_RUN，首次故障触发未确认，MAIN-OCR-01不核销；不合入main。
