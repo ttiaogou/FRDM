@@ -15,6 +15,8 @@ import com.freedom.ui.calibration.CalibrationPreview
 import com.freedom.ui.personalization.PersonalizationPage
 import com.freedom.ui.home.HomePage
 import com.freedom.ui.ocr.OcrPreviewScreens
+import com.freedom.ocr.OcrPluginInstallAction
+import java.io.File
 import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
 import com.freedom.ui.theme.UiColors
@@ -28,6 +30,7 @@ class UiHost(
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onOcrImagePicker: () -> Boolean,
+    private val onOcrSystemInstall: (File, () -> OcrPluginInstallAction) -> OcrPluginInstallAction,
     private val onSystemBarsDark: (Boolean) -> Unit,
 ) : FrameLayout(context) {
     private lateinit var homePage: HomePage
@@ -203,6 +206,7 @@ class UiHost(
                             (context.applicationContext as com.freedom.FreedomApplication).ocrManager,
                             com.freedom.ocr.OcrPluginInstaller(context, com.freedom.BuildConfig.OCR_PLUGIN_CATALOG_URL),
                             onOcrImagePicker,
+                            onOcrSystemInstall,
                         )
                         ocrScreens = screens
                         screens.managerContent()

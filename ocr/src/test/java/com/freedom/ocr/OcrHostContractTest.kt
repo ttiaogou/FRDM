@@ -12,12 +12,80 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Assert.assertThrows
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 
 class OcrHostContractTest {
+    @Test
+    fun releaseConnectionDisconnectsOnConnectResponseAndHttpFailure() {
+        val url = URL("https://github.com/ttiaogou/FRDM/releases/download/v1/plugin.apk")
+        for (stage in listOf("connect", "response", "http")) {
+            val connection = ReleaseConnectionProbe(url, 503, failureStage = stage)
+            if (stage == "http") {
+                assertThrows(IllegalArgumentException::class.java) {
+                    openOcrReleaseConnection(url.toString()) { connection }
+                }
+            } else {
+                assertThrows(IOException::class.java) {
+                    openOcrReleaseConnection(url.toString()) { connection }
+                }
+            }
+            assertEquals(stage, 1, connection.disconnectCount)
+        }
+    }
+
+    @Test
+    fun releaseRedirectClosesOldConnectionAndOnlyTransfersAcceptedResponse() {
+        val url = URL("https://github.com/ttiaogou/FRDM/releases/download/v1/plugin.apk")
+        val target = URL("https://github.com/ttiaogou/FRDM/releases/download/v2/plugin.apk")
+        val redirect = ReleaseConnectionProbe(url, 302, target.toString())
+        val success = ReleaseConnectionProbe(target, 200)
+        val returned = openOcrReleaseConnection(url.toString()) { requested ->
+            when (requested.toString()) {
+                url.toString() -> redirect
+                target.toString() -> success
+                else -> error("Unexpected target")
+            }
+        }
+        assertSame(success, returned)
+        assertEquals(1, redirect.disconnectCount)
+        assertEquals(0, success.disconnectCount)
+        returned.disconnect()
+        assertEquals(1, success.disconnectCount)
+
+        val rejected = ReleaseConnectionProbe(url, 302, "http://example.com/plugin.apk")
+        var requests = 0
+        assertThrows(IllegalArgumentException::class.java) {
+            openOcrReleaseConnection(url.toString()) { requests++; rejected }
+        }
+        assertEquals(1, requests)
+        assertEquals(1, rejected.disconnectCount)
+    }
+
+    private class ReleaseConnectionProbe(
+        url: URL,
+        private val status: Int,
+        private val location: String? = null,
+        private val failureStage: String? = null,
+    ) : HttpURLConnection(url) {
+        var disconnectCount = 0
+        override fun connect() {
+            if (failureStage == "connect") throw IOException("connect failed")
+        }
+        override fun getResponseCode(): Int {
+            if (failureStage == "response") throw IOException("response failed")
+            return status
+        }
+        override fun getHeaderField(name: String?): String? = if (name == "Location") location else null
+        override fun usingProxy(): Boolean = false
+        override fun disconnect() { disconnectCount++ }
+    }
+
     @Test
     fun pluginReleaseMetadataAcceptsOnlyTheFixedLatestFreedomOcrIdentity() {
         val metadata = parseOcrPluginReleaseMetadata(

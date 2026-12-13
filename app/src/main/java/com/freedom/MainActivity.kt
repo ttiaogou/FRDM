@@ -19,6 +19,8 @@ import com.freedom.observation.api.ObservationExportResult
 import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.ui.UiHost
+import com.freedom.ui.ocr.INSTALL_REQUEST_CODE
+import com.freedom.ocr.OcrPluginInstallAction
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
@@ -34,12 +36,15 @@ class MainActivity : Activity() {
 
     private var uiHost: UiHost? = null
     private var awaitingOverlayPermission = false
+    // The existing system-result owner retains the submitted APK independently of page lifetime.
+    private var pendingOcrInstallApk: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         observation = (application as FreedomApplication).observationOwner
         choosingExportPath = savedInstanceState?.getBoolean("choosing_export_path") == true
         awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true
+        pendingOcrInstallApk = savedInstanceState?.getString("pending_ocr_install_apk")?.let(::File)
         lifecycleEvent("created")
         configureEdgeToEdge()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -52,6 +57,7 @@ class MainActivity : Activity() {
                 uiEvent(event, success, detail)
             },
             onOcrImagePicker = ::launchOcrImagePicker,
+            onOcrSystemInstall = ::requestOcrSystemInstall,
             onSystemBarsDark = ::setSystemBarIcons,
         )
         setContentView(requireNotNull(uiHost))
@@ -184,6 +190,7 @@ class MainActivity : Activity() {
         outState.putBoolean("personalization_open", uiHost?.isPersonalizationOpen == true)
         outState.putString("settings_destination", uiHost?.settingsDestination)
         outState.putBoolean("awaiting_overlay_permission", awaitingOverlayPermission)
+        outState.putString("pending_ocr_install_apk", pendingOcrInstallApk?.absolutePath)
         super.onSaveInstanceState(outState)
     }
 
@@ -315,6 +322,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestOcrSystemInstall(
+        file: File,
+        launch: () -> OcrPluginInstallAction,
+    ): OcrPluginInstallAction {
+        check(pendingOcrInstallApk == null) { "上一次 Android 插件安装尚未结束" }
+        val action = launch()
+        if (action is OcrPluginInstallAction.InstallerOpened) pendingOcrInstallApk = file
+        return action
+    }
+
     @Deprecated("Activity result is used for the existing SAF host integration")
     override fun onActivityResult(
         requestCode: Int,
@@ -327,6 +344,10 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode != EXPORT_REQUEST) {
+            if (requestCode == INSTALL_REQUEST_CODE) {
+                pendingOcrInstallApk?.delete()
+                pendingOcrInstallApk = null
+            }
             uiHost?.onOcrSystemPackageResult(requestCode, resultCode, data)
             return
         }

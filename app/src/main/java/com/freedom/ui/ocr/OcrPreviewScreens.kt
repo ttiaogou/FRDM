@@ -21,7 +21,6 @@ import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.OcrConnectionStatus
 import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrRequestCancellation
-import com.freedom.ocr.DownloadedOcrPluginApk
 import com.freedom.ocr.OcrPluginReleaseMetadata
 import com.freedom.ocr.OcrPluginInstallAction
 import com.freedom.ocr.OcrPluginInstaller
@@ -52,6 +51,7 @@ class OcrPreviewScreens(
     private val manager: OcrManagement,
     private val installer: OcrPluginInstaller,
     private val onImagePicker: () -> Boolean,
+    private val onSystemInstall: (java.io.File, () -> OcrPluginInstallAction) -> OcrPluginInstallAction,
 ) {
     private val activity = context as Activity
     private val appContext = context.applicationContext
@@ -97,7 +97,7 @@ class OcrPreviewScreens(
     private var pluginActionStatus: TextView? = null
     private var renderPluginActionFields: ((ManagerSnapshot?) -> Unit)? = null
     private var confirmationDialog: Dialog? = null
-    private var pendingInstallApk: DownloadedOcrPluginApk? = null
+    private var installDownloading = false
 
     private data class ManagerSnapshot(
         val release: OcrPluginReleaseMetadata?,
@@ -157,7 +157,7 @@ class OcrPreviewScreens(
     private fun publishManagerSnapshot(snapshot: ManagerSnapshot) {
         managerSnapshot = snapshot
         renderManager(snapshot)
-        if (pluginActionsDialog?.isShowing == true && !operationBusy) {
+        if (pluginActionsDialog?.isShowing == true && !installDownloading) {
             renderPluginActionFields?.invoke(snapshot)
         }
     }
@@ -591,12 +591,12 @@ class OcrPreviewScreens(
         root.addView(status, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         var installAction: String? = null
         val installButton = filledAction(context, "", pale = true) {
-            if (!operationBusy) installAction?.let { action ->
+            if (!installDownloading) installAction?.let { action ->
                 confirmPluginAction(action) { startPluginInstall() }
             }
         }
         val uninstallButton = filledAction(context, "卸载插件", pale = true) {
-            if (!operationBusy) confirmPluginAction("卸载 OCR 插件") { requestPluginUninstall() }
+            if (!installDownloading) confirmPluginAction("卸载 OCR 插件") { requestPluginUninstall() }
         }
         val identityNote = label(context, "安装身份未通过核验；如需卸载，请使用 Android 系统应用设置。", 11f, UiColors.muted)
         listOf(installButton, uninstallButton).forEach {
@@ -685,39 +685,41 @@ class OcrPreviewScreens(
     }
 
     private fun startPluginInstall() {
-        if (disposed || operationBusy) return
-        operationBusy = true
+        if (disposed || installDownloading) return
+        installDownloading = true
         pluginActionStatus?.text = "正在通过 HTTPS 发行目录下载并校验插件…"
         val dialogAtStart = pluginActionsDialog
         networkWorker.submit {
             val result = runCatching { installer.downloadPluginApk(MAIN_PLUGIN_PACKAGE) }
-            mainHandler.post {
-                operationBusy = false
+            if (!mainHandler.post {
+                installDownloading = false
+                val apk = result.getOrNull()
                 if (disposed ||
                     dialogAtStart !== pluginActionsDialog ||
                     dialogAtStart?.isShowing != true ||
                     activity.isFinishing ||
                     activity.isDestroyed
-                ) return@post
-                result.fold(onSuccess = { apk ->
-                    runCatching { installer.requestSystemInstall(activity, apk, INSTALL_REQUEST_CODE) }
-                        .fold(onSuccess = { action ->
-                            pluginActionStatus?.text = when (action) {
-                                is OcrPluginInstallAction.InstallerOpened -> "已打开 Android 安装确认界面；返回后将刷新，不能据此确认安装成功。"
-                                OcrPluginInstallAction.UnknownSourcesPermissionRequired -> {
-                                    apk.file.delete()
-                                    "Android 要求先在系统设置中允许本应用请求安装；返回后可再次下载并确认安装。"
-                                }
-                            }
-                            if (action is OcrPluginInstallAction.InstallerOpened) pendingInstallApk = apk
-                        }, onFailure = { failure ->
-                            apk.file.delete()
-                            pluginActionStatus?.text = failure.message ?: failure.javaClass.simpleName
-                        })
-                }, onFailure = { failure ->
+                ) {
+                    apk?.file?.delete()
+                    return@post
+                }
+                if (apk != null) {
+                    val action = runCatching {
+                        onSystemInstall(apk.file) { installer.requestSystemInstall(activity, apk, INSTALL_REQUEST_CODE) }
+                    }
+                    // Ownership moves to the Activity only if Android's installer was opened.
+                    if (action.getOrNull() !is OcrPluginInstallAction.InstallerOpened) apk.file.delete()
+                    pluginActionStatus?.text = action.fold(onSuccess = {
+                        when (it) {
+                            is OcrPluginInstallAction.InstallerOpened -> "已打开 Android 安装确认界面；返回后将刷新，不能据此确认安装成功。"
+                            OcrPluginInstallAction.UnknownSourcesPermissionRequired -> "Android 要求先在系统设置中允许本应用请求安装；返回后可再次下载并确认安装。"
+                        }
+                    }, onFailure = { it.message ?: it.javaClass.simpleName })
+                } else {
+                    val failure = requireNotNull(result.exceptionOrNull())
                     pluginActionStatus?.text = failure.message ?: failure.javaClass.simpleName
-                })
-            }
+                }
+            }) result.getOrNull()?.file?.delete()
         }
     }
 
@@ -747,8 +749,6 @@ class OcrPreviewScreens(
     fun onSystemPackageResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != INSTALL_REQUEST_CODE && requestCode != UNINSTALL_REQUEST_CODE) return
         if (requestCode == INSTALL_REQUEST_CODE) {
-            pendingInstallApk?.file?.delete()
-            pendingInstallApk = null
             val status = data?.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, Int.MIN_VALUE)
             pluginActionStatus?.text = when {
                 status != null && status == android.content.pm.PackageInstaller.STATUS_SUCCESS ->
@@ -769,7 +769,6 @@ class OcrPreviewScreens(
     fun dispose() {
         if (disposed) return
         disposed = true
-        // Android may still be reading a submitted APK until its activity result arrives.
         managerGeneration++
         pendingManagerRefresh = null
         connectionSubscription?.close()
@@ -852,7 +851,7 @@ internal fun ocrConnectionStatusText(status: OcrConnectionStatus): String = when
 private fun newOcrUiCorrelation(): String = "ocr-ui-${UUID.randomUUID()}"
 
 private const val MAIN_PLUGIN_PACKAGE = "com.freedom.ocr.plugin"
-private const val INSTALL_REQUEST_CODE = 7303
+internal const val INSTALL_REQUEST_CODE = 7303
 private const val UNINSTALL_REQUEST_CODE = 7304
 private const val MAX_DISPLAYED_LINES = 200
 private const val MAX_DISPLAYED_POINTS = 16

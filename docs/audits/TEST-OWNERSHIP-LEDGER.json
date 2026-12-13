@@ -562,6 +562,8 @@
         "alreadyInterruptedCallerCancelsTokenBeforeAnyPhysicalResultCanBeConsumed",
         "interruptionDuringPhysicalWaitRetiresCallerButNotPhysicalOwner",
         "cancelledWaitPreservesActualLateNativeAndTransportFailure",
+        "releaseConnectionDisconnectsOnConnectResponseAndHttpFailure",
+        "releaseRedirectClosesOldConnectionAndOnlyTransfersAcceptedResponse",
         "pluginReleaseMetadataAcceptsOnlyTheFixedLatestFreedomOcrIdentity",
         "pluginReleaseMetadataRejectsUnknownIdentityAndHistoricalOrAbiCatalogs",
         "pluginReleaseMetadataCannotUseCachedOrMissingLatestFieldsAsARelease"

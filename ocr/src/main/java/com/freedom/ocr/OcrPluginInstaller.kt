@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -186,7 +187,7 @@ class OcrPluginInstaller(
         rawUrl: String,
         maxBytes: Int
     ): String {
-        val connection = openConnection(rawUrl)
+        val connection = openOcrReleaseConnection(rawUrl)
         try {
             val length = connection.contentLengthLong
             if (length > 0L) require(length <= maxBytes) { "OCR 插件目录文件过大" }
@@ -195,6 +196,7 @@ class OcrPluginInstaller(
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 var total = 0
                 while (true) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedIOException("OCR 插件下载已取消")
                     val count = input.read(buffer)
                     if (count < 0) break
                     total += count
@@ -217,7 +219,7 @@ class OcrPluginInstaller(
     ) {
         val temporary = File(destination.parentFile, destination.name + ".part")
         temporary.delete()
-        val connection = openConnection(rawUrl)
+        val connection = openOcrReleaseConnection(rawUrl)
         try {
             val length = connection.contentLengthLong
             require(isOcrPluginDownloadSizeAllowed(length, maxBytes)) { "OCR 插件 APK 大小异常" }
@@ -226,6 +228,7 @@ class OcrPluginInstaller(
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var total = 0L
                     while (true) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedIOException("OCR 插件下载已取消")
                         val count = input.read(buffer)
                         if (count < 0) break
                         total += count
@@ -244,30 +247,6 @@ class OcrPluginInstaller(
         } finally {
             connection.disconnect()
         }
-    }
-
-    private fun openConnection(rawUrl: String): HttpURLConnection {
-        var target = URL(rawUrl)
-        repeat(MAX_REDIRECTS + 1) { redirectCount ->
-            require(isTrustedOcrReleaseUrl(target.toString())) { "插件下载地址或重定向目标不是受信任的 HTTPS GitHub Releases 地址" }
-            val connection = (target.openConnection() as HttpURLConnection).apply {
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "Freedom-OCR-Plugin-Manager")
-                connect()
-            }
-            if (connection.responseCode in 300..399) {
-                val location = connection.getHeaderField("Location")
-                connection.disconnect()
-                require(redirectCount < MAX_REDIRECTS && !location.isNullOrBlank()) { "插件下载重定向次数过多" }
-                target = URL(target, location)
-            } else {
-                require(connection.responseCode in 200..299) { "插件下载失败：HTTP ${connection.responseCode}" }
-                return connection
-            }
-        }
-        throw OcrPluginException("插件下载重定向次数过多")
     }
 
     private fun sha256(file: File): String {
@@ -290,12 +269,46 @@ class OcrPluginInstaller(
 
     companion object {
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
-        private const val CONNECT_TIMEOUT_MS = 20_000
-        private const val READ_TIMEOUT_MS = 120_000
-        private const val MAX_REDIRECTS = 5
         private const val MAX_CATALOG_BYTES = 256 * 1024
         private const val APK_ORPHAN_MAX_AGE_MS = 48L * 60L * 60L * 1000L
     }
+}
+
+private const val CONNECT_TIMEOUT_MS = 20_000
+private const val READ_TIMEOUT_MS = 120_000
+private const val MAX_REDIRECTS = 5
+
+/** Return ownership only for an accepted response; all other exits close their own connection. */
+internal fun openOcrReleaseConnection(
+    rawUrl: String,
+    connectionFor: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+): HttpURLConnection {
+    var target = URL(rawUrl)
+    repeat(MAX_REDIRECTS + 1) { redirectCount ->
+        require(isTrustedOcrReleaseUrl(target.toString())) { "插件下载地址或重定向目标不是受信任的 HTTPS GitHub Releases 地址" }
+        val connection = connectionFor(target)
+        var accepted = false
+        try {
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("User-Agent", "Freedom-OCR-Plugin-Manager")
+            connection.connect()
+            val status = connection.responseCode
+            if (status in 300..399) {
+                val location = connection.getHeaderField("Location")
+                require(redirectCount < MAX_REDIRECTS && !location.isNullOrBlank()) { "插件下载重定向次数过多" }
+                target = URL(target, location)
+            } else {
+                require(status in 200..299) { "插件下载失败：HTTP $status" }
+                accepted = true
+                return connection
+            }
+        } finally {
+            if (!accepted) connection.disconnect()
+        }
+    }
+    throw OcrPluginException("插件下载重定向次数过多")
 }
 
 private const val FREEDOM_OCR_PLUGIN_ID = "freedom-paddle-ocr-pp-ocrv6-small"
