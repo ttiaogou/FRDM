@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** A single configured Freedom image, authorized by the conversation parent. */
 internal class ImageSendTransaction(
     private val runtime: PublicRuntime,
-    private val capture: CaptureRuntime,
+    private val readImageStatus: (PageSnapshot, OperationAuthorization, ScreenBounds, Boolean) -> MessageParser.ImageStatus,
     private val parentMatches: (PageSnapshot) -> Boolean
 ) : RuntimeTransaction {
     override val id = UUID.randomUUID().toString()
@@ -180,7 +180,7 @@ internal class ImageSendTransaction(
                             }
                             ImageSendEvidence.Status.UNKNOWN -> {
                                 // The historical crop classifier only promotes positive success here.
-                                val visual = MessageParser.imageStatus(page, capture, auth, evidence.bounds, evidence.clickable)
+                                val visual = readImageStatus(page, auth, evidence.bounds, evidence.clickable)
                                 if (visual != MessageParser.ImageStatus.SUCCESS) return pending("IMAGE_RESULT_UNKNOWN")
                                 val fresh = nav.read(auth, ::original) ?: return pending("IMAGE_RESULT_UNKNOWN")
                                 if (proof(fresh) != evidence) return pending("IMAGE_RESULT_UNKNOWN")
