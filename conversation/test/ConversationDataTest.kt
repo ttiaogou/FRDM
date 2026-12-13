@@ -1137,27 +1137,27 @@ class ConversationDataTest {
         }
         val (greeting, greetingTicket) = prepare("received-greetings", "greeting")
         f.data.confirm(greetingTicket, f.receipt("greeting-receipt", "greeting-message"))
-        assertEquals(0, f.data.successfulPrivateReplyCount(scope))
+        assertEquals(0, f.data.privateReplyProgress(scope).count)
         assertTrue(f.data.clearVisit(greeting))
         val (visit, ticket) = prepare("private-messages", "private")
         val receipt = f.receipt("private-receipt", "private-message")
         f.disk.failSave = true
         fails(DataError.STORAGE_FAILED) { f.data.confirm(ticket, receipt) }
         f.disk.failSave = false
-        assertEquals(0, f.restart().successfulPrivateReplyCount(scope))
+        assertEquals(0, f.restart().privateReplyProgress(scope).count)
         f.disk.failAfterSave = true
         fails(DataError.STORAGE_FAILED) { f.data.confirm(ticket, receipt) }
         f.disk.failAfterSave = false
         val recovered = f.restart()
-        assertEquals(1, recovered.successfulPrivateReplyCount(scope))
+        assertEquals(1, recovered.privateReplyProgress(scope).count)
         recovered.confirm(ticket, receipt)
-        assertEquals(1, recovered.successfulPrivateReplyCount(scope))
+        assertEquals(1, recovered.privateReplyProgress(scope).count)
         assertTrue(recovered.clearVisit(visit))
         f.time += RETENTION_MS + 1
         val expired = f.restart()
         assertNull(expired.task(scope, "private"))
-        assertEquals(1, expired.successfulPrivateReplyCount(scope))
-        assertEquals(0, expired.successfulPrivateReplyCount(ConversationScope("momo", "87654321")))
+        assertEquals(1, expired.privateReplyProgress(scope).count)
+        assertEquals(0, expired.privateReplyProgress(ConversationScope("momo", "87654321")).count)
         val current = f.restart()
         val next = current.rememberVisit(VisitCheckpoint("private-messages", scope.platform, "multi",
             hashText("name"), hashText("row-multi"), null))
@@ -1167,11 +1167,48 @@ class ConversationDataTest {
         current.prepare(scope, "multi", claim, listOf("第一段", "第二段"))
         val first = current.reserveDispatch(scope, "multi", claim, 0, "第一段", "multi-1")
         assertEquals(TaskState.EXECUTING, current.confirm(first, f.receipt("multi-r1", "multi-s1", "第一段")).state)
-        assertEquals(1, current.successfulPrivateReplyCount(scope))
+        assertEquals(1, current.privateReplyProgress(scope).count)
         val second = current.reserveDispatch(scope, "multi", claim, 1, "第二段", "multi-2")
         assertEquals(TaskState.COMPLETED, current.confirm(second, f.receipt("multi-r2", "multi-s2", "第二段")).state)
-        assertEquals(2, f.restart().successfulPrivateReplyCount(scope))
+        assertEquals(2, f.restart().privateReplyProgress(scope).count)
 
+    }
+
+    @Test fun privateFollowUpCompletionRequiresExactImageAttemptAndPreservesOrderAcrossRestart() {
+        val f = Fixture()
+        val scope = ConversationScope("momo", "12345678")
+        val visit = f.data.rememberVisit(VisitCheckpoint("private-messages", scope.platform, "follow-up",
+            hashText("name"), hashText("row"), null))
+        f.data.bindVisit(visit, scope.contactId)
+        assertEquals(PrivateReplyFollowUps.Progress(), f.data.armPrivateFollowUps(scope, true, true))
+        f.data.enqueue(ReplyRequest(scope, "follow-up", null, null))
+        val claim = f.data.claim(scope, "follow-up").task.claimId!!
+        f.data.prepare(scope, "follow-up", claim, listOf("回复"))
+        val ticket = f.data.reserveDispatch(scope, "follow-up", claim, 0, "回复", "follow-up-dispatch")
+        f.data.confirm(ticket, f.receipt("follow-up-receipt", "follow-up-message"))
+        val due = f.data.armPrivateFollowUps(scope, true, true)
+        assertEquals(1, due.count)
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, due.image)
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, due.interception)
+        assertFalse(f.data.completePrivateFollowUp(scope, false))
+        assertFalse(f.data.completePrivateFollowUp(scope, true, "absent"))
+        assertTrue(f.data.reservePrivateImage(scope, "exact-attempt"))
+        assertFalse(f.data.reservePrivateImage(scope, "other-attempt"))
+        val restored = f.restart()
+        assertEquals("exact-attempt", restored.privateReplyProgress(scope).imageAttempt)
+        assertFalse(restored.releasePrivateImage(scope, "other-attempt"))
+        assertFalse(restored.completePrivateFollowUp(scope, true, "other-attempt"))
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { restored.completePrivateFollowUp(scope, true, "exact-attempt") }
+        f.disk.failSave = false
+        val recovered = f.restart()
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, recovered.privateReplyProgress(scope).image)
+        assertTrue(recovered.completePrivateFollowUp(scope, true, "exact-attempt"))
+        assertTrue(recovered.completePrivateFollowUp(scope, false))
+        val completed = f.restart().armPrivateFollowUps(scope, true, true)
+        assertEquals(PrivateReplyFollowUps.Status.COMPLETED, completed.image)
+        assertEquals(PrivateReplyFollowUps.Status.COMPLETED, completed.interception)
+        assertNull(completed.imageAttempt)
     }
 
 }

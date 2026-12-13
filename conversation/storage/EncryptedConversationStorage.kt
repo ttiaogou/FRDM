@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(10);
+            d.writeInt(11);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -228,6 +228,9 @@ internal object ConversationCodec {
                 d.scope(ledger.scope)
                 d.writeInt(ledger.receiptHashes.size)
                 ledger.receiptHashes.sorted().forEach(d::writeUTF)
+                d.writeUTF(ledger.image.name)
+                d.writeUTF(ledger.interception.name)
+                d.nullable(ledger.imageAttempt)
             }
         }
         return out.toByteArray()
@@ -237,7 +240,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..10)
+            check(version in 1..11)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -330,7 +333,10 @@ internal object ConversationCodec {
                     total += count
                     val hashes = List(count) { d.readUTF().also(::requireHash) }.toSet()
                     check(hashes.size == count)
-                    PrivateReplyLedger(scope, hashes)
+                    if (version >= 11) PrivateReplyLedger(scope, hashes,
+                        PrivateReplyFollowUps.Status.valueOf(d.readUTF()),
+                        PrivateReplyFollowUps.Status.valueOf(d.readUTF()), d.nullable())
+                    else PrivateReplyLedger(scope, hashes)
                 }
             }
             fun finish(identities: List<ContactIdentity>, rounds: List<VisitRoundCheckpoint>,
@@ -365,6 +371,10 @@ internal object ConversationCodec {
         s.privateReplies.forEach { ledger ->
             check(ledger.scope.accountId == ConversationScope.LOCAL_PARTITION && ledger.receiptHashes.isNotEmpty())
             ledger.receiptHashes.forEach(::requireHash)
+            check(ledger.imageAttempt == null || (ledger.image == PrivateReplyFollowUps.Status.PENDING &&
+                ledger.imageAttempt.isNotBlank() && ledger.imageAttempt.length <= 512))
+            check(ledger.interception != PrivateReplyFollowUps.Status.COMPLETED ||
+                ledger.image != PrivateReplyFollowUps.Status.PENDING)
         }
         check(s.visits.size <= MAX_VISITS)
         check(s.identities.size <= MAX_IDENTITIES)

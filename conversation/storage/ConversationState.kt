@@ -37,8 +37,13 @@ internal data class ContactIdentity(
  * Scope includes the existing platform/account/contact partition. No raw message or receipt is stored. */
 internal data class PrivateReplyLedger(
     val scope: ConversationScope,
-    val receiptHashes: Set<String>
-)
+    val receiptHashes: Set<String>,
+    val image: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
+    val interception: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
+    val imageAttempt: String? = null
+) {
+    fun progress() = PrivateReplyFollowUps.Progress(receiptHashes.size, image, interception, imageAttempt)
+}
 
 internal data class State(
     val histories: List<History> = emptyList(),

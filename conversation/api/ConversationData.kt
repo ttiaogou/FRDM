@@ -122,13 +122,31 @@ interface ConversationReplies {
     ): ReplyTask
 }
 
+/** Passive, contact-scoped data used only by the direct conversation parent.
+ * It never decides thresholds, page actions, recovery scheduling or operation authority. */
+interface PrivateReplyFollowUps {
+    enum class Status { NOT_DUE, PENDING, COMPLETED }
+    data class Progress(
+        val count: Int = 0,
+        val image: Status = Status.NOT_DUE,
+        val interception: Status = Status.NOT_DUE,
+        val imageAttempt: String? = null
+    )
+
+    fun privateReplyProgress(scope: ConversationScope): Progress
+    fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean, interceptionDue: Boolean): Progress
+    fun reservePrivateImage(scope: ConversationScope, checkpoint: String): Boolean
+    fun releasePrivateImage(scope: ConversationScope, checkpoint: String): Boolean
+    fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String? = null): Boolean
+}
+
 /** Process-owned data boundary, synchronous worker-thread calls.
  * No autonomous scheduler, page access, model request, or authorization of sending. */
 class ConversationData internal constructor(
     private val storage: ConversationStorage,
     private val clock: () -> Long,
     private val observation: ((DataFact) -> Unit)? = null
-) : VisitRounds, ConversationReplies {
+) : VisitRounds, ConversationReplies, PrivateReplyFollowUps {
     private constructor(context: Context, observation: ((DataFact) -> Unit)?) :
         this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis, observation)
 
@@ -624,10 +642,67 @@ class ConversationData internal constructor(
             state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
         }
 
-    /** Confirmed complete private-chat replies, not visits, sent segments or retained task count. */
-    fun successfulPrivateReplyCount(scope: ConversationScope): Int = synchronized(lock) {
-        state(now()).privateReplies.singleOrNull { it.scope == scope }?.receiptHashes?.size ?: 0
+    /** A durable count and independent completion facts, not a second reply-task owner. */
+    override fun privateReplyProgress(scope: ConversationScope): PrivateReplyFollowUps.Progress = synchronized(lock) {
+        state(now()).privateReplies.singleOrNull { it.scope == scope }?.progress()
+            ?: PrivateReplyFollowUps.Progress()
     }
+
+    override fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean, interceptionDue: Boolean):
+        PrivateReplyFollowUps.Progress = synchronized(lock) {
+        val s = state(now())
+        val old = s.privateReplies.singleOrNull { it.scope == scope }
+            ?: return@synchronized PrivateReplyFollowUps.Progress()
+        val next = old.copy(
+            image = if (imageDue && old.image == PrivateReplyFollowUps.Status.NOT_DUE)
+                PrivateReplyFollowUps.Status.PENDING else old.image,
+            interception = if (interceptionDue && old.interception == PrivateReplyFollowUps.Status.NOT_DUE)
+                PrivateReplyFollowUps.Status.PENDING else old.interception
+        )
+        if (next != old) replacePrivateReply(s, old, next)
+        next.progress()
+    }
+
+    override fun reservePrivateImage(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
+        require(checkpoint.isNotBlank() && checkpoint.length <= 512)
+        val s = state(now())
+        val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
+        if (old.image != PrivateReplyFollowUps.Status.PENDING) return@synchronized false
+        if (old.imageAttempt != null) return@synchronized old.imageAttempt == checkpoint
+        replacePrivateReply(s, old, old.copy(imageAttempt = checkpoint))
+        true
+    }
+
+    override fun releasePrivateImage(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
+        val s = state(now())
+        val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
+        if (old.image != PrivateReplyFollowUps.Status.PENDING || old.imageAttempt != checkpoint)
+            return@synchronized false
+        replacePrivateReply(s, old, old.copy(imageAttempt = null))
+        true
+    }
+
+    override fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String?): Boolean =
+        synchronized(lock) {
+            val s = state(now())
+            val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
+            val status = if (image) old.image else old.interception
+            if (status == PrivateReplyFollowUps.Status.COMPLETED) return@synchronized true
+            if (status != PrivateReplyFollowUps.Status.PENDING) return@synchronized false
+            val next = if (image) {
+                if (checkpoint == null || old.imageAttempt != checkpoint) return@synchronized false
+                old.copy(image = PrivateReplyFollowUps.Status.COMPLETED, imageAttempt = null)
+            } else {
+                if (checkpoint != null || old.image == PrivateReplyFollowUps.Status.PENDING)
+                    return@synchronized false
+                old.copy(interception = PrivateReplyFollowUps.Status.COMPLETED)
+            }
+            replacePrivateReply(s, old, next)
+            true
+        }
+
+    private fun replacePrivateReply(s: State, old: PrivateReplyLedger, next: PrivateReplyLedger) =
+        persist(s.copy(privateReplies = s.privateReplies.map { if (it === old) next else it }))
 
     /** Same-conversation unresolved reservations, not a scheduler or replay queue. */
     override fun unknownTasks(scope: ConversationScope): List<ReplyTask> =
@@ -850,7 +925,8 @@ class ConversationData internal constructor(
             val previous = s.privateReplies.singleOrNull { it.scope == ticket.scope }
             val receiptHash = hashText(receipt.receiptId)
             val ledgers = if (privateVisit && receiptHash !in previous?.receiptHashes.orEmpty()) {
-                val updatedLedger = PrivateReplyLedger(ticket.scope, previous?.receiptHashes.orEmpty() + receiptHash)
+                val updatedLedger = (previous ?: PrivateReplyLedger(ticket.scope, emptySet()))
+                    .copy(receiptHashes = previous?.receiptHashes.orEmpty() + receiptHash)
                 s.privateReplies.filterNot { it.scope == ticket.scope } + updatedLedger
             } else s.privateReplies
             // Publish count and authoritative send receipt in the same encrypted atomic write.
