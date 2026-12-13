@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/private-follow-up-extraction-20261213]
   workflow_dispatch:
 
 permissions:
