@@ -224,6 +224,7 @@ internal class ConversationTransactionImpl(
     private var message: MessageTransaction? = null
     private var messageAuth: ChildAuthorization? = null
     private var messageResult: MessageResult? = null
+    private var messageRequest = request
     private var followUpChild: RuntimeTransaction? = null
     private var followUpAuth: ChildAuthorization? = null
     private var followUpReceipt: ChildResult? = null
@@ -434,12 +435,17 @@ internal class ConversationTransactionImpl(
                 // An image-only recovery cannot complete an unrelated new unread visit.
                 // Continue the existing message contract: its durable reply task, not
                 // contact-level media completion, decides whether this visit already sent.
-                if (final == null && followUps.interceptionThreshold > 0) {
-                    when (followUps.data.privateReplyProgress(scope).interception) {
-                        PrivateReplyFollowUps.Status.COMPLETED ->
-                            final = ConversationResult(ConversationOutcome.NO_REPLY, "PRIVATE_INTERCEPTION_ALREADY_ENABLED")
+                if (final == null) {
+                    val progress = followUps.data.privateReplyProgress(scope)
+                    when (progress.interception) {
+                        PrivateReplyFollowUps.Status.COMPLETED -> {
+                            if (request.taskId in progress.unresolvedTextTaskIds)
+                                messageRequest = MessageRequest(request.taskId, request.mode,
+                                    resumeOnly = true, readOnlyRecovery = true)
+                            else final = ConversationResult(ConversationOutcome.NO_REPLY, "PRIVATE_INTERCEPTION_ALREADY_ENABLED")
+                        }
                         PrivateReplyFollowUps.Status.PENDING ->
-                            final = retry("PRIVATE_INTERCEPTION_PENDING")
+                            if (followUps.interceptionThreshold > 0) final = retry("PRIVATE_INTERCEPTION_PENDING")
                         PrivateReplyFollowUps.Status.NOT_DUE -> Unit
                     }
                 }
@@ -479,7 +485,7 @@ internal class ConversationTransactionImpl(
                     val child = checkNotNull(message)
                     val owner = checkNotNull(messageAuth)
                     // A failed handoff must not run message generation or send a second time.
-                    val result = child.execute(owner, request)
+                    val result = child.execute(owner, messageRequest)
                     if (!result.returnedToParent || !nav.active(auth)) return retry("MESSAGE_HANDOFF_PENDING")
                     messageAuth = null
                 }

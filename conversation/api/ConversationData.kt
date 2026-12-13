@@ -157,7 +157,9 @@ interface PrivateReplyFollowUps {
         val count: Int = 0,
         val image: Status = Status.NOT_DUE,
         val interception: Status = Status.NOT_DUE,
-        val imageAttempt: String? = null
+        val imageAttempt: String? = null,
+        // Only durable unknown private text sends require post-termination read-only recovery.
+        val unresolvedTextTaskIds: Set<String> = emptySet()
     )
 
     fun privateReplyProgress(scope: ConversationScope): Progress
@@ -252,7 +254,7 @@ class ConversationData internal constructor(
         // Unresolved sends and unfinished partially sent tasks must outlive history expiry.
         val tasks = existing.tasks.filterNot { t ->
             (
-                t.state == TaskState.COMPLETED ||
+                t.state == TaskState.COMPLETED || t.state == TaskState.INTERCEPTED ||
                     t.state == TaskState.PENDING ||
                     t.state == TaskState.FAILED &&
                     t.segments.none { it.state == SegmentState.CONFIRMED }
@@ -327,6 +329,13 @@ class ConversationData internal constructor(
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
             if (old != visit) return@synchronized false
+            val scope = old.contactId?.let { ConversationScope(old.platform, it) }
+            if (old.owner == "private-messages" && scope != null &&
+                s.privateReplies.any { it.scope == scope && it.interception == PrivateReplyFollowUps.Status.COMPLETED }) {
+                val closed = retireInterceptedPrivateWork(s, scope, now())
+                if (closed != s) persist(closed, visit.taskId)
+                return@synchronized closed.visits.none { it.sameKey(old) }
+            }
             if (pendingFor(s, old)) return@synchronized completed
             persist(s.copy(visits = s.visits.filterNot { it === old }), visit.taskId)
             true
@@ -778,8 +787,15 @@ class ConversationData internal constructor(
 
     /** A durable count and independent completion facts, not a second reply-task owner. */
     override fun privateReplyProgress(scope: ConversationScope): PrivateReplyFollowUps.Progress = synchronized(lock) {
-        state(now()).privateReplies.singleOrNull { it.scope == scope }?.progress()
-            ?: PrivateReplyFollowUps.Progress()
+        val s = state(now())
+        val saved = s.privateReplies.singleOrNull { it.scope == scope }?.progress()
+            ?: return@synchronized PrivateReplyFollowUps.Progress()
+        if (saved.interception != PrivateReplyFollowUps.Status.COMPLETED) return@synchronized saved
+        val unresolved = s.tasks.filter { t ->
+            t.request.scope == scope && t.state == TaskState.SEND_UNKNOWN &&
+                boundVisits(s, scope, t.request.taskId).any { it.owner == "private-messages" }
+        }.mapTo(HashSet()) { it.request.taskId }
+        saved.copy(unresolvedTextTaskIds = unresolved)
     }
 
     override fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean, interceptionDue: Boolean):
@@ -838,7 +854,13 @@ class ConversationData internal constructor(
             val s = state(now())
             val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
             val status = if (image) old.image else old.interception
-            if (status == PrivateReplyFollowUps.Status.COMPLETED) return@synchronized true
+            if (status == PrivateReplyFollowUps.Status.COMPLETED) {
+                if (!image) {
+                    val closed = retireInterceptedPrivateWork(s, scope, now())
+                    if (closed != s) persist(closed)
+                }
+                return@synchronized true
+            }
             if (status != PrivateReplyFollowUps.Status.PENDING) return@synchronized false
             val next = if (image) {
                 if (checkpoint == null || old.imageAttempt != checkpoint) return@synchronized false
@@ -848,9 +870,54 @@ class ConversationData internal constructor(
                     return@synchronized false
                 old.copy(interception = PrivateReplyFollowUps.Status.COMPLETED)
             }
-            replacePrivateReply(s, old, next)
+            if (image) replacePrivateReply(s, old, next)
+            else {
+                val completed = s.copy(privateReplies = s.privateReplies.map { if (it === old) next else it })
+                // The actual interception receipt terminates private work in the
+                // same durable write. It never fabricates a text receipt.
+                persist(retireInterceptedPrivateWork(completed, scope, now()))
+            }
             true
         }
+
+    private fun retireInterceptedPrivateWork(s: State, scope: ConversationScope, at: Long): State {
+        val visits = s.visits.filter {
+            scope.accountId == ConversationScope.LOCAL_PARTITION &&
+                it.platform == scope.platform && it.contactId == scope.contactId
+        }
+        val privateVisits = visits.filter { it.owner == "private-messages" }
+        val otherVisits = visits.filter { it.owner != "private-messages" }
+        val privateTaskIds = privateVisits.mapTo(HashSet()) { it.replyTaskId ?: it.taskId }
+        val otherTaskIds = otherVisits.mapTo(HashSet()) { it.replyTaskId ?: it.taskId }
+        val unknownIds = s.tasks.filter {
+            it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN
+        }.mapTo(HashSet()) { it.request.taskId }
+        val tasks = s.tasks.map { task ->
+            if (task.request.scope == scope && task.request.taskId in privateTaskIds &&
+                task.request.taskId !in otherTaskIds && !task.safetyTerminal &&
+                task.state in setOf(TaskState.PENDING, TaskState.EXECUTING, TaskState.FAILED)) {
+                change(task, TaskState.INTERCEPTED, at,
+                    segments = task.segments.map { segment ->
+                        if (segment.state == SegmentState.PREPARED)
+                            ReplySegment(segment.index, segment.textHash, SegmentState.PREPARED)
+                        else segment
+                    }, baseline = null, projection = null)
+            } else task
+        }
+        return s.copy(
+            tasks = tasks,
+            // The shared history has no per-owner pending identity. Do not
+            // erase an independent admitted greeting's obligations.
+            histories = if (otherVisits.isEmpty()) s.histories.map {
+                if (it.scope == scope && it.pendingReplyIds.isNotEmpty()) it.copy(pendingReplyIds = emptyList()) else it
+            } else s.histories,
+            // A possible dispatch keeps its exact visit association for read-only
+            // resolution and for the original authoritative count if confirmed.
+            visits = s.visits.filterNot {
+                it in privateVisits && (it.replyTaskId ?: it.taskId) !in unknownIds
+            }
+        )
+    }
 
     private fun replacePrivateReply(s: State, old: PrivateReplyLedger, next: PrivateReplyLedger) =
         persist(s.copy(privateReplies = s.privateReplies.map { if (it === old) next else it }))

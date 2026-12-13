@@ -488,8 +488,15 @@ internal object ConversationCodec {
             check((t.continuationBaseline == null) == (t.continuationProjection == null))
             t.continuationProjection?.let(::requireHash)
             t.claimId?.let(::requireId)
-            check((t.state != TaskState.PENDING) == (t.claimId != null))
-            check((t.attempt == 0) == (t.state == TaskState.PENDING))
+            if (t.state == TaskState.INTERCEPTED) {
+                check((t.attempt == 0) == (t.claimId == null))
+                check(t.continuationBaseline == null && t.continuationProjection == null)
+                check(t.segments.none { it.state == SegmentState.SEND_UNKNOWN || it.originalText != null })
+                check(t.segments.isEmpty() || t.segments.any { it.state == SegmentState.PREPARED })
+            } else {
+                check((t.state != TaskState.PENDING) == (t.claimId != null))
+                check((t.attempt == 0) == (t.state == TaskState.PENDING))
+            }
             check(t.segments.map { it.index } == t.segments.indices.toList())
             var unconfirmed = false
             t.segments.forEach { seg ->

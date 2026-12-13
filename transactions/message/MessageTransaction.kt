@@ -61,7 +61,8 @@ sealed interface MessageMode {
 class MessageRequest(
     val taskId: String,
     val mode: MessageMode,
-    val resumeOnly: Boolean = false
+    val resumeOnly: Boolean = false,
+    val readOnlyRecovery: Boolean = false
 )
 
 enum class MessageOutcome {
@@ -538,8 +539,18 @@ internal class MessageTransactionImpl(
             result = run execution@{
                 handoff?.let { return@execution it.result }
                 var existing = data.task(scope, taskId)
+                if (request.readOnlyRecovery) {
+                    if (existing?.state != TaskState.SEND_UNKNOWN)
+                        return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_RESERVATION")
+                    val recovered = recover(auth, taskId)
+                    return@execution if (recovered.reason == "RECOVERY_REMAINDER_READY")
+                        MessageResult(MessageOutcome.NO_REPLY, "INTERCEPTED_REMAINDER", recovered.confirmedSegments)
+                    else recovered
+                }
                 if (existing != null && !sameRequest(existing, request.mode))
                     return@execution MessageResult(MessageOutcome.FAILED, "TASK_ID_CONFLICT")
+                if (existing?.state == TaskState.INTERCEPTED)
+                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
                 if (existing?.state == TaskState.SEND_UNKNOWN) {
                     val recovered = recover(auth, taskId)
                     if (recovered.reason != "RECOVERY_REMAINDER_READY") return@execution recovered
@@ -636,6 +647,8 @@ internal class MessageTransactionImpl(
                 // checkpoint and resume path, never a second model request.
                 val task = checkNotNull(existing)
                 if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(auth, taskId)
+                if (task.state == TaskState.INTERCEPTED)
+                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
                 if (task.safetyTerminal) return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
                 if (task.state == TaskState.COMPLETED)
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)

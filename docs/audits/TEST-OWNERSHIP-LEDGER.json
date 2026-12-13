@@ -692,7 +692,8 @@
         "privateFollowUpCompletionRequiresExactImageAttemptAndPreservesOrderAcrossRestart",
         "privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies",
         "draftBasisUsesFrozenTargetsAndOrderedHistoryAcrossRestart",
-        "integratedCodecAndPrivateBatchCountPreserveBothContracts"
+        "integratedCodecAndPrivateBatchCountPreserveBothContracts",
+        "interceptionTerminatesUnsentPrivateTasksWithoutErasingReceiptsOrUnknownReservations"
       ]
     },
     {

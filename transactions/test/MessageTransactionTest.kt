@@ -548,7 +548,8 @@ class MessageTransactionTest {
             val worker = MessageTransactionImpl::class.java.declaredMethods.single {
                 it.name == "executeWorker" && it.parameterCount == 2
             }.apply { isAccessible = true }
-            fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean): Pair<ChildAuthorization, MessageResult> {
+            fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean,
+                       readOnlyRecovery: Boolean = false): Pair<ChildAuthorization, MessageResult> {
                 // The real data owner returns authoritative results. Simulate a page
                 // change after successful persistence or positive continuation reuse,
                 // independently of whether any observation fact is emitted.
@@ -639,7 +640,7 @@ class MessageTransactionTest {
                 })
                 val mode = if (fixedMode) MessageMode.Fixed("回") else MessageMode.Generated(1, includeHistory)
                 return auth to (worker.invoke(transaction, auth,
-                    MessageRequest(taskId, mode, resumeOnly)) as MessageResult)
+                    MessageRequest(taskId, mode, resumeOnly, readOnlyRecovery)) as MessageResult)
             }
 
             if (fixedMode) {
@@ -668,6 +669,27 @@ class MessageTransactionTest {
                             assertTrue(samplingWaits.size >= 2)
                             assertEquals(setOf(1, 2, 3), facts.filter { it.framePhase == "AFTER_SEND" }
                                 .mapNotNull { it.receiptSample }.toSet())
+                            // The intercepted parent's exact unknown task uses the
+                            // actual read-only worker; no new draft or dispatch.
+                            assertTrue(result.returnedToParent)
+                            val beforeWrites = writes.toList()
+                            val (_, unresolved) = invoke(persisted, "fixed-send", true, readOnlyRecovery = true)
+                            assertEquals(MessageOutcome.SEND_UNKNOWN, unresolved.outcome)
+                            assertEquals(beforeWrites, writes)
+                            assertEquals(0, sends)
+                            assertEquals(0, modelCalls)
+                            assertTrue(unresolved.returnedToParent)
+                            assertNotNull(restart().unresolvedDispatch(scope, "fixed-send"))
+                            source.display(chat(true, sent = true))
+                            typed = ""
+                            val (_, verified) = invoke(restart(), "fixed-send", true, readOnlyRecovery = true)
+                            assertEquals(MessageOutcome.SENT, verified.outcome)
+                            assertEquals("RECOVERY_CONFIRMED", verified.reason)
+                            assertTrue(verified.returnedToParent)
+                            assertEquals(beforeWrites, writes)
+                            assertEquals(0, sends)
+                            assertEquals(0, modelCalls)
+                            assertEquals(TaskState.COMPLETED, restart().task(scope, "fixed-send")!!.state)
                         }
                         "UNKNOWN_CONFIRMED" -> {
                             assertEquals(MessageOutcome.SENT, result.outcome)

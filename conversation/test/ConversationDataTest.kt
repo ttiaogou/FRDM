@@ -1539,12 +1539,94 @@ class ConversationDataTest {
         assertTrue(restored.hasPendingReply(scope, visit.taskId))
         assertFalse(restored.completePrivateFollowUp(scope, false))
         assertTrue(restored.completePrivateFollowUp(scope, true, "image-attempt"))
-        assertTrue(restored.completePrivateFollowUp(scope, false))
+        // Failed terminal write cannot lose the original obligation.
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { restored.completePrivateFollowUp(scope, false) }
+        f.disk.failSave = false
+        val retry = f.restart()
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, retry.privateReplyProgress(scope).interception)
+        assertTrue(retry.hasPendingReply(scope, visit.taskId))
+        f.disk.failAfterSave = true
+        fails(DataError.STORAGE_FAILED) { retry.completePrivateFollowUp(scope, false) }
+        f.disk.failAfterSave = false
         val final = f.restart()
         assertEquals(1, final.privateReplyProgress(scope).count)
         assertEquals(PrivateReplyFollowUps.Status.COMPLETED, final.privateReplyProgress(scope).interception)
-        assertTrue(final.hasPendingReply(scope, visit.taskId))
+        assertFalse(final.hasPendingReply(scope, visit.taskId))
+        assertTrue(final.pendingVisits("private-messages", scope.platform).isEmpty())
+        assertTrue(f.disk.load().histories.single().pendingReplyIds.isEmpty())
+        assertEquals(state.histories.single().rows.map { it.stableMessageId },
+            f.disk.load().histories.single().rows.map { it.stableMessageId })
         assertEquals(targets, final.task(scope, visit.taskId)!!.completedReplyTargets)
+        val writes = f.disk.successfulWrites
+        assertTrue(final.completePrivateFollowUp(scope, false))
+        assertEquals(writes, f.disk.successfulWrites)
+    }
+
+    @Test fun interceptionTerminatesUnsentPrivateTasksWithoutErasingReceiptsOrUnknownReservations() {
+        val f = Fixture()
+        val scope = ConversationScope("momo", "12345678")
+        fun visit(id: String, owner: String = "private-messages", contact: String = scope.contactId) =
+            f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint(owner, scope.platform, id,
+                hashText("name-" + id), hashText("row-" + id), null)), contact)
+        fun draft(id: String, segments: List<String>): ReplyTask {
+            f.data.enqueue(ReplyRequest(scope, id, emptyList()))
+            val task = f.data.claim(scope, id).task
+            return f.data.prepare(scope, id, task.claimId!!, segments)
+        }
+        val completedVisit = visit("completed")
+        val completed = draft(completedVisit.taskId, listOf("回复"))
+        val first = f.data.reserveDispatch(scope, completedVisit.taskId, completed.claimId!!, 0, "回复", "complete")
+        f.data.confirm(first, f.receipt("r-complete", "s-complete"))
+        val waiting = visit("waiting")
+        f.data.enqueue(ReplyRequest(scope, waiting.taskId, emptyList()))
+        val partialVisit = visit("partial")
+        val partial = draft(partialVisit.taskId, listOf("已发", "未发"))
+        val partialTicket = f.data.reserveDispatch(scope, partialVisit.taskId, partial.claimId!!, 0, "已发", "partial")
+        f.data.confirm(partialTicket, f.receipt("r-partial", "s-partial", "已发"))
+        f.data.failBeforeDispatch(scope, partialVisit.taskId, partial.claimId!!)
+        val unknownVisit = visit("unknown")
+        val unknown = draft(unknownVisit.taskId, listOf("待核验", "不能续发"))
+        val unknownTicket = f.data.reserveDispatch(scope, unknownVisit.taskId, unknown.claimId!!, 0, "待核验", "unknown")
+        val greeting = visit("greeting", "received-greetings")
+        f.data.enqueue(ReplyRequest(scope, greeting.taskId, emptyList()))
+        val other = visit("other", contact = "87654321")
+        val otherScope = ConversationScope(scope.platform, "87654321")
+        f.data.enqueue(ReplyRequest(otherScope, other.taskId, emptyList()))
+        f.data.armPrivateFollowUps(scope, false, true)
+        assertTrue(f.data.completePrivateFollowUp(scope, false))
+        val restored = f.restart()
+        assertEquals(1, restored.privateReplyProgress(scope).count)
+        assertEquals(setOf(unknownVisit.taskId), restored.privateReplyProgress(scope).unresolvedTextTaskIds)
+        assertEquals(TaskState.COMPLETED, restored.task(scope, completedVisit.taskId)!!.state)
+        assertEquals(TaskState.INTERCEPTED, restored.task(scope, waiting.taskId)!!.state)
+        assertFalse(restored.claim(scope, waiting.taskId).acquired)
+        val retired = restored.task(scope, partialVisit.taskId)!!
+        assertEquals(TaskState.INTERCEPTED, retired.state)
+        assertEquals("r-partial", retired.segments.first().receiptId)
+        assertNull(retired.segments.last().originalText)
+        assertTrue(retired.completedReplyTargets.isEmpty())
+        assertFalse(restored.resumeKnownFailure(scope, partialVisit.taskId, partial.claimId!!).acquired)
+        assertEquals(TaskState.SEND_UNKNOWN, restored.task(scope, unknownVisit.taskId)!!.state)
+        assertEquals(unknownTicket.dispatchId, restored.unresolvedDispatch(scope, unknownVisit.taskId)!!.dispatchId)
+        assertFalse(restored.clearVisit(unknownVisit, completed = true))
+        assertEquals(setOf(unknownVisit, other), restored.pendingVisits("private-messages", scope.platform).toSet())
+        assertEquals(listOf(greeting), restored.pendingVisits("received-greetings", scope.platform))
+        assertEquals(TaskState.PENDING, restored.task(scope, greeting.taskId)!!.state)
+        assertEquals(TaskState.PENDING, restored.task(otherScope, other.taskId)!!.state)
+
+        // A real read-only receipt may settle the unknown prefix, but the
+        // remainder terminates without replaying or increasing the batch count.
+        val resolved = restored.confirm(unknownTicket, f.receipt("r-unknown", "s-unknown", "待核验"))
+        restored.failBeforeDispatch(scope, unknownVisit.taskId, resolved.claimId!!)
+        assertTrue(restored.clearVisit(unknownVisit, completed = true))
+        val final = f.restart()
+        assertEquals(TaskState.INTERCEPTED, final.task(scope, unknownVisit.taskId)!!.state)
+        assertEquals("r-unknown", final.task(scope, unknownVisit.taskId)!!.segments.first().receiptId)
+        assertNull(final.task(scope, unknownVisit.taskId)!!.segments.last().originalText)
+        assertTrue(final.privateReplyProgress(scope).unresolvedTextTaskIds.isEmpty())
+        assertEquals(1, final.privateReplyProgress(scope).count)
+        assertEquals(listOf(other), final.pendingVisits("private-messages", scope.platform))
     }
 
     @Test fun privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies() {

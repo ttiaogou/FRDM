@@ -214,7 +214,7 @@ class ContextMessage internal constructor(
     val precedingText: String? = null
 )
 
-enum class TaskState { PENDING, EXECUTING, COMPLETED, FAILED, SEND_UNKNOWN }
+enum class TaskState { PENDING, EXECUTING, COMPLETED, FAILED, SEND_UNKNOWN, INTERCEPTED }
 
 enum class SegmentState { PREPARED, SEND_UNKNOWN, CONFIRMED }
 
