@@ -986,4 +986,49 @@ class MessageTransactionTest {
         assertNull(ImageAlbumPage.directory(page(listOf(name, name))))
     }
 
+    @Test fun imageAppendProofRequiresNewExactOutgoingAndLocalStatus() {
+        fun raw(id: String, type: String, bounds: ScreenBounds, children: List<NodeSnapshot> = emptyList(),
+                text: String? = null, click: Boolean = false, row: Int? = null, count: Int? = null,
+                focus: Boolean? = null, action: Boolean? = null) =
+            NodeSnapshot("android.widget.$type", "com.immomo.momo:id/$id", text, null, bounds,
+                true, click, children, false, enabled = true, rowCount = count, rowIndex = row,
+                rowSpan = row?.let { 1 }, columnIndex = row?.let { 0 }, columnSpan = row?.let { 1 },
+                focusable = focus, hasClickAction = action)
+        fun message(i: Int, image: Boolean, incoming: Boolean = false, failed: Boolean = false): NodeSnapshot {
+            val top = 100 + 180 * i
+            val row = ScreenBounds(0, top, 1000, top + 170)
+            val content = ScreenBounds(80, top + 5, 900, top + 165)
+            val bubble = ScreenBounds(120, top + 10, 640, top + 155)
+            val avatar = raw(if (incoming) "message_iv_avatar_container" else "message_layout_avatarcontainer",
+                "RelativeLayout", ScreenBounds(910, top + 5, 980, top + 75))
+            val body = raw(if (image) "image_content" else "message_tv_layouttextview",
+                if (image) "ImageView" else "TextView", bubble, text = if (image) null else "原消息", click = image)
+            val container = raw("message_layout_messagecontainer", "FrameLayout", bubble, listOf(body))
+            val iconBox = ScreenBounds(650, top + 20, 730, top + 100)
+            val status = raw("message_status_view", "FrameLayout", iconBox, listOf(
+                raw("iv_message_status", "ImageView", iconBox, click = failed, focus = failed, action = failed),
+                raw("iv_message_status_svga", "ImageView", iconBox)))
+            val payload = raw("message_content_layout", "RelativeLayout", content,
+                listOf(container) + if (image) listOf(status) else emptyList())
+            return raw("message_root", "RelativeLayout", row, listOf(avatar, payload), row = i)
+        }
+        fun chat(count: Int, vararg rows: NodeSnapshot): PageSnapshot {
+            val list = NodeSnapshot("androidx.recyclerview.widget.RecyclerView",
+                "com.immomo.momo:id/message_chat_recycler_view", null, null, ScreenBounds(0, 90, 1000, 900),
+                true, false, rows.toList(), false, enabled = true, rowCount = count)
+            val avatar = raw("chat_toolbar_avatar", "ImageView", ScreenBounds(900, 0, 980, 70), click = true)
+            return page(listOf(avatar, list))
+        }
+        val old = message(0, false)
+        val baseline = checkNotNull(ImageSendEvidence.baseline(chat(1, old)))
+        assertNull(ImageSendEvidence.appended(chat(1, old), baseline))
+        assertNull(ImageSendEvidence.appended(chat(2, old, message(1, true, incoming = true)), baseline))
+        assertEquals(ImageSendEvidence.Status.SUCCESS,
+            ImageSendEvidence.appended(chat(2, old, message(1, true)), baseline)?.status)
+        assertEquals(ImageSendEvidence.Status.FAILED,
+            ImageSendEvidence.appended(chat(2, old, message(1, true, failed = true)), baseline)?.status)
+        assertNull(ImageSendEvidence.appended(chat(3, old, message(2, true)), baseline))
+        assertNull(ImageSendEvidence.appended(chat(3, old, message(1, true), message(2, true)), baseline))
+    }
+
 }

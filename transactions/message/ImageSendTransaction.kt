@@ -91,8 +91,9 @@ internal class ImageSendTransaction(
             selectionRetried = false
             next(Stage.OPEN)
         } else if (stage == Stage.FREEDOM && page.window.windowId == albumWindow &&
-            ImageAlbumPage.selector(page) != null &&
-            nav.confirmed(auth, page) { it.window.windowId == albumWindow && ImageAlbumPage.selector(it) != null } != null) {
+            !ImageAlbumPage.freedom(page) && ImageAlbumPage.selector(page) != null &&
+            nav.confirmed(auth, page) { it.window.windowId == albumWindow &&
+                !ImageAlbumPage.freedom(it) && ImageAlbumPage.selector(it) != null } != null) {
             next(Stage.DIRECTORY)
         } else if (stage == Stage.SEND && page.window.windowId == albumWindow &&
             ImageAlbumPage.select(page, true) != null &&
