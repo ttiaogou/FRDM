@@ -311,7 +311,16 @@ jobs:
           case = cases[0]
           assert case.get("classname") + "." + case.get("name") == expected
           failure = case.find("failure")
-          assert failure is not None and "AssertionError" in failure.get("type", ""), "not a behavioral assertion failure"
+          assert failure is not None, "no behavioral failure"
+          import os
+          kind = failure.get("type", "")
+          if os.environ["COUNTEREXAMPLE"] == "duplicate-return":
+              assert kind == "java.lang.IllegalStateException", "unexpected failure type"
+              assert failure.get("message") == "java.lang.IllegalStateException: Check failed.", "unexpected failure message"
+              frame = (failure.text or "").splitlines()[1].strip()
+              assert frame == "at " + expected + "(DynamicReadingTest.kt:1354)", "wrong failure site"
+          else:
+              assert "AssertionError" in kind, "not a behavioral assertion failure"
           print("T7_COUNTEREXAMPLE_REJECTED", expected, failure.get("message"))
           PY
       - name: Upload counterexample evidence
