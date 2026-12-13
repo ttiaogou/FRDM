@@ -8,7 +8,7 @@ import com.freedom.message.api.MessageObservation
 import com.freedom.message.api.MessageParser
 import com.freedom.message.api.RowStatus
 import com.freedom.runtime.api.PageSnapshot
-import com.freedom.transactions.navigation.*
+import com.freedom.transactions.page.*
 
 /** Evidence for one send, not a second message parser or a durable contact ledger. */
 internal object ImageSendEvidence {

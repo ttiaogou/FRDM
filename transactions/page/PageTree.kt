@@ -36,6 +36,8 @@ internal class Entry(
 
     fun below(other: Entry) = other.node in parents
 
+    fun childOf(other: Entry) = parents.lastOrNull() === other.node
+
     fun ancestor(id: String) = parents.any { it.viewId == "$MOMO:id/$id" }
 
     fun label() = node.text?.trim()?.takeIf { it.isNotBlank() } ?: node.contentDescription?.trim().orEmpty()

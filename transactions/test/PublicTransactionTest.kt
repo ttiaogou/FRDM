@@ -9,7 +9,7 @@ import com.freedom.runtime.api.*
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.InterceptionTransaction
-import com.freedom.transactions.message.ImageSendTransaction
+import com.freedom.transactions.conversation.ImageSendTransaction
 import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.transactions.conversation.chatSurface
 import com.freedom.transactions.conversation.matchesOrigin

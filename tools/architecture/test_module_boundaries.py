@@ -848,7 +848,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("business/example/Example.kt", "val data: ConversationReplies"),
             ("transactions/message/MessageTransaction.kt", "val data: ConversationVisits"),
             ("transactions/message/MessageTransaction.kt", "val data: VisitRounds"),
-            ("transactions/message/ImageSendTransaction.kt", "val data: PrivateReplyFollowUps"),
+            ("transactions/conversation/ImageSendTransaction.kt", "val data: PrivateReplyFollowUps"),
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: PrivateReplyFollowUps"),
             ("app/src/main/java/com/freedom/ui/Other.kt", "val data: PrivateReplyFollowUps"),
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: VisitRounds"),

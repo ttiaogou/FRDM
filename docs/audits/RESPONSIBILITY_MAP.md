@@ -13,10 +13,10 @@
 | business/received-greetings | 招呼列表准入、未读筛选、轮次、访问授权及真实回复计数；P4C候选：局部来源/目的排他证据，不以未匹配冒充返回 | 复制公共会话、消息、资料、动态 |
 | business/dynamic-browsing | 动态主列表准入、阅读总预算、局部作业选择、详情授权与到期导航 | 详情实现、直接启动附近业务 |
 | business/nearby-browse | 附近列表准入、轮次预算、广告关闭、滑动/资料目标选择、子结果消费及到期导航 | 资料/个人动态实现、独立写权、启动其他根业务 |
-| transactions/conversation | 公共会话访问、身份和来源页确认、授权资料及消息、结果与返回；聊天专属返回控件定位（P3B候选） | 主列表遍历、数据所有权、重复发送 |
+| transactions/conversation | 公共会话访问、身份和来源页确认、授权资料、消息及私聊图片/拦截子事务、结果与返回；聊天专属返回控件定位（P3B候选） | 主列表遍历、数据所有权、重复发送 |
 | transactions/profile | 已授权资料访问、身份读取、按需授权个人动态、真实返回；资料专属返回控件定位（P3B候选）；P4B候选：实际选中动态/关于/未知的局部标签证据 | 根准入、档案持久化 |
 | transactions/dynamic | 个人动态列表及公共详情阅读、局部执行、计划消费、下级授权及返回；P4B候选：消费资料局部选中事实与原父身份，未知不当归还 | 根准入、OCR 引擎、全局调度 |
-| transactions/message | 已授权会话中组合解析、数据、AI、输入、发送及真实回读 | 根准入、列表选择、独立数据/AI、物理派发 |
+| transactions/message | 已授权会话中组合解析、数据、AI、输入、发送及真实回读；图片发送的只读结果证据 | 根准入、列表选择、独立数据/AI、物理派发 |
 | transactions/action | 事务实例局部动作检查点、精确回执及真实有限等待，直接消费runtime | 物理派发权威、全局状态、业务推进、导航识别 |
 | transactions/page | 脱离平台的共享页面结构、局部字段证据及消息主页识别 | 运行权、业务准入裁决、导航、写入 |
 | transactions/navigation | 公共返回流程、独立到达确认；消费调用者专属控件定位及共享结构；同一预算内随合法样本更新候选侧，局部检查点不支配物理槽 | 专属控件识别、系统 BACK 旁路、调度、父业务决策、非导航发送消费 |
@@ -58,11 +58,21 @@ flowchart TD
       PD["个人动态"]
       DT["动态详情"]
       MT["消息事务"]
+      IMG["图片发送子事务"]
+      INT["消息拦截子事务"]
       NAV["公共导航"]
       PAGE["共享页面结构/消息主页识别"]
       ACT["事务局部动作消费"]
       CT --> PT
       CT --> MT
+      CT --> IMG
+      CT --> INT
+      IMG --> NAV
+      IMG --> ACT
+      IMG --> PAGE
+      INT --> NAV
+      INT --> ACT
+      INT --> PAGE
       PT --> PD
       PD --> DT
       CT --> NAV
@@ -171,13 +181,13 @@ flowchart TD
 |---|---|
 | app / UI、资源 | 独立阈值（0禁用）、Freedom相册导入/删除应用自有副本；配置所有权仅在PrivateReplyConfiguration，资源只由ImagePoolMediaStore管理 |
 | app / FreedomApplication | 私聊工厂注入配置与现有会话数据/图片只读能力，招呼工厂原样；不执行阈值决策及子事务 |
-| transactions/conversation | 父事务在确认完整回复后判断阈值，按图片优先授权两个独立子事务，消费真实归还并记录完成；InterceptionTransaction持有拦截局部阶段及开关/返回证据 |
-| transactions/message | ImageSendTransaction持有相册/选择/发送/结果局部状态；ImageSendEvidence消费公共消息方向与媒体证据并确认本次新增图片，不创建第二个解析或截图入口 |
+| transactions/conversation | 父事务在确认完整回复后判断阈值，按图片优先授权两个独立子事务，消费真实归还并记录完成；InterceptionTransaction持有拦截局部阶段及开关/返回证据；ImageSendTransaction持有相册/选择/发送/结果局部状态；各自复用公共动作、导航、页面结构 |
+| transactions/message | ImageSendEvidence消费公共消息方向与媒体证据并确认本次新增图片，不创建第二个解析或截图入口 |
 | message | 原MessageParser的局部图片状态只读裁决，复用既有截图能力；不负责发送、授权、阈值及存储 |
 | conversation | 同原完整文字回复的唯一票据完成转移原子提交定长累计数（不再永久保存第二份收据索引）；独立图片/拦截待办和完成、图片写前未决证据及版本读取归原加密数据所有者，PrivateReplyFollowUps为父事务的被动窄能力 |
 | runtime / navigation | 原操作授权、动作回执、真实返回及归还；无新增调度、租约或恢复系统 |
 
-候选局部调用关系：私聊主业务 → 公共会话事务 → 文字回复 / 图片发送 / 消息拦截（逐个授权）→ 公共运行及导航；公共会话父事务消费现有conversation数据，图片视觉结果消费message只读能力。子事务互不调用、不共享局部可变状态；成功返回原会话后，原会话事务负责返回主列表。图片未决仅允许对原持久边界重新核实，不由重启自动重发。
+候选局部调用关系：私聊主业务 → 公共会话事务 → 文字回复 / 图片发送 / 消息拦截（逐个授权）→ 公共运行、动作与导航；公共会话父事务消费现有conversation数据，图片视觉结果消费message只读能力。子事务互不调用、不共享局部可变状态；成功返回原会话后，原会话事务负责返回主列表。图片未决仅允许对原持久边界重新核实，不由重启自动重发。
 
 
 

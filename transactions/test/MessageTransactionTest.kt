@@ -15,6 +15,7 @@ import com.freedom.conversation.api.*
 import com.freedom.message.api.MessageParser
 import com.freedom.message.api.ProjectionStatus
 import com.freedom.runtime.api.*
+import com.freedom.transactions.conversation.ImageAlbumPage
 import org.junit.Assert.*
 import org.junit.Test
 

@@ -4,7 +4,10 @@ import android.os.Looper
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
-import com.freedom.transactions.navigation.*
+import com.freedom.transactions.navigation.Navigation
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
+import com.freedom.transactions.page.*
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -15,7 +18,8 @@ internal class InterceptionTransaction(
 ) : RuntimeTransaction {
     override val id = UUID.randomUUID().toString()
     override val needsPageText = true
-    private val nav = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val nav = Navigation(runtime, actionConsumer)
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, CONTROL, ENABLE, DISMISS, BACK, DONE }
     @Volatile private var stage = Stage.OPEN
@@ -23,7 +27,7 @@ internal class InterceptionTransaction(
     private var owner: ChildAuthorization? = null
     private var returned: ChildResult? = null
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean = when (stage) {
         Stage.OPEN -> parentMatches(page) || step.submitted && InterceptionPage.settings(page) != null
@@ -54,7 +58,7 @@ internal class InterceptionTransaction(
         }
         val page = nav.readExistingOrFresh(auth, source) ?: return false
         val target = locate(page) ?: return false
-        if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) return false
+        if (actionConsumer.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) return false
         return nav.settledTransition(auth, source, arrived)?.let(arrived) == true
     }
 

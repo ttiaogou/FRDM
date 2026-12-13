@@ -1,11 +1,15 @@
-package com.freedom.transactions.message
+package com.freedom.transactions.conversation
 
 import android.os.Looper
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.message.api.MessageParser
+import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.runtime.api.*
-import com.freedom.transactions.navigation.*
+import com.freedom.transactions.navigation.Navigation
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
+import com.freedom.transactions.page.*
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -20,7 +24,8 @@ internal class ImageSendTransaction(
 ) : RuntimeTransaction {
     override val id = UUID.randomUUID().toString()
     override val needsPageText = true
-    private val nav = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val nav = Navigation(runtime, actionConsumer)
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, DIRECTORY, FREEDOM, SELECT, SEND, VERIFY, RETRY_OPEN, RETRY_CONFIRM, DONE }
     @Volatile private var stage = if (restoredCheckpoint == null) Stage.OPEN else Stage.VERIFY
@@ -36,7 +41,7 @@ internal class ImageSendTransaction(
     @Volatile private var retryWindow: Int? = null
     private var returned: ChildResult? = null
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     private fun directory(page: PageSnapshot) = albumWindow?.let {
         if (page.window.windowId != it) ImageAlbumPage.directory(page) else null
@@ -99,7 +104,7 @@ internal class ImageSendTransaction(
         }
         val page = nav.readExistingOrFresh(auth, source) ?: return null
         val target = locate(page) ?: return null
-        if (nav.tap(auth, page, target, step) { p -> if (source(p)) locate(p) else null } ==
+        if (actionConsumer.tap(auth, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
         return nav.settledTransition(auth, source, arrived)?.takeIf(arrived)
     }
@@ -201,7 +206,7 @@ internal class ImageSendTransaction(
                             val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
                                 .also { checkpoint = it }
                             if (!reserveImage(saved)) return pending("IMAGE_RESERVATION_PENDING")
-                            if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) {
+                            if (actionConsumer.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) {
                                 if (!releaseKnownNonDispatch()) return pending("IMAGE_RESERVATION_PENDING")
                                 return pending("SEND_NOT_DISPATCHED")
                             }
@@ -269,7 +274,7 @@ internal class ImageSendTransaction(
                             } else {
                                 val target = locate(page) ?: return handBackUnknown(auth, page,
                                     if (ImageSendEvidence.offline(page)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
-                                if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
+                                if (actionConsumer.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                                     return pending("RETRY_NOT_DISPATCHED")
                             }
                         }
@@ -281,7 +286,7 @@ internal class ImageSendTransaction(
                         if (!step.submitted) {
                             val page = nav.read(auth) { locate(it) != null } ?: return pending("RETRY_CONFIRM_PENDING")
                             val target = locate(page) ?: return pending("RETRY_CONFIRM_PENDING")
-                            if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
+                            if (actionConsumer.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                                 return pending("RETRY_CONFIRM_NOT_DISPATCHED")
                         }
                         // An unknown confirmation is not permission to repeat it.
