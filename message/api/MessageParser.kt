@@ -132,7 +132,9 @@ class MessageRow internal constructor(
     /** Proven row structure/ownership, independent of whether its body text can be read. */
     val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED),
     /** Transient exact pixel evidence; never a permanent message identity or persisted history. */
-    internal val cropDigest: String? = null
+    internal val cropDigest: String? = null,
+    /** True only when this observation reused previous OCR evidence. */
+    val recognitionReused: Boolean = false
 ) {
     /** Native node evidence has no OCR score; do not invent a value of 1.0. */
     val projectionConfidence: Float? get() = if (textProjection == null) null else ocrEvidence?.projectionConfidence
@@ -146,8 +148,11 @@ class MessageObservation internal constructor(
     val rows: List<MessageRow>,
     val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
     /** Original screenshot rejection, if a capture was actually attempted. */
-    val captureFailure: AccessibilityReadResult.Rejected? = null
+    val captureFailure: AccessibilityReadResult.Rejected? = null,
+    private val native: MessageObservation? = null
 ) {
+    /** Structural evidence from the same read, before any OCR projection. */
+    val nativeObservation: MessageObservation get() = native ?: this
     /** Content uncertainty alone does not invalidate the structural observation.
      * Truncated, stale, foreign or ambiguous rows cannot enter the transaction. */
     val structureComplete: Boolean get() = chatCandidate &&
@@ -188,9 +193,10 @@ object MessageParser {
         previous: MessageObservation? = null,
         onRecognition: ((Int, String) -> Unit)? = null,
         reuseIncomingOnly: Boolean = false,
+        receiptBoundary: MessageObservation? = null,
         callerCurrent: () -> Boolean
     ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, previous,
-        callerCurrent, onRecognition, reuseIncomingOnly)
+        callerCurrent, onRecognition, reuseIncomingOnly, receiptBoundary)
 
     /** Read the already-proven outgoing image's status icon through the existing capture capability. */
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }

@@ -693,7 +693,8 @@
         "privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies",
         "draftBasisUsesFrozenTargetsAndOrderedHistoryAcrossRestart",
         "integratedCodecAndPrivateBatchCountPreserveBothContracts",
-        "interceptionTerminatesUnsentPrivateTasksWithoutErasingReceiptsOrUnknownReservations"
+        "interceptionTerminatesUnsentPrivateTasksWithoutErasingReceiptsOrUnknownReservations",
+        "contextProjectionIsOnlyMaterializedByItsConsumerAndRetainsTheOriginalSnapshot"
       ]
     },
     {
@@ -724,7 +725,8 @@
         "imageAppendProofRequiresNewExactOutgoingAndLocalStatus",
         "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart",
         "imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay",
-        "interleavedIncomingDoesNotInvalidateDraftOrHideReceipt"
+        "interleavedIncomingDoesNotInvalidateDraftOrHideReceipt",
+        "unrelatedNativeIncomingCorrectionDoesNotInvalidateTheNecessarySendBoundary"
       ]
     },
     {

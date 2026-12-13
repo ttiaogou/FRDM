@@ -465,6 +465,43 @@ class MessageParserTest {
         MessageVisualOcr.projectCurrent(outgoing, outgoing.rows.single(), previousOutgoing, fingerprint,
             onFact = null, reuseIncomingOnly = true) { receiptOcrCalls++; result }
         assertEquals(1, receiptOcrCalls)
+        // The fixed pre-dispatch sample supplies the boundary, never a previous
+        // receipt sample. Older outgoing rows can reuse exact pixels only
+        // before a uniquely identified native text anchor.
+        val oldOutgoing = row(text = null, marks = listOf("message_layout_avatarcontainer"))
+        val nativeAnchor = row(y = 220, text = "唯一尾锚")
+        val oldNative = MessageParser.parse(page(listOf(oldOutgoing, nativeAnchor)))
+        val currentNative = MessageParser.parse(page(listOf(oldOutgoing, nativeAnchor,
+            row(y = 320, text = null, marks = listOf("message_layout_avatarcontainer"))), version = 2))
+        val prefix = MessageVisualOcr.oldReceiptPrefix(currentNative, oldNative)
+        assertEquals(setOf(currentNative.rows.first().rowIndex), prefix)
+        val recognizedOld = MessageObservation(oldNative.id, true, ObservationStatus.COMPLETE,
+            oldNative.listBounds, listOf(MessageVisualOcr.update(oldNative.rows.first(), result, fingerprint),
+                oldNative.rows.last()), OcrBatchStatus.COMPLETE)
+        var reusedReceipt = false
+        val oldRow = currentNative.rows.first()
+        MessageVisualOcr.projectCurrent(currentNative, oldRow, recognizedOld, fingerprint,
+            onFact = null, reuseIncomingOnly = oldRow.rowIndex !in prefix, onReuse = { reusedReceipt = true }) {
+            receiptOcrCalls++; result
+        }
+        assertTrue(reusedReceipt)
+        assertEquals(1, receiptOcrCalls)
+        val newRow = currentNative.rows.last()
+        reusedReceipt = false
+        MessageVisualOcr.projectCurrent(currentNative, newRow, recognizedOld, fingerprint,
+            onFact = null, reuseIncomingOnly = newRow.rowIndex !in prefix, onReuse = { reusedReceipt = true }) {
+            receiptOcrCalls++; result
+        }
+        assertFalse(reusedReceipt)
+        assertEquals(2, receiptOcrCalls)
+        assertTrue(MessageVisualOcr.update(oldRow, result, fingerprint, recognitionReused = true).recognitionReused)
+        assertFalse(MessageVisualOcr.update(newRow, result, fingerprint).recognitionReused)
+        val repeatedAnchor = MessageParser.parse(page(listOf(oldOutgoing, nativeAnchor,
+            row(y = 320, text = "唯一尾锚")), version = 2))
+        assertTrue(MessageVisualOcr.oldReceiptPrefix(repeatedAnchor, oldNative).isEmpty())
+        assertTrue(MessageVisualOcr.oldReceiptPrefix(currentNative, null).isEmpty())
+        assertTrue(MessageVisualOcr.oldReceiptPrefix(currentNative, first).isEmpty())
+        assertTrue(MessageVisualOcr.oldReceiptPrefix(oldNative, currentNative).isEmpty())
         val unresolved = MessageVisualOcr.update(first.rows.single(),
             ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED), fingerprint)
         assertNull(reuse(previous(unresolved)))

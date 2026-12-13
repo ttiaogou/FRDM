@@ -41,12 +41,14 @@ internal object MessageVisualOcr {
         previous: MessageObservation?,
         callerCurrent: () -> Boolean,
         onRecognition: ((Int, String) -> Unit)?,
-        reuseIncomingOnly: Boolean = false
+        reuseIncomingOnly: Boolean = false,
+        receiptBoundary: MessageObservation? = null
     ): MessageObservation {
         fun fact(row: Int, reason: String) {
             onRecognition?.let { sink -> runCatching { sink(row, reason) } }
         }
         val candidates = recognitionCandidates(native)
+        val oldPrefix = if (reuseIncomingOnly) oldReceiptPrefix(native, receiptBoundary) else emptySet()
         fun current() =
             try {
                 callerCurrent() && runtime.isPageCurrent(authorization, page)
@@ -104,6 +106,7 @@ internal object MessageVisualOcr {
                     continue
                 }
                 var fingerprint: String? = null
+                var recognitionReused = false
                 val projection = try {
                     val full = ScreenBounds(0, 0, crop.width, crop.height)
                     fun recognize(rect: ScreenBounds): List<OcrLineResult> {
@@ -128,7 +131,8 @@ internal object MessageVisualOcr {
                     fingerprint = digest
                     projectCurrent(native, row, previous, digest,
                         onFact = onRecognition?.let { { reason: String -> fact(row.rowIndex, reason) } },
-                        reuseIncomingOnly = reuseIncomingOnly) {
+                        reuseIncomingOnly = reuseIncomingOnly && row.rowIndex !in oldPrefix,
+                        onReuse = { recognitionReused = true }) {
                         ContentSeparation.project(pixels, recognize(full), ::recognize)
                     }
                 } catch (
@@ -139,7 +143,7 @@ internal object MessageVisualOcr {
                     if (crop !== frame.bitmap) crop.recycle()
                 }
                 if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
-                completed += update(row, projection, fingerprint)
+                completed += update(row, projection, fingerprint, recognitionReused)
             }
             if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
             completed.reverse()
@@ -155,7 +159,7 @@ internal object MessageVisualOcr {
             return MessageObservation(
                 native.id, native.chatCandidate,
                 if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
-                native.listBounds, frozen(completed), batch
+                native.listBounds, frozen(completed), batch, native = native
             )
         }
     }
@@ -185,7 +189,7 @@ internal object MessageVisualOcr {
         native.listBounds,
         if (batch == OcrBatchStatus.STALE) emptyList() else
             frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
-        batch, captureFailure
+        batch, captureFailure, native
     )
 
     /** Exact current pixels, not unchanged resource IDs or a provisional visual identity alone. */
@@ -204,6 +208,40 @@ internal object MessageVisualOcr {
         return hash.digest().joinToString("") { "%02x".format(it) }
     }
 
+    /** A uniquely matched native text anchor from the pre-dispatch sample
+     * delimits the prefix eligible for recognition reuse. Pixel reuse alone is
+     * not occurrence proof: the actual new receipt must independently resolve.
+     * No anchor or a changed scope preserves the original outgoing recognition. */
+    internal fun oldReceiptPrefix(current: MessageObservation, boundary: MessageObservation?): Set<Int> {
+        val old = boundary?.nativeObservation ?: return emptySet()
+        if (old.id.generation != current.id.generation || old.id.connection != current.id.connection ||
+            old.id.configuration != current.id.configuration || old.id.windowId != current.id.windowId ||
+            old.id.version >= current.id.version || !old.structureComplete && old.structurallyProvenSuffix.isEmpty())
+            return emptySet()
+        val prior = old.structurallyProvenSuffix
+        val rows = current.structurallyProvenSuffix
+        fun key(row: MessageRow): List<Any?> = listOf(row.direction, row.directionEvidence, row.kind,
+            row.contentRevision, row.rawText)
+        val priorKeys = prior.groupingBy(::key).eachCount()
+        val currentKeys = rows.groupingBy(::key).eachCount()
+        val nativeRows = rows.withIndex().filter { (_, row) ->
+            row.kind == MessageKind.TEXT && row.quality == ContentQuality.VERIFIED &&
+                row.ocrRegion == null && !row.rawText.isNullOrBlank()
+        }.groupBy { key(it.value) }
+        val index = prior.asReversed().firstNotNullOfOrNull { anchor ->
+            if (anchor.kind != MessageKind.TEXT || anchor.quality != ContentQuality.VERIFIED ||
+                anchor.ocrRegion != null || anchor.rawText.isNullOrBlank()) null
+            else key(anchor).let { signature ->
+                if (priorKeys[signature] != 1 || currentKeys[signature] != 1) null
+                else nativeRows[signature]?.singleOrNull()?.index
+            }
+        } ?: return emptySet()
+        // A current prefix before this anchor may be narrower than the old
+        // viewport. Reuse still independently requires exact current pixels.
+        return rows.take(index).filter { it.direction == MessageDirection.OUTGOING }
+            .mapTo(HashSet()) { it.rowIndex }
+    }
+
     /** The existing crop path decides whether to invoke recognition at all.
      * The recognition lambda is evaluated only when the current crop cannot reuse prior evidence. */
     internal fun projectCurrent(
@@ -213,11 +251,13 @@ internal object MessageVisualOcr {
         digest: String,
         onFact: ((String) -> Unit)?,
         reuseIncomingOnly: Boolean = false,
+        onReuse: (() -> Unit)? = null,
         recognize: () -> Projection
     ): Projection {
         val source = previous.takeUnless { reuseIncomingOnly && row.direction != MessageDirection.INCOMING }
         val reused = reusableProjection(native, row, source, digest, onFact)
         if (reused == null) return recognize()
+        onReuse?.invoke()
         onFact?.invoke(if (reused.status == ProjectionStatus.PARTIAL) "OCR_REUSED_PARTIAL" else "OCR_REUSED")
         return reused
     }
@@ -276,7 +316,8 @@ internal object MessageVisualOcr {
     internal fun update(
         row: MessageRow,
         p: Projection,
-        cropDigest: String? = null
+        cropDigest: String? = null,
+        recognitionReused: Boolean = false
     ): MessageRow {
         // A usable text projection or positively classified nontext content is
         // independent of whether every original graphic contributed to the body.
@@ -294,7 +335,7 @@ internal object MessageVisualOcr {
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.timeLabel, row.visualIdentity,
             p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed,
-            cropDigest.takeIf { resolved && reusable }
+            cropDigest.takeIf { resolved && reusable }, recognitionReused
         )
     }
 

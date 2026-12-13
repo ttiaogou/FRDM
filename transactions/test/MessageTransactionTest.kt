@@ -53,6 +53,52 @@ class MessageTransactionTest {
         assertNull(newOutgoing(baseline(a, b), listOf(a, b, lowScore), messageHash("回复")))
     }
 
+    @Test fun unrelatedNativeIncomingCorrectionDoesNotInvalidateTheNecessarySendBoundary() {
+        fun chat(vararg contents: Pair<String, Boolean>): PageSnapshot {
+            val rows = contents.mapIndexed { i, (text, incoming) ->
+                val y = 120 + i * 100
+                val box = ScreenBounds(0, y, 1000, y + 80)
+                val body = node("message_tv_layouttextview", ScreenBounds(110, y + 10, 280, y + 60),
+                    "android.widget.TextView", label = text)
+                val payload = node("message_layout_messagecontainer", ScreenBounds(100, y + 5, 290, y + 70),
+                    "android.widget.RelativeLayout", listOf(body))
+                val content = node("message_content_layout", box, "android.widget.RelativeLayout", listOf(payload))
+                val avatar = node(if (incoming) "message_iv_avatar_container" else "message_layout_avatarcontainer",
+                    ScreenBounds(10, y + 5, 70, y + 65), "android.widget.RelativeLayout")
+                node("message_root", box, "android.widget.RelativeLayout", listOf(content, avatar))
+            }
+            val list = node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
+                "androidx.recyclerview.widget.RecyclerView", rows)
+            val toolbar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
+            return page(listOf(toolbar, list))
+        }
+        val old = MessageParser.parse(chat("前锚" to false, "旧历史" to true, "本批目标" to true))
+        val corrected = MessageParser.parse(chat("前锚" to false, "历史修订" to true, "本批目标" to true,
+            "新来信" to true))
+        val target = setOf(old.rows.last().rowIndex)
+        assertTrue(sendBoundaryCurrent(old, corrected, target, false))
+        assertFalse(sendBoundaryCurrent(old, corrected, setOf(old.rows[1].rowIndex), false))
+        assertFalse(sendBoundaryCurrent(old, MessageParser.parse(chat("外部变化" to false,
+            "历史修订" to true, "本批目标" to true)), target, false))
+        assertFalse(sendBoundaryCurrent(old, MessageParser.parse(chat("前锚" to false,
+            "历史修订" to true, "目标修订" to true)), target, false))
+        assertFalse(sendBoundaryCurrent(old, MessageParser.parse(chat("前锚" to false,
+            "历史修订" to true, "本批目标" to true, "竞争发送" to false)), target, false))
+        val a = row("a", "前锚", 0)
+        val b = row("b", "旧历史", 1, Direction.INCOMING)
+        val c = row("c", "本批目标", 2, Direction.INCOMING)
+        val changed = row("b", "历史修订", 1, Direction.INCOMING)
+        val sent = row("sent", "回", 3)
+        // Receipt comparison consumes the data owner's already admitted stable IDs.
+        val saved = baseline(a, b, c)
+        assertSame(sent, newOutgoing(saved, listOf(a, changed, c, sent), messageHash("回")))
+        assertNull(newOutgoing(saved, listOf(a, row("different", "历史修订", 1, Direction.INCOMING), c, sent),
+            messageHash("回")))
+        assertNull(newOutgoing(saved, listOf(a, changed, row("c", "目标修订", 2, Direction.INCOMING), sent),
+            messageHash("回")))
+        assertNull(newOutgoing(saved, listOf(a, row("b", "历史修订", 1), c, sent), messageHash("回")))
+    }
+
     @Test fun verifiedOcrWrapOnlyJoinsIndependentCompleteLines() {
         fun line(i: Int, value: String, status: ProjectionStatus = ProjectionStatus.COMPLETE) =
             com.freedom.message.api.OcrLineEvidence(i, ScreenBounds(0, i * 20, 100, i * 20 + 18), 0.95f,
@@ -245,10 +291,10 @@ class MessageTransactionTest {
             // worker entry or inventing Android screenshot/OCR behavior in this JVM test.
             frameTesting = true
             val frame = MessageTransactionImpl::class.java.declaredMethods.single {
-                it.name == "frame" && it.parameterCount == 8
+                it.name == "frame" && it.parameterCount == 9
             }.apply { isAccessible = true }
             fun beforeInput() = frame.invoke(transaction, auth, "task", "BEFORE_INPUT",
-                null, null, false, null, null)
+                null, null, false, null, null, null)
             reads.add(AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET))
             reads.add(AccessibilityReadResult.Success(before.copy(version = 10001L)))
             reads.add(AccessibilityReadResult.Success(before.copy(version = 10002L)))

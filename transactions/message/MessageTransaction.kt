@@ -129,12 +129,26 @@ internal fun newOutgoing(
     if (ids.distinct().size != ids.size || after.any { it.direction == Direction.UNKNOWN }) return null
     val oldIds = baseline.rows.mapTo(HashSet()) { it.messageId }
     val count = after.takeWhile { it.stableMessageId in oldIds }.size
-    val prefix = after.take(count).map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
+    val prefix = after.take(count)
     val added = after.drop(count)
     if (baseline.rows.isEmpty()) {
         if (after.size != 1) return null
-    } else if (prefix.isEmpty() || prefix.size > baseline.rows.size ||
-        baseline.rows.takeLast(prefix.size) != prefix) return null
+    } else {
+        if (prefix.isEmpty() || prefix.size > baseline.rows.size) return null
+        val old = baseline.rows.takeLast(prefix.size)
+        // Stable occurrence identity comes from the conversation data owner.
+        // Preserve the exact tail and every old outgoing revision. A positively
+        // admitted correction to an interior incoming occurrence must not hide
+        // a later, independently proved physical send.
+        if (prefix.zip(old).any { (fresh, prior) -> fresh.stableMessageId != prior.messageId }) return null
+        fun exact(i: Int) = prefix[i].contentRevision == old[i].revision
+        if (prefix.indices.any { i ->
+                !exact(i) && !(i > 0 && i < prefix.lastIndex &&
+                    prefix[i].direction == Direction.INCOMING && prefix[i].kind == Kind.TEXT &&
+                    prefix[i].quality == Quality.VERIFIED && prefix[i].qualifiedText() != null &&
+                    exact(i - 1) && exact(i + 1))
+            }) return null
+    }
     if (added.any { it.stableMessageId in oldIds }) return null
     val sent = added.filter { it.direction == Direction.OUTGOING }.singleOrNull() ?: return null
     if (added.any { it !== sent && it.direction != Direction.INCOMING }) return null
@@ -215,9 +229,26 @@ internal fun sendBoundaryCurrent(
     val tail = oldFacts.last()
     if (oldFacts.count { it == tail } != 1 || currentFacts.count { it == tail } != 1) return false
     val count = currentFacts.indexOf(tail) + 1
-    if (count > old.size || oldFacts.takeLast(count) != currentFacts.take(count)) return false
+    if (count > old.size) return false
+    val retained = old.takeLast(count)
+    val observed = current.take(count)
+    val retainedFacts = oldFacts.takeLast(count)
+    fun exact(i: Int) = retainedFacts[i] == currentFacts[i]
+    fun nativeAnchor(i: Int) = exact(i) && nativeVerified(retained[i]) && nativeVerified(observed[i])
+    // Only a positively bracketed, native, unrelated incoming text correction
+    // can differ inside the necessary tail. Never treat a target revision,
+    // opaque body, an old outgoing change or missing occurrence as harmless.
+    if (retained.indices.any { i ->
+            val a = retained[i]
+            val b = observed[i]
+            !exact(i) && !(i > 0 && i < retained.lastIndex &&
+                a.direction == MessageDirection.INCOMING && b.direction == MessageDirection.INCOMING &&
+                a.directionEvidence == b.directionEvidence && a.rowIndex !in targetRows &&
+                a.kind == MessageKind.TEXT && b.kind == MessageKind.TEXT &&
+                nativeVerified(a) && nativeVerified(b) && nativeAnchor(i - 1) && nativeAnchor(i + 1))
+        }) return false
     if (current.drop(count).any { it.direction != MessageDirection.INCOMING }) return false
-    return old.takeLast(count).none {
+    return retained.none {
         (it.direction == MessageDirection.OUTGOING || it.rowIndex in targetRows) && !nativeVerified(it)
     }
 }
@@ -364,6 +395,11 @@ internal class MessageTransactionImpl(
         val replySettled get() = latest.replySettled
         val baseline by lazy { SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }) }
         /** Only the actual new outgoing receipt row needs wrapped-text reconstruction. */
+        fun independentlyObserved(row: MessageEvidence): Boolean =
+            observation.rows.singleOrNull { it.rowIndex == row.rowIndex }?.let {
+                it.direction == MessageDirection.OUTGOING && !it.recognitionReused
+            } == true
+
         fun wrappedText(row: MessageEvidence): String? {
             val actual = observation.rows.singleOrNull { it.rowIndex == row.rowIndex } ?: return null
             if (actual.direction != MessageDirection.OUTGOING || actual.kind != MessageKind.TEXT ||
@@ -412,7 +448,8 @@ internal class MessageTransactionImpl(
         latestIncomingPreview: String? = null,
         replyRequested: Boolean = false,
         previous: Frame? = null,
-        receiptSample: Int? = null
+        receiptSample: Int? = null,
+        receiptBoundary: MessageObservation? = null
     ): Frame? {
         val fact = if (uiSink != null || observe != null) {
             val taskDigest = messageHash(taskId)
@@ -468,7 +505,7 @@ internal class MessageTransactionImpl(
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
                 val observed = MessageParser.parse(current, capture, auth, ocr, recognitionSource,
                     onRecognition = fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row) } },
-                    reuseIncomingOnly = receiptSample != null) { active(auth) }
+                    reuseIncomingOnly = receiptSample != null, receiptBoundary = receiptBoundary) { active(auth) }
                 if (observed.ocrStatus !in setOf(OcrBatchStatus.STALE, OcrBatchStatus.FAILED) &&
                     observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
                 ) {
@@ -799,7 +836,7 @@ internal class MessageTransactionImpl(
                     )
                     // Final locator re-proves the occurrence boundary and editor/button.
                     // No OCR or persistence inside the runtime's action guard.
-                    val raw = MessageParser.parse(ready.page)
+                    val raw = ready.observation.nativeObservation
                     val targetIds = task.request.replyTargets.mapTo(HashSet()) { it.messageId }
                     val targetRows = ready.rows.filter { it.stableMessageId in targetIds }.mapTo(HashSet()) { it.rowIndex }
                     if (!input.matches(auth, ready.page, controls.editor, text))
@@ -821,8 +858,8 @@ internal class MessageTransactionImpl(
                             else {
                                 val current = MomoComposer.resolve(fresh)
                                 if (current != null && current.editor == controls.editor &&
-                                    sendBoundaryCurrent(raw, MessageParser.parse(fresh), targetRows,
-                                        fresh.windowRevision == ready.page.windowRevision)
+                                    (fresh === ready.page || sendBoundaryCurrent(raw, MessageParser.parse(fresh), targetRows,
+                                        fresh.windowRevision == ready.page.windowRevision))
                                 ) current.send else null
                             }
                         }
@@ -930,16 +967,17 @@ internal class MessageTransactionImpl(
         var recognition = previous
         repeat(3) { attempt ->
             if (!active(auth)) return null
-            // Every outgoing candidate is freshly recognized; only incoming
-            // pixels may reuse positively matched recognition evidence.
-            val fresh = frame(auth, ticket.taskId, phase, previous = recognition, receiptSample = attempt + 1)
+            // The fixed pre-dispatch boundary, never the preceding receipt
+            // sample, delimits old rows eligible for exact-pixel reuse.
+            val fresh = frame(auth, ticket.taskId, phase, previous = recognition, receiptSample = attempt + 1,
+                receiptBoundary = previous?.observation)
             val controls = fresh?.let { MomoComposer.resolve(it.page) }
             val possible = fresh?.rows?.filter { it.direction == Direction.OUTGOING && it.stableMessageId !in oldIds }
                 ?.singleOrNull()
             val wrapped = if (possible != null && possible.rawText?.let(::messageHash) != ticket.textHash)
                 fresh?.wrappedText(possible)?.let { mapOf(possible.rowIndex to it) }.orEmpty() else emptyMap()
-            val candidate = if (fresh != null && controls != null &&
-                input.matches(auth, fresh.page, controls.editor, "")
+            val candidate = if (fresh != null && controls != null && possible != null &&
+                fresh.independentlyObserved(possible) && input.matches(auth, fresh.page, controls.editor, "")
             ) newOutgoing(baseline, fresh.rows, ticket.textHash, wrapped) else null
             if (candidate != null && fresh != null &&
                 prior?.stableMessageId == candidate.stableMessageId &&

@@ -871,6 +871,28 @@ class ConversationDataTest {
         assertNull(done.continuationBaseline)
     }
 
+    @Test fun contextProjectionIsOnlyMaterializedByItsConsumerAndRetainsTheOriginalSnapshot() {
+        val f = Fixture()
+        val original = checkNotNull(f.data.reconcileLatest(f.scope, listOf(f.row(null, "旧来信")), 1))
+        assertFalse(original.contextProjection.isInitialized())
+        f.time++
+        val same = checkNotNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "旧来信", batch = "same")), admitted = original))
+        assertTrue(same.reused)
+        assertSame(original.contextProjection, same.contextProjection)
+        assertFalse(same.contextProjection.isInitialized())
+        f.time++
+        val later = checkNotNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "旧来信", batch = "later"), f.row(null, "新来信", 1, "later"))))
+        assertFalse(later.contextProjection.isInitialized())
+        assertFalse(original.contextProjection.isInitialized())
+        assertEquals(listOf("旧来信"), same.context.map { it.text })
+        assertTrue(original.contextProjection.isInitialized())
+        assertSame(original.context, same.context)
+        assertEquals(listOf("旧来信", "新来信"), later.context.map { it.text })
+        assertEquals("旧来信", later.context.last().precedingText)
+    }
+
     @Test fun draftBasisUsesFrozenTargetsAndOrderedHistoryAcrossRestart() {
         val f = Fixture()
         fun baseline(rows: List<MessageEvidence>) =

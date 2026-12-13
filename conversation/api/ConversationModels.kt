@@ -190,7 +190,7 @@ class MessageEvidence(
 /** One actual latest-window reconciliation; identity and context share the same data snapshot. */
 class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
-    context: List<ContextMessage>,
+    internal val contextProjection: Lazy<List<ContextMessage>>,
     val existingContact: Boolean,
     replyRows: List<MessageEvidence> = emptyList(),
     /** The data owner proved the admitted result still applies to this continuation. */
@@ -199,7 +199,7 @@ class LatestObservation internal constructor(
     val replySettled: Boolean = false
 ) {
     val rows = immutable(rows)
-    val context = immutable(context)
+    val context: List<ContextMessage> by contextProjection
     /** The data owner's identified incoming candidates, not a guessed contiguous suffix. */
     val replyRows = immutable(replyRows)
 }

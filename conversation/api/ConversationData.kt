@@ -438,7 +438,7 @@ class ConversationData internal constructor(
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
             if (current.isEmpty()) return@synchronized if (history.isEmpty())
-                LatestObservation(emptyList(), emptyList(), false) else null
+                LatestObservation(emptyList(), lazyOf(emptyList()), false) else null
 
             val chain = saved
                 ?.latestChainStart
@@ -517,7 +517,7 @@ class ConversationData internal constructor(
                     if (accepted.rowIndex == fresh.rowIndex) accepted
                     else fresh.withLocalIdentity(checkNotNull(accepted.stableMessageId))
                 }
-                return@synchronized LatestObservation(rows, admitted.context, true, reused = true)
+                return@synchronized LatestObservation(rows, admitted.contextProjection, true, reused = true)
             }
 
             // The inbox badge is a quantity, not a contiguous range of message rows.
@@ -614,43 +614,49 @@ class ConversationData internal constructor(
             val mediaIds = linked.filter { it.nonReplyMedia }.mapNotNullTo(HashSet()) { it.stableMessageId }
             val pendingIds = (saved?.pendingReplyIds.orEmpty() + selectedRows.mapNotNull { it.stableMessageId })
                 .distinct().filterNot { it in reservedIds || it in mediaIds }
-            val pendingSet = pendingIds.toHashSet()
-            val available = linked.filter { it.stableMessageId in pendingSet }
-            val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING }
-            val selectedIds = selectedRows.mapNotNullTo(HashSet()) { it.stableMessageId }
-            val alias = scopedTasks.filter { task -> task.reservedTargets.any { it.messageId in selectedIds } }
-                .singleOrNull()
-            val candidates = when {
-                !replyRequested -> emptyList()
-                own != null -> linked.filter { row -> own.request.replyTargets.any { it.messageId == row.stableMessageId } }
-                available.any { it.qualifiedText() != null } -> linked.filter {
-                    it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia
+            val candidates = if (!replyRequested) emptyList() else {
+                val pendingSet = pendingIds.toHashSet()
+                val available = linked.filter { it.stableMessageId in pendingSet }
+                val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING }
+                val selectedIds = selectedRows.mapNotNullTo(HashSet()) { it.stableMessageId }
+                val alias = scopedTasks.filter { task -> task.reservedTargets.any { it.messageId in selectedIds } }
+                    .singleOrNull()
+                when {
+                    own != null -> linked.filter { row -> own.request.replyTargets.any { it.messageId == row.stableMessageId } }
+                    available.any { it.qualifiedText() != null } -> linked.filter {
+                        it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia
+                    }
+                    alias != null && alias.reservedTargets.isNotEmpty() && alias.reservedTargets.all { target ->
+                        linked.any { it.stableMessageId == target.messageId && it.qualifiedText() != null }
+                    } -> linked.filter { row -> alias.reservedTargets.any { it.messageId == row.stableMessageId } }
+                    else -> linked.filter { it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia }
                 }
-                alias != null && alias.reservedTargets.isNotEmpty() && alias.reservedTargets.all { target ->
-                    linked.any { it.stableMessageId == target.messageId && it.qualifiedText() != null }
-                } -> linked.filter { row -> alias.reservedTargets.any { it.messageId == row.stableMessageId } }
-                else -> linked.filter { it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia }
             }
             val targetIds = candidates.filter { it.qualifiedText() != null }.take(30)
                 .mapNotNullTo(HashSet()) { it.stableMessageId }
             val replyRows = candidates.filter { it.qualifiedText() == null || it.stableMessageId in targetIds }
-            val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
-                .flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
-            val settled = replyRequested && pendingIds.isEmpty() &&
-                (unreadCount == null || selectedRows.size >= unreadCount) &&
+            val settled = if (!replyRequested || pendingIds.isNotEmpty() ||
+                unreadCount != null && selectedRows.size < unreadCount) false else {
+                val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
+                    .flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
                 selectedRows.any { it.stableMessageId in settledIds } &&
-                selectedRows.all { it.nonReplyMedia || it.stableMessageId in settledIds }
-            // Preserve actual chronological order; prioritize the selected targets.
-            var precedingText: String? = null
-            val allContext = linked.mapIndexedNotNull { i, row ->
-                row.qualifiedText()?.let { text ->
-                    ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
-                        i >= past.size, precedingText).also { precedingText = text }
-                }
+                    selectedRows.all { it.nonReplyMedia || it.stableMessageId in settledIds }
             }
-            val backgroundIds = allContext.filterNot { it.stableMessageId in targetIds }
-                .takeLast(30 - targetIds.size).mapNotNullTo(HashSet()) { it.stableMessageId }
-            val context = allContext.filter { it.stableMessageId in targetIds || it.stableMessageId in backgroundIds }
+            // The immutable linked snapshot is also the context source.
+            // Only a caller consuming context needs this projection, never a
+            // pre-input, pre-send or receipt frame merely aligning identities.
+            val context = lazy {
+                var precedingText: String? = null
+                val allContext = linked.mapIndexedNotNull { i, row ->
+                    row.qualifiedText()?.let { text ->
+                        ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
+                            i >= past.size, precedingText).also { precedingText = text }
+                    }
+                }
+                val backgroundIds = allContext.filterNot { it.stableMessageId in targetIds }
+                    .takeLast(30 - targetIds.size).mapNotNullTo(HashSet()) { it.stableMessageId }
+                immutable(allContext.filter { it.stableMessageId in targetIds || it.stableMessageId in backgroundIds })
+            }
 
             val unchanged = chain.isNotEmpty() &&
                 previous.size == mapped.size &&
