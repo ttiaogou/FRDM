@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(10);
+            d.writeInt(11);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -150,6 +150,8 @@ internal object ConversationCodec {
                     m.projectionConfidence?.let(d::writeFloat)
                 }
                 d.nullable(h.latestChainStart)
+                d.writeInt(h.pendingReplyIds.size)
+                h.pendingReplyIds.forEach(d::writeUTF)
             }
             d.writeInt(state.tasks.size)
             state.tasks.forEach { t ->
@@ -198,6 +200,9 @@ internal object ConversationCodec {
                     }
                 }
                 d.nullable(t.continuationProjection)
+                d.nullable(t.generation?.name)
+                d.writeInt(t.rejectedTargetIds.size)
+                t.rejectedTargetIds.forEach(d::writeUTF)
             }
             d.writeInt(state.visits.size)
             state.visits.forEach { v ->
@@ -234,7 +239,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..10)
+            check(version in 1..11)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -262,7 +267,8 @@ internal object ConversationCodec {
                     )
                 }
                 val chainStart = if (version >= 5) d.nullable() else null
-                History(scope, first, messages, chainStart)
+                val pending = if (version >= 11) List(d.count(MAX_MESSAGES)) { d.readUTF() } else emptyList()
+                History(scope, first, messages, chainStart, pending)
             }
             val tasks = List(d.count(MAX_TASKS)) {
                 val scope = d.scope()
@@ -307,7 +313,10 @@ internal object ConversationCodec {
                     }
                 ) else null
                 val projection = if (version >= 4) d.nullable() else null
-                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection)
+                val generation = if (version >= 11) d.nullable()?.let { ReplyTask.Generation.valueOf(it) } else null
+                val rejected = if (version >= 11) List(d.count(30)) { d.readUTF() } else emptyList()
+                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection,
+                    generation, rejected)
             }
             val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
                 VisitCheckpoint(
@@ -381,10 +390,10 @@ internal object ConversationCodec {
                 .distinct()
                 .size == s.tasks.size
         )
-        val reservedTargets = s.tasks.flatMap { task ->
-            task.request.replyTargets.map { task.request.scope to it.messageId }
+        val reservedTargets = HashSet<Pair<ConversationScope, String>>()
+        s.tasks.forEach { task ->
+            check(task.reservedTargets.all { reservedTargets.add(task.request.scope to it.messageId) })
         }
-        check(reservedTargets.distinct().size == reservedTargets.size)
         s.histories.forEach { h ->
             check(h.firstRecordedAtMillis > 0)
             check(
@@ -395,6 +404,12 @@ internal object ConversationCodec {
             )
             val stable = h.rows.mapNotNull { it.stableMessageId }
             check(stable.distinct().size == stable.size)
+            check(h.pendingReplyIds.size <= MAX_MESSAGES && h.pendingReplyIds.distinct().size == h.pendingReplyIds.size)
+            if (h.pendingReplyIds.isNotEmpty()) {
+                val incomingIds = h.rows.filter { it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM }
+                    .mapNotNullTo(HashSet()) { it.stableMessageId }
+                check(h.pendingReplyIds.all { it in incomingIds && (h.scope to it) !in reservedTargets })
+            }
             h.latestChainStart?.let { start ->
                 val index = h.rows.indexOfFirst { it.stableMessageId == start }
                 check(index >= 0 && h.rows.drop(index).all { it.stableMessageId != null })
@@ -408,6 +423,19 @@ internal object ConversationCodec {
                     t.cooldownUntilMillis >= 0 &&
                     t.segments.size <= MAX_SEGMENTS
             )
+            val targetIds = t.request.replyTargets.map { it.messageId }
+            check(t.rejectedTargetIds.distinct().size == t.rejectedTargetIds.size &&
+                targetIds.containsAll(t.rejectedTargetIds))
+            when (t.generation) {
+                null -> check(t.rejectedTargetIds.isEmpty())
+                ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK ->
+                    check(targetIds.isNotEmpty() && t.segments.isNotEmpty() && t.rejectedTargetIds.isEmpty())
+                ReplyTask.Generation.INPUT_REJECTED ->
+                    check(t.safetyTerminal && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
+                ReplyTask.Generation.SAFETY_REJECTED ->
+                    check(t.safetyTerminal && t.segments.isEmpty() && targetIds.isNotEmpty() &&
+                        t.rejectedTargetIds.toSet() == targetIds.toSet())
+            }
             check((t.continuationBaseline == null) == (t.continuationProjection == null))
             t.continuationProjection?.let(::requireHash)
             t.claimId?.let(::requireId)

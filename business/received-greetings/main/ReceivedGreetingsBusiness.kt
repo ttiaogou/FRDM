@@ -375,7 +375,7 @@ internal class ReceivedGreetingsBusiness(
                     // A normal visit without sending owns no reply task or count.
                     // Keep the original completed-send CAS gate unchanged.
                     if (actual != null && (actual.contactId != contact ||
-                            !runCatching { visits.clearVisit(actual) }.getOrDefault(false))) return null
+                            !runCatching { visits.clearVisit(actual, completed = true) }.getOrDefault(false))) return null
                 } else if (actual == null) {
                     // A commit may have succeeded on disk even when its acknowledgement was lost.
                     val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()

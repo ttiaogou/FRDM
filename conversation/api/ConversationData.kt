@@ -18,7 +18,7 @@ interface ConversationVisits {
         contactId: String
     ): VisitCheckpoint
 
-    fun clearVisit(visit: VisitCheckpoint): Boolean
+    fun clearVisit(visit: VisitCheckpoint, completed: Boolean = false): Boolean
 
     /** Exact nickname lookup; missing or multiple IDs do not identify a contact. */
     fun lookupContactId(platform: String, nickname: String): String?
@@ -47,10 +47,13 @@ interface ConversationReplies {
         unreadCount: Int? = null,
         latestIncomingRowIndex: Int? = null,
         replyRequested: Boolean = unreadCount != null || latestIncomingRowIndex != null,
-        admitted: LatestObservation? = null
+        admitted: LatestObservation? = null,
+        replyTaskId: String? = null
     ): LatestObservation?
 
-    fun enqueue(request: ReplyRequest): ReplyTask
+    fun enqueue(request: ReplyRequest, continuedTaskId: String? = null): ReplyTask
+
+    fun hasPendingReply(scope: ConversationScope, taskId: String): Boolean
 
     fun task(
         scope: ConversationScope,
@@ -76,7 +79,16 @@ interface ConversationReplies {
         claimId: String,
         segments: List<String>,
         baseline: SendBaseline? = null,
-        projection: String? = null
+        projection: String? = null,
+        generation: ReplyTask.Generation? = null
+    ): ReplyTask
+
+    fun rejectGeneration(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        generation: ReplyTask.Generation,
+        rejectedTargetIds: List<String>
     ): ReplyTask
 
     fun recordInputProgress(
@@ -220,6 +232,10 @@ class ConversationData internal constructor(
         if (histories.size != existing.histories.size || tasks.size != existing.tasks.size) {
             persist(existing.copy(histories = histories, tasks = tasks));
             fact(DataFactKind.HISTORY_EXPIRED)
+            val expired = existing.histories.filter { it !in histories && it.pendingReplyIds.isNotEmpty() }
+            existing.visits.filter { visit -> expired.any {
+                visit.contactId != null && it.scope == ConversationScope(visit.platform, visit.contactId)
+            } }.forEach { fact(DataFactKind.HISTORY_EXPIRED, it.taskId) }
         }
         return checkNotNull(loaded)
     }
@@ -268,12 +284,14 @@ class ConversationData internal constructor(
             next
         }
 
-    /** Removes only the visit obligation, not history, reply tasks or their receipts. */
-    override fun clearVisit(visit: VisitCheckpoint): Boolean =
+    /** Completed batch retains the original visit while proved unclaimed replies remain.
+     * Explicit locator abandonment preserves the original behavior. */
+    override fun clearVisit(visit: VisitCheckpoint, completed: Boolean): Boolean =
         synchronized(lock) {
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
             if (old != visit) return@synchronized false
+            if (completed && pendingFor(s, old)) return@synchronized true
             persist(s.copy(visits = s.visits.filterNot { it === old }), visit.taskId)
             true
         }
@@ -322,7 +340,7 @@ class ConversationData internal constructor(
         val old = s.rounds.singleOrNull { it.sameScope(scope) }
         val visit = completedVisit?.let { requested -> s.visits.singleOrNull { it.sameKey(requested) } }
         if (old == next && (completedVisit == null || visit == null)) return@synchronized true
-        if (old != expected) return@synchronized false
+        if (old != expected && old != next) return@synchronized false
         if (completedVisit != null) {
             if (visit != completedVisit) return@synchronized false
             val contact = visit?.contactId ?: return@synchronized false
@@ -332,9 +350,11 @@ class ConversationData internal constructor(
             } ?: return@synchronized false
             if (task.state != TaskState.COMPLETED) return@synchronized false
         }
+        val keepVisit = visit != null && pendingFor(s, visit)
+        if (old == next && keepVisit) return@synchronized true
         persist(s.copy(
             rounds = s.rounds.filterNot { it.sameScope(scope) } + listOfNotNull(next),
-            visits = if (visit == null) s.visits else s.visits.filterNot { it === visit }
+            visits = if (visit == null || keepVisit) s.visits else s.visits.filterNot { it === visit }
         ), completedVisit?.taskId)
         true
     }
@@ -347,7 +367,8 @@ class ConversationData internal constructor(
         unreadCount: Int?,
         latestIncomingRowIndex: Int?,
         replyRequested: Boolean,
-        admitted: LatestObservation?
+        admitted: LatestObservation?,
+        replyTaskId: String?
     ): LatestObservation? =
         synchronized(lock) {
             val at = now();
@@ -456,7 +477,7 @@ class ConversationData internal constructor(
 
             // The inbox badge is a quantity, not a contiguous range of message rows.
             // Only positively identified incoming messages consume that quantity.
-            val hinted = if (!replyRequested || current.last().direction != Direction.INCOMING) emptyList()
+            val hinted = if (!replyRequested) emptyList()
             else when {
                 unreadCount != null -> current.filter {
                     it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM
@@ -527,15 +548,64 @@ class ConversationData internal constructor(
             val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
             else emptyList()
             val linked = past + mapped
-            val context = linked
-                .mapIndexedNotNull { i, row ->
-                    row.qualifiedText()?.let {
-                        ContextMessage(
-                            row.direction, it, row.stableMessageId,
-                            row.contentRevision, i >= past.size
-                        )
+            val scopedTasks = s.tasks.filter { it.request.scope == scope }
+            val trackNew = replyRequested || scopedTasks.any {
+                it.request.replyTargets.isNotEmpty() &&
+                    (it.state in setOf(TaskState.EXECUTING, TaskState.SEND_UNKNOWN) ||
+                        it.state == TaskState.FAILED && it.segments.any { segment -> segment.state == SegmentState.PREPARED })
+            }
+            val selected = when {
+                !trackNew -> emptyList()
+                overlap != null && overlap.second + overlap.third < current.size ->
+                    current.drop(overlap.second + overlap.third).filter {
+                        it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM
                     }
-                }.takeLast(30)
+                replyRequested -> hinted
+                else -> emptyList()
+            }
+            val selectedIndices = selected.mapTo(HashSet()) { it.rowIndex }
+            val selectedRows = mapped.filter { it.rowIndex in selectedIndices }
+            val reservedIds = scopedTasks.flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
+            val mediaIds = linked.filter { it.nonReplyMedia }.mapNotNullTo(HashSet()) { it.stableMessageId }
+            val pendingIds = (saved?.pendingReplyIds.orEmpty() + selectedRows.mapNotNull { it.stableMessageId })
+                .distinct().filterNot { it in reservedIds || it in mediaIds }
+            val pendingSet = pendingIds.toHashSet()
+            val available = linked.filter { it.stableMessageId in pendingSet }
+            val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING }
+            val selectedIds = selectedRows.mapNotNullTo(HashSet()) { it.stableMessageId }
+            val alias = scopedTasks.filter { task -> task.reservedTargets.any { it.messageId in selectedIds } }
+                .singleOrNull()
+            val candidates = when {
+                !replyRequested -> emptyList()
+                own != null -> linked.filter { row -> own.request.replyTargets.any { it.messageId == row.stableMessageId } }
+                available.any { it.qualifiedText() != null } -> linked.filter {
+                    it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia
+                }
+                alias != null && alias.reservedTargets.isNotEmpty() && alias.reservedTargets.all { target ->
+                    linked.any { it.stableMessageId == target.messageId && it.qualifiedText() != null }
+                } -> linked.filter { row -> alias.reservedTargets.any { it.messageId == row.stableMessageId } }
+                else -> linked.filter { it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia }
+            }
+            val targetIds = candidates.filter { it.qualifiedText() != null }.take(30)
+                .mapNotNullTo(HashSet()) { it.stableMessageId }
+            val replyRows = candidates.filter { it.qualifiedText() == null || it.stableMessageId in targetIds }
+            val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
+                .flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
+            val settled = replyRequested && pendingIds.isEmpty() &&
+                (unreadCount == null || selectedRows.size >= unreadCount) &&
+                selectedRows.any { it.stableMessageId in settledIds } &&
+                selectedRows.all { it.nonReplyMedia || it.stableMessageId in settledIds }
+            // Preserve actual chronological order; prioritize the selected targets.
+            var precedingText: String? = null
+            val allContext = linked.mapIndexedNotNull { i, row ->
+                row.qualifiedText()?.let { text ->
+                    ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
+                        i >= past.size, precedingText).also { precedingText = text }
+                }
+            }
+            val backgroundIds = allContext.filterNot { it.stableMessageId in targetIds }
+                .takeLast(30 - targetIds.size).mapNotNullTo(HashSet()) { it.stableMessageId }
+            val context = allContext.filter { it.stableMessageId in targetIds || it.stableMessageId in backgroundIds }
 
             val unchanged = chain.isNotEmpty() &&
                 previous.size == mapped.size &&
@@ -547,70 +617,81 @@ class ConversationData internal constructor(
                         a.projectionConfidence == b.projectionConfidence &&
                         a.quality == b.quality
                 }
-            if (!unchanged) {
+            if (!unchanged || pendingIds != saved?.pendingReplyIds.orEmpty()) {
                 // Preserve disconnected historical records, but never include them in the model context.
                 val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
                 val rows = history.filterNot { it.stableMessageId in linkedIds } + linked
-                val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId)
+                val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId, pendingIds)
                 persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
                 fact(DataFactKind.OBSERVATION_SAVED)
             }
-            val selected = when {
-                !replyRequested || current.last().direction != Direction.INCOMING -> emptyList()
-                overlap != null && overlap.second + overlap.third < current.size ->
-                    current.drop(overlap.second + overlap.third).filter {
-                        it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM
-                    }
-                else -> hinted
-            }
-            val selectedIndices = selected.mapTo(HashSet()) { it.rowIndex }
-            LatestObservation(mapped, context, history.isNotEmpty(), mapped.filter { it.rowIndex in selectedIndices })
+            LatestObservation(mapped, context, history.isNotEmpty(), replyRows, replySettled = settled)
         }
 
-    /** New task and all target identities are reserved together. A new task ID
-     * cannot bypass an existing claim, including an OCR content revision. */
-    override fun enqueue(request: ReplyRequest): ReplyTask =
+    private fun pendingFor(s: State, visit: VisitCheckpoint): Boolean =
+        visit.contactId?.let { contact ->
+            s.histories.any { it.scope == ConversationScope(visit.platform, contact) && it.pendingReplyIds.isNotEmpty() }
+        } == true
+
+    private fun boundVisits(s: State, scope: ConversationScope, taskId: String): List<VisitCheckpoint> =
+        s.visits.filter {
+            scope.accountId == ConversationScope.LOCAL_PARTITION && it.platform == scope.platform &&
+                it.contactId == scope.contactId && (it.replyTaskId ?: it.taskId) == taskId
+        }
+
+    override fun hasPendingReply(scope: ConversationScope, taskId: String): Boolean =
         synchronized(lock) {
-            val at = now();
+            val s = state(now())
+            boundVisits(s, scope, taskId).any { pendingFor(s, it) }
+        }
+
+    /** Transfer unclaimed obligations and their batch association atomically. */
+    override fun enqueue(request: ReplyRequest, continuedTaskId: String?): ReplyTask =
+        synchronized(lock) {
+            val at = now()
             val s = state(at)
             val targetIds = request.replyTargets.mapTo(HashSet()) { it.messageId }
+            val history = s.histories.singleOrNull { it.scope == request.scope }
+            val visit = if (continuedTaskId != null) {
+                val prior = find(s, request.scope, continuedTaskId)
+                if (!(prior.state == TaskState.COMPLETED || prior.safetyTerminal) ||
+                    targetIds.isEmpty() || history == null || !history.pendingReplyIds.containsAll(targetIds))
+                    fail(DataError.INVALID_EVIDENCE)
+                boundVisits(s, request.scope, continuedTaskId).singleOrNull() ?: fail(DataError.CONFLICT)
+            } else null
             val matches = s.tasks.filter { t ->
                 t.request.scope == request.scope &&
-                    (t.request.taskId == request.taskId ||
-                        t.request.replyTargets.any { it.messageId in targetIds })
+                    (t.request.taskId == request.taskId || t.reservedTargets.any { it.messageId in targetIds })
             }
             if (matches.size > 1) fail(DataError.CONFLICT)
             matches.singleOrNull()?.let { existing ->
-                // Partial overlap is not an alias of the same batch and must not
-                // silently consume its other targets or create a second claim.
-                if (existing.request.replyTargets.mapTo(HashSet()) { it.messageId } != targetIds)
+                if (existing.reservedTargets.mapTo(HashSet()) { it.messageId } != targetIds)
                     fail(DataError.CONFLICT)
-                // The existing targets may resolve to an earlier task ID. Keep that exact
-                // association with the write-ahead visit; never create a second reply task.
                 if (existing.request.taskId != request.taskId) {
-                    val scope = request.scope
-                    val pending = s.visits.filter {
-                        scope.accountId == ConversationScope.LOCAL_PARTITION &&
-                            it.platform == scope.platform &&
-                            it.contactId == scope.contactId &&
-                            it.taskId == request.taskId
-                    }
+                    val pending = visit?.let { listOf(it) } ?: boundVisits(s, request.scope, request.taskId)
                     if (pending.size > 1) fail(DataError.CONFLICT)
-                    pending.singleOrNull()?.let { visit ->
-                        if (visit.replyTaskId != null && visit.replyTaskId != existing.request.taskId)
-                            fail(DataError.CONFLICT)
-                        if (visit.replyTaskId == null) persist(
-                            s.copy(
-                                visits = s.visits.map { if (it === visit) it.copy(replyTaskId = existing.request.taskId) else it }
-                            ), visit.taskId
-                        )
+                    pending.singleOrNull()?.let { actual ->
+                        if (continuedTaskId == null && actual.replyTaskId != null &&
+                            actual.replyTaskId != existing.request.taskId) fail(DataError.CONFLICT)
+                        if (actual.replyTaskId != existing.request.taskId) persist(s.copy(
+                            visits = s.visits.map { if (it === actual) it.copy(replyTaskId = existing.request.taskId) else it }
+                        ), actual.taskId)
                     }
                 }
                 return@synchronized existing
             }
             verifyTargets(s, request)
             val task = ReplyTask(request, TaskState.PENDING, null, 0, at, at, 0, emptyList())
-            persist(s.copy(tasks = s.tasks + task), request.taskId);
+            persist(s.copy(
+                tasks = s.tasks + task,
+                histories = s.histories.map {
+                    if (it === history) it.copy(pendingReplyIds = it.pendingReplyIds.filterNot { id -> id in targetIds })
+                    else it
+                },
+                visits = s.visits.map {
+                    if (it === visit) it.copy(replyTaskId = request.taskId) else it
+                }
+            ), request.taskId)
             task
         }
 
@@ -682,12 +763,17 @@ class ConversationData internal constructor(
         claimId: String,
         segments: List<String>,
         baseline: SendBaseline?,
-        projection: String?
+        projection: String?,
+        generation: ReplyTask.Generation?
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
             val s = state(at);
             val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+            if (t.request.replyTargets.isEmpty() && generation != null ||
+                t.request.replyTargets.isNotEmpty() && generation !in
+                    setOf(ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK))
+                fail(DataError.INVALID_EVIDENCE)
             if (segments.isEmpty() ||
                 segments.size > MAX_SEGMENTS ||
                 segments.any { it.isBlank() || it.length > 2000 }
@@ -696,7 +782,7 @@ class ConversationData internal constructor(
             projection?.let(::requireHash)
             val hashes = segments.map(::hashText)
             if (t.segments.isNotEmpty()) {
-                if (t.segments.map { it.textHash } != hashes) fail(DataError.CONFLICT)
+                if (t.segments.map { it.textHash } != hashes || t.generation != generation) fail(DataError.CONFLICT)
                 return@synchronized t
             }
             val next = change(
@@ -707,12 +793,44 @@ class ConversationData internal constructor(
                         inputSeed = kotlin.random.Random.nextLong()
                     )
                 },
-                baseline = baseline, projection = projection
+                baseline = baseline, projection = projection, generation = generation
             )
             replace(s, t, next)
             fact(DataFactKind.DRAFT_PREPARED, next.request.taskId)
             next
         }
+
+    override fun rejectGeneration(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        generation: ReplyTask.Generation,
+        rejectedTargetIds: List<String>
+    ): ReplyTask = synchronized(lock) {
+        val at = now()
+        val s = state(at)
+        val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+        val targets = t.request.replyTargets.map { it.messageId }
+        if (t.segments.isNotEmpty() || rejectedTargetIds.isEmpty() ||
+            rejectedTargetIds.distinct().size != rejectedTargetIds.size ||
+            !targets.containsAll(rejectedTargetIds) ||
+            generation !in setOf(ReplyTask.Generation.INPUT_REJECTED, ReplyTask.Generation.SAFETY_REJECTED) ||
+            generation == ReplyTask.Generation.SAFETY_REJECTED && rejectedTargetIds.toSet() != targets.toSet())
+            fail(DataError.INVALID_EVIDENCE)
+        val released = targets.filterNot { it in rejectedTargetIds }
+        val history = s.histories.singleOrNull { it.scope == scope }
+        if (released.isNotEmpty() && (history == null ||
+                !history.rows.mapNotNull { it.stableMessageId }.containsAll(released))) fail(DataError.INVALID_EVIDENCE)
+        val next = change(t, TaskState.FAILED, at, generation = generation, rejectedTargetIds = rejectedTargetIds)
+        persist(s.copy(
+            tasks = s.tasks.map { if (it === t) next else it },
+            histories = s.histories.map {
+                if (it === history) it.copy(pendingReplyIds = (it.pendingReplyIds + released).distinct()) else it
+            }
+        ), taskId)
+        fact(DataFactKind.TASK_FAILED, taskId)
+        next
+    }
 
     /** Records only historical input readback; the transaction must recheck the exact editor
      * and continuation checkpoint before using this prefix. Never a write authorization. */
@@ -951,12 +1069,14 @@ class ConversationData internal constructor(
         cooldown: Long = t.cooldownUntilMillis,
         segments: List<ReplySegment> = t.segments,
         baseline: SendBaseline? = t.continuationBaseline,
-        projection: String? = t.continuationProjection
+        projection: String? = t.continuationProjection,
+        generation: ReplyTask.Generation? = t.generation,
+        rejectedTargetIds: List<String> = t.rejectedTargetIds
     ): ReplyTask {
         require(cooldown >= 0)
         return ReplyTask(
             t.request, status, claim, attempt, t.createdAtMillis, maxOf(at, t.updatedAtMillis), cooldown,
-            segments, baseline, projection
+            segments, baseline, projection, generation, rejectedTargetIds
         )
     }
 

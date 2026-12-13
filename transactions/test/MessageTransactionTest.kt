@@ -380,7 +380,7 @@ class MessageTransactionTest {
             first.enqueue(ReplyRequest(scope, "original", listOf(BaselineRow(checkNotNull(incoming.stableMessageId), incoming.contentRevision))))
             val claimed = first.claim(scope, "original").task
             first.prepare(scope, "original", checkNotNull(claimed.claimId), listOf("回"),
-                baseline(incoming), continuationProjection(admitted.rows))
+                baseline(incoming), continuationProjection(admitted.rows), ReplyTask.Generation.REMOTE)
             first.failBeforeDispatch(scope, "original", checkNotNull(claimed.claimId))
         }
         val recoveryVisit = if (fixedMode) null else first.bindVisit(first.rememberVisit(VisitCheckpoint("parent", scope.platform,
@@ -524,9 +524,10 @@ class MessageTransactionTest {
                         claimId: String,
                         segments: List<String>,
                         baseline: SendBaseline?,
-                        projection: String?
+                        projection: String?,
+                        generation: ReplyTask.Generation?
                     ): ReplyTask {
-                        val result = data.prepare(scope, taskId, claimId, segments, baseline, projection)
+                        val result = data.prepare(scope, taskId, claimId, segments, baseline, projection, generation)
                         if (generateFirst && !fixedMode) {
                             preparedThisInvocation = true
                             assertEquals(TaskState.EXECUTING, result.state)
@@ -542,10 +543,11 @@ class MessageTransactionTest {
                         unreadCount: Int?,
                         latestIncomingRowIndex: Int?,
                         replyRequested: Boolean,
-                        admitted: LatestObservation?
+                        admitted: LatestObservation?,
+                        replyTaskId: String?
                     ): LatestObservation? {
                         val result = data.reconcileLatest(scope, evidence, unreadCount,
-                            latestIncomingRowIndex, replyRequested, admitted)
+                            latestIncomingRowIndex, replyRequested, admitted, replyTaskId)
                         if (preparedThisInvocation && !revisionDuringReuse && result?.reused == true) {
                             assertNotNull(admitted)
                             revisionDuringReuse = true
@@ -561,6 +563,7 @@ class MessageTransactionTest {
                         check(generateFirst && !fixedMode && modelCalls == 1) { "fixed or saved draft must not generate" }
                         assertTrue(request.isCurrent())
                         assertEquals(listOf("来信"), request.messages.map { it.text })
+                        assertEquals(setOf(0), request.replyTargetIndices)
                         val ctor = AiResult.Decision::class.java.declaredConstructors.single { it.parameterCount == 6 }
                             .apply { isAccessible = true }
                         ctor.newInstance("REPLY", null, "回", AiMetadata(AiProvider.CUSTOM, "fixture"), 1, false) as AiResult.Decision
@@ -685,6 +688,8 @@ class MessageTransactionTest {
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
                 assertTrue(revisionDuringReuse)
                 assertEquals(TaskState.COMPLETED, data.task(scope, visit.taskId)!!.state)
+                assertEquals(ReplyTask.Generation.REMOTE, data.task(scope, visit.taskId)!!.generation)
+                assertEquals(1, data.task(scope, visit.taskId)!!.completedReplyTargets.size)
                 if (reportFacts) {
                     assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })
                     val preWrite = facts.filter { it.framePhase in setOf("BEFORE_INPUT", "BEFORE_SEND") }
@@ -832,31 +837,31 @@ class MessageTransactionTest {
         val old = row("old", "未知", 0, Direction.INCOMING, Quality.PARTIAL)
         val media = row("media", "图片", 1, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
         val latest = partial("latest", "你好", 2)
-        assertSame(latest, unreadTrigger(listOf(old, media, latest)))
-        assertSame(latest, unreadTrigger(listOf(old, media, latest, row("new", "未知", 3,
+        assertEquals(listOf(latest), replyTargets(listOf(old, media, latest)))
+        assertEquals(listOf(latest), replyTargets(listOf(old, media, latest, row("new", "未知", 3,
             Direction.INCOMING, Quality.PARTIAL))))
         val failedOcr = MessageEvidence("batch", 4, "visual-4", messageHash(""), "failed",
             Direction.INCOMING, "same-root", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, 1000L)
-        assertSame(latest, unreadTrigger(listOf(old, media, latest, failedOcr)))
+        assertEquals(listOf(latest), replyTargets(listOf(old, media, latest, failedOcr)))
         val admittedWithoutScore = MessageEvidence("batch", 5, "visual-5", messageHash("©™😊"), "admitted",
             Direction.INCOMING, "same-root", Kind.TEXT, Quality.PARTIAL, "©™😊", "©™", 1000L,
             null, ProjectionCoverage.PARTIAL, null)
-        assertSame(admittedWithoutScore, unreadTrigger(listOf(latest, failedOcr, admittedWithoutScore)))
+        assertEquals(listOf(latest, admittedWithoutScore), replyTargets(listOf(latest, failedOcr, admittedWithoutScore)))
         assertEquals("©™", admittedWithoutScore.qualifiedText())
         assertFalse(allUnreadNonText(listOf(failedOcr), 1))
         assertFalse(allUnreadNonText(listOf(media, failedOcr), 2))
         assertFalse(allUnreadNonText(emptyList(), 1))
-        assertNull(unreadTrigger(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN))))
+        assertTrue(replyTargets(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN))).isEmpty())
         val visual = row("visual", "图片", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
-        assertSame(latest, unreadTrigger(listOf(old, media, latest, visual)))
-        assertNull(unreadTrigger(listOf(visual)))
+        assertEquals(listOf(latest), replyTargets(listOf(old, media, latest, visual)))
+        assertTrue(replyTargets(listOf(visual)).isEmpty())
         val emoji = row("emoji", "😊", 4, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
         assertTrue(allUnreadNonText(listOf(visual, emoji), 2))
         assertFalse(allUnreadNonText(listOf(visual, emoji), 3))
         assertFalse(allUnreadNonText(listOf(latest, emoji), 2))
-        assertSame(latest, unreadTrigger(listOf(latest, emoji)))
+        assertEquals(listOf(latest), replyTargets(listOf(latest, emoji)))
         val outgoing = row("other", "你好", 3, Direction.OUTGOING)
-        assertNull(unreadTrigger(listOf(old, media, latest, outgoing)))
+        assertTrue(replyTargets(listOf(old, media, latest, outgoing)).isEmpty())
     }
 
     @Test fun numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview() {
@@ -972,8 +977,8 @@ class MessageTransactionTest {
         assertEquals("A你好", bound.qualifiedText())
         val punctuation = this.row("punctuation", "？？？", 0, Direction.INCOMING)
         assertEquals("？？？", punctuation.qualifiedText())
-        assertSame(punctuation, unreadTrigger(listOf(punctuation)))
-        assertNull(unreadTrigger(listOf(bound))) // local identity must be assigned by the data owner
+        assertEquals(listOf(punctuation), replyTargets(listOf(punctuation)))
+        assertTrue(replyTargets(listOf(bound)).isEmpty()) // local identity must be assigned by the data owner
         val rejections = mutableListOf<String>()
         assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L) {
             rejections += it
@@ -1017,7 +1022,7 @@ class MessageTransactionTest {
         assertEquals(Quality.NOT_TEXT, combinedBound.last().quality)
         val punctuationIncoming = this.row("punctuation-incoming", "？？？", 1, Direction.INCOMING)
         val tailEmoji = this.row("emoji-tail", "😊", 2, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
-        assertSame(punctuationIncoming, unreadTrigger(listOf(punctuationIncoming, tailEmoji)))
+        assertEquals(listOf(punctuationIncoming), replyTargets(listOf(punctuationIncoming, tailEmoji)))
         assertTrue(allUnreadNonText(listOf(tailEmoji), 1))
     }
 }

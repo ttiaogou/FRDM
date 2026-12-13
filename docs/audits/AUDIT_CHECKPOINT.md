@@ -1,9 +1,9 @@
 # Main 检查点
 
-## 消息证据最小必要治理｜P2-B1 候选（CI_PENDING；设备 NOT_RUN）
+## 消息证据最小必要治理｜P2完整职责候选（CI_PENDING；设备 NOT_RUN）
 
-- C01–C07经用户全部批准，C06方案A。专项分支 audit/message-evidence-contract-20261213；main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35。P1-A1 ba122d5b / 临时触发63af009b / CI49157541196 SUCCESS；P1-A2 6135e726 / CI49158667987 SUCCESS；P1-B 76ca9945 / CI49160297818 SUCCESS；P2-A 372dc825 / CI49161600573 SUCCESS（五必需job通过，CodeQL原配置跳过）。临时workflow仅候选，整合前恢复届时main；T3不合入。阶段专属发前/回执按需识别留P3。
-- P2-B1：在唯一会话数据owner原ReplyRequest内以不可变有界replyTargets替代单触发字段，复用原BaselineRow身份修订值；同作用域所有目标原子去重，完全相同身份集合沿用原任务，部分交叠拒绝，所有目标入站/正文/修订在原enqueue/claim验证；固定空集合，实际事务暂仍单目标。原加密v10布局按版本读旧v1–9仅迁移记录的单触发，不猜测实际覆盖；保留未知预约、确认状态、访问、容量及保留合同。原数据/事务/app观测用例迁移，增加旧v9解码/重编码、多目标重启/别名/交叠、容量及不可变断言；测试登记不变。未启用生产多目标选择/实际远端与本地处置核销，P2-B2/P4继续；旧APK降级不能读v10，正式交付前验证升级/回退策略。CI_PENDING，设备NOT_RUN；事故精确拒绝分支PARTIAL。
+- C01–C07已批准，C06方案A。用户裁决审计按问题、施工按完整职责闭环聚合，内部步骤不分别提交；每轮累计交接。专项分支 audit/message-evidence-contract-20261213；main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35。P1-A1 ba122d5b / 临时触发63af009b / CI49157541196 SUCCESS；P1-A2 6135e726 / CI49158667987 SUCCESS；P1-B 76ca9945 / CI49160297818 SUCCESS；P2-A 372dc825 / CI49161600573 SUCCESS；P2-B1 f1b377c4 / CI49164142801 SUCCESS（五必需job成功，CodeQL原配置跳过）。临时workflow最终恢复main；T3不合入。
+- P2剩余整体候选：原history只保存有证未认领身份，原task认领时原子转移，目标优先30条按真实历史顺序，退役unreadTrigger，明确AI目标及本地真实前文隐私证据、输入整请求VETO返回实际受阻位置、原任务实际生成来源/安全终态与最终真实回执派生完成，v11兼容旧v1–10不推测旧来源/覆盖；原visit成功清理及轮次CAS保留未认领义务，后续既有父级授权内原子绑定下一批，保留遍历顺序/联系人计数及原任务安全。旧APK无法读新快照、原保留期可能令未认领身份不可恢复并报告到期；真实设备和线上provider待验。原测试原位迁移/扩充，架构允许方法仅精确增加hasPendingReply与rejectGeneration，未移除任何门禁。P3发前/回执按需识别及真实收发交错保护、P4整体父级接续验收、P5–P6仍待；原事故精确拒绝分支PARTIAL。CI_PENDING，不核销。
 
 ## 当前专项｜NAV 公共导航治理正式整合（生产候选 CI_SUCCESS；main CI_PENDING；设备 NOT_RUN）
 

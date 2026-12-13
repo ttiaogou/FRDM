@@ -195,7 +195,9 @@ enum class AiRole { USER, ASSISTANT }
 
 class AiMessage(
     val role: AiRole,
-    val text: String
+    val text: String,
+    /** Local-only evidence for adjacent credential checks, not provider context. */
+    val precedingText: String? = null
 )
 
 /** Caller supplies parser-admitted, ordered, text-only projections; no raw OCR rows or session ownership.
@@ -270,8 +272,11 @@ sealed interface AiResult {
         val code: AiError,
         val attempts: Int = 0,
         val transient: Boolean = false,
-        val metadata: AiMetadata? = null
-    ) : AiResult
+        val metadata: AiMetadata? = null,
+        blockedTargetIndices: Set<Int> = emptySet()
+    ) : AiResult {
+        val blockedTargetIndices = java.util.Collections.unmodifiableSet(blockedTargetIndices.toSet())
+    }
 }
 
 /** Fixed, redacted facts only. No prompt, response, URL or credential. */

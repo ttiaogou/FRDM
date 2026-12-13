@@ -1256,8 +1256,8 @@ def independent_capability_boundary(root, paths):
                 "ConversationVisits": {"pendingVisits", "rememberVisit", "bindVisit", "clearVisit",
                     "lookupContactId", "rememberIdentity"},
                 "VisitRounds : ConversationVisits": {"roundCheckpoint", "commitRound"},
-                "ConversationReplies": {"reconcileLatest", "enqueue", "task", "unknownTasks", "claim",
-                    "resumeKnownFailure", "prepare", "recordInputProgress", "reserveDispatch", "confirm",
+                "ConversationReplies": {"reconcileLatest", "enqueue", "hasPendingReply", "task", "unknownTasks", "claim",
+                    "resumeKnownFailure", "prepare", "rejectGeneration", "recordInputProgress", "reserveDispatch", "confirm",
                     "unresolvedDispatch", "confirmNotDispatched", "failBeforeDispatch"},
             },
             "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {

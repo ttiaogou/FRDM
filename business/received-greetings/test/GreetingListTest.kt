@@ -261,7 +261,7 @@ class GreetingListTest {
             check(i >= 0 && (saved[i].contactId == null || saved[i].contactId == contactId))
             return saved[i].copy(contactId = contactId).also { saved[i] = it }
         }
-        override fun clearVisit(visit: VisitCheckpoint) = saved.remove(visit)
+        override fun clearVisit(visit: VisitCheckpoint, completed: Boolean) = saved.remove(visit)
         override fun lookupContactId(platform: String, nickname: String): String? = error("Greeting must not look up a nickname")
         override fun rememberIdentity(platform: String, nickname: String, contactId: String) = error("Greeting must not store a nickname")
         override fun roundCheckpoint(owner: String, platform: String) =

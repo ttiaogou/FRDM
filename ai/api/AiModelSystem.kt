@@ -130,12 +130,20 @@ class AiModelSystem internal constructor(
             return AiResult.Failure(AiError.INVALID_CONTEXT)
         val validated = messages.map { message ->
             val text = AiProtocol.safeText(message.text) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
-            AiMessage(message.role, text)
+            val preceding = message.precedingText?.let {
+                AiProtocol.safeText(it) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
+            }
+            AiMessage(message.role, text, preceding)
         }
         val blocked = validated.mapIndexed { index, message ->
-            AiProtocol.blockedContextRow(message.text, validated.getOrNull(index - 1)?.text)
+            val adjacent = validated.getOrNull(index - 1)?.text
+            val preceding = message.precedingText ?: adjacent
+            AiProtocol.blockedContextRow(message.text, preceding) ||
+                adjacent != preceding && AiProtocol.blockedContextRow(message.text, adjacent)
         }
-        if (request.replyTargetIndices.any { blocked[it] }) return AiResult.Failure(AiError.SAFETY_BLOCKED)
+        val blockedTargets = request.replyTargetIndices.filterTo(HashSet()) { blocked[it] }
+        if (blockedTargets.isNotEmpty()) return AiResult.Failure(AiError.SAFETY_BLOCKED,
+            blockedTargetIndices = blockedTargets)
         // Historical risks are omitted locally; never block a safe current message merely
         // because an unrelated historical row contains a credential or unsafe request.
         val safeIndices = validated.indices.filterNot { blocked[it] }

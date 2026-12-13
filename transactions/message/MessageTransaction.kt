@@ -244,9 +244,9 @@ internal fun bindObservation(
 /** Select the latest available text within the data owner's incoming range.
  * Nontext and content execution failures do not invalidate earlier available text.
  * Direction and stable identity are still required. */
-internal fun unreadTrigger(rows: List<MessageEvidence>): MessageEvidence? {
-    if (rows.any { it.direction != Direction.INCOMING }) return null
-    return rows.lastOrNull { it.qualifiedText() != null }?.takeIf { it.stableMessageId != null }
+internal fun replyTargets(rows: List<MessageEvidence>): List<MessageEvidence> {
+    if (rows.any { it.direction != Direction.INCOMING }) return emptyList()
+    return rows.filter { it.qualifiedText() != null && it.stableMessageId != null }
 }
 
 /** No text is a normal terminal only for an identified, wholly nontext unread range.
@@ -254,11 +254,7 @@ internal fun unreadTrigger(rows: List<MessageEvidence>): MessageEvidence? {
 internal fun allUnreadNonText(rows: List<MessageEvidence>, unreadCount: Int?): Boolean =
     rows.isNotEmpty() &&
         (unreadCount == null || rows.size >= unreadCount) &&
-        rows.all {
-            it.direction == Direction.INCOMING &&
-                it.stableMessageId != null &&
-                it.kind in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI)
-        }
+        rows.all { it.nonReplyMedia }
 
 /** Unknown count is not a license to use the entire history or an arbitrary tail.
  * The admitted list preview must match the actual latest incoming content. */
@@ -335,6 +331,7 @@ internal class MessageTransactionImpl(
         val context get() = latest.context
         val existingContact get() = latest.existingContact
         val replyRows get() = latest.replyRows
+        val replySettled get() = latest.replySettled
         val baseline by lazy { SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }) }
         val projection by lazy { continuationProjection(rows) }
 
@@ -463,7 +460,7 @@ internal class MessageTransactionImpl(
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.
                 val evidence = data.reconcileLatest(scope, raw, unreadCount, previewRow?.rowIndex,
-                    replyRequested, admitted)
+                    replyRequested, admitted, taskId.takeIf { replyRequested })
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
                 // A saved result remains data even when its page is subsequently
                 // invalidated. Do not reuse unread selection or receipt evidence
@@ -547,9 +544,19 @@ internal class MessageTransactionImpl(
                         if (recovered.outcome == MessageOutcome.SEND_UNKNOWN) "PREVIOUS_SEND_UNKNOWN" else "PREVIOUS_SEND_RECHECKED"
                     )
                 }
-                if (existing?.state == TaskState.COMPLETED)
-                    return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", existing.segments.size)
-                if (request.resumeOnly && (existing == null || existing.state == TaskState.PENDING))
+                var continuedTaskId: String? = null
+                if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
+                    val terminal = checkNotNull(existing)
+                    if (request.mode is MessageMode.Generated && data.hasPendingReply(scope, taskId)) {
+                        continuedTaskId = taskId
+                        taskId = UUID.randomUUID().toString()
+                        existing = null
+                    } else return@execution if (terminal.safetyTerminal)
+                        MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
+                    else MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", terminal.segments.size)
+                }
+                if (request.resumeOnly && existing == null && continuedTaskId == null &&
+                    (request.mode !is MessageMode.Generated || !data.hasPendingReply(scope, taskId)))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
                 if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
@@ -560,19 +567,21 @@ internal class MessageTransactionImpl(
                         existing.segments.count { it.state == SegmentState.CONFIRMED })
                 val generated = (request.mode as? MessageMode.Generated)
                     ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
-                val unread = generated?.unreadCount
-                val preview = generated?.latestIncomingPreview?.takeIf { unread == null }
+                val freshIntake = existing == null && continuedTaskId == null && !request.resumeOnly
+                val unread = generated?.unreadCount?.takeIf { freshIntake }
+                val preview = generated?.latestIncomingPreview?.takeIf { freshIntake && unread == null }
                 val initial = frame(auth, taskId,
                     if (existing?.state == TaskState.FAILED) "DRAFT_RECOVERY" else "INITIAL",
                     unread, preview, replyRequested = generated != null)
                     ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
                 // A positively classified nontext-only visit needs neither composer nor AI.
                 if (generated != null && existing == null &&
-                    allUnreadNonText(initial.replyRows, generated.unreadCount)
+                    (allUnreadNonText(initial.replyRows, unread) || initial.replySettled && replyTargets(initial.replyRows).isEmpty())
                 ) {
                     if (!active(auth) || !runtime.isPageCurrent(auth, initial.page))
                         return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
-                    return@execution MessageResult(MessageOutcome.NO_REPLY, "UNREAD_NON_TEXT_ONLY")
+                    return@execution MessageResult(MessageOutcome.NO_REPLY,
+                        if (initial.replySettled) "REPLY_RANGE_SETTLED" else "UNREAD_NON_TEXT_ONLY")
                 }
                 val mode = request.mode
                 // A new fixed reply retains its original composer gate. Saved
@@ -582,32 +591,34 @@ internal class MessageTransactionImpl(
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
                 if (existing?.state != TaskState.FAILED) {
-                    val trigger: MessageEvidence?
-                    when (mode) {
-                        is MessageMode.Fixed -> {
-                            trigger = null
-                        }
+                    val targets = when (mode) {
+                        is MessageMode.Fixed -> emptyList()
                         is MessageMode.Generated -> {
-                            trigger = unreadTrigger(initial.replyRows)
-                                ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_UNREAD_TEXT_NOT_PROVEN")
-                            val unreadIds = initial.replyRows.mapNotNull { it.stableMessageId }.toSet()
+                            val selected = replyTargets(initial.replyRows)
+                            if (selected.isEmpty())
+                                return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_UNREAD_TEXT_NOT_PROVEN")
+                            val selectedTargets = selected.map {
+                                BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision)
+                            }
+                            val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
                             val stored = initial.context
                             context = if (mode.includeHistory && initial.existingContact) stored
-                            else stored.filter { it.current && it.stableMessageId in unreadIds }
+                            else stored.filter { it.stableMessageId in ids }
                             replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
                                 val message = context[index]
                                 message.direction == Direction.INCOMING &&
-                                    message.stableMessageId == trigger.stableMessageId &&
-                                    message.contentRevision == trigger.contentRevision
+                                    selectedTargets.any {
+                                        it.messageId == message.stableMessageId && it.revision == message.contentRevision
+                                    }
                             }
-                            if (replyTargetIndices.size != 1)
+                            if (replyTargetIndices.size != selectedTargets.size)
                                 return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
+                            selectedTargets
                         }
                     }
-
-                    existing = data.enqueue(ReplyRequest(scope, taskId, trigger?.let {
-                        listOf(BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision))
-                    }.orEmpty()))
+                    if (existing?.state == TaskState.PENDING && existing.request.replyTargets.toSet() != targets.toSet())
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
+                    existing = data.enqueue(ReplyRequest(scope, taskId, targets), continuedTaskId)
                     taskId = checkNotNull(existing).request.taskId
                 }
                 // enqueue may bind this visit to an earlier canonical FAILED task.
@@ -615,6 +626,7 @@ internal class MessageTransactionImpl(
                 // checkpoint and resume path, never a second model request.
                 val task = checkNotNull(existing)
                 if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(auth, taskId)
+                if (task.safetyTerminal) return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
                 if (task.state == TaskState.COMPLETED)
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
                 val owner: String
@@ -648,6 +660,7 @@ internal class MessageTransactionImpl(
                     if (!acquired.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
                     owner = checkNotNull(acquired.task.claimId)
                     claim = owner
+                    var generation: ReplyTask.Generation? = null
                     val draft = when (mode) {
                         is MessageMode.Fixed -> listOf(mode.text)
                         is MessageMode.Generated -> {
@@ -657,7 +670,7 @@ internal class MessageTransactionImpl(
                                         if (it.direction ==
                                             Direction.INCOMING
                                         ) AiRole.USER else AiRole.ASSISTANT,
-                                        it.text
+                                        it.text, it.precedingText
                                     )
                                 }, replyTargetIndices
                             )
@@ -685,9 +698,27 @@ internal class MessageTransactionImpl(
                                     reason to outcome
                                 })
                             }
-                            if (decision is AiResult.Failure)
+                            if (decision is AiResult.Failure) {
+                                if (decision.code == AiError.SAFETY_BLOCKED &&
+                                    (decision.blockedTargetIndices.isNotEmpty() || decision.attempts > 0)) {
+                                    val inputRejected = decision.blockedTargetIndices.isNotEmpty()
+                                    if (inputRejected && !replyTargetIndices.containsAll(decision.blockedTargetIndices))
+                                        return@execution failKnown("AI_INVALID_TARGET_EVIDENCE", MessageOutcome.FAILED)
+                                    val rejected = if (inputRejected) context.indices
+                                        .filter { it in decision.blockedTargetIndices }
+                                        .map { checkNotNull(context[it].stableMessageId) }
+                                    else task.request.replyTargets.map { it.messageId }
+                                    data.rejectGeneration(scope, taskId, owner,
+                                        if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
+                                        else ReplyTask.Generation.SAFETY_REJECTED, rejected)
+                                    claim = null
+                                    return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
+                                }
                                 return@execution failKnown("AI_" + decision.code.name, MessageOutcome.FAILED)
+                            }
                             decision as AiResult.Decision
+                            generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
+                                else ReplyTask.Generation.REMOTE
                             decision.draft
                                 .lines()
                                 .filter { it.isNotBlank() }
@@ -698,7 +729,7 @@ internal class MessageTransactionImpl(
                         return@execution failKnown("INVALID_DRAFT", MessageOutcome.FAILED)
                     segments = data
                         .prepare(
-                            scope, taskId, owner, draft, initial.baseline, initial.projection
+                            scope, taskId, owner, draft, initial.baseline, initial.projection, generation
                         ).segments
                 }
                 var expected = initial

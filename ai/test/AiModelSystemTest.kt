@@ -467,7 +467,15 @@ class AiModelSystemTest {
                 AiMessage(AiRole.USER, "现在有空吗"),
                 AiMessage(AiRole.ASSISTANT, "我在休息"))
             val invalidTarget = AiRequest("blocked-middle", "task", interleaved, setOf(0, 3)) { true }
-            assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(invalidTarget) as AiResult.Failure).code)
+            val veto = f.system.generate(invalidTarget) as AiResult.Failure
+            assertEquals(AiError.SAFETY_BLOCKED, veto.code)
+            assertEquals(setOf(0), veto.blockedTargetIndices)
+            assertEquals(0, veto.attempts)
+            val omittedPredecessor = AiRequest("local-predecessor", "task",
+                listOf(AiMessage(AiRole.USER, "962135", "验证码")), setOf(0)) { true }
+            val adjacentVeto = f.system.generate(omittedPredecessor) as AiResult.Failure
+            assertEquals(AiError.SAFETY_BLOCKED, adjacentVeto.code)
+            assertEquals(setOf(0), adjacentVeto.blockedTargetIndices)
             assertEquals(3, f.payloads.size)
             f.replies += f.reply()
             val targets = mutableSetOf(1, 3)

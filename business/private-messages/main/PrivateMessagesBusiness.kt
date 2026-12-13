@@ -479,7 +479,7 @@ internal class PrivateMessagesBusiness(
                     // A failed cleanup preserves the durable visit for later recovery.
                     val cleared = runCatching {
                         val actual = visits().singleOrNull { it.taskId == active.visit.taskId }
-                        actual == null || data.clearVisit(actual)
+                        actual == null || data.clearVisit(actual, completed = true)
                     }.getOrDefault(false)
                     if (!cleared) traversal.defer()
                 } else traversal.defer()
