@@ -1,8 +1,8 @@
-name: Freedom CI
+name: Freedom CI — P01-C navigation timing audit
 
 on:
   push:
-    branches: [main, work/ci-efficiency-p01-20261213]
+    branches: [audit/ci-efficiency-p01c-20261213]
   workflow_dispatch:
 
 permissions:
@@ -35,8 +35,12 @@ jobs:
         run: python3 tools/architecture/verify.py
 
   test:
-    name: "Groups 2–3 — Action safety and business closures"
+    name: "T2-R full test (${{ matrix.mode }})"
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline, wait-profile]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -59,18 +63,130 @@ jobs:
           key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
           restore-keys: |
             ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
+      - name: Prepare T2-R JVM wait recording for all test tasks
+        if: ${{ matrix.mode == 'wait-profile' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t2r-jfr"
+          cat > "$RUNNER_TEMP/t2r-waits.init.gradle" <<'GRADLE'
+          gradle.beforeProject { p ->
+              p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { task ->
+                  def dir = new File(System.getenv('RUNNER_TEMP'), 't2r-jfr/' + p.path.replace(':', '_') + '/' + task.name)
+                  dir.mkdirs()
+                  task.jvmArgs("-XX:StartFlightRecording=settings=" + new File(System.getenv("RUNNER_TEMP"), "t2r-waits.jfc").absolutePath + ",dumponexit=true,filename=" + dir.absolutePath)
+              }
+          }
+          GRADLE
+          jfr configure --input profile.jfc --output "$RUNNER_TEMP/t2r-waits.jfc" 'jdk.ThreadSleep#enabled=true' 'jdk.ThreadSleep#threshold=1ms' 'jdk.ThreadPark#enabled=true' 'jdk.ThreadPark#threshold=10ms' 'jdk.JavaMonitorWait#enabled=true' 'jdk.JavaMonitorWait#threshold=10ms' 'jdk.InitialEnvironmentVariable#enabled=false' 'jdk.InitialSystemProperty#enabled=false'
       - name: Run all current module tests
-        # Re-execute each test task, while allowing compilation and resource cache hits.
-        run: gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
+        # Keep all existing tasks, execution flags and assertions.
+        env:
+          TRIAL_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [[ "$TRIAL_MODE" == wait-profile ]]; then extra+=(--init-script "$RUNNER_TEMP/t2r-waits.init.gradle"); fi
+          /usr/bin/time -f "T2R_TEST_ELAPSED_SECONDS=%e" gradle --no-daemon --profile "${extra[@]}" --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Verify real compiler rejects forbidden cross-module access
-        run: python3 tools/architecture/verify.py --compile-boundary-probe
+        run: /usr/bin/time -f "T2R_PROBE_ELAPSED_SECONDS=%e" python3 tools/architecture/verify.py --compile-boundary-probe
+      - name: Record T2-R test case and module timing evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import csv, pathlib, xml.etree.ElementTree as ET
+          from collections import defaultdict
+          out = pathlib.Path("build/ci-efficiency-evidence")
+          out.mkdir(parents=True, exist_ok=True)
+          rows = []
+          totals = defaultdict(lambda: [0, 0.0, 0, 0, 0])
+          for file in sorted(pathlib.Path(".").glob("**/build/test-results/**/TEST-*.xml")):
+              module = file.as_posix().split("/build/test-results/")[0]
+              for case in ET.parse(file).getroot().iter("testcase"):
+                  sec = float(case.get("time", "0"))
+                  status = next((x for x in ("failure", "error", "skipped") if case.find(x) is not None), "passed")
+                  rows.append((module, case.get("classname"), case.get("name"), sec, status))
+                  value = totals[module]
+                  value[0] += 1
+                  value[1] += sec
+                  if status in ("failure", "error", "skipped"):
+                      value[("failure", "error", "skipped").index(status) + 2] += 1
+          rows.sort(key=lambda row: row[3], reverse=True)
+          with (out / "testcases.tsv").open("w", newline="") as f:
+              w = csv.writer(f, delimiter="\t")
+              w.writerow(["module", "class", "case", "seconds", "status"])
+              w.writerows(rows)
+          with (out / "modules.tsv").open("w", newline="") as f:
+              w = csv.writer(f, delimiter="\t")
+              w.writerow(["module", "count", "sum_seconds", "failures", "errors", "skipped"])
+              for module, values in sorted(totals.items(), key=lambda row: row[1][1], reverse=True):
+                  w.writerow([module, *values])
+                  print("T2R_MODULE", module, *values)
+          for module, cls, case, sec, status in rows[:50]:
+              print(f"T2R_CASE {sec:.3f}s {cls}.{case} [{status}]")
+          if not rows:
+              raise SystemExit("Missing test result evidence")
+          PY
+      - name: Summarize T2-R JVM wait recordings
+        if: ${{ always() && matrix.mode == 'wait-profile' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections, csv, json, os, pathlib, re, subprocess
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t2r-jfr"
+          out = pathlib.Path("build/ci-efficiency-evidence")
+          out.mkdir(parents=True, exist_ok=True)
+          totals = collections.defaultdict(lambda: [0, 0.0, 0.0])
+          coverage = collections.Counter()
+          files = sorted(root.rglob("*.jfr"))
+          if not files:
+              raise SystemExit("Missing JVM recordings")
+          for file in files:
+              module, task = file.relative_to(root).parts[:2]
+              coverage[(module, task)] += 1
+              raw = subprocess.check_output(["jfr", "print", "--json", "--events", "jdk.ThreadSleep,jdk.ThreadPark,jdk.JavaMonitorWait", "--stack-depth", "64", str(file)], text=True)
+              for event in json.loads(raw)["recording"]["events"]:
+                  v = event["values"]
+                  duration = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", v.get("duration") or "")
+                  if not duration:
+                      continue
+                  h, m, sec = duration.groups()
+                  elapsed = int(h or 0)*3600 + int(m or 0)*60 + float(sec or 0)
+                  stack = []
+                  for frame in (v.get("stackTrace") or {}).get("frames") or []:
+                      method = frame.get("method") or {}
+                      owner = (method.get("type") or {}).get("name", "").replace("/", ".")
+                      if owner.startswith("com.freedom."):
+                          stack.append(owner + "." + method.get("name", "?") + ":" + str(frame.get("lineNumber", -1)))
+                  key = (module, task, event["type"], " <- ".join(stack[:8]) or "(no application frame)")
+                  row = totals[key]
+                  row[0] += 1
+                  row[1] += elapsed
+                  row[2] = max(row[2], elapsed)
+          rows = sorted(totals.items(), key=lambda item: item[1][1], reverse=True)
+          with (out / "jvm-wait-stacks.tsv").open("w", newline="") as f:
+              w = csv.writer(f, delimiter="\t")
+              w.writerow(["module", "task", "event", "stack", "count", "sum_seconds", "max_seconds"])
+              for key, value in rows:
+                  w.writerow([*key, *value])
+          with (out / "jfr-coverage.tsv").open("w", newline="") as f:
+              w = csv.writer(f, delimiter="\t")
+              w.writerow(["module", "task", "recordings"])
+              for key, count in sorted(coverage.items()):
+                  w.writerow([*key, count])
+                  print("T2R_JFR_COVERAGE", *key, count)
+          print(f"T2R_RECORDINGS={len(files)} T2R_WAIT_STACKS={len(rows)}")
+          for key, value in [r for r in rows if r[0][-1] != "(no application frame)"][:80]:
+              print(f"T2R_WAIT {key[0]} {key[1]} {key[2]} count={value[0]} total={value[1]:.3f}s max={value[2]:.3f}s {key[3]}")
+          if not rows:
+              raise SystemExit("Missing JVM wait events")
+          PY
       - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gradle-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          name: T2R-test-reports-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             gesture/build/test-results/**
             gesture/build/reports/tests/**
@@ -108,6 +224,8 @@ jobs:
             ocr-plugin/build/reports/tests/**
             app/build/test-results/**
             app/build/reports/tests/**
+            build/reports/profile/**
+            build/ci-efficiency-evidence/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -186,7 +304,7 @@ jobs:
           if [[ "$BUILD_TARGET" != app ]]; then
             tasks+=( :ocr-plugin:assembleDebug )
           fi
-          gradle --no-daemon --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" "${tasks[@]}"
+          /usr/bin/time -f "T2R_APK_ELAPSED_SECONDS=%e" gradle --no-daemon --profile --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" "${tasks[@]}"
       - name: Verify app graph does not include OCR SDK/model preparation
         if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
         shell: bash
@@ -244,6 +362,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+      - name: Upload T2-R APK Gradle timing
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: T2R-apk-profile-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/reports/profile/**
+          if-no-files-found: warn
+          retention-days: 14
       - name: Remove temporary development keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/freedom-dev.keystore"
