@@ -24,19 +24,11 @@ import java.util.concurrent.FutureTask
 class RuntimeAuthorizationTest {
     private open class Transaction(override val id: String) : RuntimeTransaction {
         val pages = CopyOnWriteArrayList<PageSnapshot>()
-        private val firstPage = CountDownLatch(1)
         val receipts = CopyOnWriteArrayList<RuntimeActionReceipt>()
         val drained = CopyOnWriteArrayList<String>()
         override fun onActionResult(receipt: RuntimeActionReceipt) { receipts += receipt }
         override fun onActionChannelReleased(actionId: String) { drained += actionId }
-        override fun onPage(snapshot: PageSnapshot) {
-            pages += snapshot
-            firstPage.countDown()
-        }
-        fun awaitFirstPage() {
-            assertTrue("Expected first page delivery", firstPage.await(5, TimeUnit.SECONDS))
-            assertTrue(pages.isNotEmpty())
-        }
+        override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
         fun version() = pages.last().version
     }
 
@@ -107,7 +99,7 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.register(business))
             assertTrue(steps.isEmpty())
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             assertTrue(steps.isEmpty())
             eligible.set(true)
             source.event()
@@ -237,7 +229,7 @@ class RuntimeAuthorizationTest {
                 it.faultConfirmed && it.faultContext != null } }
             source.failure = null
             source.event()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             // The runtime proves actual recovery; the archive labels are observer-owned.
             assertTrue(facts.any { it.kind == RuntimeFactKind.PAGE_AVAILABLE &&
                 it.outcome == RuntimeFactOutcome.SUCCESS && !it.faultConfirmed &&
@@ -635,7 +627,7 @@ class RuntimeAuthorizationTest {
             await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
             val auth = checkNotNull(runtime.authorizeChild(root, first.version(), child) { _, _ -> })
-            child.awaitFirstPage()
+            await { child.pages.isNotEmpty() }
             val before = child.version()
             source.rootId = "child-page"
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
@@ -687,7 +679,7 @@ class RuntimeAuthorizationTest {
                 if (withChild) {
                     val child = Transaction("child")
                     checkNotNull(runtime.authorizeChild(root, first.version(), child) { _, _ -> })
-                    child.awaitFirstPage()
+                    await { child.pages.isNotEmpty() }
                 }
                 source.rootId = "second-page"
                 source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
@@ -849,7 +841,7 @@ class RuntimeAuthorizationTest {
             }
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val rect = ScreenRect(10, 10, 30, 30)
             val request = GestureIntentRequest("drain-fault", GestureIntent.Tap(rect, rect, 100),
@@ -960,7 +952,7 @@ class RuntimeAuthorizationTest {
                 runtime.register(second)
                 runtime.register(third)
                 runtime.start()
-                first.awaitFirstPage()
+                await { first.pages.isNotEmpty() }
                 val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
                 val rect = ScreenRect(10, 10, 30, 30)
                 val request = GestureIntentRequest("closing", GestureIntent.Tap(rect, rect, 90),
@@ -994,7 +986,7 @@ class RuntimeAuthorizationTest {
             val nested = Transaction("nested")
             runtime.register(rootBusiness)
             runtime.start()
-            rootBusiness.awaitFirstPage()
+            await { rootBusiness.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(rootBusiness.id) as Admission.Granted).lease
             val rootResults = mutableListOf<ChildAuthorization>()
             val childResults = mutableListOf<ChildAuthorization>()
@@ -1005,7 +997,7 @@ class RuntimeAuthorizationTest {
             assertFalse(runtime.isCurrent(root))
             assertTrue(runtime.isCurrent(first))
             assertFalse(runtime.release(root))
-            child.awaitFirstPage()
+            await { child.pages.isNotEmpty() }
             val second = runtime.authorizeChild(first, child.version(), nested) { auth, _ ->
                 assertFalse(runtime.isCurrent(first))
                 childResults += auth
@@ -1013,7 +1005,7 @@ class RuntimeAuthorizationTest {
             assertFalse(runtime.isCurrent(first))
             assertTrue(runtime.isCurrent(second))
             assertFalse(runtime.isCurrent(second.copy()))
-            nested.awaitFirstPage()
+            await { nested.pages.isNotEmpty() }
             // Reporting is optional and cannot change the real leaf or parent result.
             runtime.reportPageFact(second, "PAGE_MATCH_UNCONFIRMED", RuntimeFactNature.ANOMALY)
             runtime.reportPageFact(second.copy(), "PAGE_MATCH_UNCONFIRMED", RuntimeFactNature.FAULT)
@@ -1064,18 +1056,18 @@ class RuntimeAuthorizationTest {
             val returned = mutableListOf<Pair<ChildAuthorization, ChildResult>>()
             assertTrue(runtime.register(business))
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val first = checkNotNull(runtime.authorizeChild(root, business.version(), child) { auth, result ->
                 assertFalse(runtime.isCurrent(root))
                 returned += auth to result
             })
-            child.awaitFirstPage()
+            await { child.pages.isNotEmpty() }
             val second = checkNotNull(runtime.authorizeChild(first, child.version(), nested) { auth, result ->
                 assertFalse(runtime.isCurrent(first))
                 returned += auth to result
             })
-            nested.awaitFirstPage()
+            await { nested.pages.isNotEmpty() }
             assertTrue(runtime.isCurrent(second))
             assertFalse(runtime.isCurrent(first))
             assertFalse(runtime.isCurrent(root))
@@ -1446,10 +1438,10 @@ class RuntimeAuthorizationTest {
             val child = Transaction("child")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val authorization = runtime.authorizeChild(root, business.version(), child) { _, _ -> }!!
-            child.awaitFirstPage()
+            await { child.pages.isNotEmpty() }
             val rect = ScreenRect(10, 10, 30, 30)
             val request = GestureIntentRequest("test-action", GestureIntent.Tap(rect, rect, 100),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
@@ -1511,7 +1503,7 @@ class RuntimeAuthorizationTest {
             await { business.pages.lastOrNull() === returnedPage }
             val nextChild = Transaction("next")
             val next = runtime.authorizeChild(root, business.version(), nextChild) { _, _ -> }!!
-            nextChild.awaitFirstPage()
+            await { nextChild.pages.isNotEmpty() }
             val unknownRequest = request.copy(id = "unknown-action")
             assertEquals(ActionResult.Submitted(unknownRequest.id),
                 runtime.submitAction(next, nextChild.version(), unknownRequest, locateTarget = fixtureActionTarget(source.rootId, rect)))
@@ -1661,7 +1653,7 @@ class RuntimeAuthorizationTest {
             val business = Business("root")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             assertFalse(runtime.release(root.copy(), RuntimeRoundOutcome.COMPLETE))
             assertTrue(runtime.release(root, RuntimeRoundOutcome.DEFERRED))
@@ -1704,7 +1696,7 @@ class RuntimeAuthorizationTest {
                 runtime.register(business)
                 runtime.register(competitor)
                 runtime.start()
-                business.awaitFirstPage()
+                await { business.pages.isNotEmpty() }
                 val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
                 val original = business.pages.last()
                 val admissions = ownerAdmissions
@@ -1827,7 +1819,7 @@ class RuntimeAuthorizationTest {
                 val business = Business("send-owner")
                 runtime.register(business)
                 runtime.start()
-                business.awaitFirstPage()
+                await { business.pages.isNotEmpty() }
                 val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
                 val original = business.pages.last()
                 val rect = ScreenRect(75, 40, 95, 60)
@@ -1871,7 +1863,7 @@ class RuntimeAuthorizationTest {
             val business = Business("root")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val rect = ScreenRect(10, 10, 30, 30)
             val request = GestureIntentRequest("guarded", GestureIntent.Tap(rect, rect, 100),
@@ -1918,7 +1910,7 @@ class RuntimeAuthorizationTest {
             val business = Business("reserved-page")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val page = business.pages.last()
             val rect = ScreenRect(10, 10, 30, 30)
@@ -1984,7 +1976,7 @@ class RuntimeAuthorizationTest {
                 val business = Business("submission-facts")
                 runtime.register(business)
                 runtime.start()
-                business.awaitFirstPage()
+                await { business.pages.isNotEmpty() }
                 val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
                 pauseScheduledObservation(runtime).use {
                     val page = business.pages.last()
@@ -2056,7 +2048,7 @@ class RuntimeAuthorizationTest {
             val business = Business("root")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val page = business.pages.last()
             val op = EditorOperation.Read
@@ -2106,7 +2098,7 @@ class RuntimeAuthorizationTest {
             val business = Business("root")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val rect = ScreenRect(10, 10, 90, 90)
             val trajectory = ScreenRect(40, 20, 50, 80)
@@ -2202,7 +2194,7 @@ class RuntimeAuthorizationTest {
             val auth = checkNotNull(runtime.authorizeChild(root, first.version(), child) { _, _ ->
                 error("revoked child cannot return a completed result")
             })
-            child.awaitFirstPage()
+            await { child.pages.isNotEmpty() }
             source.rootId = "child-page"
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             source.event(revision = source.state.windowRevision)
@@ -2309,7 +2301,7 @@ class RuntimeAuthorizationTest {
             val business = Business("root")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val rect = ScreenRect(10, 10, 90, 90)
             val trajectory = ScreenRect(40, 20, 50, 80)
@@ -2448,12 +2440,12 @@ class RuntimeAuthorizationTest {
             val child = Transaction("child")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val authorization = runtime.authorizeChild(root, business.version(), child) { _, _ ->
                 error("revoked child must not report success")
             }!!
-            child.awaitFirstPage()
+            await { child.pages.isNotEmpty() }
             val oldVersion = child.version()
             source.state = source.state.copy(bound = false, initialized = false, connectionGeneration = 2)
             assertFalse(runtime.isCurrent(authorization))
@@ -2482,7 +2474,7 @@ class RuntimeAuthorizationTest {
         PublicRuntimeImpl(source).use { runtime ->
             val business = Business("editor-business")
             runtime.register(business); runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val page = business.pages.last()
             val op = EditorOperation.Replace("", "你好")
@@ -2514,7 +2506,7 @@ class RuntimeAuthorizationTest {
         PublicRuntimeImpl(next).use { runtime ->
             val business = Business("editor-business")
             runtime.register(business); runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val page = business.pages.last()
             val op = EditorOperation.Replace("", "你好")
@@ -2537,7 +2529,7 @@ class RuntimeAuthorizationTest {
             runtime.installRuntimeFactSink { facts += it }
             val business = Business("capture")
             runtime.register(business); runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val page = business.pages.last()
             val region = ScreenBounds(10, 10, 40, 40)
@@ -2578,7 +2570,7 @@ class RuntimeAuthorizationTest {
             runtime.installRuntimeFactSink { facts += it }
             val business = Business("capture-admission")
             runtime.register(business); runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val page = business.pages.last()
             val region = ScreenBounds(10, 10, 40, 40)
@@ -2617,7 +2609,7 @@ class RuntimeAuthorizationTest {
             val business = Business("fault-scene")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             assertTrue(facts.filter { it.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.PAGE_AVAILABLE, RuntimeFactKind.ADMISSION) }
                 .all { it.faultContext == null })
@@ -2677,7 +2669,7 @@ class RuntimeAuthorizationTest {
         PublicRuntimeImpl(source).use { runtime ->
             val business = Business("coordinates")
             runtime.register(business); runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val coordinates = GestureCoordinateContext(0, 100, 100, 1f, 0)
             val engine = object : GestureApi {
@@ -2721,7 +2713,7 @@ class RuntimeAuthorizationTest {
             val business = Business("editor-business")
             runtime.register(business)
             runtime.start()
-            business.awaitFirstPage()
+            await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             val page = business.pages.last()
             val op = EditorOperation.Replace("", "A")
