@@ -5149,25 +5149,40 @@ class ObservationTest {
         val id = UUID.randomUUID().toString()
         val session = File(root, "sessions/$id").apply { mkdirs() }
         File(session, "session.sealed").writeText("sealed\n")
+        File(session, "segments.format").writeText("global-segments-v2\n")
+        // Cancellation is not a legacy migration test. Seed the existing global layout.
+        val normal = File(root, "normal").apply { mkdirs() }
         val sample = ObservationEvent(1, UUID.randomUUID().toString(), id, 1, 10, 1, ObservationLevel.INFO,
             "test", "sample", ObservationResult.SUCCESS, null, "x".repeat(1800), ObservationCorrelation(), null,
             emptyMap(), null, null, null, emptyList())
-        File(session, "normal-00000000000000000001.jsonl").writeText(buildString {
+        File(normal, "$id--normal-00000000000000000001.jsonl").writeText(buildString {
             repeat(1200) { index -> append(ObservationCodec.encode(sample.copy(eventId = UUID.randomUUID().toString(), sequence = index + 1L))).append('\n') }
         })
         val observation = Observation(root, FakeClock())
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (observation.recoveryReport().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
-        val done = CountDownLatch(1)
-        val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
-        val handle = observation.export { result.set(it); done.countDown() }
-        handle.close()
-        assertTrue(done.await(5, TimeUnit.SECONDS))
-        assertEquals(ObservationExportStatus.CANCELLED, result.get().status)
-        assertTrue(File(root, "export").listFiles().orEmpty().none { it.name.endsWith(".partial") })
-        observation.close()
-        assertTrue("observation writer did not terminate", observation.awaitTermination())
-        root.deleteRecursively()
+        try {
+            // A recovery report for this exact nonempty session is expected. Do not
+            // silently continue after the deadline with an empty or invalid fixture.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.recoveryReport().none { it.sessionId == id } &&
+                System.nanoTime() < deadline) Thread.sleep(5)
+            val recovered = observation.recoveryReport().single { it.sessionId == id }
+            assertEquals(ObservationExitState.NORMAL, recovered.state)
+            assertEquals(1200, recovered.recoveredEvents)
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            val handle = observation.export { result.set(it); done.countDown() }
+            handle.close()
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertEquals(ObservationExportStatus.CANCELLED, result.get().status)
+            assertNull(result.get().file)
+            assertTrue(File(root, "export").listFiles().orEmpty().none {
+                it.name.endsWith(".partial") || it.name.endsWith(".zip")
+            })
+        } finally {
+            observation.close()
+            assertTrue("observation writer did not terminate", observation.awaitTermination())
+            root.deleteRecursively()
+        }
     }
 
     @Test fun closeRequestsShutdownWithoutWaitingForBlockedWriter() {
