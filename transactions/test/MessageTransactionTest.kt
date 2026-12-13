@@ -36,6 +36,16 @@ class MessageTransactionTest {
         assertSame(sent, newOutgoing(baseline(a, b), listOf(b, sent), messageHash("回复")))
         assertNull(newOutgoing(baseline(a, b), listOf(a, b), messageHash("回复")))
         assertNull(newOutgoing(baseline(a, b), listOf(sent), messageHash("回复")))
+        val x = row("x", "新来信", 2, Direction.INCOMING)
+        val reply = row("c", "回复", 3)
+        val y = row("y", "秒回", 4, Direction.INCOMING)
+        assertSame(reply, newOutgoing(baseline(a, b), listOf(a, b, x, reply, y), messageHash("回复")))
+        assertSame(reply, newOutgoing(baseline(a, b), listOf(b, x, reply, y), messageHash("回复")))
+        assertSame(sent, newOutgoing(baseline(a, b), listOf(a, b, sent, y), messageHash("回复")))
+        assertNull(newOutgoing(baseline(a, b), listOf(b, x, reply, row("z", "外部发送", 5)), messageHash("回复")))
+        assertNull(newOutgoing(baseline(a, b), listOf(b, x, reply, a), messageHash("回复")))
+        assertNull(newOutgoing(baseline(a, b), listOf(x, reply), messageHash("回复")))
+        assertNull(newOutgoing(baseline(), listOf(sent, y), messageHash("回复")))
         val lowScore = MessageEvidence("batch", 2, "visual-2", messageHash("回复"), "c",
             Direction.OUTGOING, "same-root", Kind.TEXT, Quality.VERIFIED, "回复", "回复", 1000L,
             null, ProjectionCoverage.COMPLETE, 0.50f)
@@ -311,6 +321,10 @@ class MessageTransactionTest {
         }
     }
 
+    @Test fun interleavedIncomingDoesNotInvalidateDraftOrHideReceipt() {
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, interleaved = true)
+    }
+
     private fun verifyOriginalDraftRecovery(
         includeHistory: Boolean,
         generateFirst: Boolean = false,
@@ -319,7 +333,8 @@ class MessageTransactionTest {
         reportFacts: Boolean = true,
         reportUi: Boolean = false,
         fixedMode: Boolean = false,
-        submissionMode: String = "ACCEPTED"
+        submissionMode: String = "ACCEPTED",
+        interleaved: Boolean = false
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -355,10 +370,13 @@ class MessageTransactionTest {
                 ScreenBounds(10, y + 5, 70, y + 65), "android.widget.RelativeLayout")
             return node("message_root", box, "android.widget.RelativeLayout", listOf(content, avatar))
         }
+        var additionalIncoming = false
         fun chat(hasEditor: Boolean, sent: Boolean = false, decorated: Boolean = false,
                  partial: Boolean = partialFields): PageSnapshot {
             val rows = listOf(message(120, "来信", true)) +
-                if (sent) listOf(message(220, "回", false)) else emptyList()
+                (if (additionalIncoming) listOf(message(220, "新来信", true)) else emptyList()) +
+                (if (sent) listOf(message(if (additionalIncoming) 320 else 220, "回", false)) else emptyList()) +
+                (if (sent && interleaved) listOf(message(420, "秒回", true)) else emptyList())
             val list = node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
                 "androidx.recyclerview.widget.RecyclerView", rows)
             val toolbar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
@@ -371,6 +389,13 @@ class MessageTransactionTest {
             return if (partial) fieldSample(full, "unrelated_caption", classCut = "unrelated_caption") else full
         }
         val proof = ConversationProof(scope, true, true)
+        if (interleaved) {
+            val before = MessageParser.parse(chat(true))
+            additionalIncoming = true
+            assertTrue(sendBoundaryCurrent(before, MessageParser.parse(chat(true)), setOf(0), false))
+            assertFalse(sendBoundaryCurrent(before, MessageParser.parse(chat(true, sent = true)), setOf(0), false))
+            additionalIncoming = false
+        }
         val first = restart()
         if (!generateFirst) {
             val raw = checkNotNull(bindObservation(MessageParser.parse(chat(true)), proof, scope,
@@ -380,7 +405,7 @@ class MessageTransactionTest {
             first.enqueue(ReplyRequest(scope, "original", listOf(BaselineRow(checkNotNull(incoming.stableMessageId), incoming.contentRevision))))
             val claimed = first.claim(scope, "original").task
             first.prepare(scope, "original", checkNotNull(claimed.claimId), listOf("回"),
-                baseline(incoming), continuationProjection(admitted.rows), ReplyTask.Generation.REMOTE)
+                baseline(incoming), checkNotNull(first.draftBasis(scope, "original", baseline(incoming))), ReplyTask.Generation.REMOTE)
             first.failBeforeDispatch(scope, "original", checkNotNull(claimed.claimId))
         }
         val recoveryVisit = if (fixedMode) null else first.bindVisit(first.rememberVisit(VisitCheckpoint("parent", scope.platform,
@@ -532,6 +557,7 @@ class MessageTransactionTest {
                             preparedThisInvocation = true
                             assertEquals(TaskState.EXECUTING, result.state)
                             assertEquals(result.segments, checkNotNull(data.task(scope, taskId)).segments)
+                            additionalIncoming = interleaved
                             source.display(chat(!deferGenerated))
                         }
                         return result
@@ -686,16 +712,20 @@ class MessageTransactionTest {
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.TASK_CLAIMED })
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.DRAFT_PREPARED })
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
-                assertTrue(revisionDuringReuse)
+                if (!interleaved) assertTrue(revisionDuringReuse)
                 assertEquals(TaskState.COMPLETED, data.task(scope, visit.taskId)!!.state)
                 assertEquals(ReplyTask.Generation.REMOTE, data.task(scope, visit.taskId)!!.generation)
                 assertEquals(1, data.task(scope, visit.taskId)!!.completedReplyTargets.size)
                 if (reportFacts) {
                     assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })
                     val preWrite = facts.filter { it.framePhase in setOf("BEFORE_INPUT", "BEFORE_SEND") }
-                    assertTrue(preWrite.any { it.reason == "FRAME_STALE_AFTER_ALIGN" })
-                    assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)
-                    assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })
+                    if (interleaved) {
+                        assertTrue(preWrite.any { it.reason == "FRAME_MESSAGES_ALIGNED" })
+                    } else {
+                        assertTrue(preWrite.any { it.reason == "FRAME_STALE_AFTER_ALIGN" })
+                        assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)
+                        assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })
+                    }
                     assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
                     assertTrue(facts.filter { it.reason == "FRAME_MESSAGES_REUSED" }.all { it.normalProgressEvidence })
                     assertTrue(facts.any { it.outcome == MessageOutcome.SENT && it.normalProgressEvidence })
@@ -718,8 +748,15 @@ class MessageTransactionTest {
                 } else {
                     assertTrue(visualFacts.isEmpty())
                 }
-                assertTrue(data.clearVisit(visit))
-                assertTrue(data.pendingVisits("parent", scope.platform).isEmpty())
+                if (interleaved) {
+                    assertTrue(data.clearVisit(visit, completed = true))
+                    assertTrue(data.pendingVisits("parent", scope.platform).isNotEmpty())
+                    assertTrue(data.hasPendingReply(scope, visit.taskId))
+                    assertTrue(restart().hasPendingReply(scope, visit.taskId))
+                } else {
+                    assertTrue(data.clearVisit(visit))
+                    assertTrue(data.pendingVisits("parent", scope.platform).isEmpty())
+                }
                 return
             }
 
@@ -889,16 +926,7 @@ class MessageTransactionTest {
 
     @Test fun changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend() {
         val first = partial("m1", "你好", 0)
-        val expected = continuationProjection(listOf(first))
-        assertEquals(expected, continuationProjection(listOf(partial("m1", "你好", 0))))
-        assertNotEquals(expected, continuationProjection(listOf(partial("m1", "你号", 0))))
-        assertNotEquals(expected, continuationProjection(listOf(row("m1", "e你好", 0,
-            Direction.INCOMING, Quality.PARTIAL))))
-        assertNotEquals(expected, continuationProjection(listOf(partial("m2", "你好", 0))))
-        assertNotEquals(expected, continuationProjection(listOf(partial("m1", "你好", 0, raw = "x你好"))))
-        assertNotEquals(expected, continuationProjection(listOf(partial("m1", "你好", 0, direction = Direction.OUTGOING))))
-        val second = partial("m2", "你好", 1)
-        assertNotEquals(continuationProjection(listOf(first, second)), continuationProjection(listOf(second, first)))
+        // Frozen-target projection checks now belong to ConversationDataTest.
         val outgoing = partial("new", "回复", 1, raw = "回复", direction = Direction.OUTGOING)
         assertNull(newOutgoing(baseline(first), listOf(first, outgoing), messageHash("回复")))
         assertNotNull(newOutgoing(baseline(first), listOf(first, row("new", "回复", 1)), messageHash("回复")))

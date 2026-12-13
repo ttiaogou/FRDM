@@ -456,6 +456,15 @@ class MessageParserTest {
             marks = listOf("message_layout_avatarcontainer"))), version = 2))
         assertNull(reuse(current = outgoing))
         assertEquals("OCR_REUSE_LOCAL_EVIDENCE_UNPROVEN", reasons.last())
+        // Receipt sampling may reuse fresh matched incoming pixels, never a previous outgoing result.
+        var receiptOcrCalls = 0
+        MessageVisualOcr.projectCurrent(fresh, fresh.rows.single(), previous(), fingerprint,
+            onFact = null, reuseIncomingOnly = true) { receiptOcrCalls++; result }
+        assertEquals(0, receiptOcrCalls)
+        val previousOutgoing = previous(MessageVisualOcr.update(outgoing.rows.single(), result, fingerprint))
+        MessageVisualOcr.projectCurrent(outgoing, outgoing.rows.single(), previousOutgoing, fingerprint,
+            onFact = null, reuseIncomingOnly = true) { receiptOcrCalls++; result }
+        assertEquals(1, receiptOcrCalls)
         val unresolved = MessageVisualOcr.update(first.rows.single(),
             ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED), fingerprint)
         assertNull(reuse(previous(unresolved)))

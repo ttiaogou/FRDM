@@ -658,6 +658,7 @@
         "receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision",
         "orderedSegmentsDoNotAdvanceUntilConfirmedAndKnownFailureResumesOnlyRemainder",
         "encryptedCodecRetainsOnlyUnconfirmedOriginalsAndContinuationAcrossRestart",
+        "draftBasisUsesFrozenTargetsAndOrderedHistoryAcrossRestart",
         "preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration",
         "failedDraftWriteDoesNotReportPreparedOrPermitUnstoredDispatch",
         "preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt",
@@ -693,6 +694,7 @@
       "report": "transactions/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.transactions.message.MessageTransactionTest",
       "cases": [
+        "interleavedIncomingDoesNotInvalidateDraftOrHideReceipt",
         "sendConfirmationRequiresNewStableOutgoingAfterExactTail",
         "verifiedOcrWrapOnlyJoinsIndependentCompleteLines",
         "sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision",

@@ -1256,7 +1256,7 @@ def independent_capability_boundary(root, paths):
                 "ConversationVisits": {"pendingVisits", "rememberVisit", "bindVisit", "clearVisit",
                     "lookupContactId", "rememberIdentity"},
                 "VisitRounds : ConversationVisits": {"roundCheckpoint", "commitRound"},
-                "ConversationReplies": {"reconcileLatest", "enqueue", "hasPendingReply", "task", "unknownTasks", "claim",
+                "ConversationReplies": {"reconcileLatest", "enqueue", "hasPendingReply", "draftBasis", "task", "unknownTasks", "claim",
                     "resumeKnownFailure", "prepare", "rejectGeneration", "recordInputProgress", "reserveDispatch", "confirm",
                     "unresolvedDispatch", "confirmNotDispatched", "failBeforeDispatch"},
             },

@@ -40,7 +40,8 @@ internal object MessageVisualOcr {
         ocr: OcrRecognition,
         previous: MessageObservation?,
         callerCurrent: () -> Boolean,
-        onRecognition: ((Int, String) -> Unit)?
+        onRecognition: ((Int, String) -> Unit)?,
+        reuseIncomingOnly: Boolean = false
     ): MessageObservation {
         fun fact(row: Int, reason: String) {
             onRecognition?.let { sink -> runCatching { sink(row, reason) } }
@@ -126,7 +127,8 @@ internal object MessageVisualOcr {
                     val digest = cropDigest(pixels, frame.windowIsolated)
                     fingerprint = digest
                     projectCurrent(native, row, previous, digest,
-                        onFact = onRecognition?.let { { reason: String -> fact(row.rowIndex, reason) } }) {
+                        onFact = onRecognition?.let { { reason: String -> fact(row.rowIndex, reason) } },
+                        reuseIncomingOnly = reuseIncomingOnly) {
                         ContentSeparation.project(pixels, recognize(full), ::recognize)
                     }
                 } catch (
@@ -210,9 +212,11 @@ internal object MessageVisualOcr {
         previous: MessageObservation?,
         digest: String,
         onFact: ((String) -> Unit)?,
+        reuseIncomingOnly: Boolean = false,
         recognize: () -> Projection
     ): Projection {
-        val reused = reusableProjection(native, row, previous, digest, onFact)
+        val source = previous.takeUnless { reuseIncomingOnly && row.direction != MessageDirection.INCOMING }
+        val reused = reusableProjection(native, row, source, digest, onFact)
         if (reused == null) return recognize()
         onFact?.invoke(if (reused.status == ProjectionStatus.PARTIAL) "OCR_REUSED_PARTIAL" else "OCR_REUSED")
         return reused

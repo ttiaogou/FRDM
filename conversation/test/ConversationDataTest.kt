@@ -861,6 +861,81 @@ class ConversationDataTest {
         assertNull(done.continuationBaseline)
     }
 
+    @Test fun draftBasisUsesFrozenTargetsAndOrderedHistoryAcrossRestart() {
+        val f = Fixture()
+        fun baseline(rows: List<MessageEvidence>) =
+            SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
+        val initial = f.observe(f.row(null, "前文"), f.row(null, "目标", 1),
+            f.row(null, "尾锚", 2), unreadCount = 2)
+        val old = baseline(initial.rows)
+        val t = f.claim(trigger = initial.rows[1])
+        val basis = checkNotNull(f.data.draftBasis(f.scope, "task", old))
+        f.data.prepare(f.scope, "task", t.claimId!!, listOf("回复", "继续"), old, basis, ReplyTask.Generation.REMOTE)
+        f.time++
+        val appended = f.observe(f.row(null, "尾锚", 0, "next"), f.row(null, "新信", 1, "next"))
+        assertEquals(basis, f.data.draftBasis(f.scope, "task", old))
+        f.data.failBeforeDispatch(f.scope, "task", t.claimId!!)
+        val restarted = f.restart()
+        assertEquals(basis, restarted.draftBasis(f.scope, "task", old))
+        val resumed = restarted.resumeKnownFailure(f.scope, "task", t.claimId!!).task
+        val ticket = restarted.reserveDispatch(f.scope, "task", resumed.claimId!!, 0, "回复", "dispatch", baseline(appended.rows))
+        f.time++
+        val after = checkNotNull(restarted.reconcileLatest(f.scope, listOf(
+            f.row(null, "新信", 0, "sent"), f.row(null, "插入来信", 1, "sent"),
+            f.row(null, "回复", 2, "sent", direction = Direction.OUTGOING),
+            f.row(null, "秒回", 3, "sent"))))
+        val sent = after.rows[2]
+        val receipt = SendReceipt("receipt", checkNotNull(sent.stableMessageId), sent.contentRevision, "回复")
+        val actual = baseline(after.rows)
+        val wrong = SendBaseline(actual.rows.dropLast(1) + BaselineRow("not-observed", hashText("x")))
+        fails(DataError.INVALID_EVIDENCE) { restarted.confirm(ticket, receipt, wrong, basis) }
+        val confirmed = restarted.confirm(ticket, receipt, actual, basis)
+        assertEquals(SegmentState.CONFIRMED, confirmed.segments[0].state)
+        assertEquals(actual.rows, confirmed.continuationBaseline!!.rows)
+        val recovered = f.restart()
+        assertEquals(basis, recovered.draftBasis(f.scope, "task", actual))
+        assertEquals("继续", recovered.task(f.scope, "task")!!.segments[1].originalText)
+        f.time++
+        recovered.reconcileLatest(f.scope, listOf(f.row(null, "秒回", 0, "external"),
+            f.row(null, "外部发送", 1, "external", direction = Direction.OUTGOING)))
+        assertNull(recovered.draftBasis(f.scope, "task", actual))
+
+        // Revalidate both original full-view checkpoints and new target checkpoints.
+        for (useLegacy in listOf(false, true)) {
+            val g = Fixture()
+            fun projection(batch: String, text: String) = MessageEvidence(batch, 1, "target",
+                hashText("e你好"), null, Direction.INCOMING, "verified-direction", Kind.TEXT,
+                Quality.PARTIAL, "e你好", text, g.time, null, ProjectionCoverage.PARTIAL, 0.91f)
+            val before = g.observe(g.row(null, "前"), projection("batch-1", "你好"),
+                g.row(null, "后", 2), unreadCount = 2)
+            val checkpoint = baseline(before.rows)
+            val originalTarget = before.rows[1]
+            val claimed = g.claim(trigger = originalTarget)
+            val legacy = legacyContinuationProjection(before.rows)
+            val targetDigest = draftTargetProjection(listOf(originalTarget))
+            fun variant(id: String = checkNotNull(originalTarget.stableMessageId), raw: String = "e你好",
+                        text: String = "你好", direction: Direction = Direction.INCOMING,
+                        coverage: ProjectionCoverage = ProjectionCoverage.PARTIAL) =
+                MessageEvidence("variant", 1, "target", hashText(raw), id, direction,
+                    "verified-direction", Kind.TEXT, Quality.PARTIAL, raw, text, g.time, null, coverage)
+            assertEquals(targetDigest, draftTargetProjection(listOf(variant())))
+            assertNotEquals(targetDigest, draftTargetProjection(listOf(variant(text = "你号"))))
+            assertNotEquals(targetDigest, draftTargetProjection(listOf(variant(coverage = ProjectionCoverage.NONE))))
+            assertNotEquals(targetDigest, draftTargetProjection(listOf(variant(id = "different"))))
+            assertNotEquals(targetDigest, draftTargetProjection(listOf(variant(raw = "x你好"))))
+            assertNotEquals(targetDigest, draftTargetProjection(listOf(variant(direction = Direction.OUTGOING))))
+            assertNotEquals(draftTargetProjection(before.rows.take(2)), draftTargetProjection(before.rows.take(2).reversed()))
+            val originalBasis = checkNotNull(g.data.draftBasis(g.scope, "task", checkpoint))
+            assertNotEquals(originalBasis, legacy)
+            g.data.prepare(g.scope, "task", claimed.claimId!!, listOf("回复"), checkpoint,
+                if (useLegacy) legacy else originalBasis, ReplyTask.Generation.REMOTE)
+            assertEquals(originalBasis, g.data.draftBasis(g.scope, "task", checkpoint))
+            g.time++
+            g.observe(g.row(null, "前", 0, "changed"), projection("changed", "你号"), g.row(null, "后", 2, "changed"))
+            assertNull(g.data.draftBasis(g.scope, "task", checkpoint))
+        }
+    }
+
     @Test fun preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration() {
         val f = Fixture()
         val admitted = f.observe(f.row(null, "来信"), unreadCount = 1)

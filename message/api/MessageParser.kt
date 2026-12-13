@@ -187,7 +187,8 @@ object MessageParser {
         ocr: OcrRecognition,
         previous: MessageObservation? = null,
         onRecognition: ((Int, String) -> Unit)? = null,
+        reuseIncomingOnly: Boolean = false,
         callerCurrent: () -> Boolean
     ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, previous,
-        callerCurrent, onRecognition)
+        callerCurrent, onRecognition, reuseIncomingOnly)
 }

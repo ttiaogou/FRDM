@@ -39,6 +39,17 @@ interface VisitRounds : ConversationVisits {
     ): Boolean
 }
 
+/** Compatibility digest for checkpoints written before target-basis separation. */
+internal fun legacyContinuationProjection(rows: List<MessageEvidence>): String =
+    hashText(rows.joinToString("|") {
+        val text = it.qualifiedText()
+        listOf(hashText(it.stableMessageId.orEmpty()), it.contentRevision, it.direction.name,
+            text?.let(::hashText) ?: "-", if (text == null) "-" else it.projectionCoverage.name).joinToString(":")
+    })
+
+internal fun draftTargetProjection(rows: List<MessageEvidence>): String =
+    hashText("draft-targets-v1|" + legacyContinuationProjection(rows))
+
 /** Message transaction owns reply and receipt operations, not list traversal checkpoints. */
 interface ConversationReplies {
     fun reconcileLatest(
@@ -54,6 +65,10 @@ interface ConversationReplies {
     fun enqueue(request: ReplyRequest, continuedTaskId: String? = null): ReplyTask
 
     fun hasPendingReply(scope: ConversationScope, taskId: String): Boolean
+
+    /** Revalidate the frozen draft against the owner's ordered admitted history.
+     * This is evidence only; it conveys no page or send permission. */
+    fun draftBasis(scope: ConversationScope, taskId: String, boundary: SendBaseline): String?
 
     fun task(
         scope: ConversationScope,
@@ -695,6 +710,43 @@ class ConversationData internal constructor(
             task
         }
 
+    override fun draftBasis(
+        scope: ConversationScope,
+        taskId: String,
+        boundary: SendBaseline
+    ): String? = synchronized(lock) {
+        val s = state(now())
+        val task = find(s, scope, taskId)
+        val history = s.histories.singleOrNull { it.scope == scope }
+        val chain = history?.let { h ->
+            h.latestChainStart?.let { start -> h.rows.dropWhile { it.stableMessageId != start } }
+        }.orEmpty()
+        val tail = boundary.rows.lastOrNull()
+        val after = if (tail == null) chain else {
+            val at = chain.indexOfFirst { it.stableMessageId == tail.messageId && it.contentRevision == tail.revision }
+            if (at < 0) return@synchronized null
+            chain.drop(at + 1)
+        }
+        if (after.any { it.direction != Direction.INCOMING }) return@synchronized null
+        val byId = chain.associateBy { it.stableMessageId }
+        val targets = task.request.replyTargets.map { target ->
+            val row = byId[target.messageId] ?: return@synchronized null
+            if (row.direction != Direction.INCOMING || row.contentRevision != target.revision ||
+                row.qualifiedText() == null) return@synchronized null
+            row
+        }
+        val current = draftTargetProjection(targets)
+        val saved = task.continuationProjection
+        if (saved == null || saved == current) return@synchronized current
+        // Revalidate legacy checkpoints using their exact original digest.
+        val checkpoint = task.continuationBaseline ?: return@synchronized null
+        val previous = checkpoint.rows.map { item ->
+            byId[item.messageId]?.takeIf { it.contentRevision == item.revision }
+                ?: return@synchronized null
+        }
+        if (legacyContinuationProjection(previous) == saved) current else null
+    }
+
     override fun task(
         scope: ConversationScope,
         taskId: String
@@ -914,10 +966,24 @@ class ConversationData internal constructor(
             val segment = ticketSegment(t, ticket)
             require((continuation == null) == (projection == null))
             projection?.let(::requireHash)
-            if (continuation != null &&
-                continuation.rows.lastOrNull() !=
-                BaselineRow(receipt.observedMessageId, receipt.observedRevision)
-            ) fail(DataError.INVALID_EVIDENCE)
+            if (continuation != null) {
+                val index = continuation.rows.indexOf(BaselineRow(receipt.observedMessageId, receipt.observedRevision))
+                if (index < 0) fail(DataError.INVALID_EVIDENCE)
+                if (index != continuation.rows.lastIndex) {
+                    val history = s.histories.singleOrNull { it.scope == ticket.scope }
+                        ?: fail(DataError.INVALID_EVIDENCE)
+                    val chainStart = history.latestChainStart ?: fail(DataError.INVALID_EVIDENCE)
+                    val chain = history.rows.dropWhile { it.stableMessageId != chainStart }
+                    val actual = chain.takeLast(continuation.rows.size)
+                    if (segment.baseline?.rows.isNullOrEmpty() ||
+                        actual.size != continuation.rows.size ||
+                        actual.zip(continuation.rows).any { (row, ref) ->
+                            row.stableMessageId != ref.messageId || row.contentRevision != ref.revision
+                        } || actual[index].direction != Direction.OUTGOING ||
+                        actual.drop(index + 1).any { it.direction != Direction.INCOMING }
+                    ) fail(DataError.INVALID_EVIDENCE)
+                }
+            }
             if (hashText(receipt.confirmedText) != ticket.textHash ||
                 segment.baseline?.rows?.any { it.messageId == receipt.observedMessageId } == true
             )
