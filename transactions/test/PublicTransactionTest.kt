@@ -863,7 +863,10 @@ class PublicTransactionTest {
                 enabled = true, rowCount = rows.size)
             val extra = if (offline) listOf(node("toptip_text", "TextView", ScreenBounds(0, 75, 400, 90),
                 "当前没有网络，通讯已断开")) else emptyList()
-            return page(node("", "FrameLayout", children = listOf(title, entry, list) + extra))
+            // Reproduce the already admitted original chat without composer or emotes.
+            // The shared message parser requires the actual toolbar/list chat evidence.
+            val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(330, 10, 390, 70), click = true)
+            return page(node("", "FrameLayout", children = listOf(title, avatar, entry, list) + extra))
         }
         val selector = node("tab_title", "TextView", ScreenBounds(80, 10, 260, 70), "相册", click = true)
         val directory = node("diretory_name", "TextView", ScreenBounds(20, 120, 160, 175), "Freedom")
