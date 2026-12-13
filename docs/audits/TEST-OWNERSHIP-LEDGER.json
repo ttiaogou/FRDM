@@ -742,7 +742,9 @@
         "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority",
         "selectedRowGeometryDoesNotRequireUnrelatedText",
         "interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion",
-        "privateFollowUpOrderUsesOnlyPendingEnabledChildren"
+        "privateFollowUpOrderUsesOnlyPendingEnabledChildren",
+        "interceptionFiveActionsReturnAndAlreadyOnNeverToggles",
+        "imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult"
       ]
     },
     {

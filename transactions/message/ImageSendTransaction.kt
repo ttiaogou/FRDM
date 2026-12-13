@@ -149,7 +149,7 @@ internal class ImageSendTransaction(
             repeat(8) {
                 when (stage) {
                     Stage.OPEN -> {
-                        if (baseline == null) {
+                        if (baseline == null || !step.submitted) {
                             val page = nav.readExistingOrFresh(auth, ::original) ?: return pending("CHAT_PENDING")
                             baseline = ImageSendEvidence.baseline(page)
                             if (baseline == null || ImageAlbumPage.entry(page) == null) {

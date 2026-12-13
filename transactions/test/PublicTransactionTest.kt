@@ -4,6 +4,9 @@ import com.freedom.accessibility.api.*
 import com.freedom.runtime.api.*
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.conversation.ConversationEntry
+import com.freedom.transactions.conversation.InterceptionTransaction
+import com.freedom.transactions.message.ImageSendTransaction
+import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.transactions.conversation.chatSurface
 import com.freedom.transactions.conversation.matchesOrigin
 import com.freedom.transactions.conversation.matchesMessageTarget
@@ -696,6 +699,201 @@ class PublicTransactionTest {
         assertNull(nextPrivateFollowUp(both, 0, 3))
         assertNull(nextPrivateFollowUp(both.copy(image = completed), 3, 0))
         assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = completed), 3, 3))
+    }
+
+
+    /** Script only platform facts. Real transaction, Navigation, authorization, gesture guard,
+     * receipt/drain, fresh page confirmation and completeChild all remain production code.
+     * As in MessageTransactionTest, invoke the worker behind Android's Looper entry check. */
+    private fun replayFollowUp(
+        initial: PageSnapshot,
+        steps: List<Pair<ScreenBounds, PageSnapshot>>,
+        expected: ChildResult.Status,
+        create: (PublicRuntime) -> RuntimeTransaction,
+        beforeTap: (Int) -> Unit = {}
+    ): ChildResult {
+        val source = object : AccessibilityClient {
+            @Volatile var shown = initial
+            @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                AccessibilityTarget(MOMO), 1, 1, true, 1)
+            override fun status() = state
+            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+                AccessibilityReadResult.Success(AutoCloseable {})
+            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
+            override fun activeWindow() = AccessibilityReadResult.Success(shown.window)
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                AccessibilityReadResult.Success(shown.nodes)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
+                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
+                AccessibilityReadResult.Success(shown.nodes.takeIf { includeText != null })
+            fun display(page: PageSnapshot) {
+                shown = page
+                state = state.copy(windowRevision = state.windowRevision + 1)
+            }
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            val admitted = AtomicReference<OperationLease?>()
+            val observed = AtomicReference<PageSnapshot?>()
+            val parent = object : RuntimeBusiness {
+                override val id = "follow-up-parent"
+                override val needsPageText = true
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    admitted.compareAndSet(null, lease)
+                    return null
+                }
+                override fun onPage(snapshot: PageSnapshot) { observed.set(snapshot) }
+            }
+            val requests = mutableListOf<GestureIntentRequest>()
+            val host = object : GestureApi {
+                override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
+                override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
+                    val target = (request.intent as GestureIntent.Tap).targetBounds
+                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { attempted -> attempted(); true }) return false
+                    val index = requests.size
+                    check(index < steps.size) { "Unexpected extra gesture" }
+                    assertEquals(steps[index].first.rect(), target)
+                    beforeTap(index)
+                    requests += request
+                    source.display(steps[index].second)
+                    listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                    listener.onDrained(request.id)
+                    return true
+                }
+                override fun cancel(id: String) = false
+                override fun close() = Unit
+            }
+            runtime.bindGestureHost(1, host)
+            assertTrue(runtime.register(parent))
+            runtime.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while ((admitted.get() == null || observed.get() == null) && System.nanoTime() < deadline) Thread.sleep(10)
+            val lease = checkNotNull(admitted.get())
+            val child = create(runtime)
+            val consumed = mutableListOf<ChildResult>()
+            val auth = checkNotNull(runtime.authorizeChild(lease, checkNotNull(observed.get()).version, child) { owner, result ->
+                assertEquals(child.id, owner.owner)
+                consumed += result
+            })
+            assertFalse(runtime.isCurrent(lease))
+            val worker = child.javaClass.getDeclaredMethod("executeWorker", ChildAuthorization::class.java)
+                .apply { isAccessible = true }
+            var result = worker.invoke(child, auth) as ChildResult
+            repeat(3) {
+                if (!result.returnedToParent) result = worker.invoke(child, auth) as ChildResult
+            }
+            assertEquals(expected, result.status)
+            assertTrue("Expected actual child return: " + result.reason, result.returnedToParent)
+            assertEquals(steps.size, requests.size)
+            assertEquals(requests.size, requests.map { it.id }.distinct().size)
+            assertEquals(result, consumed.single())
+            assertFalse(runtime.isCurrent(auth))
+            assertTrue(runtime.isCurrent(lease))
+            assertEquals(result, worker.invoke(child, auth))
+            assertEquals(steps.size, requests.size)
+            assertEquals(1, consumed.size)
+            return result
+        }
+    }
+
+    @Test fun interceptionFiveActionsReturnAndAlreadyOnNeverToggles() {
+        val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(330, 10, 390, 70), click = true)
+        val title = node("chat_user_name", "TextView", ScreenBounds(100, 10, 300, 70), "目标")
+        val chat = page(node("", "FrameLayout", children = listOf(title, avatar)))
+        val missingAvatar = page(node("", "FrameLayout", children = listOf(title)))
+        val back = node("", "ImageButton", ScreenBounds(10, 15, 60, 65), click = true)
+        fun settings(on: Boolean) = page(node("", "FrameLayout", children = listOf(
+            node("", "LinearLayout", ScreenBounds(0, 0, 400, 80), children = listOf(back)),
+            node("setting_layout_harass", "LinearLayout", ScreenBounds(0, 200, 400, 280), click = true,
+                children = listOf(node("tv_harass_status", "TextView", ScreenBounds(280, 210, 380, 260),
+                    if (on) "已开启" else "")))))).let { it.copy(window = it.window.copy(windowId = 2)) }
+        val popupTitle = node("tv_title", "TextView", ScreenBounds(0, 400, 400, 450), "拦截消息")
+        val switchBounds = ScreenBounds(320, 470, 380, 520)
+        fun popup(checked: Boolean) = page(node("", "FrameLayout", children = listOf(popupTitle,
+            NodeSnapshot("android.widget.CompoundButton", "$MOMO:id/btn_switch", null, null,
+                switchBounds, true, true, emptyList(), false, enabled = true,
+                checkable = true, checked = checked)))).let { it.copy(window = it.window.copy(windowId = 3)) }
+        val parentMatches: (PageSnapshot) -> Boolean = { p ->
+            p.window.windowId == 1 && p.nodes.children.any { it.viewId == title.viewId }
+        }
+        val row = ScreenBounds(0, 200, 400, 280)
+        replayFollowUp(chat, listOf(avatar.bounds to settings(false), row to popup(false),
+            switchBounds to popup(true), ScreenBounds(0, 0, 400, 400) to settings(true),
+            back.bounds to chat), ChildResult.Status.COMPLETED, { InterceptionTransaction(it, parentMatches) })
+        replayFollowUp(chat, listOf(avatar.bounds to settings(true), back.bounds to chat),
+            ChildResult.Status.COMPLETED, { InterceptionTransaction(it, parentMatches) })
+        val absent = replayFollowUp(missingAvatar, emptyList(), ChildResult.Status.FAILED,
+            { InterceptionTransaction(it, parentMatches) })
+        assertEquals("INTERCEPTION_ENTRY_UNAVAILABLE", absent.reason)
+    }
+
+    @Test fun imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult() {
+        val entry = node("message_btn_selectpic", "ImageView", ScreenBounds(310, 720, 380, 780), click = true)
+        val title = node("chat_user_name", "TextView", ScreenBounds(100, 10, 300, 70), "目标")
+        fun raw(id: String, type: String, bounds: ScreenBounds, children: List<NodeSnapshot> = emptyList(),
+                click: Boolean = false, row: Int? = null, focus: Boolean? = null, action: Boolean? = null) =
+            NodeSnapshot("android.widget.$type", "$MOMO:id/$id", null, null, bounds, true, click,
+                children, false, enabled = true, rowIndex = row, rowSpan = row?.let { 1 },
+                columnIndex = row?.let { 0 }, columnSpan = row?.let { 1 }, focusable = focus, hasClickAction = action)
+        fun image(failed: Boolean): NodeSnapshot {
+            val avatar = raw("message_layout_avatarcontainer", "RelativeLayout", ScreenBounds(360, 110, 395, 160))
+            val bubble = ScreenBounds(60, 115, 250, 260)
+            val icon = ScreenBounds(270, 135, 310, 185)
+            val container = raw("message_layout_messagecontainer", "FrameLayout", bubble,
+                listOf(raw("image_content", "ImageView", bubble, click = true)))
+            val status = raw("message_status_view", "FrameLayout", icon, listOf(
+                raw("iv_message_status", "ImageView", icon, click = failed, focus = failed, action = failed),
+                raw("iv_message_status_svga", "ImageView", icon)))
+            val content = raw("message_content_layout", "RelativeLayout", ScreenBounds(40, 105, 350, 270),
+                listOf(container, status))
+            return raw("message_root", "RelativeLayout", ScreenBounds(0, 100, 400, 280),
+                listOf(avatar, content), row = 0)
+        }
+        fun chat(sent: Boolean = false, offline: Boolean = false): PageSnapshot {
+            val rows = if (sent) listOf(image(offline)) else emptyList()
+            val list = NodeSnapshot("androidx.recyclerview.widget.RecyclerView", "$MOMO:id/message_chat_recycler_view",
+                null, null, ScreenBounds(0, 90, 400, 700), true, false, rows, false,
+                enabled = true, rowCount = rows.size)
+            val extra = if (offline) listOf(node("toptip_text", "TextView", ScreenBounds(0, 75, 400, 90),
+                "当前没有网络，通讯已断开")) else emptyList()
+            return page(node("", "FrameLayout", children = listOf(title, entry, list) + extra))
+        }
+        val selector = node("tab_title", "TextView", ScreenBounds(80, 10, 260, 70), "相册", click = true)
+        val directory = node("diretory_name", "TextView", ScreenBounds(20, 120, 160, 175), "Freedom")
+        val pick = node("iv_item_select", "View", ScreenBounds(120, 170, 180, 230), click = true,
+            className = "android.view.View")
+        val finish = ScreenBounds(300, 10, 390, 70)
+        fun surface(id: Int, vararg children: NodeSnapshot): PageSnapshot =
+            page(node("", "FrameLayout", children = children.toList())).let { it.copy(window = it.window.copy(windowId = id)) }
+        fun album(selected: Boolean) = surface(2, node("tab_title", "TextView", selector.bounds, "Freedom", click = true),
+            pick, node("finish", "TextView", finish, if (selected) "发送(1)" else "发送", click = selected))
+        val initial = chat()
+        val sent = chat(true)
+        val parentMatches: (PageSnapshot) -> Boolean = { p ->
+            p.window.windowId == 1 && p.nodes.children.any { it.viewId == title.viewId }
+        }
+        assertEquals(ImageSendEvidence.Status.SUCCESS,
+            ImageSendEvidence.appended(sent, checkNotNull(ImageSendEvidence.baseline(initial)))?.status)
+        var checkpoint: String? = null
+        replayFollowUp(initial, listOf(entry.bounds to surface(2, selector), selector.bounds to surface(3, directory),
+            directory.bounds to album(false), pick.bounds to album(true), finish to sent),
+            ChildResult.Status.COMPLETED, { runtime ->
+                ImageSendTransaction(runtime, { _, _, _, _ -> error("Node-confirmed result requires no screenshot") },
+                    null, { check(checkpoint == null); checkpoint = it; true },
+                    { error("Confirmed dispatch must not release reservation") }, parentMatches)
+            }, { index -> if (index == 4) assertNotNull(checkpoint) else assertNull(checkpoint) })
+        val saved = checkNotNull(checkpoint)
+        // Restart with pending image: only existing row evidence may be examined. No album
+        // entry, new send, or retry click is allowed for an offline or unproved result.
+        fun restore(runtime: PublicRuntime) = ImageSendTransaction(runtime,
+            { _, _, _, _ -> error("No visual request for these node facts") }, saved,
+            { error("Restored attempt must not reserve again") }, { error("Restored attempt must not release") }, parentMatches)
+        val offline = replayFollowUp(chat(true, true), emptyList(), ChildResult.Status.UNKNOWN, ::restore)
+        assertEquals("IMAGE_OFFLINE", offline.reason)
+        val unknown = replayFollowUp(initial, emptyList(), ChildResult.Status.UNKNOWN, ::restore)
+        assertEquals("IMAGE_RESULT_UNKNOWN", unknown.reason)
+        replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore)
     }
 
 }
