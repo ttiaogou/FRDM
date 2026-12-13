@@ -253,6 +253,8 @@ class GreetingListTest {
         val sent = mutableSetOf<String>()
         var checkpoint: VisitRoundCheckpoint? = null
         var loseCompletionAcknowledgement = false
+        // Simulate the data owner's already-proven outstanding reply obligation.
+        val retained = mutableSetOf<String>()
         override fun pendingVisits(owner: String, platform: String) =
             saved.filter { it.owner == owner && it.platform == platform }
         override fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint = visit.also { saved += it }
@@ -261,18 +263,21 @@ class GreetingListTest {
             check(i >= 0 && (saved[i].contactId == null || saved[i].contactId == contactId))
             return saved[i].copy(contactId = contactId).also { saved[i] = it }
         }
-        override fun clearVisit(visit: VisitCheckpoint, completed: Boolean) = saved.remove(visit)
+        override fun clearVisit(visit: VisitCheckpoint, completed: Boolean) =
+            if (visit.taskId in retained) completed else saved.remove(visit)
         override fun lookupContactId(platform: String, nickname: String): String? = error("Greeting must not look up a nickname")
         override fun rememberIdentity(platform: String, nickname: String, contactId: String) = error("Greeting must not store a nickname")
         override fun roundCheckpoint(owner: String, platform: String) =
             checkpoint?.takeIf { it.owner == owner && it.platform == platform }
         override fun commitRound(expected: VisitRoundCheckpoint?, next: VisitRoundCheckpoint?,
                                  completedVisit: VisitCheckpoint?): Boolean {
-            if (checkpoint == next && (completedVisit == null || completedVisit !in saved)) return true
+            if (checkpoint == next && (completedVisit == null || completedVisit !in saved ||
+                    completedVisit.taskId in retained)) return true
             if (checkpoint != expected) return false
             if (completedVisit != null) {
                 check((completedVisit.replyTaskId ?: completedVisit.taskId) in sent)
-                check(saved.remove(completedVisit))
+                check(completedVisit in saved)
+                if (completedVisit.taskId !in retained) check(saved.remove(completedVisit))
             }
             checkpoint = next
             if (completedVisit != null && loseCompletionAcknowledgement) {
@@ -601,6 +606,38 @@ class GreetingListTest {
         check(memory.saved.isEmpty() && GreetingRound.restore(checkNotNull(memory.checkpoint)).count == 1)
         h.run()
         check(h.selected == listOf("用户1") && memory.sent.size == 1 && memory.checkpoint == null)
+    }
+
+    @Test fun retainedReplyObligationYieldsAndLostAccountingAckDoesNotCountTwice() {
+        val memory = RoundMemory()
+        val h = RoundHarness(GreetingSettings(roundLimit = 2),
+            listOf(viewport(1, 3, false)), data = memory)
+        h.step()
+        val original = memory.saved.single()
+        memory.retained += original.taskId
+        memory.loseCompletionAcknowledgement = true
+        h.step()
+        check(GreetingRound.restore(checkNotNull(memory.checkpoint)).count == 1)
+        check(memory.saved.single() == original)
+        h.run()
+        check(h.selected == listOf("用户1", "用户2"))
+        check(memory.saved.single() == original && h.released == RuntimeRoundOutcome.DEFERRED)
+        check(memory.sent.size == 2 && memory.checkpoint == null)
+
+        // A later legal traversal consumes the data owner's canonical next batch.
+        // The already counted contact is not visited repeatedly within this round.
+        val rebound = original.copy(replyTaskId = "next-batch")
+        memory.saved[0] = rebound
+        memory.retained.clear()
+        val resumed = RoundHarness(GreetingSettings(roundLimit = 1),
+            listOf(viewport(1, 2, false, read = setOf(1))), data = memory)
+        resumed.step()
+        resumed.step()
+        check(resumed.selected == listOf("用户1"))
+        check(GreetingRound.restore(checkNotNull(memory.checkpoint)).count == 1)
+        check("next-batch" in memory.sent && memory.saved.isEmpty())
+        resumed.run()
+        check(resumed.released == RuntimeRoundOutcome.COMPLETE)
     }
 
     @Test fun pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart() {

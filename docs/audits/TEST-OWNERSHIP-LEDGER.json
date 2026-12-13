@@ -764,6 +764,7 @@
         "topRequiresIndependentEvidenceAndUnresolvedRowsBlockCompletion",
         "listScrollRegionExcludesLiveFloatingControl",
         "historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit",
+        "successfulBatchYieldsRetainedVisitUntilNextRound",
         "completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords",
         "completedRoundWaitsForChangedRowsOrBoundedRecheck",
         "completeLargeInboxIsNotTruncatedAgainByTheBusiness",
@@ -885,6 +886,7 @@
         "interruptedRoundRestoresOriginalFivePersonTargetAndCountsRemainingTwo",
         "normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend",
         "durableCountLostAcknowledgementReloadsWithoutOpeningAnotherConversation",
+        "retainedReplyObligationYieldsAndLostAccountingAckDoesNotCountTwice",
         "pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart",
         "changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered"
       ]

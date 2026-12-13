@@ -154,11 +154,13 @@ internal class Traversal {
         resetCoverage()
     }
 
-    fun returned(hint: RowHint): Boolean {
+    fun returned(hint: RowHint, completedBatch: Boolean = false): Boolean {
         val current = selection ?: return false
         if (current.hint != hint) return false
         attempted += hint
-        if (current.historical) current.visit?.let { attemptedHistory += it.taskId }
+        // A successful batch yields the original visit until a later round.
+        // A failed ordinary attempt retains the existing historical recovery opportunity.
+        if (current.historical || completedBatch) current.visit?.let { attemptedHistory += it.taskId }
         selection = null
         mark = null
         return true
@@ -473,9 +475,9 @@ internal class PrivateMessagesBusiness(
                 val page = fresh() ?: return false
                 if (!Inbox.matches(page) || !runtime.isPageCurrent(auth, page)) return false
                 val outcome = active.child.resultFor(active.owner)?.outcome ?: return false
-                if (receipt.status == ChildResult.Status.COMPLETED &&
+                val completedBatch = receipt.status == ChildResult.Status.COMPLETED &&
                     outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY)
-                ) {
+                if (completedBatch) {
                     // A failed cleanup preserves the durable visit for later recovery.
                     val cleared = runCatching {
                         val actual = visits().singleOrNull { it.taskId == active.visit.taskId }
@@ -483,7 +485,8 @@ internal class PrivateMessagesBusiness(
                     }.getOrDefault(false)
                     if (!cleared) traversal.defer()
                 } else traversal.defer()
-                if (!runtime.isPageCurrent(auth, page) || !traversal.returned(active.selection.hint)) return false
+                if (!runtime.isPageCurrent(auth, page) ||
+                    !traversal.returned(active.selection.hint, completedBatch)) return false
                 flight = null
                 return true
             }
@@ -507,12 +510,13 @@ internal class PrivateMessagesBusiness(
                     is Decision.Scroll -> return submitScroll(auth, inbox, next)
                     is Decision.HistoryExhausted -> {
                         for (visit in next.absent) {
-                            if (!runtime.isPageCurrent(auth, page) ||
-                                !runCatching { data.clearVisit(visit) }.getOrDefault(false)
-                            ) {
+                            if (!runtime.isPageCurrent(auth, page)) {
                                 traversal.defer()
                                 break
                             }
+                            // A retained obligation defers this round, not the cleanup
+                            // of other independently absent locators.
+                            if (!runCatching { data.clearVisit(visit) }.getOrDefault(false)) traversal.defer()
                         }
                         return finishRound(auth, inbox)
                     }

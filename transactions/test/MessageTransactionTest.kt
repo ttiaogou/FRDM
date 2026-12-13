@@ -372,11 +372,12 @@ class MessageTransactionTest {
         }
         var additionalIncoming = false
         fun chat(hasEditor: Boolean, sent: Boolean = false, decorated: Boolean = false,
-                 partial: Boolean = partialFields): PageSnapshot {
+                 partial: Boolean = partialFields, continued: Boolean = false): PageSnapshot {
             val rows = listOf(message(120, "来信", true)) +
                 (if (additionalIncoming) listOf(message(220, "新来信", true)) else emptyList()) +
                 (if (sent) listOf(message(if (additionalIncoming) 320 else 220, "回", false)) else emptyList()) +
-                (if (sent && interleaved) listOf(message(420, "秒回", true)) else emptyList())
+                (if (sent && interleaved) listOf(message(420, "秒回", true)) else emptyList()) +
+                (if (continued) listOf(message(520, "续", false)) else emptyList())
             val list = node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
                 "androidx.recyclerview.widget.RecyclerView", rows)
             val toolbar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
@@ -473,7 +474,7 @@ class MessageTransactionTest {
                                           request: com.freedom.core.accessibility.gesture.GestureIntentRequest,
                                           expectedDraft: Pair<EditorTarget, String>?,
                                           locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
-                    check(runtime.isCurrent(authorization) && typed == "回")
+                    check(runtime.isCurrent(authorization) && typed == if (interleaved && sends == 1) "续" else "回")
                     val current = checkNotNull(runtime.currentPage(authorization))
                     val actual = checkNotNull(locateTarget(current))
                     val target = (request.intent as com.freedom.core.accessibility.gesture.GestureIntent.Tap).targetBounds
@@ -488,7 +489,7 @@ class MessageTransactionTest {
                     }
                     sends++
                     typed = ""
-                    source.display(chat(true, sent = true))
+                    source.display(chat(true, sent = true, continued = interleaved && sends == 2))
                     transaction.onActionResult(RuntimeActionReceipt(authorization, pageVersion,
                         com.freedom.gesture.api.GestureResult(request.id,
                             if (submissionMode == "UNKNOWN_CONFIRMED") com.freedom.gesture.api.GestureStatus.UNKNOWN
@@ -553,7 +554,7 @@ class MessageTransactionTest {
                         generation: ReplyTask.Generation?
                     ): ReplyTask {
                         val result = data.prepare(scope, taskId, claimId, segments, baseline, projection, generation)
-                        if (generateFirst && !fixedMode) {
+                        if (generateFirst && !fixedMode && modelCalls == 1) {
                             preparedThisInvocation = true
                             assertEquals(TaskState.EXECUTING, result.state)
                             assertEquals(result.segments, checkNotNull(data.task(scope, taskId)).segments)
@@ -586,13 +587,21 @@ class MessageTransactionTest {
                     TextInput(if (partialFields || fixedMode) runtime else editorRuntime),
                     AiReplyGenerator { request ->
                         modelCalls++
-                        check(generateFirst && !fixedMode && modelCalls == 1) { "fixed or saved draft must not generate" }
+                        check(generateFirst && !fixedMode && (modelCalls == 1 || interleaved && modelCalls == 2)) {
+                            "fixed or saved draft must not generate"
+                        }
                         assertTrue(request.isCurrent())
-                        assertEquals(listOf("来信"), request.messages.map { it.text })
-                        assertEquals(setOf(0), request.replyTargetIndices)
+                        if (modelCalls == 1) {
+                            assertEquals(listOf("来信"), request.messages.map { it.text })
+                            assertEquals(setOf(0), request.replyTargetIndices)
+                        } else {
+                            assertEquals(listOf("来信", "新来信", "回", "秒回"), request.messages.map { it.text })
+                            assertEquals(setOf(1, 3), request.replyTargetIndices)
+                        }
                         val ctor = AiResult.Decision::class.java.declaredConstructors.single { it.parameterCount == 6 }
                             .apply { isAccessible = true }
-                        ctor.newInstance("REPLY", null, "回", AiMetadata(AiProvider.CUSTOM, "fixture"), 1, false) as AiResult.Decision
+                        ctor.newInstance("REPLY", null, if (modelCalls == 1) "回" else "续",
+                            AiMetadata(AiProvider.CUSTOM, "fixture"), 1, false) as AiResult.Decision
                     }, replies, ocr, target,
                     uiSink = if (reportUi) ({ fact ->
                         visualFacts += fact
@@ -753,6 +762,40 @@ class MessageTransactionTest {
                     assertTrue(data.pendingVisits("parent", scope.platform).isNotEmpty())
                     assertTrue(data.hasPendingReply(scope, visit.taskId))
                     assertTrue(restart().hasPendingReply(scope, visit.taskId))
+                    val firstTargets = data.task(scope, visit.taskId)!!.completedReplyTargets
+                    // New root admission after restart; the same visit supplies the
+                    // original canonical task, not a new unread hint or a new visit.
+                    runtime.stop()
+                    lease.set(null)
+                    val restored = restart()
+                    runtime.start()
+                    val restartDeadline = System.nanoTime() + 5_000_000_000L
+                    while (lease.get() == null && System.nanoTime() < restartDeadline) Thread.sleep(10)
+                    parent = checkNotNull(lease.get())
+                    val saved = restored.pendingVisits("parent", scope.platform).single()
+                    val (_, next) = invoke(restored, saved.replyTaskId ?: saved.taskId, true)
+                    assertEquals(MessageOutcome.SENT, next.outcome)
+                    assertTrue(next.returnedToParent)
+                    assertEquals(2, modelCalls)
+                    assertEquals(2, sends)
+                    assertEquals(listOf("回", "续"), writes)
+                    val rebound = restored.pendingVisits("parent", scope.platform).single()
+                    assertEquals(visit.taskId, rebound.taskId)
+                    val nextTaskId = checkNotNull(rebound.replyTaskId)
+                    assertNotEquals(visit.taskId, nextTaskId)
+                    val nextTask = checkNotNull(restored.task(scope, nextTaskId))
+                    assertEquals(TaskState.COMPLETED, nextTask.state)
+                    assertEquals(2, nextTask.completedReplyTargets.size)
+                    assertTrue(nextTask.completedReplyTargets.none { it in firstTargets })
+                    assertEquals(firstTargets, restored.task(scope, visit.taskId)!!.completedReplyTargets)
+                    assertTrue(restored.clearVisit(rebound, completed = true))
+                    val durable = restart()
+                    assertTrue(durable.pendingVisits("parent", scope.platform).isEmpty())
+                    val (_, replay) = invoke(durable, nextTaskId, true)
+                    assertEquals(MessageOutcome.ALREADY_COMPLETED, replay.outcome)
+                    assertTrue(replay.returnedToParent)
+                    assertEquals(2, modelCalls)
+                    assertEquals(2, sends)
                 } else {
                     assertTrue(data.clearVisit(visit))
                     assertTrue(data.pendingVisits("parent", scope.platform).isEmpty())

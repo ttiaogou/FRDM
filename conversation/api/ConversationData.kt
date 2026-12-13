@@ -299,14 +299,15 @@ class ConversationData internal constructor(
             next
         }
 
-    /** Completed batch retains the original visit while proved unclaimed replies remain.
-     * Explicit locator abandonment preserves the original behavior. */
+    /** A completed batch may retain the visit for the next batch. An absent
+     * locator cannot retire a visit that still owns proved unclaimed replies.
+     * Report that retirement as deferred; ordinary empty locator cleanup is unchanged. */
     override fun clearVisit(visit: VisitCheckpoint, completed: Boolean): Boolean =
         synchronized(lock) {
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
             if (old != visit) return@synchronized false
-            if (completed && pendingFor(s, old)) return@synchronized true
+            if (pendingFor(s, old)) return@synchronized completed
             persist(s.copy(visits = s.visits.filterNot { it === old }), visit.taskId)
             true
         }

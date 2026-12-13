@@ -660,6 +660,14 @@ class ConversationDataTest {
         val restored = mixed.restart()
         assertEquals(v, restored.pendingVisits("parent", scope.platform).single())
         assertTrue(restored.hasPendingReply(scope, v.taskId))
+        // A fully scanned list lacking the original locator must not discard
+        // the actual unclaimed obligations. Unrelated absent locators still retire.
+        assertFalse(restored.clearVisit(v))
+        val absent = restored.rememberVisit(VisitCheckpoint("parent", scope.platform, "other-absent",
+            hashText("other-name"), hashText("other-row"), 1))
+        assertTrue(restored.clearVisit(absent))
+        assertEquals(listOf(v), mixed.restart().pendingVisits("parent", scope.platform))
+        assertTrue(mixed.restart().hasPendingReply(scope, v.taskId))
         val pending = restored.reconcileLatest(scope, raw, replyRequested = true)!!
         assertEquals(listOf(targets[0].messageId, targets[2].messageId), pending.replyRows.map { it.stableMessageId })
         val next = restored.enqueue(ReplyRequest(scope, "next-batch", listOf(targets[0], targets[2])), v.taskId)
@@ -695,6 +703,8 @@ class ConversationDataTest {
         assertTrue(durable.commitRound(round, counted, savedVisit)) // lost acknowledgement
         assertEquals(savedVisit, durable.pendingVisits("parent", scope.platform).single())
         assertTrue(durable.hasPendingReply(scope, next.request.taskId))
+        assertFalse(durable.clearVisit(savedVisit))
+        assertEquals(savedVisit, mixed.restart().pendingVisits("parent", scope.platform).single())
         val nextIntake = durable.reconcileLatest(scope, after, replyRequested = true)!!
         assertEquals(listOf(newTarget.messageId), nextIntake.replyRows.map { it.stableMessageId })
         val finalTask = durable.enqueue(ReplyRequest(scope, "final-batch", listOf(newTarget)), next.request.taskId)

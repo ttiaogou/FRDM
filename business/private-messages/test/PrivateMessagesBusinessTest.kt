@@ -500,6 +500,48 @@ class PrivateMessagesBusinessTest {
         assertEquals(Decision.Done, t.next(inbox(r, version = 4, time = 2800), records))
     }
 
+    @Test fun successfulBatchYieldsRetainedVisitUntilNextRound() {
+        val unread = row(200, "联系人", "来信", count = "1")
+        val hint = inbox(unread).rows.single().hint
+        val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "original",
+            hint.nameKey, hint.rowKey, 1, "12345678")
+        val retained = visit.copy(replyTaskId = "next-batch")
+        val read = row(200, "联系人", "已回复", count = null)
+        val t = Traversal()
+        assertTrue(t.next(inbox(unread, forward = false, backward = false), listOf(visit)) is Decision.Wait)
+        val selected = t.next(inbox(unread, forward = false, backward = false,
+            version = 2, time = 1600), listOf(visit)) as Decision.Select
+        assertFalse(selected.historical)
+        assertEquals(visit, selected.visit)
+        assertTrue(t.returned(selected.row.hint, completedBatch = true))
+        assertTrue(t.next(inbox(read, forward = false, backward = false,
+            version = 3, time = 2200), listOf(retained)) is Decision.Wait)
+        assertEquals(Decision.Done, t.next(inbox(read, forward = false, backward = false,
+            version = 4, time = 2800), listOf(retained)))
+        val next = Traversal()
+        assertTrue(next.next(inbox(read, forward = false, backward = false,
+            version = 5, time = 3400), listOf(retained)) is Decision.Wait)
+        val historical = next.next(inbox(read, forward = false, backward = false,
+            version = 6, time = 4000), listOf(retained)) as Decision.Select
+        assertTrue(historical.historical)
+        assertEquals(retained, historical.visit)
+        assertEquals("next-batch", historical.visit?.replyTaskId)
+
+        // The pre-existing failed ordinary visit may still use the original
+        // historical pass, after the normal scan reaches the top.
+        val failed = Traversal()
+        failed.next(inbox(unread, forward = false, backward = false), listOf(visit))
+        val attempt = failed.next(inbox(unread, forward = false, backward = false,
+            version = 2, time = 1600), listOf(visit)) as Decision.Select
+        assertTrue(failed.returned(attempt.row.hint))
+        assertTrue(failed.next(inbox(read, forward = false, backward = false,
+            version = 3, time = 2200), listOf(visit)) is Decision.Wait)
+        val recovered = failed.next(inbox(read, forward = false, backward = false,
+            version = 4, time = 2800), listOf(visit)) as Decision.Select
+        assertTrue(recovered.historical)
+        assertEquals(visit, recovered.visit)
+    }
+
     @Test fun completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords() {
         val r = row(200, "在场", count = null)
         val hint = inbox(r).rows.single().hint
