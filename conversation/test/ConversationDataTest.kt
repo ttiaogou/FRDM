@@ -1198,6 +1198,13 @@ class ConversationDataTest {
         assertEquals("exact-attempt", restored.privateReplyProgress(scope).imageAttempt)
         assertFalse(restored.releasePrivateImage(scope, "other-attempt"))
         assertFalse(restored.completePrivateFollowUp(scope, true, "other-attempt"))
+        f.disk.failAfterSave = true
+        fails(DataError.STORAGE_FAILED) { restored.releasePrivateImage(scope, "exact-attempt") }
+        f.disk.failAfterSave = false
+        val released = f.restart()
+        assertNull(released.privateReplyProgress(scope).imageAttempt)
+        assertTrue(released.releasePrivateImage(scope, "exact-attempt"))
+        assertTrue(released.reservePrivateImage(scope, "exact-attempt"))
         f.disk.failSave = true
         fails(DataError.STORAGE_FAILED) { restored.completePrivateFollowUp(scope, true, "exact-attempt") }
         f.disk.failSave = false

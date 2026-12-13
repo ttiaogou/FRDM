@@ -677,8 +677,9 @@ class ConversationData internal constructor(
     override fun releasePrivateImage(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
         val s = state(now())
         val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
-        if (old.image != PrivateReplyFollowUps.Status.PENDING || old.imageAttempt != checkpoint)
-            return@synchronized false
+        if (old.image != PrivateReplyFollowUps.Status.PENDING) return@synchronized false
+        if (old.imageAttempt == null) return@synchronized true // Exact non-dispatch release may have lost its acknowledgement.
+        if (old.imageAttempt != checkpoint) return@synchronized false
         replacePrivateReply(s, old, old.copy(imageAttempt = null))
         true
     }

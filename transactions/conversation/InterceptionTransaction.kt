@@ -58,8 +58,8 @@ internal class InterceptionTransaction(
         return nav.settledTransition(auth, source, arrived)?.let(arrived) == true
     }
 
-    private fun handBack(auth: ChildAuthorization, page: PageSnapshot): ChildResult {
-        val result = ChildResult(ChildResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")
+    private fun handBack(auth: ChildAuthorization, page: PageSnapshot,
+                         result: ChildResult = ChildResult(ChildResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): ChildResult {
         if (!runtime.completeChild(auth, page.version, result)) return pending("HANDOFF_PENDING")
         returned = result
         return result
@@ -67,8 +67,12 @@ internal class InterceptionTransaction(
 
     /** Worker entry. A non-returned result is local progress, not a runtime handoff. */
     fun execute(auth: ChildAuthorization): ChildResult {
-        if (Looper.myLooper() == Looper.getMainLooper() || auth.owner != id ||
-            !busy.compareAndSet(false, true)) return pending("WORKER_OR_INVOCATION_BUSY")
+        if (Looper.myLooper() == Looper.getMainLooper()) return pending("WORKER_REQUIRED")
+        return executeWorker(auth)
+    }
+
+    private fun executeWorker(auth: ChildAuthorization): ChildResult {
+        if (auth.owner != id || !busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
             if (owner != null && owner !== auth)
                 return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_CHANGED")
@@ -88,6 +92,14 @@ internal class InterceptionTransaction(
             repeat(8) {
                 when (stage) {
                     Stage.OPEN -> {
+                        if (!step.submitted) {
+                            val page = nav.readExistingOrFresh(auth, parentMatches) ?: return pending("CHAT_PENDING")
+                            if (InterceptionPage.avatar(page) == null) {
+                                val stable = nav.confirmed(auth, page, parentMatches) ?: return pending("CHAT_PENDING")
+                                if (InterceptionPage.avatar(stable) == null)
+                                    return handBack(auth, stable, ChildResult(ChildResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
+                            }
+                        }
                         if (!move(auth, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
                                 { InterceptionPage.settings(it) != null })) return pending("SETTINGS_PENDING")
                         next(Stage.CONTROL)

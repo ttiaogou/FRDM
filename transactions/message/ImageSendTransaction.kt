@@ -84,8 +84,9 @@ internal class ImageSendTransaction(
 
     /** The image may have been sent. Retain its durable boundary and return only
      * after the actual original chat is observed; the parent can defer this visit. */
-    private fun handBackUnknown(auth: ChildAuthorization, page: PageSnapshot): ChildResult =
-        handBack(auth, page, ChildResult(ChildResult.Status.UNKNOWN, true, "IMAGE_RESULT_UNKNOWN"))
+    private fun handBackUnknown(auth: ChildAuthorization, page: PageSnapshot,
+                                reason: String = "IMAGE_RESULT_UNKNOWN"): ChildResult =
+        handBack(auth, page, ChildResult(ChildResult.Status.UNKNOWN, true, reason))
 
     private fun move(auth: ChildAuthorization, locate: (PageSnapshot) -> ScreenBounds?,
                      arrived: (PageSnapshot) -> Boolean): PageSnapshot? {
@@ -107,10 +108,11 @@ internal class ImageSendTransaction(
      * the album. A possible send is never replayed from a returned chat. */
     private fun recoverBeforeSend(auth: ChildAuthorization) {
         if (stage !in setOf(Stage.DIRECTORY, Stage.FREEDOM, Stage.SELECT, Stage.SEND) ||
-            stage == Stage.SEND && step.submitted) return
+            stage == Stage.SEND && (step.submitted || checkpoint != null)) return
         val page = runtime.currentPage(auth) ?: return
         if (original(page) && nav.confirmed(auth, page, ::original) != null) {
             albumWindow = null
+            baseline = null // No send was reserved; the next attempt uses the actual new tail.
             selectionRetried = false
             next(Stage.OPEN)
         } else if (stage == Stage.FREEDOM && page.window.windowId == albumWindow &&
@@ -127,21 +129,40 @@ internal class ImageSendTransaction(
     }
 
     fun execute(auth: ChildAuthorization): ChildResult {
-        if (Looper.myLooper() == Looper.getMainLooper() || auth.owner != id ||
-            !busy.compareAndSet(false, true)) return pending("WORKER_OR_INVOCATION_BUSY")
+        if (Looper.myLooper() == Looper.getMainLooper()) return pending("WORKER_REQUIRED")
+        return executeWorker(auth)
+    }
+
+    private fun executeWorker(auth: ChildAuthorization): ChildResult {
+        if (auth.owner != id || !busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
             if (owner != null && owner !== auth)
                 return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_CHANGED")
             returned?.let { return it }
             if (!nav.active(auth)) return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_REVOKED")
             owner = auth
+            // A prior failed release or failed reservation occurred before any possible
+            // dispatch if this exact step is not submitted. Finish that data operation first.
+            if (stage == Stage.SEND && !step.submitted && checkpoint != null &&
+                !releaseKnownNonDispatch()) return pending("IMAGE_RESERVATION_PENDING")
             recoverBeforeSend(auth)
             repeat(8) {
                 when (stage) {
                     Stage.OPEN -> {
                         if (baseline == null) {
                             val page = nav.readExistingOrFresh(auth, ::original) ?: return pending("CHAT_PENDING")
-                            baseline = ImageSendEvidence.baseline(page) ?: return pending("IMAGE_BASELINE_PENDING")
+                            baseline = ImageSendEvidence.baseline(page)
+                            if (baseline == null || ImageAlbumPage.entry(page) == null) {
+                                val fresh = nav.confirmed(auth, page, ::original) ?: return pending("CHAT_PENDING")
+                                baseline = ImageSendEvidence.baseline(fresh)
+                                val reason = when {
+                                    baseline == null -> "IMAGE_BASELINE_UNAVAILABLE"
+                                    ImageAlbumPage.entry(fresh) == null -> "IMAGE_ENTRY_UNAVAILABLE"
+                                    else -> null
+                                }
+                                if (reason != null)
+                                    return handBack(auth, fresh, ChildResult(ChildResult.Status.FAILED, true, reason))
+                            }
                             originalWindow = page.window.windowId
                         }
                         val arrived = move(auth, { p -> if (original(p)) ImageAlbumPage.entry(p) else null },
@@ -207,9 +228,9 @@ internal class ImageSendTransaction(
                         val evidence = proof(page) ?: return handBackUnknown(auth, page)
                         when (evidence.status) {
                             ImageSendEvidence.Status.SUCCESS -> next(Stage.DONE)
-                            ImageSendEvidence.Status.SENDING -> return pending("IMAGE_SENDING")
+                            ImageSendEvidence.Status.SENDING -> return handBackUnknown(auth, page, "IMAGE_SENDING")
                             ImageSendEvidence.Status.FAILED -> {
-                                if (ImageSendEvidence.offline(page)) return pending("IMAGE_OFFLINE")
+                                if (ImageSendEvidence.offline(page)) return handBackUnknown(auth, page, "IMAGE_OFFLINE")
                                 next(Stage.RETRY_OPEN)
                             }
                             ImageSendEvidence.Status.UNKNOWN -> {
@@ -246,7 +267,8 @@ internal class ImageSendTransaction(
                             if (proof(page)?.status == ImageSendEvidence.Status.SUCCESS) {
                                 next(Stage.DONE)
                             } else {
-                                val target = locate(page) ?: return pending("RETRY_TARGET_PENDING")
+                                val target = locate(page) ?: return handBackUnknown(auth, page,
+                                    if (ImageSendEvidence.offline(page)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
                                 if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                                     return pending("RETRY_NOT_DISPATCHED")
                             }

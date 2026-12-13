@@ -301,7 +301,9 @@ internal class ConversationTransactionImpl(
                 followUpChild = null
                 followUpAuth = null
                 followUpReceipt = null
-                return ConversationResult(ConversationOutcome.SEND_UNKNOWN, receipt.reason ?: "FOLLOW_UP_UNKNOWN")
+                val outcome = if (receipt.status == ChildResult.Status.UNKNOWN) ConversationOutcome.SEND_UNKNOWN
+                    else ConversationOutcome.FAILED
+                return ConversationResult(outcome, receipt.reason ?: "FOLLOW_UP_UNCONFIRMED")
             }
             val image = child is ImageSendTransaction
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
