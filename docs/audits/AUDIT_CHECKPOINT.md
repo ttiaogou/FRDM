@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 私聊双目标专项｜P4 CI修正（候选 CI_PENDING）
+
+- 正式专项基线 e6a726968c1e7a014a3d7629a207aa568b1e2bd4 / CI49165433462 FAILURE：架构、app与ocr APK构建SUCCESS；Groups2–3中transactions 88项1失败。下载原报告artifact16698295050，PublicTransactionTest.imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult 第1543行历史图片确认后真实调用父advanceFollowUps第1288行，根因InterceptionTransaction.execute第106行 Android Looper.myLooper未被JVM模拟；不是已证明生产发送失败。原三剥离候选均SUCCESS：49164988803、49165126584、49164850538（基线fc55663，历史兼容存储保留，不等同完整数据退役）。
+- 核查transactions全部16生产Kotlin文件：两个internal叶唯一执行调用者为ConversationTransactionImpl.advanceFollowUps，唯一生产入口为已经验证Looper非主线程的父execute。原叶重复Looper包装退役，原executeWorker成为单一内部入口并由父直接消费；保留原叶auth.owner/精确实例/active/互斥/终态/回执及runtime物理排空限制，其他公共事务不改。不修改测试、依赖、架构门禁、工作流或持久化。此项是线程边界收敛，须重新运行正式组合CI，旧剥离成功仅对应各自固定基线；设备NOT_RUN、完整主业务入口尚未覆盖，不核销。
+
 ## 私聊双目标专项｜P3正式通过；P4组合回放与三个独立剥离（CI_PENDING，设备NOT_RUN）
 
 - 基线 fc55663f4c176e4f9fe3218dd3a5bb00d1cbae6b / CI49163742521 SUCCESS。独立临时验证分支（均禁止合并/安装候选）：图片剥离 9721046004a2109d2337862ba182219e30abb043 / CI49164988803；拦截剥离 00747491f2bad9b16eec4b99538155da162fa574 / CI49165126584；联合剥离 9e87c90684508c8c4acd83ff1fe1d2a89014b0ea / CI49164850538。各基于同一已验基线；删叶、专属识别、配置、接线及对应活动消费，历史加密格式和兼容数据API/保护保留；联合剥离把原私聊延期终态条件显式保留为privateVisit（仅验证分支）。分别核销6/2/10专属测试登记于临时树，混装保护保留对应另一功能；正式树不删测试、不删功能。

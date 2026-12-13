@@ -331,8 +331,10 @@ internal class ConversationTransactionImpl(
             val owner = checkNotNull(followUpAuth)
             if (followUpReceipt == null) {
                 when (child) {
-                    is ImageSendTransaction -> child.execute(owner)
-                    is InterceptionTransaction -> child.execute(owner)
+                    // execute() is the conversation's worker boundary; these two
+                    // exclusive children consume its worker context and their own authorization.
+                    is ImageSendTransaction -> child.executeWorker(owner)
+                    is InterceptionTransaction -> child.executeWorker(owner)
                 }
             }
             val receipt = followUpReceipt ?: return retry("FOLLOW_UP_IN_PROGRESS")

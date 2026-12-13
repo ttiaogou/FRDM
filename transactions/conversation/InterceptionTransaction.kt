@@ -1,6 +1,5 @@
 package com.freedom.transactions.conversation
 
-import android.os.Looper
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
@@ -102,12 +101,7 @@ internal class InterceptionTransaction(
     }
 
     /** Worker entry. Only a result accepted by completeChild is a formal handoff. */
-    fun execute(auth: ChildAuthorization): ChildResult {
-        if (Looper.myLooper() == Looper.getMainLooper()) return pending("WORKER_REQUIRED")
-        return executeWorker(auth)
-    }
-
-    private fun executeWorker(auth: ChildAuthorization): ChildResult {
+    internal fun executeWorker(auth: ChildAuthorization): ChildResult {
         if (auth.owner != id || !busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
             if (owner != null && owner !== auth)
