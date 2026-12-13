@@ -51,6 +51,33 @@ class RuntimeAuthorizationTest {
         assertTrue("Expected page delivery", condition())
     }
 
+    /** Isolate explicit-refresh scenarios from the independently scheduled observer.
+     *  Wait for the current tick to finish, then park only the test's existing worker.
+     *  The production runtime, evidence checks and explicit refresh path stay unchanged.
+     */
+    private fun pauseScheduledObservation(runtime: PublicRuntimeImpl): AutoCloseable {
+        val worker = PublicRuntimeImpl::class.java.getDeclaredField("worker").let { field ->
+            field.isAccessible = true
+            field.get(runtime) as java.util.concurrent.ScheduledThreadPoolExecutor
+        }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blocker = worker.submit {
+            entered.countDown()
+            release.await()
+        }
+        try {
+            assertTrue("Scheduled observer did not reach the test barrier", entered.await(5, TimeUnit.SECONDS))
+        } catch (failure: Throwable) {
+            release.countDown()
+            throw failure
+        }
+        return AutoCloseable {
+            release.countDown()
+            blocker.get(5, TimeUnit.SECONDS)
+        }
+    }
+
     @Test fun automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot() {
         val source = RuntimePageObservationTest.Source()
         val steps = CopyOnWriteArrayList<OperationLease>()
@@ -522,65 +549,67 @@ class RuntimeAuthorizationTest {
                 runtime.register(competitor)
                 runtime.start()
                 await { first.pages.isNotEmpty() && second.pages.isNotEmpty() && competitor.pages.isNotEmpty() }
-                assertEquals(Admission.Rejected(Admission.Reason.EVIDENCE_UNKNOWN),
-                    runtime.requestAdmission(first.id))
-                assertTrue(facts.any { it.kind == RuntimeFactKind.ADMISSION &&
-                    it.reason == "EVIDENCE_UNKNOWN" && it.outcome == RuntimeFactOutcome.UNKNOWN &&
-                    !it.faultConfirmed && it.taskId == null })
-                mode.set("failure")
-                assertEquals(Admission.Rejected(Admission.Reason.CALLBACK_FAILED),
-                    runtime.requestAdmission(first.id))
-                assertTrue(facts.any { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
-                    it.reason == "ADMISSION_CALLBACK_FAILED" && it.faultConfirmed })
-                mode.set("excluded")
-                val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
-                val original = checkNotNull(runtime.currentPage(root))
-                val child = if (withChild) checkNotNull(runtime.authorizeChild(root, original.version,
-                    Transaction("child")) { _, _ -> }) else null
-                val leaf = child ?: root
+                pauseScheduledObservation(runtime).use {
+                    assertEquals(Admission.Rejected(Admission.Reason.EVIDENCE_UNKNOWN),
+                        runtime.requestAdmission(first.id))
+                    assertTrue(facts.any { it.kind == RuntimeFactKind.ADMISSION &&
+                        it.reason == "EVIDENCE_UNKNOWN" && it.outcome == RuntimeFactOutcome.UNKNOWN &&
+                        !it.faultConfirmed && it.taskId == null })
+                    mode.set("failure")
+                    assertEquals(Admission.Rejected(Admission.Reason.CALLBACK_FAILED),
+                        runtime.requestAdmission(first.id))
+                    assertTrue(facts.any { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
+                        it.reason == "ADMISSION_CALLBACK_FAILED" && it.faultConfirmed })
+                    mode.set("excluded")
+                    val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+                    val original = checkNotNull(runtime.currentPage(root))
+                    val child = if (withChild) checkNotNull(runtime.authorizeChild(root, original.version,
+                        Transaction("child")) { _, _ -> }) else null
+                    val leaf = child ?: root
 
-                mode.set("unknown")
-                source.rootId = "second-page"
-                for (unresolved in listOf("unknown", "failure", "idle")) {
-                    mode.set(unresolved)
-                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-                    val reason = when (unresolved) {
-                        "unknown" -> "HANDOFF_ADMISSION_EVIDENCE_UNKNOWN"
-                        "failure" -> "HANDOFF_ADMISSION_CALLBACK_FAILED"
-                        else -> "HANDOFF_ADMISSION_CONFLICT"
-                    }
-                    val factCount = facts.size
-                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = reason),
-                        runtime.refreshPage())
-                    assertTrue(facts.drop(factCount).any {
-                        it.reason == reason && if (unresolved == "failure") {
-                            it.kind == RuntimeFactKind.CALLBACK_FAILED && it.faultConfirmed
-                        } else {
-                            it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.UNKNOWN &&
-                                !it.faultConfirmed && it.taskId == null
+                    mode.set("unknown")
+                    source.rootId = "second-page"
+                    for (unresolved in listOf("unknown", "failure", "idle")) {
+                        mode.set(unresolved)
+                        source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                        val reason = when (unresolved) {
+                            "unknown" -> "HANDOFF_ADMISSION_EVIDENCE_UNKNOWN"
+                            "failure" -> "HANDOFF_ADMISSION_CALLBACK_FAILED"
+                            else -> "HANDOFF_ADMISSION_CONFLICT"
                         }
-                    })
-                    assertTrue(runtime.isCurrent(leaf))
-                    assertNull(runtime.currentPage(leaf))
-                    assertFalse(runtime.isPageCurrent(leaf, original))
-                    assertNull(runtime.authorizeChild(leaf, original.version, Transaction("unconfirmed")) { _, _ -> })
-                    if (child != null) {
-                        assertFalse(runtime.completeChild(child, original.version, ChildResult(ChildResult.Status.COMPLETED, true)))
+                        val factCount = facts.size
+                        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = reason),
+                            runtime.refreshPage())
+                        assertTrue(facts.drop(factCount).any {
+                            it.reason == reason && if (unresolved == "failure") {
+                                it.kind == RuntimeFactKind.CALLBACK_FAILED && it.faultConfirmed
+                            } else {
+                                it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.UNKNOWN &&
+                                    !it.faultConfirmed && it.taskId == null
+                            }
+                        })
+                        assertTrue(runtime.isCurrent(leaf))
+                        assertNull(runtime.currentPage(leaf))
+                        assertFalse(runtime.isPageCurrent(leaf, original))
+                        assertNull(runtime.authorizeChild(leaf, original.version, Transaction("unconfirmed")) { _, _ -> })
+                        if (child != null) {
+                            assertFalse(runtime.completeChild(child, original.version, ChildResult(ChildResult.Status.COMPLETED, true)))
+                        }
+                        assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
+                        assertTrue(reports.isEmpty())
+                        assertFalse(second.pages.any { it.nodes.viewId == "second-page" })
                     }
-                    assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
-                    assertTrue(reports.isEmpty())
-                    assertFalse(second.pages.any { it.nodes.viewId == "second-page" })
-                }
 
-                mode.set("excluded")
-                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-                val recovered = (runtime.refreshPage() as AccessibilityReadResult.Success).value
-                assertEquals("second-page", recovered.nodes.viewId)
-                assertFalse(runtime.isCurrent(leaf))
-                assertFalse(runtime.isCurrent(root))
-                assertEquals(if (withChild) emptyList<OperationLease>() else listOf(root), reports.toList())
-                val destination = (runtime.requestAdmission(second.id) as Admission.Granted).lease
-                assertSame(recovered, runtime.currentPage(destination))
+                    mode.set("excluded")
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    val recovered = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                    assertEquals("second-page", recovered.nodes.viewId)
+                    assertFalse(runtime.isCurrent(leaf))
+                    assertFalse(runtime.isCurrent(root))
+                    assertEquals(if (withChild) emptyList<OperationLease>() else listOf(root), reports.toList())
+                    val destination = (runtime.requestAdmission(second.id) as Admission.Granted).lease
+                    assertSame(recovered, runtime.currentPage(destination))
+                }
             }
         }
     }
@@ -690,44 +719,46 @@ class RuntimeAuthorizationTest {
             runtime.register(second)
             runtime.start()
             await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
-            val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
-            source.rootId = "unknown-page"
-            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
-            assertTrue(runtime.isCurrent(root))
-            assertFalse(facts.any { it.kind == RuntimeFactKind.CALLBACK_FAILED })
-            source.rootId = "second-page"
-            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE,
-                queryStage = "HANDOFF_ADMISSION_CALLBACK_FAILED"), runtime.refreshPage())
-            val fault = facts.single { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
-                it.reason == "HANDOFF_ADMISSION_CALLBACK_FAILED" }
-            assertEquals(1, calls.get())
-            assertTrue(fault.faultConfirmed)
-            assertNotNull(fault.faultContext)
-            assertNull(fault.taskId)
-            assertNull(fault.transactionId)
-            assertNull(fault.businessId)
-            assertTrue(runtime.isCurrent(root))
-            assertNull(runtime.currentPage(root))
-            assertTrue(runtime.isRunning())
-            assertTrue(facts.none { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED })
-            assertFalse(second.pages.any { it.nodes.viewId == "second-page" })
-            // Removing the throwing candidate lets the original confirmed handoff grant the destination.
-            assertTrue(runtime.unregister(failing.id))
-            assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
-            await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
-            val deadline = System.nanoTime() + 5_000_000_000L
-            var next: Admission
-            do {
-                next = runtime.requestAdmission(second.id)
-                if (next !is Admission.Granted) Thread.sleep(10)
-            } while (next !is Admission.Granted && System.nanoTime() < deadline)
-            assertTrue(next is Admission.Granted)
-            assertFalse(runtime.isCurrent(root))
-            assertEquals("MAIN_PAGE_CHANGED", facts.single {
-                it.kind == RuntimeFactKind.OWNERSHIP_RELEASED
-            }.reason)
+            pauseScheduledObservation(runtime).use {
+                val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+                source.rootId = "unknown-page"
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+                assertTrue(runtime.isCurrent(root))
+                assertFalse(facts.any { it.kind == RuntimeFactKind.CALLBACK_FAILED })
+                source.rootId = "second-page"
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                    queryStage = "HANDOFF_ADMISSION_CALLBACK_FAILED"), runtime.refreshPage())
+                val fault = facts.single { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
+                    it.reason == "HANDOFF_ADMISSION_CALLBACK_FAILED" }
+                assertEquals(1, calls.get())
+                assertTrue(fault.faultConfirmed)
+                assertNotNull(fault.faultContext)
+                assertNull(fault.taskId)
+                assertNull(fault.transactionId)
+                assertNull(fault.businessId)
+                assertTrue(runtime.isCurrent(root))
+                assertNull(runtime.currentPage(root))
+                assertTrue(runtime.isRunning())
+                assertTrue(facts.none { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED })
+                assertFalse(second.pages.any { it.nodes.viewId == "second-page" })
+                // Removing the throwing candidate lets the original confirmed handoff grant the destination.
+                assertTrue(runtime.unregister(failing.id))
+                assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+                await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
+                val deadline = System.nanoTime() + 5_000_000_000L
+                var next: Admission
+                do {
+                    next = runtime.requestAdmission(second.id)
+                    if (next !is Admission.Granted) Thread.sleep(10)
+                } while (next !is Admission.Granted && System.nanoTime() < deadline)
+                assertTrue(next is Admission.Granted)
+                assertFalse(runtime.isCurrent(root))
+                assertEquals("MAIN_PAGE_CHANGED", facts.single {
+                    it.kind == RuntimeFactKind.OWNERSHIP_RELEASED
+                }.reason)
+            }
         }
     }
 
