@@ -1259,8 +1259,8 @@ def independent_capability_boundary(root, paths):
                 "ConversationReplies": {"reconcileLatest", "enqueue", "task", "unknownTasks", "claim",
                     "resumeKnownFailure", "prepare", "recordInputProgress", "reserveDispatch", "confirm",
                     "unresolvedDispatch", "confirmNotDispatched", "failBeforeDispatch"},
-                "PrivateReplyFollowUps": {"privateReplyProgress", "armPrivateFollowUps", "reservePrivateImage",
-                    "releasePrivateImage", "completePrivateFollowUp"},
+                "PrivateReplyFollowUps": {"privateReplyProgress", "armPrivateFollowUps", "withdrawPrivateFollowUps",
+                    "reservePrivateImage", "releasePrivateImage", "completePrivateFollowUp"},
             },
             "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {
                 "OcrRecognition": {"recognize"},
@@ -1308,6 +1308,8 @@ def independent_capability_boundary(root, paths):
                 assert not re.search(r"\bConversationVisits\b", source), f"Visit data capability bypass: {path}"
             if path not in {RUNTIME_HOST, "transactions/conversation/ConversationTransaction.kt"}:
                 assert not re.search(r"\bPrivateReplyFollowUps\b", source), f"Private follow-up data capability bypass: {path}"
+            if path != "transactions/conversation/ConversationTransaction.kt":
+                assert not re.search(r"\bwithdrawPrivateFollowUps\b", source), f"Private follow-up withdrawal bypass: {path}"
             if path not in {RUNTIME_HOST, "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
                 assert not re.search(r"\b(?:VisitRounds|VisitRoundCheckpoint)\b", source), f"Round data capability bypass: {path}"
             assert not re.search(r"com\.freedom\.conversation\.storage\.", source), f"Conversation storage bypass: {path}"

@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 私聊双目标专项｜P3综合CI架构合同对账修正（候选 CI_PENDING）
+
+- 基线 8abb9562f12bcc15aeea8de4b633c0ac6754cd79 / CI49161627769 FAILURE：Groups 2–3 SUCCESS，Group 1 52项中1项失败，PrivateReplyFollowUps 精确方法集合未登记P3-C已批准待办撤回合同；CodeQL及APK构建未执行。根因是新增数据合同与架构检测未同步，不是关闭检测的理由。
+- 原精确集合只增 withdrawPrivateFollowUps，仍拒绝额外/缺失方法；原调用者约束保留，新增直接撤回符号只能由会话父事务消费（数据所有者内部不变），宿主/叶/主业务越权反例及接口增删反例原位增强。无生产代码、AGENTS、工作流改动。P4正式准入须待本候选CI通过，真机NOT_RUN。
+
 ## 私聊双目标专项｜P3-A通过；P3-B/C/D连续施工（候选 CI_PENDING，设备 NOT_RUN）
 
 - 基线 049bbf0b40b30488819d2588c31a0eebfef4d2c9 / CI49159494634 SUCCESS；P3-B e534e34a89e602d93dd608b052cae97a4507bab9；P3-C 9f93f91a5f1fe70ff2b486ae54b0aaf6646ed109；P3-D本提交。三批单独提交、一次推送验证，不改变Main/PP-DEV。

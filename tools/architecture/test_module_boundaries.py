@@ -849,6 +849,9 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("transactions/message/MessageTransaction.kt", "val data: ConversationVisits"),
             ("transactions/message/MessageTransaction.kt", "val data: VisitRounds"),
             ("transactions/conversation/ImageSendTransaction.kt", "val data: PrivateReplyFollowUps"),
+            ("transactions/conversation/ImageSendTransaction.kt", "data.withdrawPrivateFollowUps(scope, false, true)"),
+            (verify.RUNTIME_HOST, "conversationData.withdrawPrivateFollowUps(scope, false, true)"),
+            ("business/private-messages/main/PrivateMessagesBusiness.kt", "data.withdrawPrivateFollowUps(scope, false, true)"),
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: PrivateReplyFollowUps"),
             ("app/src/main/java/com/freedom/ui/Other.kt", "val data: PrivateReplyFollowUps"),
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: VisitRounds"),
@@ -870,7 +873,7 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.independent_capability_boundary(self.root, [path])
         allowed = {
             "transactions/message/MessageTransaction.kt": "val ai: AiReplyGenerator; val data: ConversationReplies; val ocr: OcrRecognition",
-            "transactions/conversation/ConversationTransaction.kt": "val followUps: PrivateReplyFollowUps",
+            "transactions/conversation/ConversationTransaction.kt": "val followUps: PrivateReplyFollowUps; followUps.withdrawPrivateFollowUps(scope, false, true)",
             "business/example/Example.kt": "val visits: ConversationVisits; val ocr: OcrRecognition",
             "app/src/main/IndependentImageReader.kt": "val recognizer: OcrRecognition",
             "business/received-greetings/main/ReceivedGreetingsBusiness.kt": "val visits: VisitRounds; val round: VisitRoundCheckpoint",
@@ -1085,6 +1088,21 @@ class ModuleBoundariesTest(unittest.TestCase):
             verify.observation(self.root)
 
     def test_independent_capability_rejects_reexposure(self):
+        contract = "conversation/api/ConversationData.kt"
+        fixture = self.root / contract
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        source = (verify.ROOT / contract).read_text(encoding="utf-8")
+        fixture.write_text(source, encoding="utf-8")
+        verify.independent_capability_boundary(self.root, [contract])
+        needle = "fun withdrawPrivateFollowUps(scope: ConversationScope, image: Boolean, interception: Boolean): Progress"
+        self.assertIn(needle, source)
+        fixture.write_text(source.replace(needle, needle + "\n    fun forcePrivateFollowUp(): Progress", 1),
+                           encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Independent capability expansion: PrivateReplyFollowUps"):
+            verify.independent_capability_boundary(self.root, [contract])
+        fixture.write_text(source.replace(needle, "", 1), encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Independent capability expansion: PrivateReplyFollowUps"):
+            verify.independent_capability_boundary(self.root, [contract])
         path = "ai/config/Store.kt"
         candidate = self.root / path
         candidate.parent.mkdir(parents=True, exist_ok=True)
