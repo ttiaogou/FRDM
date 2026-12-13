@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, verify/personal-dynamic-tab-clickability-20261213]
   workflow_dispatch:
 
 permissions:
