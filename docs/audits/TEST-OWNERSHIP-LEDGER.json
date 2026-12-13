@@ -726,6 +726,7 @@
         "onlyExplicitNotDispatchedReopensAnActionStep",
         "ambiguousSubmissionKeepsActionReservedUntilVerifiedReturnRecovery",
         "transactionActionKeepsExactLateReceiptAndRetiresOnlyLocalCheckpoint",
+        "builtInReturnParsesPreparationOnceAndRechecksFreshControlIndependently",
         "unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl",
         "chatIdentityIsIndependentOfComposerAndActualLatestEvidence",
         "completeLargePageRetainsNavigationAndComposerEvidence",

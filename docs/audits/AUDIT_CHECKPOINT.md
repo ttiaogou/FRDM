@@ -1,6 +1,10 @@
 # Main 检查点
 
-## NAV-P2 通用事务动作消费与导航分离（候选 CI_PENDING；设备 NOT_RUN）
+## NAV-P3A 同样本重复解析消除（候选 CI_PENDING；设备 NOT_RUN）
+
+- 基线 `e8c692d12e2d26c4b221f34ff4fbc9e3b1b7a4aa` CI49105858423 SUCCESS（架构、全模块、登记及非法编译反证、双APK与签名交付；CodeQL原配置SKIPPED）。G07A：原 Navigation.returnTo 的CHAT/PROFILE初次PageTree门禁与backControl同一样本双解析，现一次PageTree供两者消费；私有共用流程保留现有结构门禁、原专用ComponentReturn接口和调用者专用locator、新样本独立解析及来源排他、当前页与最终运行层写权校验、原两次确认与等待。不引入跨样本缓存，不增加公开入口，不提前删除整树门禁。新增原PublicTransactionTest遍历计数与原/变化/消失/歧义控件反例，登记原位；测试代理直接执行真实locator，不冒充物理派发。G07B page目录及路径迁移尚待独立批准，G07C不施工。原始故障包仍未取得、设备NOT_RUN，暂不核销。工作流及main不改。
+
+## NAV-P2 通用事务动作消费与导航分离（固定候选 CI49105858423 SUCCESS；设备 NOT_RUN）
 
 - 用户独立批准唯一 `transactions/action/TransactionAction.kt` 同模块目录；基线 `c7d7bab04a31ad349aaae8a66d3ec943a889d3ec` CI49103707267 SUCCESS（架构、全模块及登记门禁、实际非法编译反证、双APK及签名交付成功，CodeQL原配置SKIPPED）。NAV-P1工程通过，设备未测。原ActionStep、Pending/Future、精确回执、tap/swipeUp/perform/submit原定义退出Navigation；五事务及ComponentReturn持有本地internal TransactionAction，消息直接消费且无navigation导入。PageTree/MessageInbox及页面确认保留原位。首次精确回执即退休关联；真实页面证明结束入口/返回及实际局部作业消费才退休相应局部引用，返回已确认清局部checkpoint；持久发送票据与独立回读保留，动作消费者不释放运行层预约、无新执行入口/全局状态/补偿/重试。真实调用侧仍8秒，统一 TRANSACTION_ACTION_RECEIPT 名称，不冒充物理期限。原保护与职责门禁等效迁移，新增A03实际8秒等待超时、迟到/错身份/重复/新ID/退休反例，登记原位；静态核查不等于实际CI。临时自动触发不改，正式合入前清除。设备NOT_RUN、原始故障包未定位，不核销。
 

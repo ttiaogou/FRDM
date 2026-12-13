@@ -374,6 +374,84 @@ class PublicTransactionTest {
         assertNull(current.status)
     }
 
+    @Test fun builtInReturnParsesPreparationOnceAndRechecksFreshControlIndependently() {
+        for (source in ReturnSource.entries) {
+            val originalBounds = ScreenBounds(10, 10, 50, 60)
+            val changedBounds = ScreenBounds(20, 20, 55, 65)
+            class CountedChildren(private val nodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+                var traversals = 0
+                    private set
+                override val size get() = nodes.size
+                override fun get(index: Int) = nodes[index]
+                override fun iterator(): Iterator<NodeSnapshot> {
+                    traversals++
+                    return nodes.iterator()
+                }
+            }
+            fun sample(bounds: List<ScreenBounds>, version: Long): Pair<PageSnapshot, CountedChildren> {
+                val controls = bounds.map { region ->
+                    when (source) {
+                        ReturnSource.CHAT -> node("back", "ImageButton", region, click = true)
+                        ReturnSource.PROFILE -> node("iv_back", "ImageView", region, click = true)
+                    }
+                }
+                val branch = when (source) {
+                    ReturnSource.CHAT -> node("toolbar_id", "ViewGroup", children = controls)
+                    ReturnSource.PROFILE -> node("rl_toolbar", "RelativeLayout", children = controls)
+                }
+                val counted = CountedChildren(listOf(branch))
+                return page(node("root", "FrameLayout", children = counted)).copy(version = version) to counted
+            }
+            for ((initialBounds, freshBounds) in listOf(
+                listOf(originalBounds) to listOf(originalBounds),
+                listOf(originalBounds) to listOf(changedBounds),
+                listOf(originalBounds) to emptyList(),
+                listOf(originalBounds) to listOf(originalBounds, changedBounds),
+                listOf(originalBounds, changedBounds) to listOf(originalBounds)
+            )) {
+                val (initial, initialReads) = sample(initialBounds, 1)
+                val (fresh, freshReads) = sample(freshBounds, 2)
+                val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+                    RuntimeGeneration::class.java, String::class.java)
+                    .newInstance("return-test", initial.generation, "return-test")
+                var submissions = 0
+                val facts = mutableListOf<String>()
+                val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+                    arrayOf(PublicRuntime::class.java)) { _, method, args ->
+                    when (method.name) {
+                        "isCurrent" -> args[0] === auth
+                        "currentPage" -> initial
+                        "isPageCurrent" -> args[0] === auth && args[1] === initial
+                        "gestureCoordinates" -> GestureCoordinateContext(0, 400, 800, 1f, 0)
+                        "submitAction" -> {
+                            submissions++
+                            assertEquals(initial.version, args[1])
+                            val request = args[2] as GestureIntentRequest
+                            val tap = request.intent as GestureIntent.Tap
+                            assertEquals(originalBounds.left, tap.targetBounds.left)
+                            assertEquals(originalBounds.right, tap.targetBounds.right)
+                            @Suppress("UNCHECKED_CAST")
+                            val locate = args[4] as (PageSnapshot) -> ScreenBounds?
+                            // Exercise the actual fresh locator, not a cached preparation tree.
+                            assertEquals(freshBounds.singleOrNull(), locate(fresh))
+                            ActionResult.Rejected(ActionResult.Reason.STALE_PAGE)
+                        }
+                        "reportPageFact" -> { facts += args[1] as String; Unit }
+                        else -> error("Unexpected return call: " + method.name)
+                    }
+                } as PublicRuntime
+                val nav = Navigation(gateway, TransactionAction(gateway))
+                assertNull(nav.returnTo(auth, source, ActionStep(), { true }, { false }))
+                assertEquals("One structural traversal during preparation", 1, initialReads.traversals)
+                val expectedSubmissions = if (initialBounds.size == 1) 1 else 0
+                assertEquals(expectedSubmissions, submissions)
+                assertEquals("Each submitted request evaluates its fresh sample separately",
+                    expectedSubmissions, freshReads.traversals)
+                assertEquals(if (expectedSubmissions == 0) listOf("RETURN_CONTROL_UNAVAILABLE") else emptyList<String>(), facts)
+            }
+        }
+    }
+
     @Test fun navigationReadPreservesLastActualFailureWithoutPromotingPartial() {
         val initial = profile()
         val source = object : AccessibilityClient {

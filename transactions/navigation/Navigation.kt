@@ -255,9 +255,11 @@ internal class Navigation(
         step: ActionStep,
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean
-    ): PageSnapshot? = returnToComponent(auth, step, sourceMatches, destination) { page ->
-        PageTree.read(page, requireText = false)?.let { backControl(it, source) }
-    }
+    ): PageSnapshot? = returnWithControl(
+        auth, step, sourceMatches, destination,
+        { _, tree -> backControl(tree, source) },
+        { fresh -> PageTree.read(fresh, requireText = false)?.let { backControl(it, source) } }
+    )
 
     fun returnToComponent(
         auth: OperationAuthorization,
@@ -265,6 +267,16 @@ internal class Navigation(
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean,
         control: (PageSnapshot) -> ScreenBounds?
+    ): PageSnapshot? = returnWithControl(auth, step, sourceMatches, destination,
+        { page, _ -> control(page) }, control)
+
+    private fun returnWithControl(
+        auth: OperationAuthorization,
+        step: ActionStep,
+        sourceMatches: (PageSnapshot) -> Boolean,
+        destination: (PageSnapshot) -> Boolean,
+        preparedControl: (PageSnapshot, PageTree) -> ScreenBounds?,
+        freshControl: (PageSnapshot) -> ScreenBounds?
     ): PageSnapshot? {
         val destinationOnly: (PageSnapshot) -> Boolean = { destination(it) && !sourceMatches(it) }
         val sourceOnly: (PageSnapshot) -> Boolean = { sourceMatches(it) && !destination(it) }
@@ -284,16 +296,18 @@ internal class Navigation(
             if (completedWithoutReturn)
                 runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", RuntimeFactNature.FAULT)
         }
-        if (PageTree.read(page, requireText = false) == null) {
+        // The structure gate and the built-in return locator consume this same sample.
+        val tree = PageTree.read(page, requireText = false) ?: run {
             runtime.reportPageFact(auth, "RETURN_TREE_UNAVAILABLE", RuntimeFactNature.ANOMALY)
             return null
         }
-        val target = control(page) ?: run {
+        val target = preparedControl(page, tree) ?: run {
             runtime.reportPageFact(auth, "RETURN_CONTROL_UNAVAILABLE", RuntimeFactNature.ANOMALY)
             return null
         }
         val status = actionConsumer.tap(auth, page, target, step) { fresh ->
-            if (sourceOnly(fresh)) control(fresh) else null
+            // The runtime's final target proof uses its own fresh sample, never this tree.
+            if (sourceOnly(fresh)) freshControl(fresh) else null
         }
         if (status == GestureStatus.NOT_DISPATCHED) return null
         // Even completed physical gestures are not a return receipt.
