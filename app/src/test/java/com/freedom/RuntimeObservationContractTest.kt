@@ -1859,6 +1859,7 @@ class RuntimeObservationContractTest {
                         generation = parent.generation.value, taskId = parent.rootTaskId),
                     emptyMap(), ObservationNature.NORMAL, null, businessId = parent.businessId), runtimeHandoff = true))
                 val messageFacts = ConcurrentLinkedQueue<MessageFact>()
+                val pausedSubmission = AtomicReference<ObservationSubmission?>()
                 val consumed = ConcurrentLinkedQueue<Pair<ChildResult, MessageResult>>()
                 val writes = mutableListOf<String>()
                 var typed = ""
@@ -1902,7 +1903,9 @@ class RuntimeObservationContractTest {
                     transaction = createMessageTransaction(actions, runtime, TextInput(editorRuntime),
                         AiReplyGenerator { error("Fixed draft must not generate") }, data, ocr, target) { fact ->
                         messageFacts.add(fact)
-                        probe.submit(ObservationRecord.fromMessage(fact.outcome?.name, fact.reason,
+                        // T1 diagnostics precede alignment; bind the assertion to the actual paused record.
+                        val pause = fact.reason == "FRAME_MESSAGES_ALIGNED" && pausedSubmission.get() == null
+                        val submission = probe.submit(ObservationRecord.fromMessage(fact.outcome?.name, fact.reason,
                             ObservationCorrelation(runId = "run-"+fact.generation, generation = fact.generation,
                                 taskId = fact.taskDigest, transactionId = fact.transactionId,
                                 pageIdentity = fact.pageVersion?.let { "page-$it" },
@@ -1910,7 +1913,8 @@ class RuntimeObservationContractTest {
                             fact.framePhase, fact.frameAttempt, fact.receiptSample, fact.rowIndex,
                             fact.normalProgressEvidence, fact.diagnosticFields)
                             .withRoundOrigin(parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)),
-                            pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
+                            pause = pause)
+                        if (pause) pausedSubmission.set(submission)
                     }
                     val page = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                     val auth = checkNotNull(runtime.authorizeChild(parent, page.version, transaction) { owner, result ->
@@ -1953,7 +1957,9 @@ class RuntimeObservationContractTest {
                 assertEquals(ChildResult.Status.FAILED, consumed.last().first.status)
                 assertEquals(1, sends)
                 assertNull(data.task(scope, "message-no-composer"))
-                probe.assertStillBlocked()
+                val blocked = checkNotNull(pausedSubmission.get())
+                assertTrue(probe.receipts.contains(blocked))
+                probe.assertStillBlocked(blocked)
                 val accepted = probe.receipts.map { it as ObservationSubmission.Accepted }
                 assertTrue(accepted.zipWithNext().all { it.first.sequence < it.second.sequence })
                 probe.resume()
