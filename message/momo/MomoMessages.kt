@@ -250,8 +250,14 @@ internal object MomoMessages {
         val formal = entries.filter { it.id == BODY && rootPath(it)?.let(::payloadPath) == true }
         val mediaBodies = entries.mapNotNull { e ->
             val parents = rootPath(e) ?: return@mapNotNull null
-            if (!payloadPath(parents) || parents.none { resource(it) == CONTAINER }) return@mapNotNull null
+            if (!payloadPath(parents)) return@mapNotNull null
             val kind = media.entries.singleOrNull { e.id in it.value }?.key ?: return@mapNotNull null
+            // PP-DEV's captured image-send row also uses a direct, clickable ImageView
+            // under message_content_layout, without message_layout_messagecontainer.
+            val directImage = e.id == "image_content" && parents.size == 1 &&
+                cls(e.node, "ImageView") && e.node.clickable && visible(e) &&
+                contains(parents.single().bounds, e.node.bounds)
+            if (!directImage && parents.none { resource(it) == CONTAINER }) return@mapNotNull null
             e to kind
         }
         val supplemental = if (formal.isEmpty() && mediaBodies.isEmpty()) entries.filter { e ->

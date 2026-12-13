@@ -716,7 +716,8 @@
         "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer",
         "freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer",
         "imageAppendProofRequiresNewExactOutgoingAndLocalStatus",
-        "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart"
+        "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart",
+        "imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay"
       ]
     },
     {

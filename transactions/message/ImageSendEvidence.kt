@@ -98,6 +98,9 @@ internal object ImageSendEvidence {
         if (fact.kind != MessageKind.IMAGE || fact.direction != MessageDirection.OUTGOING ||
             fact.status != RowStatus.CONFIRMED || row.id != "message_root" || row.kind != "RelativeLayout" ||
             !list.node.bounds.contains(row.node.bounds)) return null
+        val sender = tree.entries.singleOrNull { it.childOf(row) && it.id == "message_layout_avatarcontainer" &&
+            it.kind == "RelativeLayout" && tree.usable(it) } ?: return null
+        if (!row.node.bounds.contains(sender.node.bounds)) return null
         val content = tree.entries.singleOrNull { it.childOf(row) && it.id == "message_content_layout" && tree.usable(it) }
             ?: return null
         val body = tree.entries.singleOrNull { it.below(content) && it.id == "image_content" &&
@@ -118,7 +121,8 @@ internal object ImageSendEvidence {
             return Proof(i, statusBox.node.bounds, false, Status.SENDING)
         }
         val icon = icons.singleOrNull()?.takeIf { it.childOf(statusBox) && it.kind == "ImageView" &&
-            tree.usable(it) && statusBox.node.bounds.contains(it.node.bounds) } ?: return null
+            tree.usable(it) && statusBox.node.bounds.contains(it.node.bounds) &&
+            list.node.bounds.contains(it.node.bounds) && page.nodes.bounds.contains(it.node.bounds) } ?: return null
         val click = icon.node.clickable
         if (icon.node.hasClickAction != click || icon.node.focusable != click) return null
         val animation = animations.singleOrNull()?.takeIf { it.childOf(statusBox) &&

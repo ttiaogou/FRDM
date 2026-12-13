@@ -987,14 +987,16 @@ class MessageTransactionTest {
     }
 
     @Test fun imageAppendProofRequiresNewExactOutgoingAndLocalStatus() {
-        fun raw(id: String, type: String, bounds: ScreenBounds, children: List<NodeSnapshot> = emptyList(),
+        fun raw(id: String?, type: String, bounds: ScreenBounds, children: List<NodeSnapshot> = emptyList(),
                 text: String? = null, click: Boolean = false, row: Int? = null, count: Int? = null,
                 focus: Boolean? = null, action: Boolean? = null) =
-            NodeSnapshot("android.widget.$type", "com.immomo.momo:id/$id", text, null, bounds,
+            NodeSnapshot("android.widget.$type", id?.let { "com.immomo.momo:id/$it" }, text, null, bounds,
                 true, click, children, false, enabled = true, rowCount = count, rowIndex = row,
                 rowSpan = row?.let { 1 }, columnIndex = row?.let { 0 }, columnSpan = row?.let { 1 },
                 focusable = focus, hasClickAction = action)
-        fun message(i: Int, image: Boolean, incoming: Boolean = false, failed: Boolean = false): NodeSnapshot {
+        fun message(i: Int, image: Boolean, incoming: Boolean = false, failed: Boolean = false,
+                    direct: Boolean = false, sending: Boolean = false, unknown: Boolean = false,
+                    conflict: Boolean = false, text: String = "原消息"): NodeSnapshot {
             val top = 100 + 180 * i
             val row = ScreenBounds(0, top, 1000, top + 170)
             val content = ScreenBounds(80, top + 5, 900, top + 165)
@@ -1002,14 +1004,20 @@ class MessageTransactionTest {
             val avatar = raw(if (incoming) "message_iv_avatar_container" else "message_layout_avatarcontainer",
                 "RelativeLayout", ScreenBounds(910, top + 5, 980, top + 75))
             val body = raw(if (image) "image_content" else "message_tv_layouttextview",
-                if (image) "ImageView" else "TextView", bubble, text = if (image) null else "原消息", click = image)
-            val container = raw("message_layout_messagecontainer", "FrameLayout", bubble, listOf(body))
+                if (image) "ImageView" else "TextView", bubble, text = if (image) null else text, click = image)
+            val progress = raw("progress_text", "TextView", ScreenBounds(140, top + 30, 230, top + 60), text = "37%")
+            val bodies = listOf(body) + if (sending || conflict) listOf(progress) else emptyList()
+            val container = raw("message_layout_messagecontainer", "FrameLayout", bubble, bodies)
             val iconBox = ScreenBounds(650, top + 20, 730, top + 100)
-            val status = raw("message_status_view", "FrameLayout", iconBox, listOf(
-                raw("iv_message_status", "ImageView", iconBox, click = failed, focus = failed, action = failed),
-                raw("iv_message_status_svga", "ImageView", iconBox)))
+            val icon = raw("iv_message_status", "ImageView", iconBox, click = failed, focus = failed, action = failed)
+            val animation = raw("iv_message_status_svga", "ImageView", iconBox)
+            val status = raw("message_status_view", "FrameLayout", iconBox, when {
+                sending -> emptyList()
+                unknown -> listOf(icon)
+                else -> listOf(icon, animation)
+            })
             val payload = raw("message_content_layout", "RelativeLayout", content,
-                listOf(container) + if (image) listOf(status) else emptyList())
+                (if (direct) bodies else listOf(container)) + if (image) listOf(status) else emptyList())
             return raw("message_root", "RelativeLayout", row, listOf(avatar, payload), row = i)
         }
         fun chat(count: Int, vararg rows: NodeSnapshot): PageSnapshot {
@@ -1018,6 +1026,12 @@ class MessageTransactionTest {
                 true, false, rows.toList(), false, enabled = true, rowCount = count)
             val avatar = raw("chat_toolbar_avatar", "ImageView", ScreenBounds(900, 0, 980, 70), click = true)
             return page(listOf(avatar, list))
+        }
+        fun notice(i: Int): NodeSnapshot {
+            val top = 100 + 180 * i
+            val box = ScreenBounds(0, top, 1000, top + 170)
+            return raw(null, "LinearLayout", box, listOf(
+                raw("message_tv_noticemessage", "TextView", box, text = "提示")), row = i)
         }
         val old = message(0, false)
         val baseline = checkNotNull(ImageSendEvidence.baseline(chat(1, old)))
@@ -1029,6 +1043,54 @@ class MessageTransactionTest {
             ImageSendEvidence.appended(chat(2, old, message(1, true, failed = true)), baseline)?.status)
         assertNull(ImageSendEvidence.appended(chat(3, old, message(2, true)), baseline))
         assertNull(ImageSendEvidence.appended(chat(3, old, message(1, true), message(2, true)), baseline))
+        // Captured PP-DEV layout: direct ImageView, no composer/emotes or messagecontainer.
+        assertEquals(ImageSendEvidence.Status.SUCCESS,
+            ImageSendEvidence.appended(chat(2, old, message(1, true, direct = true)), baseline)?.status)
+        assertEquals(ImageSendEvidence.Status.FAILED,
+            ImageSendEvidence.appended(chat(2, old, message(1, true, direct = true, failed = true)), baseline)?.status)
+        assertEquals(ImageSendEvidence.Status.SENDING,
+            ImageSendEvidence.appended(chat(2, old, message(1, true, direct = true, sending = true)), baseline)?.status)
+        assertEquals(ImageSendEvidence.Status.UNKNOWN,
+            ImageSendEvidence.appended(chat(2, old, message(1, true, direct = true, unknown = true)), baseline)?.status)
+        assertNull(ImageSendEvidence.appended(chat(2, old, message(1, true, direct = true, conflict = true)), baseline))
+        assertNull(ImageSendEvidence.appended(chat(3, message(0, false, text = "历史变化"), message(1, true)), baseline))
+        assertNull(ImageSendEvidence.appended(chat(3, old, message(1, true), message(1, false)), baseline))
+        assertEquals(1, ImageSendEvidence.appended(chat(3, old, message(1, true), notice(2)), baseline)?.index)
+        val withNotice = checkNotNull(ImageSendEvidence.baseline(chat(2, old, notice(1))))
+        assertEquals(1, withNotice.start)
+        assertEquals(1, ImageSendEvidence.appended(chat(3, old, message(1, true), notice(2)), withNotice)?.index)
+        assertEquals(2, ImageSendEvidence.appended(chat(4, old, message(1, true, incoming = true, direct = true),
+            message(2, true, direct = true), message(3, false, incoming = true)), baseline)?.index)
+        val noRows = checkNotNull(ImageSendEvidence.baseline(chat(30)))
+        assertEquals(30, noRows.count)
+    }
+
+    @Test fun imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay() {
+        val screen = ScreenBounds(0, 0, 1000, 1000)
+        val panel = ScreenBounds(100, 300, 900, 700)
+        val confirm = ScreenBounds(550, 580, 850, 650)
+        fun button(id: String, label: String, box: ScreenBounds, action: Boolean = true) =
+            NodeSnapshot("android.widget.Button", id, label, null, box, true, true, emptyList(), false,
+                enabled = true, hasClickAction = action)
+        fun dialog(label: String = "重发该消息？", duplicate: Boolean = false, extra: Boolean = false,
+                   action: Boolean = true): PageSnapshot {
+            val body = NodeSnapshot("android.widget.TextView", "android:id/message", label, null,
+                ScreenBounds(200, 420, 800, 480), true, false, emptyList(), false, enabled = true)
+            val ok = button("android:id/button1", "确认", confirm, action)
+            val buttons = node("buttons", ScreenBounds(150, 550, 870, 680), "android.widget.LinearLayout",
+                listOf(button("android:id/button2", "取消", ScreenBounds(150, 580, 450, 650)), ok) +
+                    if (duplicate) listOf(ok) else emptyList())
+            val root = node("parentPanel", panel, "androidx.appcompat.widget.LinearLayoutCompat", listOf(
+                node("alertTitle", ScreenBounds(200, 330, 800, 390), "android.widget.TextView", label = "提示"), body, buttons))
+            val initial = page(listOf(root) + if (extra) listOf(node("ad", screen, "android.widget.TextView", label = "广告")) else emptyList())
+            return initial
+        }
+        assertEquals(confirm, ImageSendEvidence.retryConfirm(dialog()))
+        assertNull(ImageSendEvidence.retryConfirm(dialog("删除该消息？")))
+        assertNull(ImageSendEvidence.retryConfirm(dialog(duplicate = true)))
+        assertNull(ImageSendEvidence.retryConfirm(dialog(extra = true)))
+        assertNull(ImageSendEvidence.retryConfirm(dialog(action = false)))
+        assertNull(ImageSendEvidence.retryConfirm(dialog().copy(partialReason = ReadRejection.BUDGET_NODES)))
     }
 
     @Test fun imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart() {
