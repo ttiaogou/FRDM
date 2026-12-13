@@ -241,6 +241,7 @@ class DynamicReadingTest {
         // Capture time includes actual navigation waits; the reading-plan clock stays simulated.
         private val captureStartNanos = System.nanoTime()
         private var sequence = 0L
+        val reads: Long get() = sequence
         private var scene = "feed"
         private var evidence: PageSnapshot? = null
         private fun atOrigin(page: PageSnapshot): Boolean {
@@ -635,6 +636,7 @@ class DynamicReadingTest {
         unavailable.advance()
         check(unavailable.requests.isEmpty())
         check(unavailable.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"))
+        check(unavailable.reads == 2L) // Initial parent and independent recheck, no duplicate return pair.
         check(unavailable.confirmedFaults.isEmpty())
 
         val unknown = DetailHarness("video")
@@ -1207,6 +1209,8 @@ class DynamicReadingTest {
         var parentSamples = 0
         var blockCurrent = false
         var rejectChild = false
+        var rejectCompletion = false
+        var invalidateOnEntryFailure = false
         var grants = 0
         var outcome: ChildResult? = null
         var locate: ((PageSnapshot) -> List<ScreenBounds>?)? = null
@@ -1290,10 +1294,16 @@ class DynamicReadingTest {
                 }
                 "completeChild" -> {
                     check(args[0] === auth && args[1] == currentPage?.version && !selected)
-                    outcome = args[2] as ChildResult
-                    true
+                    if (rejectCompletion) false else {
+                        outcome = args[2] as ChildResult
+                        true
+                    }
                 }
-                "reportPageFact" -> { if (args[2] == RuntimeFactNature.FAULT) faults += args[1] as String; Unit }
+                "reportPageFact" -> {
+                    if (args[2] == RuntimeFactNature.FAULT) faults += args[1] as String
+                    if (invalidateOnEntryFailure && args[1] == "PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS") currentPage = null
+                    Unit
+                }
                 "reportWaitFact" -> Unit
                 else -> error("Unexpected personal runtime call: ${method.name}")
             }
@@ -1328,7 +1338,31 @@ class DynamicReadingTest {
         check(unavailable.requests.isEmpty() && !unavailable.selected)
         check(unavailable.outcome == ChildResult(ChildResult.Status.FAILED, true,
             "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"))
+        check(unavailable.reads == 2) // The existing stable parent evidence is sufficient.
         check(unavailable.faults.isEmpty())
+
+        val noProgress = PersonalHarness(ListReadingAction.SWIPE)
+        noProgress.entryStatus = GestureStatus.CANCELLED
+        noProgress.advance()
+        val failed = ChildResult(ChildResult.Status.FAILED, true, "PERSONAL_DYNAMIC_ENTRY_CANCELLED_NO_PROGRESS")
+        check(noProgress.outcome == failed && noProgress.requests.size == 1 && noProgress.reads == 3)
+
+        val stale = PersonalHarness(ListReadingAction.SWIPE)
+        stale.entryStatus = GestureStatus.CANCELLED
+        stale.invalidateOnEntryFailure = true
+        stale.advance()
+        check(stale.outcome == null && stale.requests.size == 1 && stale.reads == 3)
+        stale.advance()
+        check(stale.outcome == failed && stale.requests.size == 1 && stale.reads == 5)
+
+        val blocked = PersonalHarness(ListReadingAction.SWIPE)
+        blocked.entryStatus = GestureStatus.CANCELLED
+        blocked.rejectCompletion = true
+        blocked.advance()
+        check(blocked.outcome == null && blocked.requests.size == 1 && blocked.reads == 3)
+        blocked.rejectCompletion = false
+        blocked.advance()
+        check(blocked.outcome == failed && blocked.requests.size == 1 && blocked.reads == 5)
     }
 
     @Test fun personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity() {
