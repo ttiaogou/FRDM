@@ -35,12 +35,12 @@ jobs:
         run: python3 tools/architecture/verify.py
 
   test:
-    name: "CI efficiency trial — tests (${{ matrix.mode }})"
+    name: "T2 real-wait trial — tests (${{ matrix.mode }})"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        mode: [baseline, daemon]
+        mode: [baseline, wait-profile]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -63,15 +63,32 @@ jobs:
           key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
           restore-keys: |
             ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
+      - name: Prepare T2 JVM wait recording
+        if: ${{ matrix.mode == 'wait-profile' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t2-jfr" build/ci-efficiency-evidence
+          cat > "$RUNNER_TEMP/t2-waits.init.gradle" <<'GRADLE'
+          gradle.beforeProject { p ->
+              if (p.path in [':transactions', ':runtime', ':observation', ':gesture', ':input']) {
+                  p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { task ->
+                      def dir = new File(System.getenv('RUNNER_TEMP'), 't2-jfr/' + p.name + '/' + task.name)
+                      dir.mkdirs()
+                      task.jvmArgs("-XX:StartFlightRecording=settings=" + new File(System.getenv("RUNNER_TEMP"), "t2-waits.jfc").absolutePath + ",dumponexit=true,filename=" + dir.absolutePath)
+                  }
+              }
+          }
+          GRADLE
+          jfr configure --input profile.jfc --output "$RUNNER_TEMP/t2-waits.jfc" 'jdk.ThreadSleep#enabled=true' 'jdk.ThreadSleep#threshold=1ms' 'jdk.ThreadPark#enabled=true' 'jdk.ThreadPark#threshold=10ms' 'jdk.JavaMonitorWait#enabled=true' 'jdk.JavaMonitorWait#threshold=10ms'
       - name: Run all current module tests
         # Re-execute each test task, while allowing compilation and resource cache hits.
         env:
           TRIAL_MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
-          mode=--no-daemon
-          if [[ "$TRIAL_MODE" == daemon ]]; then mode=--daemon; fi
-          /usr/bin/time -f "TRIAL_TEST_ELAPSED_SECONDS=%e" gradle "$mode" --profile --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
+          extra=()
+          if [[ "$TRIAL_MODE" == wait-profile ]]; then extra+=(--init-script "$RUNNER_TEMP/t2-waits.init.gradle"); fi
+          /usr/bin/time -f "TRIAL_TEST_ELAPSED_SECONDS=%e" gradle --no-daemon "${extra[@]}" --profile --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Verify real compiler rejects forbidden cross-module access
@@ -98,6 +115,64 @@ jobs:
           for seconds, report, cls, name, result in rows[:40]:
               print(f"{seconds:8.3f}s {cls}.{name} [{result}]")
           PY
+      - name: Summarize T2 JVM wait recordings
+        if: ${{ always() && matrix.mode == 'wait-profile' }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci-efficiency-evidence
+          python3 - <<'PY'
+          import collections, csv, json, os, pathlib, re, subprocess
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t2-jfr"
+          out = pathlib.Path("build/ci-efficiency-evidence")
+          totals = collections.defaultdict(lambda: [0, 0.0, 0.0])
+          files = sorted(root.rglob("*.jfr"))
+          if not files:
+              raise SystemExit("Missing T2 JVM recordings")
+          for file in files:
+              module = file.relative_to(root).parts[0]
+              raw = subprocess.check_output(["jfr", "print", "--json", "--events", "jdk.ThreadSleep,jdk.ThreadPark,jdk.JavaMonitorWait", str(file)], text=True)
+              events = json.loads(raw)["recording"]["events"]
+              for e in events:
+                  v = e["values"]
+                  duration = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", v.get("duration") or "")
+                  if not duration:
+                      continue
+                  h, m, s = duration.groups()
+                  seconds = int(h or 0)*3600 + int(m or 0)*60 + float(s or 0)
+                  frames = (v.get("stackTrace") or {}).get("frames") or []
+                  stack = []
+                  for frame in frames:
+                      method = frame.get("method") or {}
+                      owner = (method.get("type") or {}).get("name", "").replace("/", ".")
+                      if owner.startswith("com.freedom."):
+                          stack.append(owner + "." + method.get("name", "?") + ":" + str(frame.get("lineNumber", -1)))
+                  if not stack:
+                      continue
+                  key = (module, e["type"], " <- ".join(stack[:4]))
+                  row = totals[key]
+                  row[0] += 1
+                  row[1] += seconds
+                  row[2] = max(row[2], seconds)
+          rows = sorted(totals.items(), key=lambda item: item[1][1], reverse=True)
+          with (out / "jvm-wait-stacks.tsv").open("w", newline="") as stream:
+              writer = csv.writer(stream, delimiter="\t")
+              writer.writerow(["module", "event", "stack", "count", "sum_seconds", "max_seconds"])
+              for key, values in rows:
+                  writer.writerow([*key, *values])
+          print(f"T2_RECORDINGS={len(files)} T2_WAIT_STACKS={len(rows)}")
+          for (module, event, stack), (count, total, maximum) in rows[:50]:
+              print(f"T2_WAIT {module} {event} count={count} total={total:.3f}s max={maximum:.3f}s {stack}")
+          if not rows:
+              raise SystemExit("No application wait stack evidence")
+          PY
+      - name: Upload T2 raw JVM recordings
+        if: ${{ always() && matrix.mode == 'wait-profile' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: T2-jvm-waits-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t2-jfr/**/*.jfr
+          if-no-files-found: error
+          retention-days: 3
       - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4
