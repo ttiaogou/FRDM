@@ -466,7 +466,6 @@ class OcrHostContractTest {
         val late = runCatching { physical.get(5, TimeUnit.SECONDS) }.exceptionOrNull()
         val failure = checkNotNull(late?.cause) as Exception
         assertEquals(OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT, ocrPhysicalFailureAfterCancellation(failure))
-        assertTrue(checkNotNull(ocrPhysicalFailureAfterCancellation(failure)).requiresFreshOcrObservation())
         assertEquals(OcrPluginFailureKind.OCR_CLEANUP_FAILED, ocrPhysicalFailureAfterCancellation(
             IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)))
         assertEquals(OcrPluginFailureKind.OCR_WATCHDOG_FAILED, ocrPhysicalFailureAfterCancellation(
@@ -745,28 +744,32 @@ class OcrHostContractTest {
     @Test
     fun connectionSnapshotSeparatesRequestOutcomeFromConnectionHealth() {
         assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
-            closed = false, recoveryActive = false, hasBinding = true, bindingHealthy = true,
-            lifecycle = OcrLifecycleState.OCR_TIMEOUT,
+            closed = false, operationActive = false, recoveryActive = false,
+            hasBinding = true, bindingHealthy = true,
         ))
         assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
-            closed = false, recoveryActive = false, hasBinding = true, bindingHealthy = true,
-            lifecycle = OcrLifecycleState.OCR_CALL_FAILED,
+            closed = false, operationActive = false, recoveryActive = false,
+            hasBinding = true, bindingHealthy = true,
         ))
         assertEquals(OcrConnectionStatus.RECOVERING, ocrConnectionStatusFromFacts(
-            closed = false, recoveryActive = true, hasBinding = false, bindingHealthy = false,
-            lifecycle = OcrLifecycleState.BIND_FAILED,
+            closed = false, operationActive = true, recoveryActive = true,
+            hasBinding = false, bindingHealthy = false,
         ))
         assertEquals(OcrConnectionStatus.CONNECTING, ocrConnectionStatusFromFacts(
-            closed = false, recoveryActive = false, hasBinding = false, bindingHealthy = false,
-            lifecycle = OcrLifecycleState.DISCOVERING,
-        ))
-        assertEquals(OcrConnectionStatus.UNAVAILABLE, ocrConnectionStatusFromFacts(
-            closed = false, recoveryActive = false, hasBinding = false, bindingHealthy = false,
-            lifecycle = OcrLifecycleState.PLUGIN_NOT_INSTALLED,
+            closed = false, operationActive = true, recoveryActive = false,
+            hasBinding = false, bindingHealthy = false,
         ))
         assertEquals(OcrConnectionStatus.NOT_CONNECTED, ocrConnectionStatusFromFacts(
-            closed = true, recoveryActive = false, hasBinding = true, bindingHealthy = true,
-            lifecycle = OcrLifecycleState.SERVICE_READY,
+            closed = false, operationActive = false, recoveryActive = false,
+            hasBinding = false, bindingHealthy = false,
+        ))
+        assertEquals(OcrConnectionStatus.UNAVAILABLE, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = false, recoveryActive = false,
+            hasBinding = true, bindingHealthy = false,
+        ))
+        assertEquals(OcrConnectionStatus.NOT_CONNECTED, ocrConnectionStatusFromFacts(
+            closed = true, operationActive = false, recoveryActive = false,
+            hasBinding = true, bindingHealthy = true,
         ))
     }
 
@@ -805,40 +808,24 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun lifecycleTimeoutReleasesBindingAndAdmitsNewRequestWithoutDiagnosticConsumer() {
-        var clockReads = 0
-        var unbinds = 0
-        val state = OcrLifecycleStateMachine({ clockReads++; 1000L })
-        val registration = OcrBindingRegistration { unbinds++ }
-        assertEquals("bound", registration.initialize(registration::close) { "bound" })
-        fun change(next: OcrLifecycleState, request: String = "ocr-test"): Boolean =
-            state.transition(next, request, reason = "TEST_TRANSITION")
-        fun assertState(next: OcrLifecycleState, request: String = "ocr-test") {
-            assertTrue(change(next, request))
-            assertEquals(next, state.current())
+    fun requestTimeoutDoesNotDefineConnectionHealth() {
+        val state = OcrLifecycleStateMachine()
+        for (next in listOf(
+            OcrLifecycleState.DISCOVERING,
+            OcrLifecycleState.SERVICE_READY,
+            OcrLifecycleState.OCR_RUNNING,
+            OcrLifecycleState.OCR_TIMEOUT,
+        )) {
+            assertTrue(state.transition(next, "ocr-timeout", reason = "TEST_TRANSITION"))
         }
-        try {
-            assertState(OcrLifecycleState.DISCOVERING)
-            assertState(OcrLifecycleState.BINDING)
-            assertState(OcrLifecycleState.SERVICE_READY)
-            assertState(OcrLifecycleState.OCR_RUNNING)
-            assertState(OcrLifecycleState.OCR_TIMEOUT)
-            assertFalse(change(OcrLifecycleState.SERVICE_READY))
-            assertFalse(change(OcrLifecycleState.OCR_SUCCESS))
-            assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
-            assertState(OcrLifecycleState.IDLE)
-            registration.close()
-            registration.close()
-            assertEquals(1, unbinds)
-            assertState(OcrLifecycleState.DISCOVERING, "ocr-next")
-            assertState(OcrLifecycleState.SERVICE_READY, "ocr-next")
-            assertState(OcrLifecycleState.OCR_RUNNING, "ocr-next")
-            assertState(OcrLifecycleState.OCR_SUCCESS, "ocr-next")
-            assertEquals(0, clockReads)
-        } finally {
-            registration.close()
-        }
-        assertEquals(1, unbinds)
+        assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
+        assertTrue(state.transition(OcrLifecycleState.IDLE, "ocr-next", reason = "new request"))
+        assertTrue(state.transition(OcrLifecycleState.SERVICE_READY, "ocr-next", reason = "revalidated cached binding"))
+        assertEquals(OcrLifecycleState.SERVICE_READY, state.current())
+        assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = false, recoveryActive = false,
+            hasBinding = true, bindingHealthy = true,
+        ))
     }
 
     @Test
@@ -865,8 +852,11 @@ class OcrHostContractTest {
         assertTrue(bindingTimeout.transition(OcrLifecycleState.BINDING, "r3", reason = "bind"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_TIMEOUT, "r3", reason = "deadline"))
         assertFalse(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r3", reason = "late bind"))
-        assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING, "r4", reason = "new request"))
-        assertTrue(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r4", reason = "rediscovered"))
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.IDLE, "r4", reason = "new request"))
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r4", reason = "revalidated cached binding"))
+        assertEquals(OcrLifecycleState.SERVICE_READY, bindingTimeout.current())
+        assertFalse(bindingTimeout.transition(OcrLifecycleState.OCR_SUCCESS, "r3", reason = "late result from old request"))
+        assertEquals(OcrLifecycleState.SERVICE_READY, bindingTimeout.current())
         assertEquals(0, silentClockReads)
         assertEquals(OcrLifecycleState.SERVICE_READY, bindingTimeout.current())
         val resumedReports = mutableListOf<OcrLifecycleTransition>()
@@ -878,19 +868,7 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun failureRecoverySeparatesFreshObservationFromCurrentRequestExecution() {
-        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
-            OcrPluginFailureKind.REMOTE_CALL_FAILED.recoveryAction())
-        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
-            OcrPluginFailureKind.BINDER_DIED.recoveryAction())
-        assertEquals(OcrRecoveryAction.FAIL_CURRENT_INPUT,
-            OcrPluginFailureKind.OCR_INPUT_INVALID.recoveryAction())
-        assertEquals(OcrRecoveryAction.CANCELLED,
-            OcrPluginFailureKind.REQUEST_CANCELLED.recoveryAction())
-        assertEquals(OcrRecoveryAction.INVALIDATED,
-            OcrPluginFailureKind.REQUEST_INVALIDATED.recoveryAction())
-        assertEquals(OcrRecoveryAction.DEFER_BUSY,
-            OcrPluginFailureKind.BUSY_DEFERRED.recoveryAction())
+    fun failureKindsKeepExecutionAndConnectionSemantics() {
         assertEquals(OcrLifecycleState.OCR_TIMEOUT, OcrPluginFailureKind.OCR_TIMEOUT.toLifecycleState())
         assertEquals(OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED,
             OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.toLifecycleState())
@@ -903,8 +881,8 @@ class OcrHostContractTest {
             OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
         )
         assertEquals(timeoutKinds, OcrPluginFailureKind.entries.filter { it.isOcrTimeoutKind() }.toSet())
-        assertTrue(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.requiresFreshOcrObservation())
-        assertTrue(OcrPluginFailureKind.REMOTE_CALL_FAILED.requiresFreshOcrObservation())
+        assertTrue(OcrPluginFailureKind.BINDER_DIED.isRetryableOcrConnectionBindFailure())
+        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryableOcrConnectionBindFailure())
         assertTrue(isColdLoadTimeoutSignal(IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)))
         assertFalse(isColdLoadTimeoutSignal(IllegalStateException("cold load timeout")))
         assertTrue(isNativeInferenceTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL)))

@@ -587,8 +587,8 @@ class OcrManager private constructor(
 
     // Existing connection owner: retirement revokes all in-flight publication attempts.
     private var bindingEpoch = 0L
-    private var connectionRecoveryId: String? = null
-    private var connectionRecoveryEpoch = -1L
+    private var connectionOperationId: String? = null
+    private var connectionOperationEpoch = -1L
     private var connectionRecoveryThread: Thread? = null
     private var managerClosed = false
     private val activeRequestLock = Any()
@@ -609,8 +609,6 @@ class OcrManager private constructor(
 
     @Volatile
     private var activeRequestId: String? = null
-
-    fun currentState(): OcrLifecycleState = stateMachine.current()
 
     /** Once per process, at first foreground startup; does not grant business admission. */
     fun startBackgroundPreflight(activity: Activity) {
@@ -873,6 +871,9 @@ class OcrManager private constructor(
                 activeCancellation = cancellation
                 activeRequestGeneration
             }
+            if (stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT) {
+                transition(origin, OcrLifecycleState.IDLE, requestId, reason = "新 OCR 请求开始，结束旧请求的诊断生命周期")
+            }
             val attempt = 1
             var phase = RequestPhase.BIND
             var requestPlugin: BoundOcrPlugin? = null
@@ -897,9 +898,6 @@ class OcrManager private constructor(
                 )
                 requestPlugin = plugin
                 requestBindingEpoch = synchronized(lock) { bindingEpoch }
-                if (stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT) {
-                    throw OcrPluginException("OCR 请求在插件连接阶段已超时", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
-                }
                 requireCurrentRead()
                 phase = RequestPhase.RECOGNIZE
                 synchronized(activeRequestLock) {
@@ -1041,9 +1039,6 @@ class OcrManager private constructor(
                         OcrPluginFailureKind.IMAGE_TRANSFER_FAILED,
                     )
                 }
-                if (stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT) {
-                    throw OcrPluginException("OCR 请求已超时；丢弃迟到的插件结果", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
-                }
                 requireCurrentRead()
                 val lines = result.mapNotNull(::toLineResult)
                 requireCurrentRead()
@@ -1054,7 +1049,6 @@ class OcrManager private constructor(
                     if (cancellation.isCancelled ||
                         activeRequestGeneration != requestGeneration ||
                         activeRequestId != requestId ||
-                        stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT ||
                         SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs ||
                         !plugin.isProxyCurrent(callProxy) ||
                         !isActiveBinding(plugin, requestBindingEpoch)
@@ -1083,9 +1077,6 @@ class OcrManager private constructor(
                 }
                 if (!resultAccepted) {
                     requireCurrentRead()
-                    if (stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT) {
-                        throw OcrPluginException("OCR 请求已超时；拒绝发布迟到结果", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
-                    }
                     throw CancellationException("OCR_RESULT_GENERATION_RETIRED")
                 }
                 if (diagnosticSink != null) {
@@ -1110,16 +1101,25 @@ class OcrManager private constructor(
                         requestOutcome = ocrDiagnosticOutcome((physicalFailure ?: cancellationKind).name)
                     }
                     // The caller has left, but this worker still owns the serial physical slot.
-                    // A real late transport/engine failure must retire the old binding, not
-                    // advertise it as healthy. Never retry the cancelled input.
-                    val retired = synchronized(activeRequestLock) {
+                    // A late failure may request recovery only if this exact binding and proxy
+                    // generation still owns the live connection slot. Never replay the input.
+                    synchronized(activeRequestLock) {
                         if (activeRequestGeneration != requestGeneration || activeRequestId != requestId) {
-                            null // Explicit cancellation or close already retired this identity.
+                            // Explicit cancellation or close already retired this identity.
                         } else if (physicalFailure != null) {
-                            val previous = synchronized(lock) { retireBindingLocked() }
-                            transition(origin, physicalFailure.toLifecycleState(), requestId, attempt,
-                                previous?.descriptor?.packageName, "OCR_PHYSICAL_FAILURE_AFTER_CANCELLATION")
-                            previous
+                            val stillOwnsFailedProxy = synchronized(lock) {
+                                connectionOperationId == null &&
+                                    requestPlugin != null && requestProxy != null &&
+                                    bindingEpoch == requestBindingEpoch && activePlugin === requestPlugin &&
+                                    requestPlugin.currentProxy() == null &&
+                                    requestPlugin.currentProxyGeneration > requestProxy.proxyGeneration
+                            }
+                            if (stillOwnsFailedProxy) {
+                                requestConnectionRecovery(
+                                    requireNotNull(requestPlugin), requestBindingEpoch, physicalFailure,
+                                    requireNotNull(requestProxy).proxyGeneration,
+                                )
+                            }
                         } else {
                             if (stateMachine.current() != OcrLifecycleState.OCR_TIMEOUT) {
                                 val plugin = activePlugin
@@ -1127,10 +1127,8 @@ class OcrManager private constructor(
                                     if (plugin == null) OcrLifecycleState.IDLE else OcrLifecycleState.SERVICE_READY,
                                     requestId, attempt, plugin?.descriptor?.packageName, "OCR_READ_INVALIDATED")
                             }
-                            null
                         }
                     }
-                    runCatching { retired?.close() }
                     emitFact(origin,
                         "OCR_CLIENT_READ_INVALIDATED", requestId, attempt,
                         result = ocrDiagnosticOutcome(cancellationKind.name), failureKind = cancellationKind
@@ -1143,17 +1141,16 @@ class OcrManager private constructor(
                     ocrPluginFailureKindFromSignal(failure) == null) {
                     OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
                 } else failure.asOcrPluginException()
-                val alreadyTimedOut = stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT
                 if (diagnosticSink != null) {
                     requestFailureKind = typed.failureKind
-                    requestOutcome = if (alreadyTimedOut || typed.failureKind.isOcrTimeoutKind())
+                    requestOutcome = if (typed.failureKind.isOcrTimeoutKind())
                         "TIMEOUT" else ocrDiagnosticOutcome(typed.failureKind.name)
                 }
                 val nextState = typed.failureKind.toLifecycleState()
                 val connectionHealthy = activePlugin?.let { current ->
                     current.currentProxy()?.let { proxy -> current.isProxyVerified(proxy) && current.isProxyCurrent(proxy) }
                 } == true
-                if (!alreadyTimedOut && typed.failureKind != OcrPluginFailureKind.BUSY_DEFERRED &&
+                if (typed.failureKind != OcrPluginFailureKind.BUSY_DEFERRED &&
                     !(typed.failureKind in CONNECTION_FAILURE_KINDS && connectionHealthy)
                 ) {
                     transition(origin,
@@ -1163,8 +1160,6 @@ class OcrManager private constructor(
                         activePlugin?.descriptor?.packageName,
                         "${typed.failureKind}：${typed.message ?: typed.javaClass.simpleName}",
                     )
-                } else if (alreadyTimedOut) {
-                    if (diagnosticSink != null) emitDiagnostic(origin, "OCR 超时后收到迟到故障：requestId=$requestId;failure=${typed.failureKind};不再重试")
                 }
                 val failedPlugin = requestPlugin
                 if (failedPlugin != null && phase == RequestPhase.RECOGNIZE &&
@@ -1174,13 +1169,6 @@ class OcrManager private constructor(
                     requestConnectionRecovery(failedPlugin, requestBindingEpoch, typed.failureKind)
                 }
 
-                if (phase == RequestPhase.RECOGNIZE && typed.failureKind.requiresFreshOcrObservation()) {
-                    if (diagnosticSink != null) emitDiagnostic(origin,
-                        "OCR_CLIENT_ENGINE_CHANNEL_RETIRED requestId=$requestId;attempt=$attempt;" +
-                            "failure=${typed.failureKind};nextAction=FRESH_OBSERVATION;replay=false"
-                    )
-                    throw typed
-                }
                 throw typed
             }
         } catch (failure: Exception) {
@@ -1227,19 +1215,21 @@ class OcrManager private constructor(
     override fun canUninstallPlugin(packageName: String): Boolean = host.canUninstall(packageName)
 
     override fun connectionStatus(): OcrConnectionStatus {
-        val (closed, recovering, plugin) = synchronized(lock) {
-            Triple(managerClosed, connectionRecoveryId != null, activePlugin)
+        val (closed, operationActive, recovering) = synchronized(lock) {
+            Triple(managerClosed, connectionOperationId != null,
+                Pair(connectionRecoveryThread != null, activePlugin))
         }
-        val proxy = plugin?.currentProxy()
-        val healthy = plugin != null && proxy != null && plugin.isConnectionCurrent() &&
-            plugin.isProxyCurrent(proxy) && plugin.isProxyVerified(proxy) &&
-            host.cachedBindingFailure(plugin) == null && synchronized(lock) { activePlugin === plugin }
+        val (recoveryIsActive, currentPlugin) = recovering
+        val proxy = currentPlugin?.currentProxy()
+        val healthy = currentPlugin != null && proxy != null && currentPlugin.isConnectionCurrent() &&
+            currentPlugin.isProxyCurrent(proxy) && currentPlugin.isProxyVerified(proxy) &&
+            host.cachedBindingFailure(currentPlugin) == null && synchronized(lock) { activePlugin === currentPlugin }
         return ocrConnectionStatusFromFacts(
             closed,
-            recovering,
-            hasBinding = plugin != null,
+            operationActive,
+            recoveryIsActive,
+            hasBinding = currentPlugin != null,
             bindingHealthy = healthy,
-            lifecycle = stateMachine.current(),
         )
     }
 
@@ -1249,8 +1239,8 @@ class OcrManager private constructor(
             managerClosed = true
             backgroundPreflightStarted = true
             backgroundPreflightThread?.interrupt()
-            connectionRecoveryId = null
-            connectionRecoveryEpoch = -1L
+            connectionOperationId = null
+            connectionOperationEpoch = -1L
             connectionRecoveryThread?.interrupt()
             connectionRecoveryThread = null
         }
@@ -1298,11 +1288,11 @@ class OcrManager private constructor(
         }
         val recoveryId = "ocr-recovery-${requestSequence.incrementAndGet()}"
         val worker = synchronized(lock) {
-            if (managerClosed || bindingEpoch != expectedEpoch || activePlugin !== plugin || connectionRecoveryId != null) {
+            if (managerClosed || bindingEpoch != expectedEpoch || activePlugin !== plugin || connectionOperationId != null) {
                 return
             }
-            connectionRecoveryId = recoveryId
-            connectionRecoveryEpoch = expectedEpoch
+            connectionOperationId = recoveryId
+            connectionOperationEpoch = expectedEpoch
             transition(
                 null,
                 OcrLifecycleState.BIND_FAILED,
@@ -1322,8 +1312,8 @@ class OcrManager private constructor(
 
     private fun isCurrentConnectionRecovery(recoveryId: String, expectedEpoch: Long): Boolean =
         synchronized(lock) {
-            !managerClosed && connectionRecoveryId == recoveryId &&
-                connectionRecoveryEpoch == expectedEpoch && bindingEpoch == expectedEpoch
+            !managerClosed && connectionOperationId == recoveryId &&
+                connectionOperationEpoch == expectedEpoch && bindingEpoch == expectedEpoch
         }
 
     private fun recoverConnection(
@@ -1358,18 +1348,20 @@ class OcrManager private constructor(
             }
 
             val retired = synchronized(lock) {
-                if (managerClosed || connectionRecoveryId != recoveryId || bindingEpoch != epoch || activePlugin !== previous) {
+                if (managerClosed || connectionOperationId != recoveryId || bindingEpoch != epoch || activePlugin !== previous) {
                     throw OcrRequestInvalidatedException()
                 }
                 val old = retireBindingLocked(invalidateRecovery = false)
                 epoch = bindingEpoch
-                connectionRecoveryEpoch = epoch
+                connectionOperationEpoch = epoch
                 old
             }
             runCatching { retired?.close() }
             requireCurrentConnectionRecovery(recoveryId, epoch, deadline)
             transition(null, OcrLifecycleState.DISCOVERING, recoveryId, reason = "Android 自动重连未在单次期限内恢复；执行同一有限重绑流程")
-            val selected = host.bindPlugin(
+            val selected = bindAndPublishPlugin(
+                recoveryId,
+                epoch,
                 deadlineElapsedMs = deadline,
                 checkCurrent = { requireCurrentConnectionRecovery(recoveryId, epoch, deadline) },
                 onEvent = { event ->
@@ -1382,40 +1374,9 @@ class OcrManager private constructor(
                 },
                 onDiagnostic = diagnosticReporter(null, recoveryId),
             )
-            val admissionFailure = host.cachedBindingFailure(selected)
-            val proxy = selected.currentProxy()
-            val publicationFailure = synchronized(lock) {
-                when {
-                    managerClosed || connectionRecoveryId != recoveryId || bindingEpoch != epoch -> OcrRequestInvalidatedException()
-                    admissionFailure != null -> OcrPluginException("恢复连接发布前验证失败", failureKind = admissionFailure)
-                    proxy == null || !selected.isProxyCurrent(proxy) || !selected.isProxyVerified(proxy) ->
-                        OcrPluginException("恢复 Binder 尚未完成身份核验", failureKind = OcrPluginFailureKind.BINDER_DIED)
-                    else -> {
-                        activePlugin = selected
-                        null
-                    }
-                }
-            }
-            if (publicationFailure != null) {
-                selected.close()
-                throw publicationFailure
-            }
-            installConnectionLossListener(selected, epoch)
-            val recoveredProxy = selected.currentProxy()
-            if (recoveredProxy == null || !selected.isProxyVerified(recoveredProxy)) {
-                val stale = synchronized(lock) {
-                    if (connectionRecoveryId != recoveryId || activePlugin !== selected) null else {
-                        val old = retireBindingLocked(invalidateRecovery = false)
-                        epoch = bindingEpoch
-                        connectionRecoveryEpoch = epoch
-                        old
-                    }
-                }
-                runCatching { stale?.close() }
-                throw OcrPluginException("恢复连接在核验后立即失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
-            }
             transition(null, OcrLifecycleState.SERVICE_READY, recoveryId,
                 packageName = selected.descriptor.packageName, reason = "有限重绑完成并核验 PluginInfo")
+            val recoveredProxy = requireNotNull(selected.currentProxy())
             emitDiagnostic(null, "OCR_BINDER_RECOVERY requestId=$recoveryId;stage=BINDER_VERIFIED;mode=FINITE_REBIND;registrationGeneration=${recoveredProxy.registrationGeneration};proxyGeneration=${recoveredProxy.proxyGeneration}")
         } catch (caught: Exception) {
             val typed = caught.asOcrPluginException()
@@ -1426,24 +1387,65 @@ class OcrManager private constructor(
                 emitDiagnostic(null, "OCR_BINDER_RECOVERY requestId=$recoveryId;stage=STOPPED;source=$failure;result=${typed.failureKind}")
             }
         } finally {
-            val stale = synchronized(lock) {
-                if (connectionRecoveryId == recoveryId) {
-                    connectionRecoveryId = null
-                    connectionRecoveryEpoch = -1L
+            val connectionToWatch = synchronized(lock) {
+                if (connectionOperationId == recoveryId) {
+                    connectionOperationId = null
+                    connectionOperationEpoch = -1L
                     if (connectionRecoveryThread === Thread.currentThread()) connectionRecoveryThread = null
-                    val plugin = activePlugin
-                    val proxy = plugin?.currentProxy()
-                    if (plugin != null && (proxy == null || !plugin.isProxyVerified(proxy))) {
-                        retireBindingLocked()
-                    } else null
+                    activePlugin?.let { it to bindingEpoch }
                 } else null
             }
-            if (stale != null) {
-                runCatching { stale.close() }
-                transition(null, OcrLifecycleState.BIND_FAILED, recoveryId,
-                    reason = "恢复阶段结束前连接再次失效；停止本轮恢复")
+            connectionToWatch?.let { (plugin, epoch) -> installConnectionLossListener(plugin, epoch) }
+        }
+    }
+
+    /** The sole bind, validation, publication and failed-publication retirement path. */
+    private fun bindAndPublishPlugin(
+        operationId: String,
+        expectedEpoch: Long,
+        deadlineElapsedMs: Long,
+        checkCurrent: () -> Unit,
+        onEvent: (OcrPluginHostEvent) -> Unit,
+        onDiagnostic: ((String) -> Unit)?,
+    ): BoundOcrPlugin {
+        val selected = host.bindPlugin(
+            deadlineElapsedMs = deadlineElapsedMs,
+            checkCurrent = checkCurrent,
+            onEvent = onEvent,
+            onDiagnostic = onDiagnostic,
+        )
+        val admissionFailure = host.cachedBindingFailure(selected)
+        val proxy = selected.currentProxy()
+        val publicationFailure = synchronized(lock) {
+            when {
+                managerClosed || connectionOperationId != operationId ||
+                    connectionOperationEpoch != expectedEpoch || bindingEpoch != expectedEpoch -> OcrRequestInvalidatedException()
+                admissionFailure != null -> OcrPluginException("OCR 连接发布前验证失败", failureKind = admissionFailure)
+                proxy == null || !selected.isProxyCurrent(proxy) || !selected.isProxyVerified(proxy) ->
+                    OcrPluginException("OCR Binder 尚未完成身份核验", failureKind = OcrPluginFailureKind.BINDER_DIED)
+                else -> {
+                    activePlugin = selected
+                    null
+                }
             }
         }
+        if (publicationFailure != null) {
+            selected.close()
+            throw publicationFailure
+        }
+        if (!isActiveBinding(selected, expectedEpoch) || selected.currentProxy()?.let {
+                selected.isProxyCurrent(it) && selected.isProxyVerified(it)
+            } != true
+        ) {
+            val retired = synchronized(lock) {
+                if (connectionOperationId == operationId && bindingEpoch == expectedEpoch && activePlugin === selected) {
+                    retireBindingLocked(invalidateRecovery = false).also { connectionOperationEpoch = bindingEpoch }
+                } else null
+            }
+            runCatching { retired?.close() }
+            throw OcrPluginException("OCR 连接在发布后立即失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
+        }
+        return selected
     }
 
     private fun requireCurrentConnectionRecovery(recoveryId: String, expectedEpoch: Long, deadline: Long) {
@@ -1468,7 +1470,7 @@ class OcrManager private constructor(
                 throw OcrRequestInvalidatedException()
             }
             synchronized(lock) {
-                Triple(bindingEpoch, activePlugin, connectionRecoveryId)
+                Triple(bindingEpoch, activePlugin, connectionOperationId)
             }
         }
         var epoch = snapshot.first
@@ -1478,9 +1480,12 @@ class OcrManager private constructor(
         fun retired(): OcrPluginException =
             OcrPluginException(
                 "OCR 连接尝试已退休",
-                failureKind = if (stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT)
-                    OcrPluginFailureKind.OCR_TIMEOUT else OcrPluginFailureKind.SERVICE_DISCONNECTED
+                failureKind = OcrPluginFailureKind.SERVICE_DISCONNECTED
             )
+
+        if (recoveryId != null && cached == null) {
+            throw OcrPluginException("OCR 连接操作正在进行；本次请求未排队", failureKind = OcrPluginFailureKind.BUSY_DEFERRED)
+        }
         if (cached != null) {
             val proxy = cached.currentProxy()
             if (recoveryId != null && (proxy == null || !cached.isProxyVerified(proxy))) {
@@ -1497,94 +1502,118 @@ class OcrManager private constructor(
             val valid = currentFailure == null &&
                 cached.isProxyCurrent(proxy) &&
                 cached.isProxyVerified(proxy)
-            val retained = synchronized(lock) {
-                if (bindingEpoch != epoch ||
-                    activePlugin !== cached ||
-                    stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT
-                ) throw retired()
-                if (!valid) activePlugin = null
-                valid
+            val (stillCurrent, retained) = synchronized(lock) {
+                (bindingEpoch == epoch && activePlugin === cached) to valid
             }
+            if (!stillCurrent) throw retired()
             if (retained) {
                 if (diagnosticSink != null) emitDiagnostic(origin, "OCR Binder 复用：package=${cached.descriptor.packageName};registrationGeneration=${proxy.registrationGeneration};proxyGeneration=${proxy.proxyGeneration};verified=true", requestId)
                 return cached
             }
             if (currentFailure in CONNECTION_FAILURE_KINDS) {
+                if (recoveryId != null) {
+                    throw OcrPluginException("OCR 插件连接正在恢复；本次请求未排队", failureKind = OcrPluginFailureKind.BUSY_DEFERRED)
+                }
                 requestConnectionRecovery(cached, epoch, requireNotNull(currentFailure))
                 throw OcrPluginException("OCR 插件连接已失效；已启动有限恢复，本次请求未排队", failureKind = OcrPluginFailureKind.BUSY_DEFERRED)
             }
             if (diagnosticSink != null) emitDiagnostic(origin, "OCR Binder 缓存验证失败：package=${cached.descriptor.packageName};reason=${currentFailure ?: OcrPluginFailureKind.BINDER_DIED};丢弃旧连接并重新绑定", requestId)
-            val retired = synchronized(lock) {
+            val (owner, retiredPlugin) = synchronized(lock) {
                 if (bindingEpoch != epoch || activePlugin !== cached) throw retired()
-                retireBindingLocked()
+                if (connectionOperationId != null) {
+                    throw OcrPluginException("OCR 连接操作正在进行；本次请求未排队", failureKind = OcrPluginFailureKind.BUSY_DEFERRED)
+                }
+                val old = retireBindingLocked()
+                val id = "ocr-bind-${requestSequence.incrementAndGet()}"
+                connectionOperationId = id
+                connectionOperationEpoch = bindingEpoch
+                id to old
             }
-            runCatching { retired?.close() }
             epoch = synchronized(lock) { bindingEpoch }
+            runCatching { retiredPlugin?.close() }
+            return bindForRequest(origin, requestId, attempt, owner, epoch, recoveryDeadlineElapsedMs, checkCurrent)
         }
-        val selected = host.bindPlugin(
-            deadlineElapsedMs = recoveryDeadlineElapsedMs,
-            checkCurrent = checkCurrent,
-            onEvent = { event ->
-                // A late discovery callback cannot reset a retired request's timeout state.
-                synchronized(activeRequestLock) {
-                    synchronized(lock) {
-                        if (bindingEpoch == epoch && stateMachine.current() != OcrLifecycleState.OCR_TIMEOUT) {
-                            when (event.stage) {
-                                OcrPluginHostStage.BIND_STARTED -> transition(origin,
-                                    OcrLifecycleState.BINDING, requestId, attempt, event.packageName,
-                                    "正在绑定 ${event.componentName ?: "OCR Service"}",
-                                )
-                                OcrPluginHostStage.BIND_REJECTED -> transition(origin,
-                                    OcrLifecycleState.BIND_FAILED, requestId, attempt, event.packageName,
-                                    event.detail,
-                                )
-                                OcrPluginHostStage.PLUGIN_INFO_VERIFIED,
-                                OcrPluginHostStage.BIND_CONNECTED -> Unit
-                            }
+        val owner = "ocr-bind-${requestSequence.incrementAndGet()}"
+        val claimed = synchronized(lock) {
+            if (managerClosed || bindingEpoch != epoch || activePlugin != null) false
+            else if (connectionOperationId != null) false
+            else {
+                connectionOperationId = owner
+                connectionOperationEpoch = epoch
+                true
+            }
+        }
+        if (!claimed) {
+            throw OcrPluginException("OCR 连接已由其他操作接管；本次请求未排队", failureKind = OcrPluginFailureKind.BUSY_DEFERRED)
+        }
+        return bindForRequest(origin, requestId, attempt, owner, epoch, recoveryDeadlineElapsedMs, checkCurrent)
+    }
+
+    private fun bindForRequest(
+        origin: Pair<String?, String?>?,
+        requestId: String,
+        attempt: Int,
+        ownerId: String,
+        epoch: Long,
+        deadlineElapsedMs: Long,
+        checkCurrent: () -> Unit,
+    ): BoundOcrPlugin {
+        try {
+            val selected = bindAndPublishPlugin(
+                ownerId,
+                epoch,
+                deadlineElapsedMs,
+                checkCurrent,
+                onEvent = { event ->
+                    if (synchronized(lock) { bindingEpoch == epoch && connectionOperationId == ownerId }) {
+                        when (event.stage) {
+                            OcrPluginHostStage.BIND_STARTED -> transition(origin,
+                                OcrLifecycleState.BINDING, requestId, attempt, event.packageName,
+                                "正在绑定 ${event.componentName ?: "OCR Service"}",
+                            )
+                            OcrPluginHostStage.BIND_REJECTED -> transition(origin,
+                                OcrLifecycleState.BIND_FAILED, requestId, attempt, event.packageName, event.detail,
+                            )
+                            OcrPluginHostStage.PLUGIN_INFO_VERIFIED,
+                            OcrPluginHostStage.BIND_CONNECTED -> Unit
                         }
                     }
-                }
-                if (diagnosticSink != null) emitFact(origin,
-                    "OCR_HOST_${event.stage.name}", requestId, event.attempt, event.stage.name,
-                    result = if (event.stage == OcrPluginHostStage.BIND_REJECTED) "FAILURE" else "INFO"
-                )
-            },
-            onDiagnostic = diagnosticReporter(origin, requestId),
-        )
-        val admissionFailure = host.cachedBindingFailure(selected)
-        val selectedProxy = selected.currentProxy()
-        val alive = selectedProxy != null &&
-            selected.isProxyCurrent(selectedProxy) &&
-            selected.isProxyVerified(selectedProxy)
-        val publicationFailure = synchronized(lock) {
-            when {
-                bindingEpoch != epoch || stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT -> retired()
-                admissionFailure != null -> OcrPluginException(
-                    "OCR Binder 发布前插件安装或服务验证失败", failureKind = admissionFailure
-                )
-                !alive -> OcrPluginException(
-                    "OCR Binder 在连接发布前失效", failureKind = OcrPluginFailureKind.BINDER_DIED
-                )
-                else -> {
-                    activePlugin = selected;
-                    null
+                    if (diagnosticSink != null) emitFact(origin,
+                        "OCR_HOST_${event.stage.name}", requestId, event.attempt, event.stage.name,
+                        result = if (event.stage == OcrPluginHostStage.BIND_REJECTED) "FAILURE" else "INFO"
+                    )
+                },
+                onDiagnostic = diagnosticReporter(origin, requestId),
+            )
+            val published = synchronized(lock) {
+                    if (connectionOperationId != ownerId || connectionOperationEpoch != epoch ||
+                        bindingEpoch != epoch || activePlugin !== selected
+                    ) false
+                    else {
+                        connectionOperationId = null
+                        connectionOperationEpoch = -1L
+                        true
+                    }
+            }
+            if (!published) throw OcrRequestInvalidatedException()
+            installConnectionLossListener(selected, epoch)
+            return selected
+        } finally {
+            synchronized(lock) {
+                if (connectionOperationId == ownerId) {
+                    connectionOperationId = null
+                    connectionOperationEpoch = -1L
                 }
             }
         }
-        if (publicationFailure != null) {
-            runCatching { selected.close() }
-            throw publicationFailure
-        }
-        installConnectionLossListener(selected, epoch)
-        return selected
     }
 
     /** Caller holds the connection lock; close the detached registration outside the lock. */
     private fun retireBindingLocked(invalidateRecovery: Boolean = true): BoundOcrPlugin? {
         bindingEpoch++
         if (invalidateRecovery) {
-            connectionRecoveryId = null
-            connectionRecoveryEpoch = -1L
+            connectionOperationId = null
+            connectionOperationEpoch = -1L
             connectionRecoveryThread?.takeIf { it !== Thread.currentThread() }?.interrupt()
             connectionRecoveryThread = null
         }

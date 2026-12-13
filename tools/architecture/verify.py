@@ -801,8 +801,16 @@ def observation(root):
     assert "RETRY_CURRENT_REQUEST" not in ocr_manager and "REQUEST_RETRY_DELAY_MS" not in ocr_manager, "Retired OCR request replay path"
     assert "private fun installConnectionLossListener(" in ocr_manager and "private fun requestConnectionRecovery(" in ocr_manager, "The existing OCR connection owner must receive idle Binder loss"
     recovery_flow = ocr_manager.split("private fun recoverConnection(", 1)[1].split("private fun requireCurrentConnectionRecovery(", 1)[0]
-    assert "host.awaitVerifiedReconnect(" in recovery_flow and "host.bindPlugin(" in recovery_flow, "One recovery flow must prefer Android reconnect then perform bounded rebind"
-    assert "connectionRecoveryId != null" in ocr_manager and "BUSY_DEFERRED" in ocr_manager, "New requests must not wait behind active connection recovery"
+    assert "host.awaitVerifiedReconnect(" in recovery_flow and "bindAndPublishPlugin(" in recovery_flow, "Recovery must prefer Android reconnect then use the shared bounded bind path"
+    assert ocr_manager.count("host.bindPlugin(") == 1 and "private fun bindAndPublishPlugin(" in ocr_manager, "Normal and recovery connection establishment must share one bind/publish owner"
+    assert "connectionOperationId != null" in ocr_manager and "BUSY_DEFERRED" in ocr_manager, "New requests must not start a parallel bind while a connection operation owns the slot"
+    assert "fun currentState()" not in ocr_manager, "The unused global mixed lifecycle accessor must not remain a connection or request authority"
+    request_flow = ocr_manager.split("private fun recognizeOwned(", 1)[1].split("override fun cancelRequest(", 1)[0]
+    admission_flow = ocr_manager.split("private fun getOrBindPlugin(", 1)[1].split("private fun bindForRequest(", 1)[0]
+    assert "stateMachine.current()" not in admission_flow and request_flow.count("stateMachine.current()") == 2, "Lifecycle state may reset a prior timeout for a new request and prevent cancellation from rewriting it; it cannot govern connection health or request admission"
+    assert "if (recoveryId != null && cached == null)" in admission_flow, "A missing cached binding during connection ownership must defer rather than bind in parallel"
+    assert "connectionOperationId == null" in request_flow and "bindingEpoch == requestBindingEpoch" in request_flow and "activePlugin === requestPlugin" in request_flow, "A canceled request can only initiate recovery for its original active connection generation"
+    assert "OcrRecoveryAction" not in ocr_lifecycle and "requiresFreshOcrObservation" not in ocr_lifecycle and "OCR_CLIENT_ENGINE_CHANNEL_RETIRED" not in ocr_manager, "Retired request replay classification and its unused diagnostic branch"
     assert "pendingRecoveryRegistrationGeneration" not in ocr_manager and "recoveryCompleted" not in ocr_manager, "Binder recovery must not depend on a later successful OCR request"
     ocr_host = root / "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt"
     if ocr_host.is_file():
@@ -831,6 +839,10 @@ def observation(root):
     assert "requestSlot.leave()" in detect_request and "finally" in detect_request, "Plugin OCR slot must release only after physical request cleanup"
     assert "synchronized(imageRequestLock)" not in ocr_plugin, "Plugin OCR requests must not queue on a monitor"
     assert "manager.connectionStatus()" in (root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt").read_text(encoding="utf-8"), "Management UI must read the single live connection owner"
+    ocr_ui = (root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt").read_text(encoding="utf-8")
+    manager_refresh = ocr_ui.split("private fun refreshManager(", 1)[1].split("private fun publishManagerSnapshot(", 1)[0]
+    assert manager_refresh.index("mainHandler.post") < manager_refresh.index("installer.loadLatestReleases()"), "Local installed/connection facts must be rendered before release network access"
+    assert "val localSnapshot = ManagerSnapshot(" in manager_refresh and "finished = !loadCatalog" in manager_refresh, "Remote catalog refresh must preserve an independently publishable local snapshot"
     assert 'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR startup diagnostic identity requires an archive"
     assert "discoverInstalledPluginsWithDiagnostics" not in ocr_manager, "Management must not run a temporary Binder scan"
     assert "OCR_MANAGEMENT_SCAN_STARTED" not in ocr_manager and "OCR_MANAGEMENT_SCAN_FINISHED" not in ocr_manager, "Retired OCR management scan events"

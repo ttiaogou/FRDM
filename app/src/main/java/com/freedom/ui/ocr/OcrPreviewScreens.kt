@@ -113,37 +113,43 @@ class OcrPreviewScreens(
         managerScanGeneration = token
         val cached = managerSnapshot
         worker.submit {
-            var releases = if (loadCatalog) emptyList() else cached?.releases.orEmpty()
-            var catalogError = cached?.catalogError
+            val installedVersion = manager.installedPluginVersionCode(MAIN_PLUGIN_PACKAGE)
+            val localSnapshot = ManagerSnapshot(
+                cached?.releases.orEmpty(),
+                cached?.catalogError,
+                installedVersion,
+                manager.connectionStatus(),
+                installedVersion != null &&
+                    manager.canUninstallPlugin(MAIN_PLUGIN_PACKAGE),
+            )
+            mainHandler.post { publishManagerSnapshot(token, localSnapshot, finished = !loadCatalog) }
             if (loadCatalog) {
+                var releases = emptyList<OcrPluginReleaseMetadata>()
+                var catalogError: String?
                 try {
                     releases = installer.loadLatestReleases()
                     catalogError = null
                 } catch (failure: Exception) {
                     catalogError = failure.message ?: failure.javaClass.simpleName
                 }
-            }
-            val installedVersion = manager.installedPluginVersionCode(MAIN_PLUGIN_PACKAGE)
-            val snapshot = ManagerSnapshot(
-                releases,
-                catalogError,
-                installedVersion,
-                manager.connectionStatus(),
-                installedVersion != null && manager.canUninstallPlugin(MAIN_PLUGIN_PACKAGE),
-            )
-            mainHandler.post {
-                if (managerScanGeneration == token) managerScanGeneration = null
-                if (!isManagerCurrent(token)) return@post
-                managerSnapshot = snapshot
-                renderManager(snapshot)
-                if (pluginActionsDialog?.isShowing == true && !operationBusy) {
-                    renderPluginActionFields?.invoke(snapshot)
-                }
-                pendingManagerRefresh?.let { pending ->
-                    pendingManagerRefresh = null
-                    refreshManager(pending)
+                mainHandler.post {
+                    publishManagerSnapshot(token, localSnapshot.copy(releases = releases, catalogError = catalogError), finished = true)
                 }
             }
+        }
+    }
+
+    private fun publishManagerSnapshot(token: Long, snapshot: ManagerSnapshot, finished: Boolean) {
+        if (finished && managerScanGeneration == token) managerScanGeneration = null
+        if (!isManagerCurrent(token)) return
+        managerSnapshot = snapshot
+        renderManager(snapshot)
+        if (pluginActionsDialog?.isShowing == true && !operationBusy) {
+            renderPluginActionFields?.invoke(snapshot)
+        }
+        if (finished) pendingManagerRefresh?.let { pending ->
+            pendingManagerRefresh = null
+            refreshManager(pending)
         }
     }
 

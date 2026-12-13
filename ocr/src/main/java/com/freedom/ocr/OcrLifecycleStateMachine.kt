@@ -33,29 +33,16 @@ enum class OcrConnectionStatus {
 /** Projects the existing connection owner's live facts without treating request outcomes as connection authority. */
 internal fun ocrConnectionStatusFromFacts(
     closed: Boolean,
+    operationActive: Boolean,
     recoveryActive: Boolean,
     hasBinding: Boolean,
     bindingHealthy: Boolean,
-    lifecycle: OcrLifecycleState,
 ): OcrConnectionStatus {
     if (closed) return OcrConnectionStatus.NOT_CONNECTED
     if (recoveryActive) return OcrConnectionStatus.RECOVERING
+    if (operationActive) return OcrConnectionStatus.CONNECTING
     if (hasBinding) return if (bindingHealthy) OcrConnectionStatus.CONNECTED else OcrConnectionStatus.UNAVAILABLE
-    return when (lifecycle) {
-        OcrLifecycleState.DISCOVERING,
-        OcrLifecycleState.BINDING -> OcrConnectionStatus.CONNECTING
-        OcrLifecycleState.BIND_FAILED,
-        OcrLifecycleState.PLUGIN_NOT_INSTALLED,
-        OcrLifecycleState.SERVICE_NOT_DISCOVERED,
-        OcrLifecycleState.PLUGIN_DISABLED,
-        OcrLifecycleState.PLATFORM_UNSUPPORTED,
-        OcrLifecycleState.PERMISSION_DENIED,
-        OcrLifecycleState.PROTOCOL_INCOMPATIBLE,
-        OcrLifecycleState.OCR_CALL_FAILED,
-        OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED,
-        OcrLifecycleState.OCR_TIMEOUT -> OcrConnectionStatus.UNAVAILABLE
-        else -> OcrConnectionStatus.NOT_CONNECTED
-    }
+    return OcrConnectionStatus.NOT_CONNECTED
 }
 
 /** 插件连接/调用失败的稳定分类；UI 和日志不再依赖自由文本猜测原因。 */
@@ -164,7 +151,8 @@ internal class OcrLifecycleStateMachine(
             OcrLifecycleState.PROTOCOL_INCOMPATIBLE,
         )
         private val ALLOWED_TRANSITIONS: Map<OcrLifecycleState, Set<OcrLifecycleState>> = buildMap {
-            put(OcrLifecycleState.IDLE, setOf(OcrLifecycleState.DISCOVERING, OcrLifecycleState.IDLE))
+            // A new request may reuse a binding only after the manager revalidates it.
+            put(OcrLifecycleState.IDLE, setOf(OcrLifecycleState.DISCOVERING, OcrLifecycleState.SERVICE_READY, OcrLifecycleState.IDLE))
             val discoveryTargets = RECOVERABLE_TERMINAL_STATES + PLUGIN_DISCOVERY_FAILURES + setOf(
                 OcrLifecycleState.BIND_FAILED,
                 OcrLifecycleState.SERVICE_READY,
@@ -216,44 +204,6 @@ internal class OcrLifecycleStateMachine(
     }
 }
 
-internal enum class OcrRecoveryAction {
-    REACQUIRE_FRESH_OBSERVATION,
-    FAIL_CURRENT_INPUT,
-    CANCELLED,
-    INVALIDATED,
-    DEFER_BUSY,
-}
-
-/** Host recovery classification; callers receive the typed failure, not a business recovery decision. */
-internal fun OcrPluginFailureKind.recoveryAction(): OcrRecoveryAction =
-    when (this) {
-        OcrPluginFailureKind.BIND_REJECTED,
-        OcrPluginFailureKind.BIND_TIMEOUT,
-        OcrPluginFailureKind.SERVICE_DISCONNECTED,
-        OcrPluginFailureKind.BINDER_DIED,
-        OcrPluginFailureKind.OCR_TIMEOUT,
-        OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
-        OcrPluginFailureKind.OCR_NO_PROGRESS,
-        OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
-        OcrPluginFailureKind.OCR_CLEANUP_FAILED,
-        OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
-        OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
-        OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
-        OcrPluginFailureKind.UNKNOWN,
-        OcrPluginFailureKind.IMAGE_TRANSFER_FAILED -> OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
-        OcrPluginFailureKind.REMOTE_CALL_FAILED -> OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
-        OcrPluginFailureKind.OCR_INPUT_INVALID,
-        OcrPluginFailureKind.PLUGIN_NOT_INSTALLED,
-        OcrPluginFailureKind.SERVICE_NOT_DISCOVERED,
-        OcrPluginFailureKind.PLUGIN_DISABLED,
-        OcrPluginFailureKind.PERMISSION_DENIED,
-        OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE,
-        OcrPluginFailureKind.UNSUPPORTED_PLATFORM -> OcrRecoveryAction.FAIL_CURRENT_INPUT
-        OcrPluginFailureKind.REQUEST_CANCELLED -> OcrRecoveryAction.CANCELLED
-        OcrPluginFailureKind.REQUEST_INVALIDATED -> OcrRecoveryAction.INVALIDATED
-        OcrPluginFailureKind.BUSY_DEFERRED -> OcrRecoveryAction.DEFER_BUSY
-    }
-
 internal fun OcrPluginFailureKind.toLifecycleState(): OcrLifecycleState =
     when (this) {
         OcrPluginFailureKind.PLUGIN_NOT_INSTALLED -> OcrLifecycleState.PLUGIN_NOT_INSTALLED
@@ -291,9 +241,6 @@ internal fun OcrPluginFailureKind.isRetryableOcrConnectionBindFailure(): Boolean
     OcrPluginFailureKind.BINDER_DIED,
     OcrPluginFailureKind.REMOTE_CALL_FAILED,
 )
-
-/** These failures retire the captured OCR frame, not the business task or send journal. */
-internal fun OcrPluginFailureKind.requiresFreshOcrObservation(): Boolean = recoveryAction() == OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
 
 internal class OcrRequestCancelledException : java.util.concurrent.CancellationException("OCR_REQUEST_CANCELLED")
 
