@@ -399,9 +399,22 @@ class PublicTransactionTest {
                     ReturnSource.CHAT -> node("toolbar_id", "ViewGroup", children = controls)
                     ReturnSource.PROFILE -> node("rl_toolbar", "RelativeLayout", children = controls)
                 }
-                val counted = CountedChildren(listOf(branch))
-                return page(node("root", "FrameLayout", children = counted)).copy(version = version) to counted
+                val root = node("root", "FrameLayout", children = listOf(branch))
+                // NodeSnapshot copies constructor lists. Install a read-only counting
+                // list over the already detached children only in this JVM fixture.
+                val counted = CountedChildren(root.children)
+                val field = NodeSnapshot::class.java.getDeclaredField("children")
+                field.isAccessible = true
+                field.set(root, counted)
+                assertSame(counted, root.children)
+                assertEquals(0, counted.traversals)
+                return page(root).copy(version = version) to counted
             }
+            // Positive control: the counter detects the old two-walk behavior.
+            val (probe, probeReads) = sample(listOf(originalBounds), 1)
+            assertNotNull(PageTree.read(probe, requireText = false))
+            assertNotNull(PageTree.read(probe, requireText = false))
+            assertEquals(2, probeReads.traversals)
             for ((initialBounds, freshBounds) in listOf(
                 listOf(originalBounds) to listOf(originalBounds),
                 listOf(originalBounds) to listOf(changedBounds),
