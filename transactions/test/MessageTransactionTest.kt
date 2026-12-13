@@ -981,6 +981,9 @@ class MessageTransactionTest {
         assertNotNull(ImageAlbumPage.send(album("Freedom", "发送（1）")))
         assertNull(ImageAlbumPage.send(album("Freedom", "发送(2)")))
         assertNull(ImageAlbumPage.send(album("相机", "发送(1)")))
+        val name = node("diretory_name", ScreenBounds(20, 100, 180, 140), "android.widget.TextView", label = "Freedom")
+        assertEquals(name.bounds, ImageAlbumPage.directory(page(listOf(name))))
+        assertNull(ImageAlbumPage.directory(page(listOf(name, name))))
     }
 
 }

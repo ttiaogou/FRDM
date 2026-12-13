@@ -20,14 +20,15 @@ internal class ImageSendTransaction(
     private val nav = Navigation(runtime)
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, DIRECTORY, FREEDOM, SELECT, SEND, VERIFY, RETRY_OPEN, RETRY_CONFIRM, DONE }
-    private var stage = Stage.OPEN
-    private var step = ActionStep()
+    @Volatile private var stage = Stage.OPEN
+    @Volatile private var step = ActionStep()
+    private var sendAttempt: ActionStep? = null
     private var owner: ChildAuthorization? = null
     private var baseline: ImageSendEvidence.Baseline? = null
-    private var albumWindow: Int? = null
-    private var originalWindow: Int? = null
+    @Volatile private var albumWindow: Int? = null
+    @Volatile private var originalWindow: Int? = null
     private var selectionRetried = false
-    private var retryWindow: Int? = null
+    @Volatile private var retryWindow: Int? = null
     private var returned: ChildResult? = null
 
     override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
@@ -39,11 +40,19 @@ internal class ImageSendTransaction(
         (originalWindow == null || page.window.windowId == originalWindow) && parentMatches(page)
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean = when (stage) {
-        Stage.OPEN -> original(page) || ImageAlbumPage.selector(page) != null
-        Stage.DIRECTORY -> ImageAlbumPage.selector(page) != null || directory(page) != null
-        Stage.FREEDOM -> directory(page) != null || ImageAlbumPage.freedom(page)
-        Stage.SELECT, Stage.SEND -> ImageAlbumPage.freedom(page) || original(page)
-        Stage.VERIFY, Stage.RETRY_OPEN, Stage.RETRY_CONFIRM -> original(page) || ImageSendEvidence.retryConfirm(page) != null
+        Stage.OPEN -> original(page) || step.submitted && ImageAlbumPage.selector(page) != null
+        Stage.DIRECTORY -> original(page) ||
+            page.window.windowId == albumWindow && ImageAlbumPage.selector(page) != null ||
+            step.submitted && directory(page) != null
+        Stage.FREEDOM -> original(page) || directory(page) != null ||
+            page.window.windowId == albumWindow && ImageAlbumPage.selector(page) != null ||
+            step.submitted && ImageAlbumPage.freedom(page)
+        Stage.SELECT, Stage.SEND -> original(page) ||
+            page.window.windowId == albumWindow && ImageAlbumPage.freedom(page)
+        Stage.VERIFY -> original(page)
+        Stage.RETRY_OPEN -> original(page) || step.submitted && ImageSendEvidence.retryConfirm(page) != null
+        Stage.RETRY_CONFIRM -> original(page) ||
+            page.window.windowId == retryWindow && ImageSendEvidence.retryConfirm(page) != null
         Stage.DONE -> original(page)
     }
 
@@ -81,6 +90,15 @@ internal class ImageSendTransaction(
             albumWindow = null
             selectionRetried = false
             next(Stage.OPEN)
+        } else if (stage == Stage.FREEDOM && page.window.windowId == albumWindow &&
+            ImageAlbumPage.selector(page) != null &&
+            nav.confirmed(auth, page) { it.window.windowId == albumWindow && ImageAlbumPage.selector(it) != null } != null) {
+            next(Stage.DIRECTORY)
+        } else if (stage == Stage.SEND && page.window.windowId == albumWindow &&
+            ImageAlbumPage.select(page, true) != null &&
+            nav.confirmed(auth, page) { it.window.windowId == albumWindow && ImageAlbumPage.select(it, true) != null } != null) {
+            selectionRetried = true
+            next(Stage.SELECT)
         }
     }
 
@@ -88,10 +106,11 @@ internal class ImageSendTransaction(
         if (Looper.myLooper() == Looper.getMainLooper() || auth.owner != id ||
             !busy.compareAndSet(false, true)) return pending("WORKER_OR_INVOCATION_BUSY")
         try {
-            if (owner != null && owner !== auth || !nav.active(auth))
-                return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_REVOKED")
-            owner = auth
+            if (owner != null && owner !== auth)
+                return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_CHANGED")
             returned?.let { return it }
+            if (!nav.active(auth)) return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_REVOKED")
+            owner = auth
             recoverBeforeSend(auth)
             repeat(8) {
                 when (stage) {
@@ -137,9 +156,18 @@ internal class ImageSendTransaction(
                                 return pending("SEND_NOT_DISPATCHED")
                         }
                         if (!step.submitted || step.rejection != null) return pending("SEND_DISPATCH_UNCONFIRMED")
+                        // Retain the exact step until its late receipt settles. It may still
+                        // prove non-dispatch; merely returning from tap() is not that proof.
+                        sendAttempt = step
                         next(Stage.VERIFY)
                     }
                     Stage.VERIFY -> {
+                        val attempt = sendAttempt ?: return pending("SEND_DISPATCH_UNCONFIRMED")
+                        if (!attempt.submitted && attempt.status == GestureStatus.NOT_DISPATCHED) {
+                            sendAttempt = null
+                            next(Stage.SEND)
+                            return pending("SEND_NOT_DISPATCHED")
+                        }
                         val page = nav.read(auth, ::original) ?: return pending("IMAGE_RETURN_PENDING")
                         val evidence = proof(page) ?: return pending("IMAGE_RESULT_UNKNOWN")
                         when (evidence.status) {
@@ -161,12 +189,19 @@ internal class ImageSendTransaction(
                     }
                     Stage.RETRY_OPEN -> {
                         if (step.submitted) {
-                            val modal = nav.read(auth) { ImageSendEvidence.retryConfirm(it) != null }
-                                ?: return pending("RETRY_DIALOG_PENDING")
-                            // A modal is never adopted without the exact failed-row action receipt.
-                            if (step.status != GestureStatus.COMPLETED) return pending("RETRY_DIALOG_UNOWNED")
-                            retryWindow = modal.window.windowId
-                            next(Stage.RETRY_CONFIRM)
+                            val settled = nav.settledTransition(auth, ::original) {
+                                ImageSendEvidence.retryConfirm(it) != null
+                            } ?: return pending("RETRY_DIALOG_PENDING")
+                            if (original(settled)) {
+                                // The failed-row tap may be repeated only from a fresh
+                                // original chat. The next action re-proves the same failure.
+                                next(Stage.VERIFY)
+                            } else {
+                                // A modal is never adopted without the exact failed-row action receipt.
+                                if (step.status != GestureStatus.COMPLETED) return pending("RETRY_DIALOG_UNOWNED")
+                                retryWindow = settled.window.windowId
+                                next(Stage.RETRY_CONFIRM)
+                            }
                         } else {
                             val locate: (PageSnapshot) -> ScreenBounds? = { p ->
                                 if (ImageSendEvidence.offline(p)) null else proof(p)
@@ -192,10 +227,18 @@ internal class ImageSendTransaction(
                             if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                                 return pending("RETRY_CONFIRM_NOT_DISPATCHED")
                         }
-                        // Do not replay a possibly accepted confirmation on the same modal.
-                        nav.read(auth, ::original) ?: return pending("RETRY_RESULT_PENDING")
-                        retryWindow = null
-                        next(Stage.VERIFY)
+                        // An unknown confirmation is not permission to repeat it.
+                        // If the exact modal is unchanged, only a completed action
+                        // plus fresh source confirmation may prepare another click.
+                        val settled = nav.settledTransition(auth, { locate(it) != null }, ::original)
+                            ?: return pending("RETRY_RESULT_PENDING")
+                        if (original(settled)) {
+                            retryWindow = null
+                            next(Stage.VERIFY)
+                        } else {
+                            if (step.status == GestureStatus.COMPLETED) step = ActionStep()
+                            return pending("RETRY_CONFIRM_PENDING")
+                        }
                     }
                     Stage.DONE -> {
                         val page = nav.read(auth, ::original) ?: return pending("IMAGE_RETURN_PENDING")
@@ -237,14 +280,10 @@ internal object ImageAlbumPage {
     }
     fun directory(page: PageSnapshot): ScreenBounds? {
         val tree = PageTree.read(page) ?: return null
-        val list = unique(tree, "recycler_view", "RecyclerView")?.takeIf { it.node.scrollable } ?: return null
-        if (list.parents.lastOrNull()?.viewId != "$MOMO:id/recycler_layout") return null
-        val name = tree.entries.singleOrNull { it.id == "diretory_name" && it.kind == "TextView" &&
-            it.label().equals("Freedom", true) && it.below(list) && tree.usable(it) } ?: return null
-        val row = name.parents.getOrNull(name.parents.size - 2) ?: return null
-        val rowEntry = tree.entries.singleOrNull { it.node === row && it.childOf(list) &&
-            it.kind == "RelativeLayout" && tree.usable(it) && it.node.clickable } ?: return null
-        return name.node.bounds.takeIf { rowEntry.node.bounds.contains(it) }
+        // The caller has already opened the directory and established its new
+        // child window. PP-DEV clicks the unique Freedom label, not the entire row.
+        return tree.entries.singleOrNull { tree.usable(it) &&
+            it.node.text?.trim()?.equals("Freedom", true) == true }?.node?.bounds
     }
     fun freedom(page: PageSnapshot): Boolean = PageTree.read(page)?.let {
         unique(it, "tab_title", "TextView")?.label()?.equals("Freedom", true)

@@ -4,6 +4,7 @@ import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.MessageDirection
 import com.freedom.message.api.MessageKind
+import com.freedom.message.api.MessageObservation
 import com.freedom.message.api.MessageParser
 import com.freedom.message.api.RowStatus
 import com.freedom.runtime.api.PageSnapshot
@@ -33,8 +34,8 @@ internal object ImageSendEvidence {
             child.enabled && child.children.isEmpty() && row.node.bounds.contains(child.bounds)
     }
 
-    private fun boundary(page: PageSnapshot, row: Entry): Boundary? =
-        MessageParser.parse(page).rows.singleOrNull { it.rowBounds == row.node.bounds &&
+    private fun boundary(observation: MessageObservation, row: Entry): Boundary? =
+        observation.rows.singleOrNull { it.rowBounds == row.node.bounds &&
             it.direction != MessageDirection.UNKNOWN && it.structureConfirmed }?.let {
             Boundary(it.direction, it.kind, it.contentRevision)
         }
@@ -46,7 +47,7 @@ internal object ImageSendEvidence {
         val rows = tree.entries.filter { it.childOf(list) && tree.usable(it) }
         var start = count
         while (start > 0 && rows.singleOrNull { index(it.node) == start - 1 }?.let(::notice) == true) start--
-        val preceding = rows.singleOrNull { index(it.node) == start - 1 }?.let { boundary(page, it) }
+        val preceding = rows.singleOrNull { index(it.node) == start - 1 }?.let { boundary(MessageParser.parse(page), it) }
         return Baseline(count, start, preceding)
     }
 
@@ -59,9 +60,9 @@ internal object ImageSendEvidence {
         val indexed = rows.mapNotNull { row -> index(row.node)?.let { it to row } }
         if (indexed.any { it.first >= count } || indexed.map { it.first }.distinct().size != indexed.size) return null
         val byIndex = indexed.toMap()
-        val preceding = byIndex[baseline.start - 1]
-        if (preceding != null && baseline.preceding != null && boundary(page, preceding) != baseline.preceding) return null
         val parsed = MessageParser.parse(page)
+        val preceding = byIndex[baseline.start - 1]
+        if (preceding != null && baseline.preceding != null && boundary(parsed, preceding) != baseline.preceding) return null
         // Preserve unknown candidates: an unclassified possible outgoing image must not disappear.
         val candidates = rows.filter { row ->
             val i = index(row.node)
