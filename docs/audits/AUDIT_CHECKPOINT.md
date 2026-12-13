@@ -1,5 +1,12 @@
 # Main 检查点
 
+## OCR 原生故障专项｜单元二 B（候选 CI_PENDING）
+
+- 固定基准 main `424b2d6745a229d4807272cd25b5201e03748ec9`；专项施工基线 `9b0c444fc6ea80e0602e7a21b65282b7f59205e2`。单元一 CI49083636557 attempt2、单元二A含Runtime夹具修正CI49086854741均SUCCESS；CodeQL原配置跳过。首次 Runtime 失败及二A失败记录继续保留，不以一次通过证明所有时序风险消除。
+- 逐个审查 pinned PaddleOCR SDK revision dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf 的20个生成源。6个资源所有者（ImageUtils、BitmapUtils、QuadTextCrop、DetPreprocessor、RecPreprocessor、DBPostProcessor）在相同类/包内本地适配；构建allowlist精确删除对应6项，其余14项及Apache-2.0来源、模型版本、参数和算法不改。复用原closeOcrNativeResource类型化异常，增加仅一次同步调用存活的所有权集合，按身份摘除后关闭，剩余资源逆序逐项尝试关闭，输出在临时资源关闭成功后移交，不重复关闭、不新增引擎/线程/调度/故障权威状态。原有测试文件新增2项并登记，不降低原保护。
+- 此次只证明可取得的Java/Mat对象清理路径，原生API内部在返回前失败、真实OpenCV/ONNX资源释放效果及正常输出等效性待设备验证；不清除进程隔离、不自动重启、不宣称彻底恢复。MAIN-OCR-01保持未核销。
+
+
 ## 当前专项｜PLG-F06 最终工程验收与临时配置清理（候选，清理提交CI_PENDING）
 
 - PLG-F06：固定完整生产树 860c6646ba6b8a114be2b4e1dbf59ba80339c07d，CI49078369421 SUCCESS（五必需job通过，CodeQL skipped）；实际Gradle报告29 suites/694 tests/0失败/0错误/0跳过，Python实际52项通过；主/插件APK实际ZIP、37个DEX的类定义及定向退役方法反查、两APK哈希、三个模型文件哈希/最小大小与内置目录、实际许可证打包核验通过。主APK无插件/Paddle/ONNX/OpenCV类、native库或模型，插件无宿主/业务/观测类；共享API各24类保留。配置开发签名同一SHA256，stable_signing=CONFIGURED；实际候选目录apkUrl为空，不可在线安装。仅清除临时候选push分支触发、保留main与workflow_dispatch及正式schema/URL校验；本次无生产/测试/Gradle/规范变更，清理后同SHA CI仍待手动触发，真机与正式发行证据NOT_RUN/PENDING，MAIN-OCR-01不核销，不合入Main。

@@ -86,16 +86,10 @@ val paddleOcrSdkFiles = listOf(
     "model/OCRRunResult.kt",
     "postprocess/BoxSorter.kt",
     "postprocess/CTCDecoder.kt",
-    "postprocess/QuadTextCrop.kt",
     "postprocess/QuadGeometry.kt",
-    "postprocess/DBPostProcessor.kt",
     "postprocess/PolygonUnclip.kt",
-    "preprocess/RecPreprocessor.kt",
-    "preprocess/DetPreprocessor.kt",
     "util/YamlUtils.kt",
     "util/MathUtils.kt",
-    "util/ImageUtils.kt",
-    "util/BitmapUtils.kt",
 )
 val paddleOcrGeneratedSources = layout.buildDirectory.dir("generated/sources/paddleocr/main")
 val paddleOcrGeneratedAssets = layout.buildDirectory.dir("generated/assets/paddleocr/main")

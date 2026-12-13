@@ -51,6 +51,62 @@ internal fun closeOcrNativeResource(
 }
 
 /**
+ * Ownership only for the resources acquired in one synchronous native operation.
+ * A failed close is never retried; every remaining independent close is attempted.
+ * A returned native object is transferred only after all temporary closes succeed.
+ */
+internal class OcrNativeResources {
+    private class Owned(val value: Any, val name: String, val close: () -> Unit)
+    private val owned = mutableListOf<Owned>()
+
+    fun <T : Any> own(name: String, value: T, close: (T) -> Unit): T {
+        owned.add(Owned(value, name) { close(value) })
+        return value
+    }
+
+    fun release(value: Any) {
+        val item = owned.removeAt(owned.indexOfLast { it.value === value })
+        closeOcrNativeResource(item.name, item.close)
+    }
+
+    fun <T : Any> transfer(value: T): T {
+        closeRemaining(except = value)
+        owned.removeAt(owned.indexOfLast { it.value === value })
+        return value
+    }
+
+    internal fun closeRemaining(primary: Throwable? = null, except: Any? = null) {
+        var failure: OcrNativeCleanupFailure? = null
+        for (index in owned.lastIndex downTo 0) {
+            if (owned[index].value === except) continue
+            val item = owned.removeAt(index)
+            try {
+                closeOcrNativeResource(item.name, item.close)
+            } catch (cleanup: OcrNativeCleanupFailure) {
+                if (failure == null) failure = cleanup else failure.addSuppressed(cleanup)
+            }
+        }
+        failure?.let {
+            primary?.let(it::addSuppressed)
+            throw it
+        }
+    }
+}
+
+internal fun <T> withOcrNativeResources(block: OcrNativeResources.() -> T): T {
+    val resources = OcrNativeResources()
+    var failure: Throwable? = null
+    try {
+        return resources.block()
+    } catch (primary: Throwable) {
+        failure = primary
+        throw primary
+    } finally {
+        resources.closeRemaining(failure)
+    }
+}
+
+/**
  * The single monotonic deadline state for one image inference.
  *
  * A completed, strictly increasing progress sequence moves the soft deadline to
