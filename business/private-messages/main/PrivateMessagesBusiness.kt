@@ -158,7 +158,8 @@ internal class Traversal {
         val current = selection ?: return false
         if (current.hint != hint) return false
         attempted += hint
-        if (current.historical) current.visit?.let { attemptedHistory += it.taskId }
+        // A durable visit already attempted in the unread scan is also attempted history.
+        current.visit?.let { attemptedHistory += it.taskId }
         selection = null
         mark = null
         return true
@@ -469,11 +470,17 @@ internal class PrivateMessagesBusiness(
             if (active != null) {
                 if (active.receipt == null || !runtime.isCurrent(auth)) active.child.execute(active.owner)
                 val receipt = active.receipt ?: return false
-                if (!receipt.returnedToParent || !runtime.isCurrent(auth)) return false
-                val page = fresh() ?: return false
-                if (!Inbox.matches(page) || !runtime.isPageCurrent(auth, page)) return false
-                val outcome = active.child.resultFor(active.owner)?.outcome ?: return false
-                if (receipt.status == ChildResult.Status.COMPLETED &&
+                if (!runtime.isCurrent(auth)) return false
+                val page = fresh()
+                if (page == null || !Inbox.matches(page) || !runtime.isPageCurrent(auth, page)) {
+                    if (!receipt.returnedToParent && runtime.release(auth, RuntimeRoundOutcome.DEFERRED)) {
+                        // No inbox proof: relinquish the round, retain the visit, never guess a navigation action.
+                        flight = null
+                    }
+                    return false
+                }
+                val outcome = active.child.resultFor(active.owner)?.outcome
+                if (receipt.returnedToParent && receipt.status == ChildResult.Status.COMPLETED &&
                     outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY)
                 ) {
                     // A failed cleanup preserves the durable visit for later recovery.
@@ -579,7 +586,7 @@ internal class PrivateMessagesBusiness(
             var holder: Flight? = null
             val childAuth = runtime.authorizeChild(auth, page.version, child) { owner, result ->
                 val current = checkNotNull(holder)
-                check(owner === current.owner && result.returnedToParent)
+                check(owner === current.owner)
                 current.receipt = result
             } ?: return false
             val started = Flight(childAuth, selected, visit, child)

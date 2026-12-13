@@ -100,19 +100,20 @@ internal class ImageSendTransaction(
     private fun move(auth: ChildAuthorization, locate: (PageSnapshot) -> ScreenBounds?,
                      arrived: (PageSnapshot) -> Boolean): PageSnapshot? {
         val source: (PageSnapshot) -> Boolean = { locate(it) != null && !arrived(it) }
-        if (step.submitted) {
-            val settled = nav.settledTransition(auth, source, arrived) ?: return null
-            if (arrived(settled)) return settled
-            if (stage == Stage.SELECT) selectionRetried = true
-            actionConsumer.retire(step)
-            step = ActionStep()
-        }
+        if (step.submitted) return nav.settledTransition(auth, source, arrived)
         val page = nav.readExistingOrFresh(auth, source) ?: return null
         val target = locate(page) ?: return null
         if (actionConsumer.tap(auth, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        return nav.settledTransition(auth, source, arrived)?.takeIf(arrived)
+        return nav.settledTransition(auth, source, arrived)
     }
+
+    /** Stable unchanged source is not permission to replay the same forward action.
+     * A false return conveys no parent-page proof; runtime still requires physical drain. */
+    private fun noProgress(auth: ChildAuthorization, page: PageSnapshot): ChildResult =
+        handBack(auth, page, ChildResult(
+            if (step.status == GestureStatus.COMPLETED) ChildResult.Status.FAILED else ChildResult.Status.UNKNOWN,
+            original(page), "IMAGE_" + stage.name + "_NO_PROGRESS"))
 
     /** Before the irreversible send, a positively restored original chat may reopen
      * the album. A possible send is never replayed from a returned chat. */
@@ -177,26 +178,31 @@ internal class ImageSendTransaction(
                         }
                         val arrived = move(auth, { p -> if (original(p)) ImageAlbumPage.entry(p) else null },
                             { ImageAlbumPage.selector(it) != null }) ?: return pending("ALBUM_PENDING")
+                        if (ImageAlbumPage.selector(arrived) == null) return noProgress(auth, arrived)
                         albumWindow = arrived.window.windowId
                         next(Stage.DIRECTORY)
                     }
                     Stage.DIRECTORY -> {
-                        move(auth, { p -> if (p.window.windowId == albumWindow) ImageAlbumPage.selector(p) else null },
+                        val arrived = move(auth, { p -> if (p.window.windowId == albumWindow) ImageAlbumPage.selector(p) else null },
                             { directory(it) != null }) ?: return pending("DIRECTORY_PENDING")
+                        if (directory(arrived) == null) return noProgress(auth, arrived)
                         next(Stage.FREEDOM)
                     }
                     Stage.FREEDOM -> {
                         val arrived = move(auth, ::directory, ImageAlbumPage::freedom)
                             ?: return pending("FREEDOM_PENDING")
+                        if (!ImageAlbumPage.freedom(arrived)) return noProgress(auth, arrived)
                         albumWindow = arrived.window.windowId
                         next(Stage.SELECT)
                     }
                     Stage.SELECT -> {
-                        move(auth, { p ->
+                        val arrived = move(auth, { p ->
                             if (p.window.windowId != albumWindow) null
                             else ImageAlbumPage.select(p, selectionRetried)
                         }, { p -> p.window.windowId == albumWindow && ImageAlbumPage.send(p) != null })
                             ?: return pending("SELECTION_PENDING")
+                        if (arrived.window.windowId != albumWindow || ImageAlbumPage.send(arrived) == null)
+                            return noProgress(auth, arrived)
                         next(Stage.SEND)
                     }
                     Stage.SEND -> {

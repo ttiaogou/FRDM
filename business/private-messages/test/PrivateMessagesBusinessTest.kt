@@ -451,6 +451,29 @@ class PrivateMessagesBusinessTest {
         assertTrue(t.returned(lowerSelected.row.hint))
         val upperSelected = t.next(inbox(upper, lower, version = 4, time = 2800, forward = false)) as Decision.Select
         assertEquals("上", upperSelected.row.hint.name)
+
+        // A failed ordinary unread visit must not be immediately reselected by
+        // the historical sweep in the same round; its durable record survives.
+        val deferred = Traversal()
+        val historyRow = row(200, "待恢复")
+        val hint = inbox(historyRow).rows.single().hint
+        val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "failed-visit",
+            hint.nameKey, hint.rowKey, 2, "12345678")
+        val records = listOf(visit)
+        val ordinary = deferred.next(inbox(historyRow, forward = false, backward = false), records)
+        val selected = if (ordinary is Decision.Select) ordinary else
+            deferred.next(inbox(historyRow, forward = false, backward = false, version = 2, time = 1600), records) as Decision.Select
+        checkNotNull(deferred.selection).visit = visit
+        deferred.defer()
+        assertTrue(deferred.returned(selected.row.hint))
+        val readRow = row(200, "待恢复", count = null)
+        val first = deferred.next(inbox(readRow, forward = false, backward = false, version = 3, time = 2200), records)
+        val finished = if (first is Decision.Wait)
+            deferred.next(inbox(readRow, forward = false, backward = false, version = 4, time = 2800), records)
+        else first
+        assertEquals(Decision.Done, finished)
+        assertTrue(deferred.deferred)
+        assertEquals(visit, records.single())
     }
     @Test fun sameNicknameDifferentRowsAreNotCollapsedAndAmbiguityIsNotCompletion() {
         val t = Traversal()

@@ -1045,7 +1045,8 @@ class PublicTransactionTest {
         steps: List<Pair<ScreenBounds, PageSnapshot>>,
         expected: ChildResult.Status,
         create: (PublicRuntime) -> RuntimeTransaction,
-        beforeTap: (Int) -> Unit = {}
+        beforeTap: (Int) -> Unit = {},
+        expectedReturn: Boolean = true
     ): ChildResult {
         val source = object : AccessibilityClient {
             @Volatile var shown = initial
@@ -1118,10 +1119,10 @@ class PublicTransactionTest {
                 .apply { isAccessible = true }
             var result = worker.invoke(child, auth) as ChildResult
             repeat(3) {
-                if (!result.returnedToParent) result = worker.invoke(child, auth) as ChildResult
+                if (runtime.isCurrent(auth)) result = worker.invoke(child, auth) as ChildResult
             }
             assertEquals(expected, result.status)
-            assertTrue("Expected actual child return: " + result.reason, result.returnedToParent)
+            assertEquals("Actual parent-page return: " + result.reason, expectedReturn, result.returnedToParent)
             assertEquals(steps.size, requests.size)
             assertEquals(requests.size, requests.map { it.id }.distinct().size)
             assertEquals(result, consumed.single())
@@ -1140,8 +1141,8 @@ class PublicTransactionTest {
         val chat = page(node("", "FrameLayout", children = listOf(title, avatar)))
         val missingAvatar = page(node("", "FrameLayout", children = listOf(title)))
         val back = node("", "ImageButton", ScreenBounds(10, 15, 60, 65), click = true)
-        fun settings(on: Boolean) = page(node("", "FrameLayout", children = listOf(
-            node("", "LinearLayout", ScreenBounds(0, 0, 400, 80), children = listOf(back)),
+        fun settings(on: Boolean, hasBack: Boolean = true) = page(node("", "FrameLayout", children = listOf(
+            node("", "LinearLayout", ScreenBounds(0, 0, 400, 80), children = if (hasBack) listOf(back) else emptyList()),
             node("setting_layout_harass", "LinearLayout", ScreenBounds(0, 200, 400, 280), click = true,
                 children = listOf(node("tv_harass_status", "TextView", ScreenBounds(280, 210, 380, 260),
                     if (on) "已开启" else "")))))).let { it.copy(window = it.window.copy(windowId = 2)) }
@@ -1163,6 +1164,18 @@ class PublicTransactionTest {
         val absent = replayFollowUp(missingAvatar, emptyList(), ChildResult.Status.FAILED,
             { InterceptionTransaction(it, parentMatches) })
         assertEquals("INTERCEPTION_ENTRY_UNAVAILABLE", absent.reason)
+        val unchanged = replayFollowUp(chat, listOf(avatar.bounds to chat), ChildResult.Status.FAILED,
+            { InterceptionTransaction(it, parentMatches) })
+        assertEquals("INTERCEPTION_OPEN_NO_PROGRESS", unchanged.reason)
+        val settingsUnchanged = settings(false)
+        val returnedFailure = replayFollowUp(chat, listOf(avatar.bounds to settingsUnchanged,
+            row to settingsUnchanged, back.bounds to chat), ChildResult.Status.FAILED,
+            { InterceptionTransaction(it, parentMatches) })
+        assertEquals("INTERCEPTION_CONTROL_NO_PROGRESS", returnedFailure.reason)
+        val withoutBack = settings(false, hasBack = false)
+        val notReturned = replayFollowUp(chat, listOf(avatar.bounds to withoutBack, row to withoutBack),
+            ChildResult.Status.FAILED, { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
+        assertEquals("INTERCEPTION_CONTROL_NO_PROGRESS", notReturned.reason)
     }
 
     @Test fun imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult() {
@@ -1224,6 +1237,10 @@ class PublicTransactionTest {
                     { error("Confirmed dispatch must not release reservation") }, parentMatches)
             }, { index -> if (index == 4) assertNotNull(checkpoint) else assertNull(checkpoint) })
         val saved = checkNotNull(checkpoint)
+        val unchanged = replayFollowUp(initial, listOf(entry.bounds to initial), ChildResult.Status.FAILED,
+            { runtime -> ImageSendTransaction(runtime, { _, _, _, _ -> error("No image status read") },
+                null, { error("No image reservation") }, { error("No image release") }, parentMatches) })
+        assertEquals("IMAGE_OPEN_NO_PROGRESS", unchanged.reason)
         // Restart with pending image: only existing row evidence may be examined. No album
         // entry, new send, or retry click is allowed for an offline or unproved result.
         fun restore(runtime: PublicRuntime) = ImageSendTransaction(runtime,

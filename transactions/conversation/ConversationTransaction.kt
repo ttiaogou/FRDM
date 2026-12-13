@@ -279,13 +279,13 @@ internal class ConversationTransactionImpl(
         return null
     }
 
-    /** The direct parent chooses one independent child and consumes only its returned result.
-     * An acknowledged result is retained until its existing data owner durably records completion. */
+    /** The direct parent consumes the formal child result, separately from parent-page proof.
+     * A non-returned terminal result stops this visit; it never authorizes a sibling. */
     private fun advanceFollowUps(auth: ChildAuthorization, scope: ConversationScope,
                                  config: ConversationEntry.FollowUps): ConversationResult? {
         repeat(2) {
-            val progress = config.data.privateReplyProgress(scope)
             if (followUpChild == null) {
+                val progress = config.data.privateReplyProgress(scope)
                 val action = nextPrivateFollowUp(progress, config.imageThreshold, config.interceptionThreshold)
                     ?: return null
                 val parentPage: (PageSnapshot) -> Boolean = { sameChat(it) != null }
@@ -311,13 +311,17 @@ internal class ConversationTransactionImpl(
                 }
             }
             val receipt = followUpReceipt ?: return retry("FOLLOW_UP_IN_PROGRESS")
-            if (!receipt.returnedToParent || !nav.active(auth)) return retry("FOLLOW_UP_HANDOFF_PENDING")
+            if (!nav.active(auth)) return retry("FOLLOW_UP_HANDOFF_PENDING")
             if (receipt.status != ChildResult.Status.COMPLETED) {
                 followUpChild = null
                 followUpAuth = null
-                followUpReceipt = null
-                val outcome = if (receipt.status == ChildResult.Status.UNKNOWN) ConversationOutcome.SEND_UNKNOWN
-                    else ConversationOutcome.FAILED
+                // Keep a false terminal receipt until this parent finishes its own handoff.
+                if (receipt.returnedToParent) followUpReceipt = null
+                val outcome = when (receipt.status) {
+                    ChildResult.Status.UNKNOWN -> ConversationOutcome.SEND_UNKNOWN
+                    ChildResult.Status.CANCELLED -> ConversationOutcome.CANCELLED
+                    else -> ConversationOutcome.FAILED
+                }
                 return ConversationResult(outcome, receipt.reason ?: "FOLLOW_UP_UNCONFIRMED")
             }
             val image = child is ImageSendTransaction
@@ -469,16 +473,24 @@ internal class ConversationTransactionImpl(
                 if (final == null) final = ConversationResult(outcome, result.reason)
             }
             val outcome = checkNotNull(final)
-            val returned = nav.returnToComponent(auth, back, { sameChat(it) != null }, selected.sourceMatches,
-                { _, tree -> chatBackControl(tree) },
-                { fresh -> PageTree.read(fresh, requireText = false)?.let(::chatBackControl) })
-                ?: return outcome
             val status = when (outcome.outcome) {
                 ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY -> ChildResult.Status.COMPLETED
                 ConversationOutcome.SEND_UNKNOWN -> ChildResult.Status.UNKNOWN
                 ConversationOutcome.CANCELLED -> ChildResult.Status.CANCELLED
                 else -> ChildResult.Status.FAILED
             }
+            if (followUpReceipt?.returnedToParent == false &&
+                nav.confirmed(auth) { sameChat(it) != null || selected.sourceMatches(it) } == null) {
+                // No verified parent route: propagate failure without claiming a return.
+                // completeChild(false) does not require parent-page evidence, but still gates drain.
+                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L,
+                    ChildResult(status, false, outcome.reason))
+                return outcome
+            }
+            val returned = nav.returnToComponent(auth, back, { sameChat(it) != null }, selected.sourceMatches,
+                { _, tree -> chatBackControl(tree) },
+                { fresh -> PageTree.read(fresh, requireText = false)?.let(::chatBackControl) })
+                ?: return outcome
             return ConversationResult(
                 outcome.outcome, outcome.reason,
                 runtime.completeChild(auth, returned.version, ChildResult(status, true, outcome.reason))

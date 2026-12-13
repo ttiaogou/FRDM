@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 私聊双目标专项｜P1 通过；P2-A 局部无进展终态与逐级消费（候选 CI_PENDING，设备 NOT_RUN）
+
+- 专项分支 feature/private-follow-up-extraction-20261213；P1固定基线 0535308be4034be335649b383a16c5eb4cb9d7c0，CI49154964816 SUCCESS；Main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35、PP-DEV b61a5b7eed16bdbefa381ceb5146ae64a2ac4412 不动。重读AGENTS.md、00分片并按原P2施工任务书核对。
+- P2-A：已提交的前进动作经原独立页面确认仍无进展时，不再无条件重放；图片、拦截提交真实失败或未知终态，能确认原会话则真实归还。拦截设置页存在原已识别返回控件时沿原BACK阶段携带失败结果，不重新开关。不能证明合法返回时提交returnedToParent=false；直接会话父事务消费该终态，不授权兄弟，尝试原已证明会话/列表返回链，无父页证据时逐级提交false。私聊根任务只在真实Inbox下继续原遍历，不能确认Inbox且收到false终态时经原release(DEFERRED)释放，保留历史记录，不猜测点击或强制排空。普通未读遍历已尝试的持久访问也登记到既有本轮attemptedHistory，避免本轮历史补查立即重进；无新调度器或公共运行层改动。
+- 原事务回放与遍历测试原位增强，保留原断言、原测试登记；候选CI_PENDING。P2-B仍需闭合后续控件缺失、返回阶段无进展及数据核销失败等出口，核实完整父链动态反例；无合法返回控件时只能释放并等待正常页面重新具备准入，不能保证自动回列表。危险动作未排空不得交权，真机NOT_RUN；P3业务合同、P4及最终整合未完成。
+
 ## 私聊双目标专项｜P0 通过；P1 局部动作检查点退役（候选 CI_PENDING，设备 NOT_RUN）
 
 - 专项分支 feature/private-follow-up-extraction-20261213；施工基线 b1ddc4f9ef583f6997111a40aede0d0dadb8b33c，CI49153725720 SUCCESS；原整合 CI49152938358 因测试旧 rect 调用编译失败，原位保留坐标断言后重新通过。Main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35 未改。AGENTS.md 与00分片原Blob不变，继承完整阅读。
