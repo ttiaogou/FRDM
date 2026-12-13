@@ -10,7 +10,6 @@ import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ocr.OcrConnectionStatus
 import com.freedom.ocr.OcrPluginFailureKind
 import com.freedom.ocr.OcrLineResult
-import com.freedom.ocr.OcrLifecycleState
 import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocrObservationRecords
 import com.freedom.ocr.api.OcrPerformanceDiagnostics
@@ -287,7 +286,7 @@ class OcrPreviewScreensContractTest {
     }
 
     @Test
-    fun ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy() {
+    fun ocrRelativeTimingAndDirectPhasePassWithoutRelaxingPrivacy() {
         val root = Files.createTempDirectory("ocr-relative-timing").toFile()
         val observation = isolatedObservation(root)
         try {
@@ -296,16 +295,15 @@ class OcrPreviewScreensContractTest {
             )
             assertEquals("4", plugin.attributes["elapsed_ms"])
             assertEquals("7", plugin.attributes["plugin_request_offset_ms"])
-            val state = ocrObservationRecord(
-                event("SUCCESS", "OCR_STATE_TRANSITION").copy(
-                    phase = "OCR_SUCCESS", elapsedMs = null, previousState = com.freedom.ocr.OcrLifecycleState.OCR_RUNNING,
-                    stateSequence = 12L,
-                )
+            val phase = ocrObservationRecord(
+                event("SUCCESS", "OCR_HOST_PHASE").copy(phase = "OCR_SUCCESS", elapsedMs = null)
             )
-            assertEquals("12", state.attributes["state_sequence"])
-            assertEquals("OCR_RUNNING", state.attributes["previous_state"])
-            assertFalse(state.attributes.containsKey("state_elapsed_realtime_ms"))
-            for (record in listOf(plugin, state)) {
+            assertEquals("OCR_SUCCESS", phase.attributes["phase"])
+            assertEquals(ObservationResult.SUCCESS, phase.result)
+            assertFalse(phase.attributes.containsKey("state_sequence"))
+            assertFalse(phase.attributes.containsKey("previous_state"))
+            assertFalse(phase.attributes.containsKey("state_elapsed_realtime_ms"))
+            for (record in listOf(plugin, phase)) {
                 assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
             }
             val (before, beforeManifest) = exportPersistedEvents(observation, 2)
@@ -361,27 +359,17 @@ class OcrPreviewScreensContractTest {
         val unbinds = AtomicInteger()
         val executor = Executors.newSingleThreadExecutor()
         val accepted = mutableListOf<ObservationSubmission.Accepted>()
-        val states = mutableListOf<OcrLifecycleState>()
+        val reported = mutableListOf<OcrDiagnosticEvent>()
         val outerLock = Any()
 
-        // Actual pure-Kotlin OCR state machine and binding registration, with
-        // a synthetic caller monitor standing in for the Android manager's
-        // outer request lock. No production test hook or fake state transition.
-        val machineType = Class.forName("com.freedom.ocr.OcrLifecycleStateMachine")
-        val clock: () -> Long = { 1000L }
-        val report: (Any) -> Unit = { transition ->
-            val type = transition.javaClass
-            fun value(name: String): Any? = type.getMethod(name).invoke(transition)
-            val current = value("getCurrent") as OcrLifecycleState
-            val previous = value("getPrevious") as OcrLifecycleState
-            val sequence = value("getSequence") as Long
-            val event = event(if (current == OcrLifecycleState.OCR_TIMEOUT) "TIMEOUT" else "INFO",
-                "OCR_STATE_TRANSITION").copy(
-                requestId = value("getRequestId") as String,
-                phase = current.name, elapsedMs = null,
-                previousState = previous, stateSequence = sequence)
-            val record = ocrObservationRecords(event).single()
-            val probe = if (sequence == 1L) {
+        // Exercise the existing production fact dispatcher and binding registration
+        // with a synthetic caller monitor; this is not a real Android Binder test.
+        val dispatch = Class.forName("com.freedom.ocr.OcrManagerKt").declaredMethods.single {
+            it.name == "dispatchOcrSourceFact" && it.parameterCount == 4
+        }.apply { isAccessible = true }
+        val report: (OcrDiagnosticEvent) -> Unit = { source ->
+            val record = ocrObservationRecords(source).single()
+            val probe = if (accepted.isEmpty()) {
                 val fields = record.attributes
                 record.copy(attributes = object : Map<String, String> by fields {
                     override val size: Int
@@ -398,15 +386,17 @@ class OcrPreviewScreensContractTest {
             } else record
             accepted += observation.submit(probe, occurredAtNanos = System.nanoTime(),
                 runtimeHandoff = true) as ObservationSubmission.Accepted
-            states += current
+            reported += source
         }
-        val machine = machineType.getDeclaredConstructor(Function0::class.java, Function1::class.java)
-            .apply { isAccessible = true }.newInstance(clock, report)
-        val transition = machineType.declaredMethods.single {
-            it.name.startsWith("transition") && it.parameterCount == 6
-        }.apply { isAccessible = true }
-        fun change(state: OcrLifecycleState, request: String = "ocr-test"): Boolean =
-            transition.invoke(machine, state, request, 1, null, "TEST_TRANSITION", report) as Boolean
+        fun reportPhase(
+            phase: String, request: String = "ocr-test", result: String = "INFO",
+            failureKind: OcrPluginFailureKind? = null,
+        ) {
+            val source = event(result, "OCR_HOST_PHASE", failureKind).copy(
+                requestId = request, phase = phase, elapsedMs = null)
+            val factory: () -> OcrDiagnosticEvent = { source }
+            dispatch.invoke(null, source.code, null, report, factory)
+        }
         val registrationType = Class.forName("com.freedom.ocr.OcrBindingRegistration")
         val unbind: () -> Unit = { unbinds.incrementAndGet() }
         val registration = registrationType.getDeclaredConstructor(Function0::class.java)
@@ -427,27 +417,27 @@ class OcrPreviewScreensContractTest {
             initialize.invoke(registration, closeRegistration, bind)
             val completed = executor.submit {
                 synchronized(outerLock) {
-                    assertTrue(change(OcrLifecycleState.DISCOVERING))
-                    assertTrue(change(OcrLifecycleState.BINDING))
-                    assertTrue(change(OcrLifecycleState.SERVICE_READY))
-                    assertTrue(change(OcrLifecycleState.OCR_RUNNING))
-                    assertTrue(change(OcrLifecycleState.OCR_TIMEOUT))
-                    // The retired request cannot be promoted back to READY.
-                    assertFalse(change(OcrLifecycleState.SERVICE_READY))
-                    assertTrue(change(OcrLifecycleState.IDLE))
+                    reportPhase("DISCOVERING")
+                    reportPhase("BIND_STARTED")
+                    reportPhase("SERVICE_READY")
+                    reportPhase("OCR_RUNNING")
+                    reportPhase("RECOGNIZE", result = "TIMEOUT",
+                        failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
                     registration.close()
                     registration.close()
-                    assertTrue(change(OcrLifecycleState.DISCOVERING, "ocr-next"))
+                    reportPhase("SERVICE_READY", "ocr-recovery")
+                    reportPhase("OCR_RUNNING", "ocr-next")
                 }
             }
             assertTrue("Actual full validation did not enter", entered.await(5, TimeUnit.SECONDS))
             completed.get(5, TimeUnit.SECONDS)
             assertEquals(1, unbinds.get())
-            assertEquals(listOf(OcrLifecycleState.DISCOVERING, OcrLifecycleState.BINDING,
-                OcrLifecycleState.SERVICE_READY, OcrLifecycleState.OCR_RUNNING,
-                OcrLifecycleState.OCR_TIMEOUT, OcrLifecycleState.IDLE,
-                OcrLifecycleState.DISCOVERING), states)
-            assertFalse("State transitions and release must not wait for the observation writer",
+            assertEquals(listOf("DISCOVERING", "BIND_STARTED", "SERVICE_READY", "OCR_RUNNING",
+                "RECOGNIZE", "SERVICE_READY", "OCR_RUNNING"), reported.map { it.phase })
+            assertEquals(List(5) { "ocr-test" } + listOf("ocr-recovery", "ocr-next"),
+                reported.map { it.requestId })
+            assertEquals("TIMEOUT", reported[4].result)
+            assertFalse("Direct facts and release must not wait for the observation writer",
                 association(accepted.first()).isDone)
             assertTrue(accepted.zipWithNext().all { it.first.sequence < it.second.sequence })
 
@@ -519,8 +509,10 @@ class OcrPreviewScreensContractTest {
             }
             accepted.forEachIndexed { index, submission ->
                 val line = events.single { it.contains("\"eventId\":\"${submission.eventId}\"") }
-                assertTrue(line.contains("\"state_sequence\":\"${index + 1}\""))
-                assertTrue(line.contains("\"phase\":\"${states[index].name}\""))
+                assertTrue(line.contains("\"phase\":\"${reported[index].phase}\""))
+                assertTrue(line.contains("\"requestId\":\"${reported[index].requestId}\""))
+                assertFalse(line.contains("\"state_sequence\""))
+                assertFalse(line.contains("\"previous_state\""))
             }
             assertTrue(events.any { it.contains("\"name\":\"ocr_reported_duration\"") })
             assertTrue(events.any { it.contains("\"metric_24\":\"1\"") })

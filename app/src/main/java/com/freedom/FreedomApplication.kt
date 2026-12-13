@@ -651,8 +651,6 @@ internal fun ocrObservationRecords(
         sourceLevel = event.level,
         receivedRecords = event.receivedRecords,
         droppedRecords = event.droppedRecords,
-        previousState = event.previousState?.name,
-        stateSequence = event.stateSequence,
         pluginRequestOffsetMs = event.pluginRequestOffsetMs,
         hostFacts = event.hostFacts,
         diagnosticScoped = event.diagnosticScope != null,

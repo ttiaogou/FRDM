@@ -157,7 +157,7 @@ def execution_public_symbols(path, source):
         "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {"OcrLineResult", "OcrDiagnosticEvent", "OcrRequestCancellation",
             "OcrRecognition", "OcrManagement", "OcrManager"},
         "ocr/src/main/java/com/freedom/ocr/ContentSemantics.kt": {"ContentSemantics"},
-        "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": {"OcrLifecycleState", "OcrConnectionStatus", "OcrPluginFailureKind"},
+        "ocr/src/main/java/com/freedom/ocr/OcrRuntimeFacts.kt": {"OcrConnectionStatus", "OcrPluginFailureKind"},
         "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": {"InstalledOcrPlugin",
             "OcrPluginException", "OcrPluginUnavailableException"},
         "ocr/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt": {"OcrPluginInstallAction", "DownloadedOcrPluginApk",
@@ -791,7 +791,7 @@ def observation(root):
     assert "publishFloating(" in ocr_ui and "ocrObservationRecords(" not in ocr_ui, "OCR presentation must not construct archive records"
     assert "ocrObservationRecords(event)" in ocr_archive and "publishFloating(" not in ocr_archive, "OCR archive transport must not control presentation"
     ocr_manager = code_without_comments((root / "ocr/src/main/java/com/freedom/ocr/OcrManager.kt").read_text(encoding="utf-8"))
-    ocr_lifecycle = code_without_comments((root / "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt").read_text(encoding="utf-8"))
+    ocr_lifecycle = code_without_comments((root / "ocr/src/main/java/com/freedom/ocr/OcrRuntimeFacts.kt").read_text(encoding="utf-8"))
     ocr_plugin = code_without_comments((root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt").read_text(encoding="utf-8"))
     assert "putBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, diagnosticSink != null)" in ocr_manager, "OCR result performance must follow its archive consumer"
     assert "val requestAttempt = 1.takeIf { uiSink != null || diagnosticSink != null }" in ocr_manager, "OCR request facts must not maintain retry-dependent attempt state"
@@ -807,7 +807,9 @@ def observation(root):
     assert "fun currentState()" not in ocr_manager, "The unused global mixed lifecycle accessor must not remain a connection or request authority"
     request_flow = ocr_manager.split("private fun recognizeOwned(", 1)[1].split("override fun cancelRequest(", 1)[0]
     admission_flow = ocr_manager.split("private fun getOrBindPlugin(", 1)[1].split("private fun bindForRequest(", 1)[0]
-    assert "stateMachine.current()" not in admission_flow and request_flow.count("stateMachine.current()") == 2, "Lifecycle state may reset a prior timeout for a new request and prevent cancellation from rewriting it; it cannot govern connection health or request admission"
+    assert "OcrLifecycleStateMachine" not in ocr_manager + ocr_lifecycle and "stateMachine" not in ocr_manager, "OCR observations must not retain a mixed lifecycle authority"
+    assert "ALLOWED_TRANSITIONS" not in ocr_lifecycle and "OCR_STATE_TRANSITION_REJECTED" not in ocr_manager, "Retired diagnostic transition permission must not suppress actual source facts"
+    assert "activeRequestGeneration != requestGeneration" in request_flow and "SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs" in request_flow and "!plugin.isProxyCurrent(callProxy)" in request_flow, "Late OCR results must still be rejected by the current request and Binder identity"
     assert "if (recoveryId != null && cached == null)" in admission_flow, "A missing cached binding during connection ownership must defer rather than bind in parallel"
     assert "connectionOperationId == null" in request_flow and "bindingEpoch == requestBindingEpoch" in request_flow and "activePlugin === requestPlugin" in request_flow, "A canceled request can only initiate recovery for its original active connection generation"
     assert "OcrRecoveryAction" not in ocr_lifecycle and "requiresFreshOcrObservation" not in ocr_lifecycle and "OCR_CLIENT_ENGINE_CHANNEL_RETIRED" not in ocr_manager, "Retired request replay classification and its unused diagnostic branch"

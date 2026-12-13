@@ -203,8 +203,6 @@ data class ObservationRecord(
             sourceLevel: String,
             receivedRecords: Int?,
             droppedRecords: Int?,
-            previousState: String?,
-            stateSequence: Long?,
             pluginRequestOffsetMs: Long?,
             hostFacts: Map<String, String>,
             diagnosticScoped: Boolean,
@@ -238,8 +236,6 @@ data class ObservationRecord(
                 elapsedMs?.let { put("elapsed_ms", it.toString()) }
                 receivedRecords?.let { put("diagnostic_records_received", it.toString()) }
                 droppedRecords?.let { put("diagnostic_records_dropped", it.toString()) }
-                previousState?.let { put("previous_state", it) }
-                stateSequence?.let { put("state_sequence", it.toString()) }
                 pluginRequestOffsetMs?.let { put("plugin_request_offset_ms", it.toString()) }
                 putAll(hostFacts)
             }

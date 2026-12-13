@@ -33,7 +33,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertNotIn("discoverInstalledPluginsWithDiagnostics", manager + ui)
         self.assertIn('<package android:name="com.freedom.ocr.plugin" />', manifest)
         self.assertIn("manager.connectionStatus()", ui)
-        lifecycle = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt").read_text(encoding="utf-8")
+        lifecycle = (verify.ROOT / "ocr/src/main/java/com/freedom/ocr/OcrRuntimeFacts.kt").read_text(encoding="utf-8")
         self.assertNotIn("fun OcrPluginFailureKind.isRetryable()", lifecycle)
         self.assertNotIn("hostVersionCode", manager)
         self.assertFalse((verify.ROOT / "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt").exists())
@@ -790,7 +790,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         for path in ("settings.gradle.kts", "app/build.gradle", "app/src/main/AndroidManifest.xml",
                      verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt",
                      "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt",
-                     "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt",
+                     "ocr/src/main/java/com/freedom/ocr/OcrRuntimeFacts.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
                      "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",

@@ -537,7 +537,7 @@
         "packageVersionHashAndSignerIdentityChecksRejectMismatches",
         "imageAndRecognitionInputBudgetsRejectMalformedOrOversizedValues",
         "requestTimeoutDoesNotDefineConnectionHealth",
-        "lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout",
+        "completedReplyCannotOutliveDeadlineOrCancellation",
         "failureKindsKeepExecutionAndConnectionSemantics",
         "connectionRecoveryKeepsItsOriginalFiniteAttemptAndTimeBudget",
         "fixedServiceQueryDistinguishesUninstalledFromMissingComponent",
@@ -587,7 +587,7 @@
         "managementDisplaysOnlyTheExistingOwnersConnectionSnapshot",
         "connectionBindFactsAreAcceptedByExistingObservation",
         "restoredBindingFactsSurviveExistingScopedObservationAndExport",
-        "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy",
+        "ocrRelativeTimingAndDirectPhasePassWithoutRelaxingPrivacy",
         "ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation"
       ]
     },

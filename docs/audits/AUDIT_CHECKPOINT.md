@@ -1,6 +1,13 @@
 # Main 检查点
 
-## 当前专项｜三专项统一整合（CI_PENDING）
+## 当前专项｜PLG-F01 旧诊断状态机退役（候选，CI_PENDING）
+
+- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；接管基线 1df71c2a9d3bbc0e381353ac46f8bdc36d4ba961，Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec；最近有效候选 CI 49062774411（19fe069d；成功，CodeQL skipped，后继 1df71c2a 仅检查点）。已阅读 AGENTS.md、00/01/11/12/13/14/15 分片及职责总表/总图/权威状态、持续治理与业务回归保护规范。
+- PLG-F01 候选（基线 1df71c2a9d3bbc0e381353ac46f8bdc36d4ba961）：R3-03 原混合诊断状态机、17种状态、迁移许可矩阵、旧超时重置、previousState/stateSequence 专属投影及拒绝迁移事件退役；真实阶段/请求身份/失败分类直接沿既有 OCR 事实→宿主→统一观测提交，统一观测原序号/时间与历史通用属性读取保留。连接/请求实际所有权、绝对期限、取消、代次、物理占用与 Binder 租约不改。迁移原状态机测试为实际 awaitOcrOperation 迟到期限/取消拒绝与新请求通过、现有 dispatcher→观测非阻塞及真实注册一次释放的组件组合回归；登记测试名同步，原性能/隐私/等待关联保护保留。源码核查与候选提交不等于已执行 Gradle/CI/真机；F01 CI_PENDING，设备 NOT_RUN；F02 连接失败终态、F03 预检越权退休/有限恢复、F04 管理刷新解耦仍待施工，发行及其他原未结事项不核销。
+- 详细反查、修改和测试迁移见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F01 节。现有 MAIN-OCR-01 原位登记，职责表与测试台账同提交更新；不提前写入核销索引。不变更 Main、工作流或规范。
+- 接管验证环境仅可使用授权 GitHub 接口核对源与差异，无可用完整本地 Android/Gradle 构建环境；本次软件验收须由候选 CI 复核，真实 Android/Binder 与设备验证仍 NOT_RUN。不得把历史 CI 当作本轮验证。下一步仅在 F01 复审通过后推进 F02。
+
+## 既有专项证据｜三专项统一整合（原记录，CI_PENDING）
 
 - 基线 main `f2f5fd2b9c9d1aeed56161960cfb308e4df9ca9a`，三专项固定源：横向翻页/观测 `5f757af06bcdad87cbdde8de2fdc07ec937b1219`（CI49018103572 SUCCESS）；公共截图 `f7c71f983eeb7cb20e3a5b0376aba32c0fba13d0`（CI49017199211 SUCCESS）；运行层测试时序 `f5335df7d6e10e5b863bf38371a86cb6397fd130`（CI49018132679 SUCCESS，独立修复只完成一次完整CI，稳定性尚需多轮验证）。main原同SHA CI49011204317成功、49014208190失败、49018391434再次成功；不抵消历史失败。
 - 本次以截图完整候选树为底，纳入横向/观测7个独立正式生产或测试文件原blob；三项横向/观测登记按原顺序并入截图登记，保留其5项新增用例及1项迁移名称；运行层原失败用例按独立修复完整替换，截图新增用例原样保留；审计台账ACC-01/RUN-AUDIT-01及横向/观测既有稳定编号原位累计，检查点两份独立来源均保留。工作流使用main原blob c7625d79f42f3e6a6cdf75d381efb5069450bb27，排除横向分支临时触发配置；无规范或架构检测器变更。

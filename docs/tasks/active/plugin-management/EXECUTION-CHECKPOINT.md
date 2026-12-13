@@ -9,7 +9,7 @@
 - S02 提交：`443da19eee1605eb97b744b2f53dd5bbfb56cdc5`
 - S03 提交：`e87b153d2e29afba2fcb536f6888faa47676de79`
 - S04 提交：`44f99929414c823109dd046ef8e036f47cde6d92`
-- 当前 HEAD：PLG-S11 提交 `1b25b9b55926a137fd040fe628e1e4187000b874`；PLG-S12 全量本地验收通过，本检查点随最终交付提交
+- 本次接管基线：`1df71c2a9d3bbc0e381353ac46f8bdc36d4ba961`；最新候选以包含 PLG-F01 记录的提交为准，历史 S12 及 R1/R2 验证见下文。
 - 本检查点仅记录该候选工作区的施工；未获授权合入 `main`，未发布 GitHub Release。
 
 ## PLG-S01｜固定插件登记、安装管理与发行契约
@@ -170,3 +170,13 @@ PLG-S01—S10 施工记录见本文件上文；PLG-S11/S12 状态以对应阶段
 - 远端验收：代码与检查点提交 `19fe069d8ad0797b26fae62a385d6dc1e258813a` 已推送 `codex/plg-main-20261212`；GitHub Freedom CI run [49062774411](https://github.com/ttiaogou/FRDM/actions/runs/49062774411) 对应同一 SHA，结论 `success`。架构边界、全模块安全与业务回归/编译反证、主 APK、OCR 插件 APK 及候选 APK/evidence 上传作业均成功；Java/Kotlin CodeQL job 按工作流配置显示 skipped。工作流记录的 OCR 候选在线安装提示因缺少稳定发行签名或获授权的 APK URL，故不宣称正式发布可安装。候选分支当前远端 HEAD 为 `19fe069d8ad0797b26fae62a385d6dc1e258813a`；Main 未修改，HEAD 仍为 `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec`。
 - 未验证/剩余证据：真实 Manager + Android Binder 控制交错（R01a/b、R02a–d、R03a/b、R04a/b）及管理页网络阻塞情形（R05a/b）未在设备执行；本仓 OCR JVM 测试没有 Android/Binder 受控实例化测试接缝，本次未增加新的生产抽象来伪造其证明。启动唤醒、真实断线/重连、插件更新/卸载、在途取消、不同发行版本、真机 OCR 及真实导出均 NOT_RUN。正式发行签名与可公开下载资产沿用原 NOT_RUN。不合入 Main。
 - CI 回读说明通过独立纯证据提交累计写入本检查点；该文档提交不改变已验证生产代码树。
+
+## PLG-F01｜旧诊断状态机必要性裁决与退役（接管候选）
+
+- 基线：`1df71c2a9d3bbc0e381353ac46f8bdc36d4ba961`（原候选），Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未授权修改；上轮代码 CI 49062774411 成功，CodeQL skipped。施工前已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责表/治理及回归保护规范。
+- 正反向证据：原 OcrManager 持有 OcrLifecycleStateMachine，只有旧诊断超时重置与取消诊断防护读取其 current；真实连接状态由当前 binding/operation 事实表达。原 transition() 的返回不再控制实际调用、发布或恢复，previousState/stateSequence 仅经 OcrDiagnosticEvent → FreedomApplication.ocrObservationRecords → ObservationRecord.fromOcr 投影成归档属性，未发现生产控制消费者；App 原两项测试实际消费这些字段与旧反射状态机，不能冒充无引用删除。统一观测自己的 sequence、采集时间、事件关联、隐私校验、异步提交仍保留。
+- 裁决：删除 17 种混合状态及 OcrLifecycleTransition、OcrLifecycleStateMachine、ALLOWED_TRANSITIONS、toLifecycleState、跨请求重置/拒绝迁移。原文件仅保留 OcrConnectionStatus、OcrPluginFailureKind、取消异常及独立失败分类，原位更名 OcrRuntimeFacts.kt，无新模块/状态机/协调器；8 种超时失败的分类语义保持。新事实 OCR_HOST_PHASE 直接由实际责任源提交，预检/绑定现有真实阶段和终态继续记录，关闭/取消不再虚构 IDLE，失败携带真实 failureKind，普通绑定阶段复用已有 OCR_HOST_* 事件。去掉 previousState/stateSequence 的源→宿主→归档专属参数，无新观测序号、无第二归档入口；历史属性仍按现有通用 Map 读取。未修改观测存储/导出协议及 AIDL。
+- 不变量：原单一 detect 和 host.bindPlugin 调用点、connectionOperationId/bindingEpoch、请求 deadline/token/generation、结果接受校验、物理 operationGate 和 callLease、绑定及启动唤醒预算均保留。F01 不修 F02 恢复耗尽 UNAVAILABLE、F03 预检 releaseBinding/断线重复接纳、F04 网络迟到快照，避免重复施工或补偿。
+- 等效保护迁移：OcrHostContractTest.requestTimeoutDoesNotDefineConnectionHealth 改走真实 awaitOcrOperation，超时拒绝后独立连接事实仍可用、新请求可成功；lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout → completedReplyCannotOutliveDeadlineOrCancellation，覆盖完成后过期及取消拒绝、后续请求成功。原 callerTimeoutDoesNotReleaseAnUnfinishedPhysicalOcrRequest、取消/中断、注册一次释放及有限恢复预算用例保留。App ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy → ocrRelativeTimingAndDirectPhasePassWithoutRelaxingPrivacy，保留实际导出、隐私负例、等待三阶段/关联；ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation 从退役反射状态机迁至现有生产 dispatchOcrSourceFact + 实际 OcrBindingRegistration + 原观测管道，验证阻塞归档校验不阻塞提交/一次释放、不同请求身份及统一事件顺序、性能字段上限、实际隐私拒绝。合成组件测试不冒充 Manager/Binder 真机；旧诊断矩阵断言退出，实际迟到结果代次/期限/代理硬检测保留，测试登记名称原位同步，测试数量不变。
+- 源码对账（相对接管基线，按原文件与对应改名文件的文本行数）：OcrManager -133，旧状态机文件→OcrRuntimeFacts -170，FreedomApplication -2，ObservationEvent -4；生产净删309行。实际 Git diff 以最终候选回读为准。规范和工作流未改；原职责表、MAIN-OCR-01 台账、全局检查点、测试登记及本检查点同提交。
+- 验证：已核对上述源、核心消费者、测试映射、结构差异与 JSON 登记；本环境不能完整 clone/执行 Android Gradle，未声称本地 Gradle、架构测试或 APK 构建通过。候选 CI_PENDING；真机/并发交错 NOT_RUN，正式发行签名/授权资产缺口保留。未核销，未合入 Main。F01 后续以候选实际 CI 及复审裁决为准。

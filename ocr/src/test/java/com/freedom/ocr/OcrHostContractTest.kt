@@ -14,6 +14,7 @@ import org.junit.Test
 import org.junit.Assert.assertThrows
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 
 class OcrHostContractTest {
@@ -97,7 +98,7 @@ class OcrHostContractTest {
         val visual = mutableListOf<OcrDiagnosticEvent>()
         val archived = mutableListOf<OcrDiagnosticEvent>()
         var constructed = 0
-        dispatchOcrSourceFact("OCR_STATE_TRANSITION", { visual += it }, null) {
+        dispatchOcrSourceFact("OCR_HOST_PHASE", { visual += it }, null) {
             constructed++
             error("An archive-only factory must not execute for UI")
         }
@@ -118,11 +119,11 @@ class OcrHostContractTest {
             constructed++; terminal
         }
         assertEquals(listOf(terminal, terminal), visual)
-        dispatchOcrSourceFact("OCR_STATE_TRANSITION", { visual += it }, { archived += it }) {
-            constructed++; terminal.copy(code = "OCR_STATE_TRANSITION")
+        dispatchOcrSourceFact("OCR_HOST_PHASE", { visual += it }, { archived += it }) {
+            constructed++; terminal.copy(code = "OCR_HOST_PHASE")
         }
         assertEquals(2, visual.size)
-        assertEquals("OCR_STATE_TRANSITION", archived.last().code)
+        assertEquals("OCR_HOST_PHASE", archived.last().code)
         assertEquals(4, constructed)
         val physical = terminal.copy(code = "OCR_CLIENT_PHYSICAL_REQUEST_FINISHED", result = "SUCCESS",
             failureKind = null, nature = "NORMAL")
@@ -809,69 +810,42 @@ class OcrHostContractTest {
 
     @Test
     fun requestTimeoutDoesNotDefineConnectionHealth() {
-        val state = OcrLifecycleStateMachine()
-        for (next in listOf(
-            OcrLifecycleState.DISCOVERING,
-            OcrLifecycleState.SERVICE_READY,
-            OcrLifecycleState.OCR_RUNNING,
-            OcrLifecycleState.OCR_TIMEOUT,
-        )) {
-            assertTrue(state.transition(next, "ocr-timeout", reason = "TEST_TRANSITION"))
+        val completed = CompletableFuture.completedFuture("old")
+        val expired = assertThrows(OcrPluginException::class.java) {
+            awaitOcrOperation(completed, OcrRequestCancellation().apply { claim() }, 100L) { 100L }
         }
-        assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
-        assertTrue(state.transition(OcrLifecycleState.IDLE, "ocr-next", reason = "new request"))
-        assertTrue(state.transition(OcrLifecycleState.SERVICE_READY, "ocr-next", reason = "revalidated cached binding"))
-        assertEquals(OcrLifecycleState.SERVICE_READY, state.current())
+        assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, expired.failureKind)
         assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
             closed = false, operationActive = false, recoveryActive = false,
             hasBinding = true, bindingHealthy = true,
         ))
+        assertEquals("fresh", awaitOcrOperation(CompletableFuture.completedFuture("fresh"),
+            OcrRequestCancellation().apply { claim() }, 200L) { 100L })
     }
 
     @Test
-    fun lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout() {
-        var clock = 10L
-        val transitions = mutableListOf<OcrLifecycleTransition>()
-        val state = OcrLifecycleStateMachine({ clock++ }, transitions::add)
-        assertTrue(state.transition(OcrLifecycleState.DISCOVERING, "r1", reason = "start"))
-        assertTrue(state.transition(OcrLifecycleState.SERVICE_READY, "r1", packageName = "p", reason = "verified"))
-        assertTrue(state.transition(OcrLifecycleState.OCR_RUNNING, "r1", packageName = "p", reason = "recognize"))
-        assertTrue(state.transition(OcrLifecycleState.OCR_SUCCESS, "r1", packageName = "p", reason = "done"))
-        assertTrue(state.transition(OcrLifecycleState.SERVICE_READY, "r1", packageName = "p", reason = "retain"))
-        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), transitions.map { it.sequence })
-        assertEquals(listOf(10L, 11L, 12L, 13L, 14L), transitions.map { it.atElapsedRealtimeMs })
-
-        assertTrue(state.transition(OcrLifecycleState.OCR_RUNNING, "r2", packageName = "p", reason = "recognize"))
-        assertTrue(state.transition(OcrLifecycleState.OCR_TIMEOUT, "r2", packageName = "p", reason = "deadline"))
-        assertFalse(state.transition(OcrLifecycleState.OCR_SUCCESS, "r2", packageName = "p", reason = "late"))
-        assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
-
-        var silentClockReads = 0
-        val bindingTimeout = OcrLifecycleStateMachine({ silentClockReads++; 20L })
-        assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING, "r3", reason = "start"))
-        assertTrue(bindingTimeout.transition(OcrLifecycleState.BINDING, "r3", reason = "bind"))
-        assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_TIMEOUT, "r3", reason = "deadline"))
-        assertFalse(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r3", reason = "late bind"))
-        assertTrue(bindingTimeout.transition(OcrLifecycleState.IDLE, "r4", reason = "new request"))
-        assertTrue(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r4", reason = "revalidated cached binding"))
-        assertEquals(OcrLifecycleState.SERVICE_READY, bindingTimeout.current())
-        assertFalse(bindingTimeout.transition(OcrLifecycleState.OCR_SUCCESS, "r3", reason = "late result from old request"))
-        assertEquals(OcrLifecycleState.SERVICE_READY, bindingTimeout.current())
-        assertEquals(0, silentClockReads)
-        assertEquals(OcrLifecycleState.SERVICE_READY, bindingTimeout.current())
-        val resumedReports = mutableListOf<OcrLifecycleTransition>()
-        assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_RUNNING, "r4", reason = "recognize",
-            report = resumedReports::add))
-        assertEquals(1, silentClockReads)
-        assertEquals(6L, resumedReports.single().sequence)
-        assertEquals(OcrLifecycleState.OCR_RUNNING, resumedReports.single().current)
+    fun completedReplyCannotOutliveDeadlineOrCancellation() {
+        var clockReads = 0
+        val reply = CompletableFuture.completedFuture("late")
+        val expired = assertThrows(OcrPluginException::class.java) {
+            awaitOcrOperation(reply, OcrRequestCancellation().apply { claim() }, 100L) {
+                if (++clockReads <= 2) 99L else 100L
+            }
+        }
+        assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, expired.failureKind)
+        assertTrue(clockReads >= 3)
+        val canceled = OcrRequestCancellation().apply { claim(); cancel() }
+        assertThrows(OcrRequestCancelledException::class.java) {
+            awaitOcrOperation(reply, canceled, 200L) { 100L }
+        }
+        assertEquals("fresh", awaitOcrOperation(CompletableFuture.completedFuture("fresh"),
+            OcrRequestCancellation().apply { claim() }, 200L) { 100L })
     }
 
     @Test
     fun failureKindsKeepExecutionAndConnectionSemantics() {
-        assertEquals(OcrLifecycleState.OCR_TIMEOUT, OcrPluginFailureKind.OCR_TIMEOUT.toLifecycleState())
-        assertEquals(OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED,
-            OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.toLifecycleState())
+        assertEquals("TIMEOUT", ocrDiagnosticOutcome(OcrPluginFailureKind.OCR_TIMEOUT.name))
+        assertEquals("FAILURE", ocrDiagnosticOutcome(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.name))
         assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.isOcrTimeoutKind())
         assertFalse(OcrPluginFailureKind.REMOTE_CALL_FAILED.isOcrTimeoutKind())
         val timeoutKinds = setOf(
