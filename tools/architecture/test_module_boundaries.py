@@ -616,7 +616,9 @@ class ModuleBoundariesTest(unittest.TestCase):
         )
     }
     private fun exitQuarantinedProcess(requestId: String, fault: Fault) {
-        val claimed = OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault) {
+        val claimed = OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault, releaseUnusedExit = {
+            processExitMarker().delete()
+        }) {
             processExitMarker().createNewFile()
         }
         if (!claimed) {
@@ -629,7 +631,8 @@ class ModuleBoundariesTest(unittest.TestCase):
         verify.ocr_module_boundaries(self.root)
         for before, after in (
             ("processExitMarker().createNewFile()", "true"),
-            ("OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault)", "claimAnyFault()"),
+            ("OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault, releaseUnusedExit = {", "claimAnyFault({"),
+            ("processExitMarker().delete()", "true"),
             ("if (!claimed)", "if (false)"),
             ("android.os.Process.myPid()", "otherPid"),
             ("OcrEngineRecoveryGuard.PROCESS_EXIT_GRACE_MS", "0L"),

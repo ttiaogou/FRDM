@@ -695,10 +695,10 @@ class OcrEngineRecoveryGuardTest {
         val fault = scheduled.single()
         check(process.get() === fault)
         var reserved = 0
-        check(OcrEngineRecoveryGuard.claimProcessExit(process, fault) { reserved++; true })
+        check(OcrEngineRecoveryGuard.claimProcessExit(process, fault, releaseUnusedExit = { error("unexpected unused reservation") }) { reserved++; true })
         check(process.get()?.exitClaimed == true && process.get()?.reason == fault.reason)
         check(!guard.finish { error("exit already owns the fault") })
-        check(!OcrEngineRecoveryGuard.claimProcessExit(process, fault) { error("duplicate reservation") })
+        check(!OcrEngineRecoveryGuard.claimProcessExit(process, fault, releaseUnusedExit = { error("unexpected unused reservation") }) { error("duplicate reservation") })
         check(reserved == 1)
     }
 
@@ -708,12 +708,41 @@ class OcrEngineRecoveryGuardTest {
         check(guard.escalateIfDue())
         val old = checkNotNull(process.get())
         check(!guard.finish { true } && process.get() == null)
-        check(!OcrEngineRecoveryGuard.claimProcessExit(process, old) { error("safe fault must not reserve") })
+        check(!OcrEngineRecoveryGuard.claimProcessExit(process, old, releaseUnusedExit = { error("unexpected unused reservation") }) { error("safe fault must not reserve") })
         val next = OcrEngineRecoveryGuard.Failure("EXIT_GRACE_EXPIRED")
         process.set(next)
-        check(!OcrEngineRecoveryGuard.claimProcessExit(process, old) { error("foreign fault") })
-        check(!OcrEngineRecoveryGuard.claimProcessExit(process, next) { false })
+        check(!OcrEngineRecoveryGuard.claimProcessExit(process, old, releaseUnusedExit = { error("unexpected unused reservation") }) { error("foreign fault") })
+        check(!OcrEngineRecoveryGuard.claimProcessExit(process, next, releaseUnusedExit = { error("unexpected unused reservation") }) { false })
         check(process.get() === next)
+    }
+
+    @Test fun unusedProcessExitReservationIsReturnedWhenSafeRetirementWins() {
+        val directory = java.nio.file.Files.createTempDirectory("ocr-unused-exit").toFile()
+        val marker = java.io.File(directory, "ocr-recovery-exit")
+        try {
+            val process = AtomicReference<OcrEngineRecoveryGuard.Failure?>(null)
+            val guard = OcrEngineRecoveryGuard(process, 0L, { 7_000L }, {})
+            check(guard.escalateIfDue())
+            val old = checkNotNull(process.get())
+            var returned = 0
+            check(!OcrEngineRecoveryGuard.claimProcessExit(process, old, releaseUnusedExit = {
+                check(marker.delete())
+                returned++
+            }) {
+                check(marker.createNewFile())
+                check(!guard.finish { true })
+                true
+            })
+            check(process.get() == null && !marker.exists() && returned == 1)
+            val next = OcrEngineRecoveryGuard.Failure("ENGINE_RELEASE_FAILED")
+            process.set(next)
+            check(OcrEngineRecoveryGuard.claimProcessExit(process, next, releaseUnusedExit = {
+                error("claimed exit must retain its reservation")
+            }) { marker.createNewFile() })
+            check(marker.exists() && process.get()?.exitClaimed == true)
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test fun processExitBudgetSurvivesProcessRecreationUntilFreshSuccess() {
@@ -723,7 +752,7 @@ class OcrEngineRecoveryGuardTest {
             fun attempt(): Boolean {
                 val fault = OcrEngineRecoveryGuard.Failure("ENGINE_RELEASE_FAILED")
                 val process = AtomicReference<OcrEngineRecoveryGuard.Failure?>(fault)
-                return OcrEngineRecoveryGuard.claimProcessExit(process, fault) { marker.createNewFile() }
+                return OcrEngineRecoveryGuard.claimProcessExit(process, fault, releaseUnusedExit = { error("unexpected unused reservation") }) { marker.createNewFile() }
             }
             check(attempt())
             check(!attempt()) // New in-memory process state must not reset the disk budget.

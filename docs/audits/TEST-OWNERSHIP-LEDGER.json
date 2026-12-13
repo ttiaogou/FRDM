@@ -484,6 +484,7 @@
             "failedNativeCleanupIsTypedAndEscalatesOnlyOnce",
             "unresolvedQuarantineSchedulesOneIdentityAndExitCannotReviveOldRequest",
             "safeRetirementAndForeignQuarantineDefeatDelayedProcessExit",
+            "unusedProcessExitReservationIsReturnedWhenSafeRetirementWins",
             "processExitBudgetSurvivesProcessRecreationUntilFreshSuccess",
             "hardTimeoutRecoveryWaitsForRetirementAndNeverRevivesOldRequest",
             "hardTimeoutRecoveryRetainsIsolationWithoutSuccessfulRetirement",

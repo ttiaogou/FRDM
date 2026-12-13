@@ -110,10 +110,10 @@ internal class OcrEngineHolder(
                     .e(LOG_TAG, "OCR_ENGINE_STAGE stage=PADDLE_CREATE_FAILED;durationMs=${SystemClock.elapsedRealtime() - createStartedAt};type=${failure.javaClass.simpleName};message=${failure.message}", failure)
                 throw failure
             }
-            Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=PADDLE_CREATE_SUCCESS;durationMs=${SystemClock.elapsedRealtime() - createStartedAt}")
             cachedKey = key
             cachedEngine = created
             engineCreateCount++
+            Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=PADDLE_CREATE_SUCCESS;durationMs=${SystemClock.elapsedRealtime() - createStartedAt}")
             return Acquisition(created, requestLimit, false, engineCreateCount)
         }
     }
@@ -133,19 +133,23 @@ internal class OcrEngineHolder(
 
     private fun releaseLocked(reason: String) {
         val old = cachedEngine
-        cachedEngine = null
-        cachedKey = null
         if (old != null) {
             val startedAt = SystemClock.elapsedRealtime()
-            Log
-                .i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_START;reason=$reason;creationCount=$engineCreateCount;thread=${Thread.currentThread().name}")
+            runCatching {
+                Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_START;reason=$reason;creationCount=$engineCreateCount;thread=${Thread.currentThread().name}")
+            }
+            // Detach immediately before the real close, never before fallible diagnostics.
+            cachedEngine = null
+            cachedKey = null
             val released = runCatching { runBlocking(Dispatchers.IO) { old.release() } }
-            Log
-                .i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_END;reason=$reason;success=${released.isSuccess};durationMs=${SystemClock.elapsedRealtime() - startedAt}")
-            if (released.isFailure) {
-                releaseFailed = true
-                val failure = requireNotNull(released.exceptionOrNull())
-                Log.e(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_FAILED;reason=$reason;state=QUARANTINED", failure)
+            if (released.isFailure) releaseFailed = true
+            runCatching {
+                Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_END;reason=$reason;success=${released.isSuccess};durationMs=${SystemClock.elapsedRealtime() - startedAt}")
+            }
+            released.exceptionOrNull()?.let { failure ->
+                runCatching {
+                    Log.e(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_FAILED;reason=$reason;state=QUARANTINED", failure)
+                }
                 throw if (failure is OcrNativeCleanupFailure) failure else OcrNativeCleanupFailure("ENGINE", failure)
             }
         }

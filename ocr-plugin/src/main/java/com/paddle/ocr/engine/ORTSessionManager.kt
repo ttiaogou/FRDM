@@ -149,12 +149,12 @@ class ORTSessionManager(
             val detBytes = timedLoadStage("DETECTION_FILE_READ") { readModel(detModel) }
             val recBytes = timedLoadStage("RECOGNITION_FILE_READ") { readModel(recModel) }
             try {
-                detSession = timedLoadStage("DETECTION_SESSION_CREATE") { ortEnv.createSession(detBytes, opts) }
+                timedLoadStage("DETECTION_SESSION_CREATE") { detSession = ortEnv.createSession(detBytes, opts) }
             } catch (t: Throwable) {
                 throw OCRError.ModelLoadFailed("detection", t)
             }
             try {
-                recSession = timedLoadStage("RECOGNITION_SESSION_CREATE") { ortEnv.createSession(recBytes, opts) }
+                timedLoadStage("RECOGNITION_SESSION_CREATE") { recSession = ortEnv.createSession(recBytes, opts) }
             } catch (t: Throwable) {
                 val modelFailure = OCRError.ModelLoadFailed("recognition", t)
                 val detection = detSession
