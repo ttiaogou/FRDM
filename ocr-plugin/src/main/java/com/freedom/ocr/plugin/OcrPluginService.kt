@@ -35,6 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.io.File
 import com.paddle.ocr.model.OCRResult as PaddleResult
 
 /** AIDL requests never queue behind image decode or native inference. */
@@ -110,7 +112,7 @@ class OcrPluginService : Service() {
                     ?.getString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID)
                     ?.takeIf { it.isNotBlank() }
                     ?: nextRequestId("aidl")
-                return Log.withRequest(requestId, options.extras) {
+                val results = Log.withRequest(requestId, options.extras) {
                     val requestStartedAt = SystemClock.elapsedRealtime()
                     logStage(requestId, "REQUEST_RECEIVED", "cpuThreads=${options.cpuThreadNum};detLongSize=${options.detLongSize}")
                     val decodeStartedAt = SystemClock.elapsedRealtime()
@@ -163,6 +165,8 @@ class OcrPluginService : Service() {
                         logStage(requestId, "BITMAP_RELEASED")
                     }
                 }
+                resetProcessExitBudgetAfterSuccess(requestId)
+                return results
             } finally {
                 requestSlot.leave()
             }
@@ -421,7 +425,9 @@ class OcrPluginService : Service() {
         val dueAt = inferenceDeadline?.hardDeadlineAtMs() ?: (startedAt + budgetMs)
         val recovery = OcrEngineRecoveryGuard(ENGINE_FAILURE, startedAt, SystemClock::elapsedRealtime, { reason ->
             reportEngineFailure(requestId, reason, phase, inferenceDeadline?.snapshot()?.hardDeadlineAtMs ?: dueAt, armedElapsed, armedUptime)
-        }, phase, inferenceDeadline)
+        }, phase, inferenceDeadline, onQuarantined = { fault ->
+            scheduleQuarantinedProcessExit(requestId, fault)
+        })
         val watchdog = try {
             scheduleElapsedDeadlineWatchdog(
                 RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt,
@@ -432,7 +438,7 @@ class OcrPluginService : Service() {
             ) { recovery.escalateIfDue() }
         } catch (failure: Throwable) {
             // Without the hard watchdog, continuing acquisition or inference is unsafe.
-            // The failure callback records the failure type and due/actual times without stopping the service.
+            // If the recovery executor itself cannot schedule, retain quarantine.
             recovery.escalateWatchdogFailure("WATCHDOG_SCHEDULE_FAILED_${failure.javaClass.simpleName}")
             throw IllegalStateException(OcrPluginContract.WATCHDOG_FAILURE_SIGNAL)
         }
@@ -445,6 +451,53 @@ class OcrPluginService : Service() {
         } catch (failure: Throwable) {
             watchdog.cancel(false)
             throw failure
+        }
+    }
+
+    // One attempt per continuous failure episode, persisted in plugin-private storage.
+    // No recognition path reads this marker as an admission or connection condition.
+    private fun processExitMarker(): File = File(noBackupFilesDir, "ocr-recovery-exit")
+
+    private fun resetProcessExitBudgetAfterSuccess(requestId: String) {
+        val reset = runCatching {
+            synchronized(processExitBudgetLock) {
+                val marker = processExitMarker()
+                if (ENGINE_FAILURE.get() == null && marker.exists()) marker.delete() else true
+            }
+        }.getOrDefault(false)
+        if (!reset) logStage(requestId, "PROCESS_EXIT_BUDGET_RESET_FAILED")
+    }
+
+    private fun scheduleQuarantinedProcessExit(requestId: String, fault: OcrEngineRecoveryGuard.Failure) {
+        try {
+            RECOVERY_WATCHDOG.schedule(
+                { exitQuarantinedProcess(requestId, fault) },
+                OcrEngineRecoveryGuard.PROCESS_EXIT_GRACE_MS, TimeUnit.MILLISECONDS,
+            )
+        } catch (failure: RuntimeException) {
+            logStage(requestId, "PROCESS_EXIT_SKIPPED", "reason=RECOVERY_SCHEDULING_FAILED")
+        }
+    }
+
+    /** The only authorized process exit. Never take engineLock or touch native resources here. */
+    private fun exitQuarantinedProcess(requestId: String, fault: OcrEngineRecoveryGuard.Failure) {
+        val claimed = synchronized(processExitBudgetLock) {
+            OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault) {
+                // Atomic creation survives process recreation. Any storage failure denies exit.
+                runCatching { processExitMarker().createNewFile() }.getOrDefault(false)
+            }
+        }
+        if (!claimed) {
+            if (ENGINE_FAILURE.get() === fault) {
+                logStage(requestId, "PROCESS_EXIT_SKIPPED", "reason=EXIT_BUDGET_UNAVAILABLE")
+            }
+            return
+        }
+        // Preserve the original failure reason; actual death is observed by Binder, not inferred.
+        try {
+            logStage(requestId, "PROCESS_EXIT_CLAIMED", "reason=${fault.reason}")
+        } finally {
+            android.os.Process.killProcess(android.os.Process.myPid())
         }
     }
 
@@ -466,7 +519,7 @@ class OcrPluginService : Service() {
         armedUptime: Long,
     ) {
         // The guard has already published process quarantine before reporting.
-        // Android and the user own service/process lifecycle, not the recognition engine.
+        // A separate bounded exit decision may act only on the same unresolved fault.
         val actualElapsed = SystemClock.elapsedRealtime()
         val actualUptime = SystemClock.uptimeMillis()
         Log.e(LOG_TAG, "OCR_ENGINE_RECOVERY requestId=$requestId;phase=ENGINE_ISOLATED;reason=$reason;pid=${android.os.Process.myPid()};guardPhase=$guardPhase;dueElapsedMs=$dueAt;actualElapsedMs=$actualElapsed;lateMs=${(actualElapsed - dueAt).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;actualUptimeMs=$actualUptime;thread=${Thread.currentThread().name}")
@@ -583,6 +636,7 @@ class OcrPluginService : Service() {
         private val requestSlot = OcrPluginRequestSlot()
         private val engineLock = Any()
         private val ENGINE_FAILURE = AtomicReference<OcrEngineRecoveryGuard.Failure?>(null)
+        private val processExitBudgetLock = Any()
         private val RECOVERY_WATCHDOG = ScheduledThreadPoolExecutor(1) { runnable ->
             Thread(runnable, "Freedom-OCR-Recovery").apply { isDaemon = true }
         }.apply { removeOnCancelPolicy = true }

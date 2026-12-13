@@ -584,7 +584,7 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.ocr_module_boundaries(self.root)
             candidate.unlink()
 
-    def test_ocr_plugin_cannot_terminate_its_service_or_process(self):
+    def test_ocr_plugin_process_exit_is_exclusive_and_bounded(self):
         self._ocr_fixture()
         verify.ocr_module_boundaries(self.root)
         for name, call in (
@@ -602,6 +602,45 @@ class ModuleBoundariesTest(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "must not terminate its service or process"):
                     verify.ocr_module_boundaries(self.root)
             candidate.unlink()
+
+        service = self.root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt"
+        allowed = """    private fun arm() {
+        val guard = Guard(onQuarantined = { fault ->
+            scheduleQuarantinedProcessExit(requestId, fault)
+        })
+    }
+    private fun scheduleQuarantinedProcessExit(requestId: String, fault: Fault) {
+        RECOVERY_WATCHDOG.schedule(
+            { exitQuarantinedProcess(requestId, fault) },
+            OcrEngineRecoveryGuard.PROCESS_EXIT_GRACE_MS, TimeUnit.MILLISECONDS,
+        )
+    }
+    private fun exitQuarantinedProcess(requestId: String, fault: Fault) {
+        val claimed = OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault) {
+            processExitMarker().createNewFile()
+        }
+        if (!claimed) {
+            return
+        }
+        android.os.Process.killProcess(android.os.Process.myPid())
+    }
+"""
+        service.write_text(allowed, encoding="utf-8")
+        verify.ocr_module_boundaries(self.root)
+        for before, after in (
+            ("processExitMarker().createNewFile()", "true"),
+            ("OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault)", "claimAnyFault()"),
+            ("if (!claimed)", "if (false)"),
+            ("android.os.Process.myPid()", "otherPid"),
+            ("OcrEngineRecoveryGuard.PROCESS_EXIT_GRACE_MS", "0L"),
+            ("onQuarantined = { fault ->", "onSuccess = { fault ->"),
+            ("    private fun arm() {", "    private fun arm() {\n        exitQuarantinedProcess(requestId, fault)"),
+            ("    private fun arm() {", "    private fun arm() {\n        stopSelf()"),
+        ):
+            service.write_text(allowed.replace(before, after, 1), encoding="utf-8")
+            with self.subTest(removed=before), self.assertRaises(AssertionError):
+                verify.ocr_module_boundaries(self.root)
+        service.write_text(allowed, encoding="utf-8")
 
     def test_ocr_host_rejects_external_page_state_callback(self):
         self._ocr_host_fixture("fun recognize(isRequestCurrent: () -> Boolean) {}")
