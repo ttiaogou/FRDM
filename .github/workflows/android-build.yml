@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, codex/plg-main-20261212]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

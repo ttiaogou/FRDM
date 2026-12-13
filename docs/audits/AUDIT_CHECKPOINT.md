@@ -1,6 +1,11 @@
 # Main 检查点
 
-## 当前专项｜PLG-F05-D2～D4 统一治理闭环（候选，CI_PENDING）
+## 当前专项｜PLG-F06 最终工程验收与临时配置清理（候选，清理提交CI_PENDING）
+
+- PLG-F06：固定完整生产树 860c6646ba6b8a114be2b4e1dbf59ba80339c07d，CI49078369421 SUCCESS（五必需job通过，CodeQL skipped）；实际Gradle报告29 suites/694 tests/0失败/0错误/0跳过，Python实际52项通过；主/插件APK实际ZIP、37个DEX的类定义及定向退役方法反查、两APK哈希、三个模型文件哈希/最小大小与内置目录、实际许可证打包核验通过。主APK无插件/Paddle/ONNX/OpenCV类、native库或模型，插件无宿主/业务/观测类；共享API各24类保留。配置开发签名同一SHA256，stable_signing=CONFIGURED；实际候选目录apkUrl为空，不可在线安装。仅清除临时候选push分支触发、保留main与workflow_dispatch及正式schema/URL校验；本次无生产/测试/Gradle/规范变更，清理后同SHA CI仍待手动触发，真机与正式发行证据NOT_RUN/PENDING，MAIN-OCR-01不核销，不合入Main。
+- Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec 未修改，候选固定生产树领先25、落后0；最终仅工作流单行及原治理文档更新，需手动workflow_dispatch核实最终HEAD。测试登记及实际执行证据、8项测试迁移映射、双APK及模型实际反证见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) PLG-F06 节。真实设备、发行条件及CodeQL限制继续独立登记。
+
+## 既有专项｜PLG-F05-D2～D4 统一治理闭环（固定860c6646，CI49078369421 SUCCESS）
 
 - 仓库 ttiaogou/FRDM；候选 codex/plg-main-20261212；固定基线 bd4b2f5b7577b8926da14a04d11381892d2b00a2，D1 CI49076960412 SUCCESS（架构、全登记回归、双APK构建及校验上传成功，CodeQL skipped）；Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec 不动。
 - PLG-F05-D2～D4：同一施工单位完成剩余必要性裁决及定向反查；固定候选 bd4b2f5b 的196个受版本控制源码/测试/工程文件读取0失败，固定生成SDK20源文件均读回；旧多插件扫描/版本选择/空闲解绑/请求重放/混合诊断状态/旧主版本门禁/创建次数释放门禁未见生产残留，负向测试、实际v1合同保留。人工核验合成只读预览依据原需求保留，不宣称真实样本已实现。退役宿主两个仅测试使用的超时包装、无实例的冷加载异常类、测试专属deadline后置注入、重复固定服务查询、独立APK内未消费的SDK通用create/recognize/字节数组入口及默认资源/asset回退、无消费者冷加载getter、OpenCV恒true返回。实际文件由原model manager传入，真实deadline、原生清理、真实推理算法不变。修复选择图预览构造Throwable及Handler拒绝投递后的Bitmap释放、BUSY/退休Binder拒绝时附带诊断FD关闭。原A08文件新增1项实际文件字典回归，原超时及硬guard测试直接使用真实分类/构造，既有架构门禁增加反例；无新文件/模块/状态机/线程/恢复策略，CI_PENDING，真机NOT_RUN。
