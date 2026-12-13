@@ -1035,6 +1035,7 @@ class PublicTransactionTest {
         assertEquals(image, nextPrivateFollowUp(both, 3, 3))
         assertEquals(intercept, nextPrivateFollowUp(both.copy(image = completed), 3, 3))
         assertNull(nextPrivateFollowUp(both, 0, 3))
+        assertEquals(image, nextPrivateFollowUp(both.copy(imageAttempt = "historical"), 0, 3))
         assertNull(nextPrivateFollowUp(both.copy(image = completed), 3, 0))
         assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = completed), 3, 3))
         val notDue = com.freedom.conversation.api.PrivateReplyFollowUps.Status.NOT_DUE
@@ -1123,6 +1124,7 @@ class PublicTransactionTest {
             val consumed = mutableListOf<ChildResult>()
             val scope = ConversationScope(MOMO, "12345678")
             var recordCalls = 0
+            var withdrawals = 0
             // The actual conversation parent is placed at its child-result boundary.
             // Only the incoming platform facts and persistence rejection are scripted;
             // no fabricated leaf result or alternate consumer is used.
@@ -1132,6 +1134,16 @@ class PublicTransactionTest {
                         error("An already authorized child needs no new admission")
                     override fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean,
                         interceptionDue: Boolean): PrivateReplyFollowUps.Progress = error("No re-arm")
+                    override fun withdrawPrivateFollowUps(scope: ConversationScope, image: Boolean,
+                        interception: Boolean): PrivateReplyFollowUps.Progress {
+                        assertEquals(ConversationScope(MOMO, "12345678"), scope)
+                        assertFalse(image)
+                        assertTrue(interception)
+                        assertTrue(child is ImageSendTransaction)
+                        withdrawals++
+                        return PrivateReplyFollowUps.Progress(3, PrivateReplyFollowUps.Status.PENDING,
+                            PrivateReplyFollowUps.Status.NOT_DUE, (child as ImageSendTransaction).checkpoint)
+                    }
                     override fun reservePrivateImage(scope: ConversationScope, checkpoint: String) = error("No new reservation")
                     override fun releasePrivateImage(scope: ConversationScope, checkpoint: String) = error("No release")
                     override fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String?): Boolean {
@@ -1203,6 +1215,9 @@ class PublicTransactionTest {
                     assertEquals(result.reason, outcome.reason)
                     assertEquals(0, recordCalls)
                 }
+                assertEquals(if (child is ImageSendTransaction &&
+                    (expected == ChildResult.Status.UNKNOWN ||
+                        expected != ChildResult.Status.COMPLETED && child.checkpoint != null)) 1 else 0, withdrawals)
                 assertTrue(runtime.isCurrent(directParent))
                 assertEquals(steps.size, requests.size)
                 for (field in listOf("followUpChild", "followUpAuth")) {
@@ -1393,6 +1408,8 @@ class PublicTransactionTest {
         assertEquals("IMAGE_OFFLINE", offline.reason)
         val unknown = replayFollowUp(initial, emptyList(), ChildResult.Status.UNKNOWN, ::restore)
         assertEquals("IMAGE_RESULT_UNKNOWN", unknown.reason)
+        replayFollowUp(initial, emptyList(), ChildResult.Status.UNKNOWN, ::restore,
+            recordFailure = { error("Unknown image must not be recorded as completed") })
         replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore)
         replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore,
             recordFailure = { false })

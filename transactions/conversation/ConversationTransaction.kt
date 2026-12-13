@@ -185,11 +185,11 @@ fun createConversationTransaction(
 
 internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }
 
-/** Pending image always owns the earlier slot; disabled features do not acquire a child. */
+/** Pending image owns the earlier slot; a possible historical dispatch is read-only even if disabled. */
 internal fun nextPrivateFollowUp(progress: PrivateReplyFollowUps.Progress, imageThreshold: Int,
                                  interceptionThreshold: Int): PrivateFollowUpAction? = when {
     progress.image == PrivateReplyFollowUps.Status.PENDING ->
-        PrivateFollowUpAction.IMAGE.takeIf { imageThreshold > 0 }
+        PrivateFollowUpAction.IMAGE.takeIf { imageThreshold > 0 || progress.imageAttempt != null }
     progress.interception == PrivateReplyFollowUps.Status.PENDING && interceptionThreshold > 0 ->
         PrivateFollowUpAction.INTERCEPTION
     else -> null
@@ -288,7 +288,11 @@ internal class ConversationTransactionImpl(
                                  config: ConversationEntry.FollowUps): ConversationResult? {
         repeat(2) {
             if (followUpChild == null) {
-                val progress = config.data.privateReplyProgress(scope)
+                val saved = config.data.privateReplyProgress(scope)
+                val progress = if (config.imageThreshold == 0 &&
+                    saved.image == PrivateReplyFollowUps.Status.PENDING && saved.imageAttempt == null)
+                    config.data.withdrawPrivateFollowUps(scope, image = true, interception = false)
+                else saved
                 val action = nextPrivateFollowUp(progress, config.imageThreshold, config.interceptionThreshold)
                     ?: return null
                 if (action == PrivateFollowUpAction.IMAGE && progress.imageAttempt == null &&
@@ -324,12 +328,21 @@ internal class ConversationTransactionImpl(
                 followUpAuth = null
                 // Keep a false terminal receipt until this parent finishes its own handoff.
                 if (receipt.returnedToParent) followUpReceipt = null
+                val cancelInterception = child is ImageSendTransaction && config.interceptionThreshold > 0 &&
+                    (receipt.status == ChildResult.Status.UNKNOWN || child.checkpoint != null)
+                val cancelled = if (cancelInterception) try {
+                    config.data.withdrawPrivateFollowUps(scope, image = false, interception = true)
+                    true
+                } catch (_: ConversationDataException) {
+                    false
+                } else true
                 val outcome = when (receipt.status) {
                     ChildResult.Status.UNKNOWN -> ConversationOutcome.SEND_UNKNOWN
                     ChildResult.Status.CANCELLED -> ConversationOutcome.CANCELLED
                     else -> ConversationOutcome.FAILED
                 }
-                return ConversationResult(outcome, receipt.reason ?: "FOLLOW_UP_UNCONFIRMED")
+                return ConversationResult(outcome, if (!cancelled) "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED"
+                    else receipt.reason ?: "FOLLOW_UP_UNCONFIRMED")
             }
             val image = child is ImageSendTransaction
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
@@ -342,6 +355,14 @@ internal class ConversationTransactionImpl(
             followUpAuth = null
             followUpReceipt = null
             if (!recorded) return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_RECORD_UNCONFIRMED")
+            // A previously withdrawn interception is eligible again only after the
+            // confirmed image result is durably consumed on this later visit.
+            if (image && config.interceptionThreshold > 0) {
+                val progress = config.data.privateReplyProgress(scope)
+                if (progress.interception == PrivateReplyFollowUps.Status.NOT_DUE &&
+                    progress.count >= config.interceptionThreshold)
+                    config.data.armPrivateFollowUps(scope, imageDue = false, interceptionDue = true)
+            }
         }
         return null
     }
@@ -397,15 +418,12 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && followUps != null && messageResult == null && messageAuth == null) {
                 val scope = ConversationScope(MOMO, checkNotNull(contactId))
-                if (followUpChild != null || nextPrivateFollowUp(followUps.data.privateReplyProgress(scope),
-                        followUps.imageThreshold, followUps.interceptionThreshold) != null) {
-                    val result = advanceFollowUps(auth, scope, followUps)
-                    if (result?.outcome == ConversationOutcome.RETRYABLE) return result
-                    final = result
-                    // An image-only recovery cannot complete an unrelated new unread visit.
-                    // Continue the existing message contract: its durable reply task, not
-                    // contact-level media completion, decides whether this visit already sent.
-                }
+                val result = advanceFollowUps(auth, scope, followUps)
+                if (result?.outcome == ConversationOutcome.RETRYABLE) return result
+                final = result
+                // An image-only recovery cannot complete an unrelated new unread visit.
+                // Continue the existing message contract: its durable reply task, not
+                // contact-level media completion, decides whether this visit already sent.
                 if (final == null && followUps.interceptionThreshold > 0) {
                     when (followUps.data.privateReplyProgress(scope).interception) {
                         PrivateReplyFollowUps.Status.COMPLETED ->

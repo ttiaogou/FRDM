@@ -1197,6 +1197,15 @@ class ConversationDataTest {
         assertFalse(f.data.reservePrivateImage(scope, "other-attempt"))
         val restored = f.restart()
         assertEquals("exact-attempt", restored.privateReplyProgress(scope).imageAttempt)
+        val withdrawn = restored.withdrawPrivateFollowUps(scope, image = true, interception = true)
+        assertEquals(PrivateReplyFollowUps.Status.PENDING, withdrawn.image)
+        assertEquals("exact-attempt", withdrawn.imageAttempt)
+        assertEquals(PrivateReplyFollowUps.Status.NOT_DUE, withdrawn.interception)
+        assertEquals(withdrawn, f.restart().privateReplyProgress(scope))
+        assertEquals(withdrawn, restored.withdrawPrivateFollowUps(scope, true, true))
+        assertFalse(restored.completePrivateFollowUp(scope, false))
+        assertEquals(PrivateReplyFollowUps.Progress(),
+            restored.privateReplyProgress(ConversationScope("momo", "87654321")))
         assertFalse(restored.releasePrivateImage(scope, "other-attempt"))
         assertFalse(restored.completePrivateFollowUp(scope, true, "other-attempt"))
         f.disk.failAfterSave = true
@@ -1205,6 +1214,12 @@ class ConversationDataTest {
         val released = f.restart()
         assertNull(released.privateReplyProgress(scope).imageAttempt)
         assertTrue(released.releasePrivateImage(scope, "exact-attempt"))
+        val disabled = released.withdrawPrivateFollowUps(scope, image = true, interception = false)
+        assertEquals(PrivateReplyFollowUps.Status.NOT_DUE, disabled.image)
+        assertNull(disabled.imageAttempt)
+        assertEquals(disabled, f.restart().privateReplyProgress(scope))
+        assertEquals(PrivateReplyFollowUps.Status.PENDING,
+            released.armPrivateFollowUps(scope, true, false).image)
         assertTrue(released.reservePrivateImage(scope, "exact-attempt"))
         f.disk.failSave = true
         fails(DataError.STORAGE_FAILED) { restored.completePrivateFollowUp(scope, true, "exact-attempt") }
@@ -1212,11 +1227,16 @@ class ConversationDataTest {
         val recovered = f.restart()
         assertEquals(PrivateReplyFollowUps.Status.PENDING, recovered.privateReplyProgress(scope).image)
         assertTrue(recovered.completePrivateFollowUp(scope, true, "exact-attempt"))
+        assertEquals(PrivateReplyFollowUps.Status.NOT_DUE, recovered.privateReplyProgress(scope).interception)
+        assertFalse(recovered.completePrivateFollowUp(scope, false))
+        assertEquals(PrivateReplyFollowUps.Status.PENDING,
+            recovered.armPrivateFollowUps(scope, false, true).interception)
         assertTrue(recovered.completePrivateFollowUp(scope, false))
         val completed = f.restart().armPrivateFollowUps(scope, true, true)
         assertEquals(PrivateReplyFollowUps.Status.COMPLETED, completed.image)
         assertEquals(PrivateReplyFollowUps.Status.COMPLETED, completed.interception)
         assertNull(completed.imageAttempt)
+        assertEquals(completed, f.restart().withdrawPrivateFollowUps(scope, true, true))
     }
 
     @Test fun privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies() {

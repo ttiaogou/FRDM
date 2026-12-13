@@ -135,6 +135,8 @@ interface PrivateReplyFollowUps {
 
     fun privateReplyProgress(scope: ConversationScope): Progress
     fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean, interceptionDue: Boolean): Progress
+    /** Withdraw only requested pending work. Never erase a possible image dispatch. */
+    fun withdrawPrivateFollowUps(scope: ConversationScope, image: Boolean, interception: Boolean): Progress
     fun reservePrivateImage(scope: ConversationScope, checkpoint: String): Boolean
     fun releasePrivateImage(scope: ConversationScope, checkpoint: String): Boolean
     fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String? = null): Boolean
@@ -658,6 +660,21 @@ class ConversationData internal constructor(
                 PrivateReplyFollowUps.Status.PENDING else old.image,
             interception = if (interceptionDue && old.interception == PrivateReplyFollowUps.Status.NOT_DUE)
                 PrivateReplyFollowUps.Status.PENDING else old.interception
+        )
+        if (next != old) replacePrivateReply(s, old, next)
+        next.progress()
+    }
+
+    override fun withdrawPrivateFollowUps(scope: ConversationScope, image: Boolean, interception: Boolean):
+        PrivateReplyFollowUps.Progress = synchronized(lock) {
+        val s = state(now())
+        val old = s.privateReplies.singleOrNull { it.scope == scope }
+            ?: return@synchronized PrivateReplyFollowUps.Progress()
+        val next = old.copy(
+            image = if (image && old.image == PrivateReplyFollowUps.Status.PENDING && old.imageAttempt == null)
+                PrivateReplyFollowUps.Status.NOT_DUE else old.image,
+            interception = if (interception && old.interception == PrivateReplyFollowUps.Status.PENDING)
+                PrivateReplyFollowUps.Status.NOT_DUE else old.interception
         )
         if (next != old) replacePrivateReply(s, old, next)
         next.progress()
