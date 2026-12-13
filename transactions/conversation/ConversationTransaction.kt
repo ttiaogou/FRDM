@@ -9,6 +9,8 @@ import com.freedom.message.api.*
 import com.freedom.runtime.api.*
 import com.freedom.transactions.message.*
 import com.freedom.transactions.navigation.*
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
@@ -162,9 +164,10 @@ internal class ConversationTransactionImpl(
     override val needsPageText = true
 
 
-    private val nav = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val nav = Navigation(runtime, actionConsumer)
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     private val busy = AtomicBoolean(false)
     private val entry = ActionStep()
@@ -253,7 +256,7 @@ internal class ConversationTransactionImpl(
                         runtime.reportPageFact(auth, "SELECTED_ROW_NOT_ACTIONABLE", RuntimeFactNature.NORMAL)
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else {
-                        val status = nav.tap(auth, page, region, entry) { fresh ->
+                        val status = actionConsumer.tap(auth, page, region, entry) { fresh ->
                             if (selected.sourceMatches(fresh))
                                 PageTree.read(fresh, requireText = false)?.let { selected.entryBounds(fresh, it) }
                             else null
@@ -266,6 +269,7 @@ internal class ConversationTransactionImpl(
                     // hands back a deferred visit instead of reserving a child forever.
                     val page = nav.settledTransition(auth, selected.sourceMatches) { sameChat(it) != null }
                         ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                    actionConsumer.retire(entry)
                     if (selected.sourceMatches(page)) {
                         runtime.reportPageFact(auth, "ENTRY_NO_PROGRESS",
                             if (entry.status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)

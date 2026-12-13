@@ -768,6 +768,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         module = self.root / "transactions"
         for name in ("message/MessageTransaction.kt", "message/MomoComposer.kt", "test/MessageTransactionTest.kt",
                      "navigation/Navigation.kt", "navigation/MessageInbox.kt", "profile/ProfileTransaction.kt",
+                     "action/TransactionAction.kt",
                      "conversation/ConversationTransaction.kt", "test/PublicTransactionTest.kt",
                      "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
                      "dynamic/DynamicText.kt", "dynamic/PersonalDynamicTransaction.kt", "test/DynamicReadingTest.kt",
@@ -784,7 +785,8 @@ class ModuleBoundariesTest(unittest.TestCase):
         path = module / "message/MessageTransaction.kt"
         for source in ("import com.freedom.ai.generation.AiHttp", "runtime.requestAdmission(id)",
                        "runtime.authorizeChild(parent, version, child, callback)", "val storage = ConversationData(context)",
-                       "val engine = GestureEngine()", "runtime.operateEditor(auth, page, target, op)"):
+                       "val engine = GestureEngine()", "runtime.operateEditor(auth, page, target, op)",
+                       "import com.freedom.transactions.navigation.Navigation", "runtime.submitAction(auth, version, request)"):
             path.write_text(source, encoding="utf-8")
             with self.subTest(source=source):
                 with self.assertRaises(AssertionError):
@@ -800,6 +802,19 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.transaction_boundary(self.root)
             candidate.write_text("package com.freedom.transactions", encoding="utf-8")
 
+        consumer = module / "action/TransactionAction.kt"
+        consumer.write_text("import com.freedom.transactions.navigation.Navigation", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "must not depend on navigation"):
+            verify.transaction_boundary(self.root)
+        consumer.write_text("import com.freedom.transactions.profile.ProfileTransaction", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Action consumer dependency bypass"):
+            verify.transaction_boundary(self.root)
+        consumer.write_text("package com.freedom.transactions.action", encoding="utf-8")
+        navigation = module / "navigation/Navigation.kt"
+        navigation.write_text("internal class ActionStep {}", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Duplicate action consumer or checkpoint"):
+            verify.transaction_boundary(self.root)
+        navigation.write_text("package com.freedom.transactions.navigation", encoding="utf-8")
         adapter = module / "dynamic/DynamicText.kt"
         adapter.write_text("import com.freedom.runtime.api.CaptureRuntime\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")
         verify.transaction_boundary(self.root)

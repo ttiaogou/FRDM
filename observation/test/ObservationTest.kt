@@ -3101,7 +3101,7 @@ class ObservationTest {
                     pipeline.recent(0, 256).last().metric)
                 fact("ADMISSION", leaf)
                 start(physical, "GESTURE_RESULT")
-                start(caller, "NAVIGATION_RECEIPT", "8000")
+                start(caller, "TRANSACTION_ACTION_RECEIPT", "8000")
                 tick(1000)
                 val budget = mapOf("wait_phase" to "CHANGED", "wait_stage" to "PLATFORM_CALLBACK_WAIT",
                     "wait_limit_ms" to "3000")

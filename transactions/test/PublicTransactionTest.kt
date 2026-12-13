@@ -1,6 +1,8 @@
 package com.freedom.transactions.navigation
 
 import com.freedom.accessibility.api.*
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import com.freedom.runtime.api.*
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.conversation.ConversationEntry
@@ -288,11 +290,88 @@ class PublicTransactionTest {
         step.reserve()
         step.settle(GestureStatus.UNKNOWN)
         assertTrue(step.submitted)
-        step.reopenConfirmedReturn()
+        step.reset()
         assertFalse(step.submitted)
         step.reserve()
         assertEquals(GestureStatus.NOT_DISPATCHED, step.reject(ActionResult.Reason.STALE_PAGE))
         assertFalse(step.submitted)
+    }
+
+    @Test fun transactionActionKeepsExactLateReceiptAndRetiresOnlyLocalCheckpoint() {
+        val evidence = profile()
+        val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java)
+            .newInstance("test-action", evidence.generation, "action-test")
+        val foreign = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java)
+            .newInstance("test-action", evidence.generation, "action-test")
+        val waits = mutableListOf<Pair<RuntimeFactKind, String>>()
+        val pageFaults = mutableListOf<String>()
+        val submitted = mutableListOf<String>()
+        lateinit var consumer: TransactionAction
+        val late = ActionStep()
+        val current = ActionStep()
+        fun receipt(owner: OperationAuthorization, version: Long, id: String, status: GestureStatus) =
+            RuntimeActionReceipt(owner, version, GestureResult(id, status))
+        val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> args[0] === auth
+                "submitAction" -> {
+                    val request = args[2] as GestureIntentRequest
+                    submitted += request.id
+                    if (request.id == "next") {
+                        consumer.receipt(receipt(auth, evidence.version, "late", GestureStatus.CANCELLED))
+                        assertEquals(GestureStatus.COMPLETED, late.status)
+                        consumer.receipt(receipt(foreign, evidence.version, request.id, GestureStatus.COMPLETED))
+                        consumer.receipt(receipt(auth, evidence.version + 1, request.id, GestureStatus.COMPLETED))
+                        consumer.receipt(receipt(auth, evidence.version, "wrong", GestureStatus.COMPLETED))
+                        assertNull(current.status)
+                        consumer.receipt(receipt(auth, evidence.version, request.id, GestureStatus.COMPLETED))
+                        consumer.receipt(receipt(auth, evidence.version, request.id, GestureStatus.CANCELLED))
+                    }
+                    ActionResult.Submitted(request.id)
+                }
+                "reportWaitFact" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val result = (args[3] as () -> Pair<String, RuntimeFactOutcome>).invoke()
+                    waits += (args[2] as RuntimeFactKind) to result.first
+                    if (args[2] == RuntimeFactKind.WAIT_STARTED) {
+                        assertEquals("TRANSACTION_ACTION_RECEIPT", args[4])
+                        assertEquals(8000L, args[5])
+                    }
+                    Unit
+                }
+                "reportPageFact" -> { pageFaults += args[1] as String; Unit }
+                else -> error("Unexpected action consumer call: " + method.name)
+            }
+        } as PublicRuntime
+        consumer = TransactionAction(gateway)
+        val rect = com.freedom.core.accessibility.api.ScreenRect(10, 10, 50, 60)
+        fun request(id: String) = GestureIntentRequest(id, GestureIntent.Tap(rect, rect, 90L),
+            com.freedom.core.accessibility.gesture.GestureExecutionContext(GestureCoordinateContext(0, 400, 800, 1f, 0)))
+        assertEquals(GestureStatus.UNKNOWN, consumer.submit(auth, evidence, request("late"), late) { screen })
+        assertTrue(late.submitted)
+        assertNull("A local timeout is not a physical receipt", late.status)
+        assertEquals(listOf(RuntimeFactKind.WAIT_STARTED to "AWAIT_ACTION_RECEIPT",
+            RuntimeFactKind.WAIT_ENDED to "ACTION_RECEIPT_TIMEOUT"), waits)
+        assertEquals(listOf("ACTION_RECEIPT_TIMEOUT"), pageFaults)
+        consumer.receipt(receipt(foreign, evidence.version, "late", GestureStatus.COMPLETED))
+        consumer.receipt(receipt(auth, evidence.version + 1, "late", GestureStatus.COMPLETED))
+        consumer.receipt(receipt(auth, evidence.version, "wrong", GestureStatus.COMPLETED))
+        assertNull(late.status)
+        consumer.receipt(receipt(auth, evidence.version, "late", GestureStatus.COMPLETED))
+        assertEquals(GestureStatus.COMPLETED, late.status)
+        consumer.retire(late)
+        assertEquals(GestureStatus.COMPLETED, consumer.submit(auth, evidence, request("next"), current) { screen })
+        assertEquals(listOf("late", "next"), submitted)
+        assertEquals(GestureStatus.COMPLETED, current.status)
+        assertEquals(2, waits.size)
+        assertTrue(current.submitted)
+        consumer.clearReturnCheckpoint(current)
+        assertFalse(current.submitted)
+        consumer.receipt(receipt(auth, evidence.version, "next", GestureStatus.COMPLETED))
+        assertNull(current.status)
     }
 
     @Test fun navigationReadPreservesLastActualFailureWithoutPromotingPartial() {
@@ -341,7 +420,7 @@ class PublicTransactionTest {
             val gateway = object : PublicRuntime by runtime {
                 override fun refreshPage(): AccessibilityReadResult<PageSnapshot> = failures[reads++]
             }
-            assertNull(Navigation(gateway).read(auth) { error("Partial/rejected read is not a confirmed page") })
+            assertNull(Navigation(gateway, TransactionAction(gateway)).read(auth) { error("Partial/rejected read is not a confirmed page") })
             assertEquals(5, reads)
             val issue = facts.single { it.kind == RuntimeFactKind.PAGE_ISSUE &&
                 it.reason == "PAGE_READ_REJECTED_BUDGET_TIME_PAGE_CAPTURE_WAIT_DEADLINE" }
@@ -408,7 +487,7 @@ class PublicTransactionTest {
             val previous = checkNotNull(runtime.currentPage(auth))
             source.partial = true
             var observed: PageSnapshot? = null
-            val result = Navigation(runtime).readFact(auth) { sample ->
+            val result = Navigation(runtime, TransactionAction(runtime)).readFact(auth) { sample ->
                 observed = sample
                 if (sample.version <= previous.version || sample.window != previous.window) null
                 else profileSurface(sample)?.let(::profileId)
@@ -487,7 +566,7 @@ class PublicTransactionTest {
                 if (it.kind == RuntimeFactKind.WAIT_STARTED) waitStarted.add(it)
             }
             var rejectNext = true
-            val nav = Navigation(object : PublicRuntime by runtime {
+            val gateway = object : PublicRuntime by runtime {
                 override fun submitAction(authorization: OperationAuthorization, pageVersion: Long,
                     request: GestureIntentRequest, expectedDraft: Pair<EditorTarget, String>?,
                     locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
@@ -497,7 +576,9 @@ class PublicTransactionTest {
                     }
                     return runtime.submitAction(authorization, pageVersion, request, expectedDraft, locateTarget)
                 }
-            })
+            }
+            val actionConsumer = TransactionAction(gateway)
+            val nav = Navigation(gateway, actionConsumer)
             val requests = mutableListOf<GestureIntentRequest>()
             val api = object : GestureApi {
                 override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
@@ -542,7 +623,7 @@ class PublicTransactionTest {
             val child = object : RuntimeTransaction {
                 override val id = "returning-profile"
                 override fun onPage(snapshot: PageSnapshot) = Unit
-                override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+                override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
             }
             runtime.bindGestureHost(1, api)
             assertTrue(runtime.register(parent))
@@ -561,14 +642,14 @@ class PublicTransactionTest {
             assertTrue(independentlyConfirmed.capturedAtMillis >= current.capturedAtMillis + 500L)
             val back = checkNotNull(backControl(checkNotNull(PageTree.read(independentlyConfirmed)), ReturnSource.PROFILE))
             val step = ActionStep()
-            assertEquals(GestureStatus.NOT_DISPATCHED, nav.tap(auth, independentlyConfirmed, back, step) { fresh ->
+            assertEquals(GestureStatus.NOT_DISPATCHED, actionConsumer.tap(auth, independentlyConfirmed, back, step) { fresh ->
                 PageTree.read(fresh)?.let { backControl(it, ReturnSource.PROFILE) }
             })
             assertFalse(step.submitted)
             assertEquals(ActionResult.Reason.ACTION_CHANNEL_BUSY, step.rejection)
             assertTrue(requests.isEmpty())
             assertFalse(facts.any { it.kind == RuntimeFactKind.WAIT_STARTED || it.kind == RuntimeFactKind.WAIT_ENDED })
-            assertEquals(firstStatus, nav.tap(auth, independentlyConfirmed, back, step) { fresh ->
+            assertEquals(firstStatus, actionConsumer.tap(auth, independentlyConfirmed, back, step) { fresh ->
                 PageTree.read(fresh)?.let { backControl(it, ReturnSource.PROFILE) }
             })
             assertTrue(step.submitted)
@@ -577,6 +658,8 @@ class PublicTransactionTest {
             assertFalse(runtime.isCurrent(root))
             val returned = checkNotNull(nav.returnTo(auth, ReturnSource.PROFILE, step, from, to))
             assertTrue(to(returned))
+            assertFalse(step.submitted)
+            assertNull(step.status)
             assertEquals(2, requests.size)
             assertNotEquals(requests[0].id, requests[1].id)
             val starts = facts.filter { it.kind == RuntimeFactKind.WAIT_STARTED }
@@ -588,7 +671,7 @@ class PublicTransactionTest {
             for ((index, pair) in starts.zip(ends).withIndex()) {
                 val (start, end) = pair
                 assertEquals(8000L, start.waitLimitMs)
-                assertEquals("NAVIGATION_RECEIPT", start.waitObject)
+                assertEquals("TRANSACTION_ACTION_RECEIPT", start.waitObject)
                 assertEquals(start.waitRequestId, end.waitRequestId)
                 assertEquals(start.actionId, end.actionId)
                 assertEquals(start.transactionId, end.transactionId)

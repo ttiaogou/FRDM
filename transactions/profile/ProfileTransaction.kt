@@ -6,6 +6,8 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
 import com.freedom.transactions.navigation.*
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
@@ -246,9 +248,10 @@ internal class ProfileTransaction(
     override val needsPageText = true
 
 
-    private val nav = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val nav = Navigation(runtime, actionConsumer)
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     private val busy = AtomicBoolean(false)
     private val entry = ActionStep()
@@ -293,7 +296,7 @@ internal class ProfileTransaction(
                         runtime.reportPageFact(auth, "PROFILE_AVATAR_UNAVAILABLE", RuntimeFactNature.NORMAL)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
-                        val status = nav.tap(auth, source, target, entry) { fresh ->
+                        val status = actionConsumer.tap(auth, source, target, entry) { fresh ->
                             if (origin(fresh)) avatar(fresh) else null
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
@@ -306,6 +309,7 @@ internal class ProfileTransaction(
                         profileSurface(it, requireText = false) != null &&
                             (profileWindow == null || it.window.windowId == profileWindow)
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    actionConsumer.retire(entry)
                     if (origin(current)) {
                         if (entry.status == GestureStatus.COMPLETED)
                             runtime.reportPageFact(auth, "PROFILE_ENTRY_NO_PROGRESS", RuntimeFactNature.FAULT)
@@ -321,7 +325,7 @@ internal class ProfileTransaction(
                             if (viewport == null) {
                                 runtime.reportPageFact(auth, "PROFILE_VIEWPORT_UNAVAILABLE", RuntimeFactNature.ANOMALY)
                             } else {
-                                val status = nav.swipeUp(auth, current, viewport, scroll) { fresh ->
+                                val status = actionConsumer.swipeUp(auth, current, viewport, scroll) { fresh ->
                                     if (fresh.window.windowId != current.window.windowId || origin(fresh)) null
                                     else profileSurface(fresh)?.takeIf {
                                         val identity = profileId(it)
@@ -339,6 +343,7 @@ internal class ProfileTransaction(
                                 } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                             }
                         }
+                        actionConsumer.retire(scroll)
                         readout = when {
                             found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
                                 ProfileResult(ProfileOutcome.CONFLICT)

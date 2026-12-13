@@ -1111,13 +1111,16 @@ def transaction_boundary(root):
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert {module / name for name in (
         "message/MessageTransaction.kt", "message/MomoComposer.kt", "navigation/Navigation.kt", "navigation/MessageInbox.kt",
+        "action/TransactionAction.kt",
         "profile/ProfileTransaction.kt", "conversation/ConversationTransaction.kt",
         "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
         "dynamic/DynamicText.kt", "dynamic/PersonalDynamicTransaction.kt"
     )} <= sources, "Missing public transaction implementation"
     for path in sources:
         ownership = path.relative_to(module).parts[0]
-        assert ownership in {"message", "navigation", "profile", "conversation", "dynamic"}, "Unexpected transaction ownership"
+        assert ownership in {"message", "navigation", "profile", "conversation", "dynamic", "action"}, "Unexpected transaction ownership"
+        if ownership == "action":
+            assert path == module / "action/TransactionAction.kt", "Unapproved transaction action file"
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
@@ -1133,8 +1136,16 @@ def transaction_boundary(root):
             assert not re.search(r"\bcapturePage\b", source), "Only dynamic text adapter may read OCR crops"
         if path.relative_to(module).as_posix() not in {"conversation/ConversationTransaction.kt", "profile/ProfileTransaction.kt", "dynamic/PersonalDynamicTransaction.kt"}:
             assert not re.search(r"\bauthorizeChild\b", source), "Only the direct parent may authorize these children"
-        if ownership in {"profile", "conversation"}:
-            assert not re.search(r"\bsubmitAction\b", source), "Profile/detail navigation must reuse shared navigation"
+        if ownership in {"profile", "conversation", "message", "navigation"}:
+            assert not re.search(r"\bsubmitAction\b", source), "Transaction must reuse the shared action consumer"
+        if ownership in {"message", "action"}:
+            assert not re.search(r"\bcom\.freedom\.transactions\.navigation\b|\bNavigation\b", source), "Non-navigation action consumer must not depend on navigation"
+        if ownership == "action":
+            assert all(imp.startswith(("com.freedom.accessibility.api.", "com.freedom.core.accessibility.api.",
+                "com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.", "com.freedom.runtime.api."))
+                for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Action consumer dependency bypass"
+        else:
+            assert not re.search(r"\bclass\s+(?:TransactionAction|ActionStep)\b", source), "Duplicate action consumer or checkpoint"
         assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager|OcrRecognition|OcrManagement)\s*\(", source), "Public child must consume existing shared owners"
     assert (module / "test/MessageTransactionTest.kt").is_file(), "Missing shared message transaction protection"
     assert (module / "test/PublicTransactionTest.kt").is_file(), "Missing public navigation/profile protection"

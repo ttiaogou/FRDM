@@ -1,14 +1,10 @@
 package com.freedom.transactions.navigation
 
 import com.freedom.accessibility.api.*
-import com.freedom.core.accessibility.api.ScreenRect
-import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
-import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import kotlin.random.Random
 
 /** Detached current-page tree, never a live platform node. */
@@ -31,8 +27,6 @@ internal fun ScreenBounds.contains(other: ScreenBounds) =
         top <= other.top &&
         right >= other.right &&
         bottom >= other.bottom
-
-internal fun ScreenBounds.rect() = ScreenRect(left, top, right, bottom)
 
 internal class Entry(
     val node: NodeSnapshot,
@@ -152,70 +146,12 @@ internal fun backControl(
     }?.node?.bounds
 }
 
-/** One physical action checkpoint. Unknown submission is never proof of non-dispatch. */
-internal class ActionStep {
-    @Volatile var submitted = false
-        private set
-
-    @Volatile var status: GestureStatus? = null
-        private set
-
-    var rejection: ActionResult.Reason? = null
-        private set
-
-    fun reserve() {
-        submitted = true
-        status = null
-        rejection = null
-    }
-
-    fun settle(value: GestureStatus) {
-        status = value
-        if (value == GestureStatus.NOT_DISPATCHED) submitted = false
-    }
-
-    fun reject(reason: ActionResult.Reason): GestureStatus {
-        rejection = reason
-        settle(GestureStatus.NOT_DISPATCHED)
-        return GestureStatus.NOT_DISPATCHED
-    }
-
-    /** Only navigation may call after two fresh source-only observations and a free channel.
-     * A subsequent return is a new verified action, not a replay of the old coordinates. */
-    fun reopenConfirmedReturn() {
-        submitted = false
-        status = null
-        rejection = null
-    }
-}
-
-/** Reuses the caller's leaf capability, runtime receipts and existing physical gesture host.
- * No scheduler, no independent authorization, no system-level navigation fallback. */
+/** Navigation owns page transition evidence and verified return decisions.
+ * The caller's action consumer owns local receipt association; no independent authorization. */
 internal class Navigation(
-    private val runtime: PublicRuntime
+    private val runtime: PublicRuntime,
+    private val actionConsumer: TransactionAction
 ) {
-    private class Pending(
-        val auth: OperationAuthorization,
-        val pageVersion: Long,
-        val id: String,
-        val step: ActionStep
-    ) {
-        val result = CompletableFuture<GestureStatus>()
-    }
-
-    @Volatile private var pending: Pending? = null
-
-    @Synchronized fun receipt(receipt: RuntimeActionReceipt) {
-        val p = pending ?: return
-        if (receipt.authorization === p.auth &&
-            receipt.pageVersion == p.pageVersion &&
-            receipt.result.id == p.id
-        ) {
-            p.step.settle(receipt.result.status)
-            p.result.complete(receipt.result.status)
-        }
-    }
-
     fun active(auth: OperationAuthorization) = !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
     /** Preparation can consume existing current evidence. Result confirmation still
@@ -313,116 +249,6 @@ internal class Navigation(
         return confirmed(auth, first) { side(it) == arrived }
     }
 
-    fun tap(
-        auth: OperationAuthorization,
-        page: PageSnapshot,
-        target: ScreenBounds,
-        step: ActionStep,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
-    ): GestureStatus {
-        if (!page.window.bounds.contains(target)) return GestureStatus.NOT_DISPATCHED
-        return perform(
-            auth, page, GestureIntent.Tap(target.rect(), target.rect(), 90L),
-            step, "transaction-tap", locateTarget
-        )
-    }
-
-    fun swipeUp(
-        auth: OperationAuthorization,
-        page: PageSnapshot,
-        viewport: ScreenBounds,
-        step: ActionStep,
-        description: String = "profile-id-scroll",
-        locateTarget: (PageSnapshot) -> ScreenBounds?
-    ): GestureStatus {
-        if (!page.window.bounds.contains(viewport)) return GestureStatus.NOT_DISPATCHED
-        return perform(
-            auth, page, GestureIntent.VerticalSwipe(viewport.rect(), VerticalSwipeDirection.UP, 520L),
-            step, description, locateTarget
-        )
-    }
-
-    private fun perform(
-        auth: OperationAuthorization,
-        page: PageSnapshot,
-        intent: GestureIntent,
-        step: ActionStep,
-        description: String,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
-    ): GestureStatus {
-        if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
-        if (!active(auth) || !runtime.isPageCurrent(auth, page)) return GestureStatus.NOT_DISPATCHED
-        val coordinate = runtime.gestureCoordinates(auth, page) ?: return GestureStatus.NOT_DISPATCHED
-        return submit(
-            auth, page,
-            GestureIntentRequest(UUID.randomUUID().toString(), intent, GestureExecutionContext(coordinate), description),
-            step, locateTarget = locateTarget
-        )
-    }
-
-    /** Shared physical receipt wait; durable send reservation remains with MessageTransaction. */
-    fun submit(
-        auth: OperationAuthorization,
-        page: PageSnapshot,
-        request: GestureIntentRequest,
-        step: ActionStep,
-        expectedDraft: Pair<EditorTarget, String>? = null,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
-    ): GestureStatus {
-        if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
-        val p = synchronized(this) {
-            Pending(auth, page.version, request.id, step).also {
-                pending = it
-                step.reserve()
-            }
-        }
-        try {
-            when (val submitted = runtime.submitAction(auth, page.version, request, expectedDraft, locateTarget)) {
-                is ActionResult.Rejected -> return synchronized(this) {
-                    if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
-                    else step.reject(submitted.reason)
-                }
-                is ActionResult.Submitted, is ActionResult.SubmissionUnknown -> Unit
-            }
-            if (p.result.isDone) return p.result.getNow(GestureStatus.UNKNOWN)
-            // The caller's receipt wait is distinct from the engine callback budget.
-            val limitMs = TimeUnit.SECONDS.toMillis(8)
-            val waitId = { "navigation-receipt/${request.id}" }
-            runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_STARTED,
-                { "AWAIT_ACTION_RECEIPT" to RuntimeFactOutcome.UNKNOWN }, waitObject = "NAVIGATION_RECEIPT",
-                waitLimitMs = limitMs, actionId = request.id)
-            var received: GestureStatus? = null
-            var endReason = "WAIT_ABORTED"
-            return try {
-                p.result.get(limitMs, TimeUnit.MILLISECONDS).also { received = it }
-            } catch (_: TimeoutException) {
-                endReason = "ACTION_RECEIPT_TIMEOUT"
-                if (active(auth)) runtime.reportPageFact(auth, "ACTION_RECEIPT_TIMEOUT", RuntimeFactNature.FAULT)
-                GestureStatus.UNKNOWN
-            } catch (interrupted: InterruptedException) {
-                endReason = "INTERRUPTED"
-                throw interrupted
-            } finally {
-                runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_ENDED, {
-                    val status = received
-                    val outcome = when (status) {
-                        GestureStatus.COMPLETED -> RuntimeFactOutcome.SUCCESS
-                        GestureStatus.CANCELLED -> RuntimeFactOutcome.CANCELLED
-                        GestureStatus.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
-                        null -> if (endReason == "INTERRUPTED") RuntimeFactOutcome.CANCELLED else RuntimeFactOutcome.UNKNOWN
-                        else -> RuntimeFactOutcome.FAILURE
-                    }
-                    (status?.name ?: endReason) to outcome
-                }, actionId = request.id)
-            }
-        } finally {
-            // Preserve late receipts only for their exact action/authorization.
-            synchronized(this) {
-                if (pending === p && (p.result.isDone || !step.submitted)) pending = null
-            }
-        }
-    }
-
     fun returnTo(
         auth: OperationAuthorization,
         source: ReturnSource,
@@ -447,17 +273,14 @@ internal class Navigation(
         val existing = if (!step.submitted && active(auth)) runtime.currentPage(auth)
             ?.takeIf { sourceOnly(it) && runtime.isPageCurrent(auth, it) } else null
         var page = existing ?: read(auth) { destinationOnly(it) || sourceOnly(it) } ?: return null
-        if (destinationOnly(page)) return confirmed(auth, page, destinationOnly)
+        if (destinationOnly(page)) return confirmed(auth, page, destinationOnly)?.also {
+            actionConsumer.clearReturnCheckpoint(step)
+        }
         if (step.submitted) {
-            // read/confirmed require runtime.isPageCurrent: an unresolved physical action
-            // cannot open another dispatch. Reconfirm source and current control before retry.
+            // Independent source/control evidence permits a new local checkpoint.
+            // Runtime alone decides whether the actual channel is free.
             page = confirmed(auth, page, sourceOnly) ?: return null
-            val completedWithoutReturn = synchronized(this) {
-                val completed = step.status == GestureStatus.COMPLETED
-                if (pending?.step === step) pending = null
-                step.reopenConfirmedReturn()
-                completed
-            }
+            val completedWithoutReturn = actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED
             if (completedWithoutReturn)
                 runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", RuntimeFactNature.FAULT)
         }
@@ -469,17 +292,19 @@ internal class Navigation(
             runtime.reportPageFact(auth, "RETURN_CONTROL_UNAVAILABLE", RuntimeFactNature.ANOMALY)
             return null
         }
-        val status = tap(auth, page, target, step) { fresh ->
+        val status = actionConsumer.tap(auth, page, target, step) { fresh ->
             if (sourceOnly(fresh)) control(fresh) else null
         }
         if (status == GestureStatus.NOT_DISPATCHED) return null
         // Even completed physical gestures are not a return receipt.
-        return confirmed(auth, accept = destinationOnly)
+        return confirmed(auth, accept = destinationOnly)?.also {
+            actionConsumer.clearReturnCheckpoint(step)
+        }
     }
 }
 
 /** Public component-based return only. The authorized child declares source, control and
- * destination; the existing Navigation owns dispatch, receipts and stable return evidence. */
+ * destination; Navigation owns stable return evidence and uses the caller's action consumer. */
 interface ComponentReturn {
     fun onActionResult(receipt: RuntimeActionReceipt)
     fun returnTo(
@@ -493,10 +318,11 @@ interface ComponentReturn {
 fun createComponentReturn(runtime: PublicRuntime): ComponentReturn = ComponentReturnImpl(runtime)
 
 internal class ComponentReturnImpl(runtime: PublicRuntime) : ComponentReturn {
-    private val navigation = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val navigation = Navigation(runtime, actionConsumer)
     private val step = ActionStep()
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = navigation.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     override fun returnTo(
         auth: OperationAuthorization,

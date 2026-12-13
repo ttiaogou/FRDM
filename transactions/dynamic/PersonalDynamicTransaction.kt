@@ -8,7 +8,8 @@ import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ListReadingPlan
 import com.freedom.reading.ReadingPolicy
 import com.freedom.runtime.api.*
-import com.freedom.transactions.navigation.ActionStep
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
@@ -104,7 +105,8 @@ internal class PersonalDynamicTransaction(
 ) : RuntimeTransaction {
     override val id = "personal-dynamic-" + UUID.randomUUID()
     override val needsPageText = true
-    private val nav = Navigation(runtime)
+    private val actionConsumer = TransactionAction(runtime)
+    private val nav = Navigation(runtime, actionConsumer)
     private val entry = ActionStep()
     private val back = ActionStep()
     private val time = ListActiveTime()
@@ -118,7 +120,7 @@ internal class PersonalDynamicTransaction(
     private var ending = false
     private var failureReason: String? = null
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean =
         origin(page) != (entry.submitted && sourceMatches(page))
@@ -164,7 +166,7 @@ internal class PersonalDynamicTransaction(
                     return
                 }
                 val target = tab.bounds?.takeUnless { tab.selected } ?: return
-                val status = nav.tap(auth, page, target, entry) { fresh ->
+                val status = actionConsumer.tap(auth, page, target, entry) { fresh ->
                     if (origin(fresh)) profileShell(fresh, requireText = false)?.let(::personalDynamicTab)
                         ?.takeIf { it.count > 10 && !it.selected }?.bounds
                     else null
@@ -172,6 +174,7 @@ internal class PersonalDynamicTransaction(
                 if (status == GestureStatus.NOT_DISPATCHED) return
             }
             val arrived = nav.settledTransition(auth, origin, ::sourceMatches) ?: return
+            actionConsumer.retire(entry)
             if (origin(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
@@ -220,6 +223,7 @@ internal class PersonalDynamicTransaction(
             // A fresh current page is required after the already reserved physical action.
             if (it.status == null && it.submitted) return
             if (it.status != GestureStatus.NOT_DISPATCHED) index++
+            actionConsumer.retire(it)
             scroll = null
         }
         val current = checkNotNull(plan)
@@ -256,7 +260,7 @@ internal class PersonalDynamicTransaction(
         }
         val region = scrollRegion ?: return
         val step = ActionStep()
-        val status = nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll") { fresh ->
+        val status = actionConsumer.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll") { fresh ->
             feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
         }
         if (status != GestureStatus.NOT_DISPATCHED) scroll = step

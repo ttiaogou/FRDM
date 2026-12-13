@@ -451,7 +451,7 @@ class GreetingListTest {
                 check(started[1] is String && started[1] == ended[1])
                 check(started[2] == RuntimeFactKind.WAIT_STARTED && ended[2] == RuntimeFactKind.WAIT_ENDED)
                 check(started[3] == "AWAIT_ACTION_RECEIPT")
-                check(started[4] == "NAVIGATION_RECEIPT" && started[5] == 8000L)
+                check(started[4] == "TRANSACTION_ACTION_RECEIPT" && started[5] == 8000L)
                 check(started[6] == RuntimeFactOutcome.UNKNOWN)
                 check(ended[3] == GestureStatus.COMPLETED.name)
                 check(ended[4] == null && ended[5] == null)
