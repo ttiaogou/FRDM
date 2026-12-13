@@ -1396,7 +1396,7 @@ class RuntimeAuthorizationTest {
                     })
                     val childPage = checkNotNull(runtime.currentPage(first))
                     val second = checkNotNull(runtime.authorizeChild(first, childPage.version, nested) { owner, _ ->
-                        if (attempts.incrementAndGet() == 1) error("parent consumer failed")
+                        if (attempts.incrementAndGet() <= 2) error("parent consumer failed")
                         nestedResults += owner
                     })
                     val result = ChildResult(ChildResult.Status.COMPLETED, true)
@@ -1406,6 +1406,14 @@ class RuntimeAuthorizationTest {
                     assertFalse(runtime.isCurrent(first))
                     assertTrue(rootResults.isEmpty())
                     assertTrue(nestedResults.isEmpty())
+                    assertFalse(runtime.completeChild(second, nestedPage.version, result))
+                    assertTrue(runtime.isCurrent(second))
+                    assertFalse(runtime.isCurrent(first))
+                    assertFalse(runtime.release(lease))
+                    assertNull(runtime.authorizeChild(first, nestedPage.version, Transaction("forbidden-after-consumer-error")) { _, _ ->
+                        error("No sibling while parent consumption is rejected")
+                    })
+                    assertTrue(rootResults.isEmpty() && nestedResults.isEmpty())
                     assertTrue(runtime.completeChild(second, nestedPage.version, result))
                     assertTrue(runtime.isCurrent(first))
                     assertFalse(runtime.isCurrent(second))
@@ -1422,10 +1430,10 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.register(business))
             runtime.start()
             assertTrue(finished.await(5, TimeUnit.SECONDS))
-            assertEquals(2, attempts.get())
-            val rejected = facts.single { it.kind == RuntimeFactKind.CHILD_RESULT_REJECTED }
-            assertEquals("PARENT_CONSUMER_FAILED", rejected.reason)
-            assertEquals(RuntimeFactNature.FAULT, rejected.nature)
+            assertEquals(3, attempts.get())
+            val rejected = facts.filter { it.kind == RuntimeFactKind.CHILD_RESULT_REJECTED }
+            assertEquals(2, rejected.size)
+            assertTrue(rejected.all { it.reason == "PARENT_CONSUMER_FAILED" && it.nature == RuntimeFactNature.FAULT })
             assertEquals(2, facts.count { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED })
             assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION &&
                 it.outcome == RuntimeFactOutcome.SUCCESS })

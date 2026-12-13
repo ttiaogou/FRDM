@@ -1104,8 +1104,12 @@ class PublicTransactionTest {
         beforeTap: (Int) -> Unit = {},
         expectedReturn: Boolean = true,
         recordFailure: (() -> Boolean)? = null,
-        tapStatus: (Int) -> GestureStatus = { GestureStatus.COMPLETED }
+        tapStatus: (Int) -> GestureStatus = { GestureStatus.COMPLETED },
+        followUpAfterImage: List<Pair<ScreenBounds, PageSnapshot>> = emptyList()
     ): ChildResult {
+        val script = steps + followUpAfterImage
+        val combined = followUpAfterImage.isNotEmpty()
+        require(!combined || recordFailure != null && expected == ChildResult.Status.COMPLETED && expectedReturn)
         val source = object : AccessibilityClient {
             @Volatile var shown = initial
             @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
@@ -1146,13 +1150,13 @@ class PublicTransactionTest {
                     val target = (request.intent as GestureIntent.Tap).targetBounds
                     if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { attempted -> attempted(); true }) return false
                     val index = requests.size
-                    check(index < steps.size) { "Unexpected extra gesture" }
-                    val expectedBounds = steps[index].first
+                    check(index < script.size) { "Unexpected extra gesture" }
+                    val expectedBounds = script[index].first
                     assertEquals(com.freedom.core.accessibility.api.ScreenRect(expectedBounds.left, expectedBounds.top,
                         expectedBounds.right, expectedBounds.bottom), target)
                     beforeTap(index)
                     requests += request
-                    source.display(steps[index].second)
+                    source.display(script[index].second)
                     listener.onResult(GestureResult(request.id, tapStatus(index)))
                     listener.onDrained(request.id)
                     return true
@@ -1171,13 +1175,16 @@ class PublicTransactionTest {
             val scope = ConversationScope(MOMO, "12345678")
             var recordCalls = 0
             var withdrawals = 0
+            var progress = PrivateReplyFollowUps.Progress(3, PrivateReplyFollowUps.Status.PENDING,
+                PrivateReplyFollowUps.Status.PENDING, (child as? ImageSendTransaction)?.checkpoint)
+            val recordedOrder = mutableListOf<Boolean>()
             // The actual conversation parent is placed at its child-result boundary.
             // Only the incoming platform facts and persistence rejection are scripted;
             // no fabricated leaf result or alternate consumer is used.
             val config = recordFailure?.let { failRecord ->
                 ConversationEntry.FollowUps(object : PrivateReplyFollowUps {
                     override fun privateReplyProgress(scope: ConversationScope): PrivateReplyFollowUps.Progress =
-                        error("An already authorized child needs no new admission")
+                        if (combined) progress else error("An already authorized child needs no new admission")
                     override fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean,
                         interceptionDue: Boolean): PrivateReplyFollowUps.Progress = error("No re-arm")
                     override fun withdrawPrivateFollowUps(scope: ConversationScope, image: Boolean,
@@ -1194,6 +1201,24 @@ class PublicTransactionTest {
                     override fun releasePrivateImage(scope: ConversationScope, checkpoint: String) = error("No release")
                     override fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String?): Boolean {
                         assertEquals(ConversationScope(MOMO, "12345678"), scope)
+                        if (combined) {
+                            if (image) {
+                                assertTrue(child is ImageSendTransaction)
+                                assertEquals((child as ImageSendTransaction).checkpoint, checkpoint)
+                                assertNotNull(checkpoint)
+                                assertEquals(PrivateReplyFollowUps.Status.PENDING, progress.image)
+                            } else {
+                                assertNull(checkpoint)
+                                assertEquals(PrivateReplyFollowUps.Status.COMPLETED, progress.image)
+                                assertEquals(PrivateReplyFollowUps.Status.PENDING, progress.interception)
+                            }
+                            assertTrue(failRecord())
+                            recordedOrder += image
+                            progress = if (image) progress.copy(image = PrivateReplyFollowUps.Status.COMPLETED,
+                                imageAttempt = null) else progress.copy(interception = PrivateReplyFollowUps.Status.COMPLETED)
+                            recordCalls++
+                            return true
+                        }
                         assertEquals(child is ImageSendTransaction, image)
                         assertEquals((child as? ImageSendTransaction)?.checkpoint, checkpoint)
                         recordCalls++
@@ -1216,6 +1241,16 @@ class PublicTransactionTest {
             fun setField(name: String, value: Any?) {
                 checkNotNull(conversation).javaClass.getDeclaredField(name).apply { isAccessible = true }
                     .set(conversation, value)
+            }
+            if (combined) {
+                // This fixture starts at a verified original chat, not at the list entry.
+                // Establish that prior local entry fact before allowing the real next-child decision.
+                setField("chatWindow", initial.window.windowId)
+                setField("originalAnchors", emptySet<String>())
+                val entry = checkNotNull(conversation).javaClass.getDeclaredField("entry")
+                    .apply { isAccessible = true }.get(conversation) as ActionStep
+                entry.reserve()
+                entry.settle(GestureStatus.COMPLETED)
             }
             val parentPage = checkNotNull(runtime.currentPage(directParent))
             val auth = checkNotNull(runtime.authorizeChild(directParent, parentPage.version, child) { owner, result ->
@@ -1250,7 +1285,45 @@ class PublicTransactionTest {
                 val advance = conversation.javaClass.getDeclaredMethod("advanceFollowUps",
                     ChildAuthorization::class.java, ConversationScope::class.java, ConversationEntry.FollowUps::class.java)
                     .apply { isAccessible = true }
-                val outcome = advance.invoke(conversation, conversationAuth, scope, config) as ConversationResult
+                val next = advance.invoke(conversation, conversationAuth, scope, config) as ConversationResult?
+                if (combined) {
+                    if (next != null) {
+                        assertEquals(ConversationOutcome.RETRYABLE, next.outcome)
+                        assertEquals(listOf(true), recordedOrder)
+                        val sibling = conversation.javaClass.getDeclaredField("followUpChild")
+                            .apply { isAccessible = true }.get(conversation) as InterceptionTransaction
+                        val siblingAuth = conversation.javaClass.getDeclaredField("followUpAuth")
+                            .apply { isAccessible = true }.get(conversation) as ChildAuthorization
+                        assertTrue(runtime.isCurrent(siblingAuth))
+                        assertFalse(runtime.isCurrent(directParent))
+                        assertFalse(runtime.isCurrent(auth))
+                        val siblingWorker = sibling.javaClass.getDeclaredMethod("executeWorker", ChildAuthorization::class.java)
+                            .apply { isAccessible = true }
+                        var siblingResult = siblingWorker.invoke(sibling, siblingAuth) as ChildResult
+                        repeat(3) {
+                            if (runtime.isCurrent(siblingAuth)) siblingResult = siblingWorker.invoke(sibling, siblingAuth) as ChildResult
+                        }
+                        assertEquals(ChildResult.Status.COMPLETED, siblingResult.status)
+                        assertTrue(siblingResult.returnedToParent)
+                        assertTrue(runtime.isCurrent(directParent))
+                        assertFalse(runtime.isCurrent(siblingAuth))
+                        assertNull(advance.invoke(conversation, conversationAuth, scope, config))
+                    }
+                    assertEquals(listOf(true, false), recordedOrder)
+                    assertEquals(2, recordCalls)
+                    assertEquals(0, withdrawals)
+                    assertEquals(PrivateReplyFollowUps.Status.COMPLETED, progress.image)
+                    assertEquals(PrivateReplyFollowUps.Status.COMPLETED, progress.interception)
+                    assertNull(progress.imageAttempt)
+                    assertEquals(script.size, requests.size)
+                    assertEquals(script.size, requests.map { it.id }.distinct().size)
+                    assertTrue(runtime.isCurrent(directParent))
+                    assertFalse(runtime.isCurrent(lease))
+                    for (field in listOf("followUpChild", "followUpAuth", "followUpReceipt"))
+                        assertNull(conversation.javaClass.getDeclaredField(field).apply { isAccessible = true }.get(conversation))
+                    return result
+                }
+                val outcome = checkNotNull(next)
                 if (expected == ChildResult.Status.COMPLETED) {
                     assertEquals(ConversationOutcome.FAILED, outcome.outcome)
                     assertEquals("FOLLOW_UP_RECORD_UNCONFIRMED", outcome.reason)
@@ -1459,6 +1532,19 @@ class PublicTransactionTest {
         replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore)
         replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore,
             recordFailure = { false })
+        // Real next-child authorization and interception after a confirmed image,
+        // both for the current send and for a read-only historical confirmation.
+        val settingsBack = node("", "ImageButton", ScreenBounds(10, 15, 60, 65), click = true)
+        val settingsOn = surface(2,
+            node("", "LinearLayout", ScreenBounds(0, 0, 400, 80), children = listOf(settingsBack)),
+            node("setting_layout_harass", "LinearLayout", ScreenBounds(0, 200, 400, 280), click = true,
+                children = listOf(node("tv_harass_status", "TextView", ScreenBounds(280, 210, 380, 260), "已开启"))))
+        val interceptionSteps = listOf(ScreenBounds(330, 10, 390, 70) to settingsOn, settingsBack.bounds to sent)
+        replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore,
+            recordFailure = { true }, followUpAfterImage = interceptionSteps)
+        replayFollowUp(initial, firstSend.dropLast(1) + (finish to sent),
+            ChildResult.Status.COMPLETED, ::retryChild, recordFailure = { true },
+            followUpAfterImage = interceptionSteps)
         assertEquals(saved, checkpoint)
     }
 
