@@ -238,8 +238,8 @@ class DynamicReadingTest {
 
     private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
         var now = 1_000L
-        // Capture time includes actual navigation waits; the reading-plan clock stays simulated.
-        private val captureStartNanos = System.nanoTime()
+        // Navigation wait advances only the fixture's independent observation clock.
+        private var navigationElapsed = 0L
         private var sequence = 0L
         val reads: Long get() = sequence
         private var scene = "feed"
@@ -288,7 +288,7 @@ class DynamicReadingTest {
                     val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
                         window, true, false, emptyList(), false)
                         else if (scene == "feed") raw else modifyDetail(raw), version,
-                        now + (System.nanoTime() - captureStartNanos) / 1_000_000L,
+                        now + navigationElapsed,
                         partial = if (partial) ReadRejection.BUDGET_FIELD else null)
                         .let { if (partial) it.copy(windowRevisionAfterCapture = version,
                             windowRevisionAtDeliveryCheck = version) else it }
@@ -372,7 +372,10 @@ class DynamicReadingTest {
                     val override = locateOverride
                     if (override == null) targetRegions else override()
                 } else emptyList() },
-                clock = { now }, random = Random(7))
+                clock = { now }, random = Random(7), navigationPause = { delay ->
+                    check(delay in 500L..700L)
+                    navigationElapsed += delay
+                })
             auth = ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
                 RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
                 .newInstance("root", child.id, RuntimeGeneration(1), "other-authorized-business", "child", "task")
@@ -1193,7 +1196,7 @@ class DynamicReadingTest {
         }
         val plan = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(seed))
         var now = 1000L
-        private val captureStartNanos = System.nanoTime()
+        private var navigationElapsed = 0L
         var selected = false
         var entryStatus = GestureStatus.COMPLETED
         var swipeStatus = GestureStatus.COMPLETED
@@ -1254,7 +1257,7 @@ class DynamicReadingTest {
                 } else node
             }
             return snapshot(if (unknownPage) root.copyNode(children = emptyList()) else root, ++version,
-                now + (System.nanoTime() - captureStartNanos) / 1_000_000L)
+                now + navigationElapsed)
         }
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -1318,7 +1321,10 @@ class DynamicReadingTest {
                         override val id = "test-detail"
                         override fun execute(auth: ChildAuthorization): Long? = null
                     }
-                }, clock = { now }, random = Random(seed))
+                }, clock = { now }, random = Random(seed), navigationPause = { delay ->
+                    check(delay in 500L..700L)
+                    navigationElapsed += delay
+                })
             auth = authorization(visit.id)
         }
         fun advance() = visit.execute(auth)

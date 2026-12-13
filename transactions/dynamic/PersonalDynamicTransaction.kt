@@ -102,12 +102,13 @@ internal class PersonalDynamicTransaction(
     private val origin: (PageSnapshot) -> Boolean,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) : RuntimeTransaction {
     override val id = "personal-dynamic-" + UUID.randomUUID()
     override val needsPageText = true
     private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer)
+    private val nav = Navigation(runtime, actionConsumer, navigationPause)
     private val entry = ActionStep()
     private val back = ActionStep()
     private val time = ListActiveTime()

@@ -53,7 +53,8 @@ internal class DynamicReadingTransaction(
     private val sourceMatches: (PageSnapshot) -> Boolean,
     private val locateRegions: (PageSnapshot) -> List<ScreenBounds>?,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) : DynamicDetailTransaction {
     override val id = "dynamic-detail-" + UUID.randomUUID()
     override val needsPageText = true
@@ -71,7 +72,7 @@ internal class DynamicReadingTransaction(
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer)
+    private val nav = Navigation(runtime, actionConsumer, navigationPause)
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     private var owner: ChildAuthorization? = null
