@@ -101,12 +101,20 @@ class RuntimePageObservationTest {
         private val unavailable: (ReadRejection) -> Unit = {}
     ) : RuntimeBusiness {
         val pages = CopyOnWriteArrayList<PageSnapshot>()
+        private val firstPage = CountDownLatch(1)
         override val automatic = false
         override fun execute(lease: OperationLease): Long? = null
         override fun admissionRejection(page: PageSnapshot): String? =
             if (page.partialReason != null) RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
             else if (eligible && page.nodes.viewId == "root-id") null else "BUSINESS_REJECTED"
-        override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+        override fun onPage(snapshot: PageSnapshot) {
+            pages += snapshot
+            firstPage.countDown()
+        }
+        fun awaitFirstPage() {
+            assertTrue("Expected first page delivery", firstPage.await(5, TimeUnit.SECONDS))
+            assertTrue(pages.isNotEmpty())
+        }
         override fun onPageUnavailable(reason: ReadRejection) = unavailable(reason)
     }
 
@@ -147,7 +155,7 @@ class RuntimePageObservationTest {
             runtime.installRuntimeFactSink { facts += it }
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
             val captureThread = Thread.currentThread()
             source.captureCall = { guard ->
@@ -346,7 +354,7 @@ class RuntimePageObservationTest {
             runtime.installRuntimeFactSink { facts += it }
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val first = consumer.pages.last()
             assertEquals(1, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
             assertSame(first, facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
@@ -422,7 +430,7 @@ class RuntimePageObservationTest {
                 val consumer = Consumer("reader")
                 runtime.register(consumer)
                 runtime.start()
-                await { consumer.pages.isNotEmpty() }
+                consumer.awaitFirstPage()
                 runtime.requestAdmission(consumer.id) as Admission.Granted
                 armed = true
                 val result = runtime.refreshPage()
@@ -473,7 +481,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             armed = true
@@ -518,7 +526,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             armed = true
@@ -545,7 +553,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val scope = source.state.copy(authorization = AccessibilityAuthorization.UNKNOWN,
                 windowRevision = 0, windowTopologyRevision = 0)
             val cases = listOf(
@@ -583,7 +591,7 @@ class RuntimePageObservationTest {
             runtime.installRuntimeFactSink { facts += it }
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
             val original = (runtime.refreshPage() as AccessibilityReadResult.Success).value
             val observer = source.subscriptions.last()
@@ -674,7 +682,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
             val original = consumer.pages.last()
             source.state = source.state.copy(windowRevision = 3)
@@ -789,7 +797,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val original = consumer.pages.last()
             val oldObserver = source.subscriptions.last()
             val oldLease = (runtime.requestAdmission("reader") as Admission.Granted).lease
@@ -1015,7 +1023,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             val published = consumer.pages.size
@@ -1051,7 +1059,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             countdown.set(2)
@@ -1117,7 +1125,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val root = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             val reads = source.reads.get()
@@ -1181,7 +1189,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             countdown.set(2)
@@ -1198,7 +1206,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             val reads = source.reads.get()
@@ -1504,7 +1512,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             partialRead.set(true)
@@ -1572,7 +1580,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             armed.set(true)
@@ -1612,7 +1620,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             countdown.set(2)
@@ -1655,7 +1663,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             armed.set(true)
@@ -1696,7 +1704,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val previous = consumer.pages.last()
             armed.set(true)
@@ -1741,7 +1749,7 @@ class RuntimePageObservationTest {
                 val consumer = Consumer("reader")
                 runtime.register(consumer)
                 runtime.start()
-                await { consumer.pages.isNotEmpty() }
+                consumer.awaitFirstPage()
                 val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
                 val prior = consumer.pages.last()
                 val reads = source.reads.get()
@@ -1805,7 +1813,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val previous = consumer.pages.last()
             val reads = source.reads.get()
@@ -1878,7 +1886,7 @@ class RuntimePageObservationTest {
                 })
                 runtime.register(consumer)
                 runtime.start()
-                await { consumer.pages.isNotEmpty() }
+                consumer.awaitFirstPage()
                 val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
                 armed.set(true)
                 val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
@@ -2314,7 +2322,7 @@ class RuntimePageObservationTest {
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
-            await { consumer.pages.isNotEmpty() }
+            consumer.awaitFirstPage()
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val previous = consumer.pages.last()
             armed.set(true)
