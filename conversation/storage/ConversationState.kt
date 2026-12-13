@@ -33,7 +33,7 @@ internal data class ContactIdentity(
     }
 }
 
-/** Confirmed private-chat receipt facts outlive the transient reply-task/history retention.
+/** Confirmed complete private-chat reply facts outlive the transient reply-task/history retention.
  * Scope includes the existing platform/account/contact partition. No raw message or receipt is stored. */
 internal data class PrivateReplyLedger(
     val scope: ConversationScope,

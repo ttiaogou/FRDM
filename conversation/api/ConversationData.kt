@@ -624,7 +624,7 @@ class ConversationData internal constructor(
             state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
         }
 
-    /** Confirmed private-chat text sends, not visits, input fragments or retained task count. */
+    /** Confirmed complete private-chat replies, not visits, sent segments or retained task count. */
     fun successfulPrivateReplyCount(scope: ConversationScope): Int = synchronized(lock) {
         state(now()).privateReplies.singleOrNull { it.scope == scope }?.receiptHashes?.size ?: 0
     }
@@ -840,7 +840,8 @@ class ConversationData internal constructor(
             )
             // The existing durable visit binds the send to its actual main business.
             // A greeting or fixed reply must not contribute to the private-chat threshold.
-            val privateVisit = ticket.scope.accountId == ConversationScope.LOCAL_PARTITION &&
+            val privateVisit = status == TaskState.COMPLETED &&
+                ticket.scope.accountId == ConversationScope.LOCAL_PARTITION &&
                 s.visits.any { visit ->
                     visit.owner == "private-messages" && visit.platform == ticket.scope.platform &&
                         visit.contactId == ticket.scope.contactId &&

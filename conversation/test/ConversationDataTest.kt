@@ -1158,6 +1158,20 @@ class ConversationDataTest {
         assertNull(expired.task(scope, "private"))
         assertEquals(1, expired.successfulPrivateReplyCount(scope))
         assertEquals(0, expired.successfulPrivateReplyCount(ConversationScope("momo", "87654321")))
+        val current = f.restart()
+        val next = current.rememberVisit(VisitCheckpoint("private-messages", scope.platform, "multi",
+            hashText("name"), hashText("row-multi"), null))
+        current.bindVisit(next, scope.contactId)
+        current.enqueue(ReplyRequest(scope, "multi", null, null))
+        val claim = current.claim(scope, "multi").task.claimId!!
+        current.prepare(scope, "multi", claim, listOf("第一段", "第二段"))
+        val first = current.reserveDispatch(scope, "multi", claim, 0, "第一段", "multi-1")
+        assertEquals(TaskState.EXECUTING, current.confirm(first, f.receipt("multi-r1", "multi-s1", "第一段")).state)
+        assertEquals(1, current.successfulPrivateReplyCount(scope))
+        val second = current.reserveDispatch(scope, "multi", claim, 1, "第二段", "multi-2")
+        assertEquals(TaskState.COMPLETED, current.confirm(second, f.receipt("multi-r2", "multi-s2", "第二段")).state)
+        assertEquals(2, f.restart().successfulPrivateReplyCount(scope))
+
     }
 
 }
