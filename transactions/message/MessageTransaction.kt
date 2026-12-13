@@ -304,7 +304,8 @@ internal class MessageTransactionImpl(
     private val ocr: OcrRecognition,
     private val target: MessageTarget,
     private val uiSink: ((MessageFact) -> Unit)? = null,
-    private val observe: ((MessageFact) -> Unit)? = null
+    private val observe: ((MessageFact) -> Unit)? = null,
+    private val samplePause: (Long) -> Unit = { Thread.sleep(it) }
 ) : MessageTransaction {
     override val id = "message-" + UUID.randomUUID()
     override val needsPageText = true
@@ -360,7 +361,7 @@ internal class MessageTransactionImpl(
             runtime.isCurrent(auth)
 
     private fun pause() {
-        Thread.sleep(Random.nextLong(500, 701))
+        samplePause(Random.nextLong(500, 701))
     }
 
     /** The admitted, stored message context no longer needs a live page for generation.

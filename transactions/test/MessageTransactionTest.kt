@@ -272,13 +272,13 @@ class MessageTransactionTest {
     }
 
     @Test fun generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment() {
-        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true)
-        verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true)
-        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, deferGenerated = true)
-        verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true, deferGenerated = true)
-        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false)
-        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false, reportUi = true)
-        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportUi = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, measureSamplePause = true)
+        verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true, measureSamplePause = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, deferGenerated = true, measureSamplePause = true)
+        verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true, deferGenerated = true, measureSamplePause = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false, measureSamplePause = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false, reportUi = true, measureSamplePause = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportUi = true, measureSamplePause = true)
     }
 
     @Test fun actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt() {
@@ -310,7 +310,8 @@ class MessageTransactionTest {
         partialFields: Boolean = false,
         reportFacts: Boolean = true,
         reportUi: Boolean = false,
-        fixedMode: Boolean = false
+        fixedMode: Boolean = false,
+        measureSamplePause: Boolean = false
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -431,6 +432,8 @@ class MessageTransactionTest {
             var sends = 0
             var modelCalls = 0
             var revisionDuringReuse = false
+            val virtualSamplePause = measureSamplePause && System.getenv("T2_MESSAGE_VIRTUAL_PAUSE") == "true"
+            var pauseRequests = 0
             lateinit var transaction: MessageTransactionImpl
             val actions = object : PublicRuntime by runtime {
                 override fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot) =
@@ -551,7 +554,15 @@ class MessageTransactionTest {
                         visualFacts += fact
                         error("Optional UI consumer failed")
                     }) else null,
-                    observe = if (reportFacts) ({ fact -> facts += fact }) else null)
+                    observe = if (reportFacts) ({ fact -> facts += fact }) else null,
+                    samplePause = { millis ->
+                        if (measureSamplePause) {
+                            assertTrue(millis in 500L..700L)
+                            pauseRequests++
+                        }
+                        if (!virtualSamplePause) Thread.sleep(millis)
+                        else if (Thread.interrupted()) throw InterruptedException()
+                    })
                 // The fixture can change content while the real passive capture is in flight.
                 // A detached stale observation is not authority for the next child.
                 val sampled = runtime.refreshPage()
@@ -665,6 +676,7 @@ class MessageTransactionTest {
                 }
                 assertTrue(data.clearVisit(visit))
                 assertTrue(data.pendingVisits("parent", scope.platform).isEmpty())
+                if (measureSamplePause) assertTrue(pauseRequests > 0)
                 return
             }
 
@@ -727,6 +739,7 @@ class MessageTransactionTest {
             assertTrue(facts.any { it.framePhase == "DRAFT_RECOVERY" && it.reason == "FRAME_READY" })
             assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
             assertTrue(facts.any { it.outcome == MessageOutcome.ALREADY_COMPLETED && it.normalProgressEvidence })
+            if (measureSamplePause) assertTrue(pauseRequests > 0)
         }
     }
 
