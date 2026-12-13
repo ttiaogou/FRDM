@@ -1039,6 +1039,11 @@ class RuntimeAuthorizationTest {
     }
 
     @Test fun nestedReturnWaitsForUnknownActionPhysicalDrainWithoutArchive() {
+        verifyNestedReturnAfterDrain(ChildResult(ChildResult.Status.COMPLETED, true))
+        verifyNestedReturnAfterDrain(ChildResult(ChildResult.Status.UNKNOWN, false, "LOCAL_TERMINAL_UNRETURNED"))
+    }
+
+    private fun verifyNestedReturnAfterDrain(terminal: ChildResult) {
         val source = RuntimePageObservationTest.Source()
         val listeners = java.util.concurrent.LinkedBlockingQueue<GestureListener>()
         PublicRuntimeImpl(source).use { runtime ->
@@ -1082,8 +1087,8 @@ class RuntimeAuthorizationTest {
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertTrue(guard.dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
             callback.onReceiptWaitStarted(request.id, 3100L)
-            val success = ChildResult(ChildResult.Status.COMPLETED, true)
-            assertFalse(runtime.completeChild(second, nested.version(), success))
+            val success = terminal
+            assertFalse(runtime.completeChild(second, if (terminal.returnedToParent) nested.version() else 0L, success))
             assertFalse(runtime.completeChild(first, child.version(), success))
             callback.onResult(GestureResult(request.id, GestureStatus.UNKNOWN,
                 "platform_callback_timeout", faultConfirmed = true))
@@ -1095,8 +1100,11 @@ class RuntimeAuthorizationTest {
             assertTrue(unknown.result.faultConfirmed)
             await { nested.version() > version }
             assertTrue(runtime.isCurrent(second))
-            assertFalse(runtime.completeChild(second, nested.version(), success))
+            assertFalse(runtime.completeChild(second, if (terminal.returnedToParent) nested.version() else 0L, success))
             assertFalse(runtime.completeChild(first, child.version(), success))
+            assertNull(runtime.authorizeChild(first, nested.version(), Transaction("forbidden-sibling")) { _, _ ->
+                error("Parent cannot authorize sibling while leaf owns channel")
+            })
             assertFalse(runtime.release(root))
             assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Unknown action dispatched twice") })
             assertTrue(returned.isEmpty())
@@ -1106,12 +1114,12 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.isCurrent(second))
             await { runtime.isPageCurrent(second, nested.pages.last()) }
             val returnedPage = nested.pages.last()
-            assertTrue(runtime.completeChild(second, returnedPage.version, success))
+            assertTrue(runtime.completeChild(second, if (terminal.returnedToParent) returnedPage.version else 0L, success))
             assertEquals(listOf(second to success), returned)
             assertTrue(runtime.isCurrent(first))
             assertFalse(runtime.isCurrent(second))
             await { child.pages.lastOrNull() === returnedPage || runtime.isPageCurrent(first, child.pages.last()) }
-            assertTrue(runtime.completeChild(first, child.version(), success))
+            assertTrue(runtime.completeChild(first, if (terminal.returnedToParent) child.version() else 0L, success))
             assertEquals(listOf(second to success, first to success), returned)
             assertTrue(runtime.isCurrent(root))
             callback.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
@@ -1120,7 +1128,20 @@ class RuntimeAuthorizationTest {
             assertEquals(listOf(request.id), nested.drained.toList())
             assertTrue(child.receipts.isEmpty() && business.receipts.isEmpty())
             assertTrue(runtime.isCurrent(root))
-            assertTrue(runtime.release(root))
+            if (terminal.returnedToParent) {
+                assertTrue(runtime.release(root))
+            } else {
+                assertTrue(runtime.release(root, RuntimeRoundOutcome.DEFERRED))
+                assertFalse(runtime.isCurrent(root))
+                // The old leaf/parent cannot be reused; admission is a new root lease.
+                await { business.pages.isNotEmpty() }
+                val next = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+                assertTrue(runtime.isCurrent(next))
+                assertNotSame(root, next)
+                assertFalse(runtime.isCurrent(first))
+                assertFalse(runtime.isCurrent(second))
+                assertTrue(runtime.release(next, RuntimeRoundOutcome.DEFERRED))
+            }
         }
     }
 

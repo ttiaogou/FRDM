@@ -8,6 +8,15 @@ import com.freedom.transactions.action.TransactionAction
 import com.freedom.runtime.api.*
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.conversation.ConversationEntry
+import com.freedom.transactions.conversation.ConversationOutcome
+import com.freedom.transactions.conversation.ConversationResult
+import com.freedom.transactions.conversation.createConversationTransaction
+import com.freedom.transactions.message.MessageMode
+import com.freedom.transactions.message.MessageRequest
+import com.freedom.conversation.api.ConversationScope
+import com.freedom.conversation.api.ConversationDataException
+import com.freedom.conversation.api.DataError
+import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.transactions.conversation.InterceptionTransaction
 import com.freedom.transactions.conversation.ImageSendTransaction
 import com.freedom.transactions.message.ImageSendEvidence
@@ -1046,7 +1055,8 @@ class PublicTransactionTest {
         expected: ChildResult.Status,
         create: (PublicRuntime) -> RuntimeTransaction,
         beforeTap: (Int) -> Unit = {},
-        expectedReturn: Boolean = true
+        expectedReturn: Boolean = true,
+        recordFailure: (() -> Boolean)? = null
     ): ChildResult {
         val source = object : AccessibilityClient {
             @Volatile var shown = initial
@@ -1110,10 +1120,55 @@ class PublicTransactionTest {
             val lease = checkNotNull(admitted.get())
             val child = create(runtime)
             val consumed = mutableListOf<ChildResult>()
-            val auth = checkNotNull(runtime.authorizeChild(lease, checkNotNull(observed.get()).version, child) { owner, result ->
+            val scope = ConversationScope(MOMO, "12345678")
+            var recordCalls = 0
+            // The actual conversation parent is placed at its child-result boundary.
+            // Only the incoming platform facts and persistence rejection are scripted;
+            // no fabricated leaf result or alternate consumer is used.
+            val config = recordFailure?.let { failRecord ->
+                ConversationEntry.FollowUps(object : PrivateReplyFollowUps {
+                    override fun privateReplyProgress(scope: ConversationScope): PrivateReplyFollowUps.Progress =
+                        error("An already authorized child needs no new admission")
+                    override fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean,
+                        interceptionDue: Boolean): PrivateReplyFollowUps.Progress = error("No re-arm")
+                    override fun reservePrivateImage(scope: ConversationScope, checkpoint: String) = error("No new reservation")
+                    override fun releasePrivateImage(scope: ConversationScope, checkpoint: String) = error("No release")
+                    override fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String?): Boolean {
+                        assertEquals(ConversationScope(MOMO, "12345678"), scope)
+                        assertEquals(child is ImageSendTransaction, image)
+                        assertEquals((child as? ImageSendTransaction)?.checkpoint, checkpoint)
+                        recordCalls++
+                        return failRecord()
+                    }
+                }, 1, 1, { _, _, _, _ -> error("No new image read") })
+            }
+            val conversation = config?.let {
+                createConversationTransaction(runtime,
+                    ConversationEntry("目标", null, { false }, { null }, { null }, {}, "12345678"),
+                    MessageRequest("record-test", MessageMode.Fixed("unused")),
+                    { error("No message child") }, it)
+            }
+            val conversationAuth = conversation?.let {
+                checkNotNull(runtime.authorizeChild(lease, checkNotNull(observed.get()).version, it) { _, _ ->
+                    error("This boundary test does not execute the outer conversation return")
+                })
+            }
+            val directParent = conversationAuth ?: lease
+            fun setField(name: String, value: Any?) {
+                checkNotNull(conversation).javaClass.getDeclaredField(name).apply { isAccessible = true }
+                    .set(conversation, value)
+            }
+            val parentPage = checkNotNull(runtime.currentPage(directParent))
+            val auth = checkNotNull(runtime.authorizeChild(directParent, parentPage.version, child) { owner, result ->
                 assertEquals(child.id, owner.owner)
                 consumed += result
+                if (conversation != null) setField("followUpReceipt", result)
             })
+            if (conversation != null) {
+                setField("followUpChild", child)
+                setField("followUpAuth", auth)
+                assertFalse(runtime.isCurrent(conversationAuth!!))
+            }
             assertFalse(runtime.isCurrent(lease))
             val worker = child.javaClass.getDeclaredMethod("executeWorker", ChildAuthorization::class.java)
                 .apply { isAccessible = true }
@@ -1127,10 +1182,34 @@ class PublicTransactionTest {
             assertEquals(requests.size, requests.map { it.id }.distinct().size)
             assertEquals(result, consumed.single())
             assertFalse(runtime.isCurrent(auth))
-            assertTrue(runtime.isCurrent(lease))
+            assertTrue(runtime.isCurrent(directParent))
             assertEquals(result, worker.invoke(child, auth))
             assertEquals(steps.size, requests.size)
             assertEquals(1, consumed.size)
+            if (conversation != null) {
+                assertFalse(runtime.isCurrent(lease))
+                val advance = conversation.javaClass.getDeclaredMethod("advanceFollowUps",
+                    ChildAuthorization::class.java, ConversationScope::class.java, ConversationEntry.FollowUps::class.java)
+                    .apply { isAccessible = true }
+                val outcome = advance.invoke(conversation, conversationAuth, scope, config) as ConversationResult
+                if (expected == ChildResult.Status.COMPLETED) {
+                    assertEquals(ConversationOutcome.FAILED, outcome.outcome)
+                    assertEquals("FOLLOW_UP_RECORD_UNCONFIRMED", outcome.reason)
+                    assertEquals(1, recordCalls)
+                } else {
+                    assertEquals(if (expected == ChildResult.Status.UNKNOWN) ConversationOutcome.SEND_UNKNOWN
+                        else ConversationOutcome.FAILED, outcome.outcome)
+                    assertEquals(result.reason, outcome.reason)
+                    assertEquals(0, recordCalls)
+                }
+                assertTrue(runtime.isCurrent(directParent))
+                assertEquals(steps.size, requests.size)
+                for (field in listOf("followUpChild", "followUpAuth")) {
+                    assertNull(conversation.javaClass.getDeclaredField(field).apply { isAccessible = true }.get(conversation))
+                }
+                assertEquals(result.takeUnless { it.returnedToParent },
+                    conversation.javaClass.getDeclaredField("followUpReceipt").apply { isAccessible = true }.get(conversation))
+            }
             return result
         }
     }
@@ -1176,6 +1255,15 @@ class PublicTransactionTest {
         val notReturned = replayFollowUp(chat, listOf(avatar.bounds to withoutBack, row to withoutBack),
             ChildResult.Status.FAILED, { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
         assertEquals("INTERCEPTION_CONTROL_NO_PROGRESS", notReturned.reason)
+        replayFollowUp(chat, listOf(avatar.bounds to withoutBack, row to withoutBack),
+            ChildResult.Status.FAILED, { InterceptionTransaction(it, parentMatches) },
+            expectedReturn = false, recordFailure = { error("Failure must not be recorded as success") })
+        replayFollowUp(chat, listOf(avatar.bounds to settings(true), back.bounds to chat),
+            ChildResult.Status.COMPLETED, { InterceptionTransaction(it, parentMatches) },
+            recordFailure = { false })
+        replayFollowUp(chat, listOf(avatar.bounds to settings(true), back.bounds to chat),
+            ChildResult.Status.COMPLETED, { InterceptionTransaction(it, parentMatches) },
+            recordFailure = { throw ConversationDataException(DataError.STORAGE_FAILED) })
         val missingReturn = settings(true, hasBack = false)
         val missing = replayFollowUp(chat, listOf(avatar.bounds to missingReturn), ChildResult.Status.UNKNOWN,
             { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
@@ -1275,6 +1363,9 @@ class PublicTransactionTest {
         val unknown = replayFollowUp(initial, emptyList(), ChildResult.Status.UNKNOWN, ::restore)
         assertEquals("IMAGE_RESULT_UNKNOWN", unknown.reason)
         replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore)
+        replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore,
+            recordFailure = { false })
+        assertEquals(saved, checkpoint)
     }
 
 }
