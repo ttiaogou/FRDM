@@ -6034,7 +6034,8 @@ class ObservationTest {
                 // Drain the actual producer and reopen the existing store for verified export.
                 observation.close()
                 assertTrue(observation.awaitTermination())
-                Observation(dir, FakeClock()).use { reader ->
+                val reader = Observation(dir, FakeClock())
+                try {
                     val done = CountDownLatch(1)
                     val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
                     reader.export { exported.set(it); done.countDown() }
@@ -6052,6 +6053,9 @@ class ObservationTest {
                             it.correlation.parentEventId == actual.eventId && it.incident?.incidentId == incident })
                         assertTrue(events.any { it.eventId == busy.eventId && it.incident == null })
                     }
+                } finally {
+                    reader.close()
+                    assertTrue("Export reader did not terminate before directory cleanup", reader.awaitTermination())
                 }
             } finally {
                 observation.close()
