@@ -48,20 +48,33 @@ internal class OcrPluginRequestSlot {
     }
 }
 
+/** The current service binding epoch, shared by request admission and lifecycle release. */
+internal class OcrPluginLifecycle {
+    class Epoch(val bound: Boolean)
+
+    private val current = AtomicReference(Epoch(false))
+
+    fun bind() {
+        current.set(Epoch(true))
+    }
+
+    fun retire(): Epoch = Epoch(false).also { current.set(it) }
+
+    fun requestEpoch(): Epoch? = current.get().takeIf { it.bound }
+
+    fun isCurrent(epoch: Epoch): Boolean = current.get() === epoch
+}
+
 /**
  * Standalone OCR process. Its only exported OCR protocol is the shared Freedom v1 AIDL.
  */
 class OcrPluginService : Service() {
     private val modelManager by lazy { OcrModelManager(this) }
     private val engineHolder by lazy { OcrEngineHolder(this) }
-    private val engineLock = Any()
-
-    // Lifecycle callbacks only invalidate old release requests and enqueue cleanup.
-    private val lifecycleGeneration = AtomicLong(0L)
+    // Each service instance retires only its own engine; the process owns physical admission.
+    private val lifecycle = OcrPluginLifecycle()
     private val lifecycleReleaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Busy is a result, never a Binder-thread queue for decoded images or native inference.
-    private val requestSlot = OcrPluginRequestSlot()
     private val requestSequence = AtomicLong(0L)
 
     private val binder = object : IOcrPlugin.Stub() {
@@ -86,6 +99,10 @@ class OcrPluginService : Service() {
             options: OcrOptions,
             includeResultPerformance: Boolean,
         ): MutableList<OcrResult> {
+            val epoch = lifecycle.requestEpoch() ?: run {
+                runCatching { imageFd.close() }
+                throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)
+            }
             if (!requestSlot.tryEnter()) {
                 runCatching { imageFd.close() }
                 throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)
@@ -109,7 +126,7 @@ class OcrPluginService : Service() {
                             OcrPluginContract.EXTRA_IMAGE_DECODE_TIME_MS to (SystemClock.elapsedRealtime() - decodeStartedAt)
                         )
                         logStage(requestId, "IMAGE_DECODED", "width=${bitmap.width};height=${bitmap.height};config=${bitmap.config};byteCount=${bitmap.byteCount}")
-                        val runResult = recognizeBitmap(bitmap, options, requestId, timings)
+                        val runResult = recognizeBitmap(bitmap, options, requestId, epoch, timings)
                         val performance = performanceExtras(runResult, timings)
                         val results = runResult.results
                             .mapIndexed { index, item ->
@@ -158,12 +175,12 @@ class OcrPluginService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? {
         if (intent?.action != OcrPluginContract.ACTION_OCR) return null
-        lifecycleGeneration.incrementAndGet()
+        lifecycle.bind()
         return binder
     }
 
     override fun onRebind(intent: Intent?) {
-        lifecycleGeneration.incrementAndGet()
+        lifecycle.bind()
         super.onRebind(intent)
     }
 
@@ -179,16 +196,13 @@ class OcrPluginService : Service() {
 
     /** Must not wait on engineLock or native cleanup from Android's main lifecycle thread. */
     private fun scheduleLifecycleRelease(reason: String) {
-        val token = lifecycleGeneration.incrementAndGet()
-        val expectedCreation = engineHolder.currentCreationCount
+        val token = lifecycle.retire()
         val requestId = nextRequestId("lifecycle")
         lifecycleReleaseScope.launch {
             try {
                 synchronized(engineLock) {
-                    if (token != lifecycleGeneration.get() ||
-                        expectedCreation != engineHolder.currentCreationCount
-                    ) {
-                        logStage(requestId, "ENGINE_RELEASE_SKIPPED", "reason=$reason;cause=STALE_LIFECYCLE_OR_ENGINE_GENERATION")
+                    if (!lifecycle.isCurrent(token)) {
+                        logStage(requestId, "ENGINE_RELEASE_SKIPPED", "reason=$reason;cause=STALE_LIFECYCLE")
                         return@synchronized
                     }
                     if (ENGINE_FAILURE_REASON.get() != null) {
@@ -240,6 +254,7 @@ class OcrPluginService : Service() {
         bitmap: android.graphics.Bitmap,
         options: OcrOptions,
         requestId: String,
+        epoch: OcrPluginLifecycle.Epoch,
         timings: MutableMap<String, Long>? = null,
     ): OCRRunResult {
         val requestNow = SystemClock.elapsedRealtime()
@@ -256,6 +271,8 @@ class OcrPluginService : Service() {
         val lockWaitStartedAt = SystemClock.elapsedRealtime()
         logStage(requestId, "ENGINE_LOCK_WAIT_START")
         synchronized(engineLock) {
+            // A request decoded before unbind must not load or reuse an engine after retirement.
+            if (!lifecycle.isCurrent(epoch)) throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)
             ENGINE_FAILURE_REASON.get()?.let { reason ->
                 throw IllegalStateException(recoveryFailureSignal(reason))
             }
@@ -534,6 +551,10 @@ class OcrPluginService : Service() {
     }
 
     companion object {
+        // Old and new service instances can overlap while asynchronous teardown drains.
+        // Share the existing physical slot and engine lock, including model preparation.
+        private val requestSlot = OcrPluginRequestSlot()
+        private val engineLock = Any()
         private val ENGINE_FAILURE_REASON = AtomicReference<String?>(null)
         private val RECOVERY_WATCHDOG = ScheduledThreadPoolExecutor(1) { runnable ->
             Thread(runnable, "Freedom-OCR-Recovery").apply { isDaemon = true }

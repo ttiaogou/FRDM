@@ -855,6 +855,14 @@ def observation(root):
     assert "runCatching { imageFd.close() }" in busy_rejection and "throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)" in busy_rejection, "Busy plugin calls must release their incoming FD and return immediately"
     assert "requestSlot.leave()" in detect_request and "finally" in detect_request, "Plugin OCR slot must release only after physical request cleanup"
     assert "synchronized(imageRequestLock)" not in ocr_plugin, "Plugin OCR requests must not queue on a monitor"
+    release_flow = ocr_plugin.split("private fun scheduleLifecycleRelease(", 1)[1].split("private fun releaseEngineWithRecovery(", 1)[0]
+    assert "val token = lifecycle.retire()" in release_flow and "synchronized(engineLock)" in release_flow and "if (!lifecycle.isCurrent(token))" in release_flow and "currentCreationCount" not in release_flow, "Lifecycle release must retire the binding and release its current engine after physical exit, not skip a completed acquisition"
+    recognition_flow = ocr_plugin.split("private fun recognizeBitmap(", 1)[1].split("private fun <T> withColdLoadRecovery(", 1)[0]
+    assert detect_request.index("lifecycle.requestEpoch()") < detect_request.index("OcrImageFdDecoder.decode") and "recognizeBitmap(bitmap, options, requestId, epoch, timings)" in detect_request, "A request must retain its original binding epoch through decoding"
+    assert "if (!lifecycle.isCurrent(epoch))" in recognition_flow and recognition_flow.index("synchronized(engineLock)") < recognition_flow.index("if (!lifecycle.isCurrent(epoch))") < recognition_flow.index("modelManager.ensureInstalled()"), "A retired request must not acquire an engine after decoding"
+    process_owner = ocr_plugin.rsplit("companion object {", 1)[1]
+    assert "private val requestSlot = OcrPluginRequestSlot()" in process_owner and "private val engineLock = Any()" in process_owner, "Service recreation must not create a second physical request slot or engine lock"
+    assert ocr_plugin.count("private val requestSlot = OcrPluginRequestSlot()") == 1 and ocr_plugin.count("private val engineLock = Any()") == 1, "The physical plugin admission and engine lock must be unique"
     assert "manager.connectionStatus()" in (root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt").read_text(encoding="utf-8"), "Management UI must read the single live connection owner"
     ocr_ui = (root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt").read_text(encoding="utf-8")
     manager_refresh = ocr_ui.split("private fun refreshManager(", 1)[1].split("private fun publishManagerSnapshot(", 1)[0]

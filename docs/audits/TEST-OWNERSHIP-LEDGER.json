@@ -501,6 +501,8 @@
             "bundledModelReusesValidFilesAndRepairsSameSizeCorruption",
             "nativeTerminationStartDoesNotBuildPipeMessageWithoutRequestJournal",
             "pluginRequestSlotRejectsBusyCallsWithoutBlockingOrReleasingCurrentOwner",
+            "retiredBindingRejectsLateDecodedRequestAndKeepsReleaseCurrent",
+            "rebindInvalidatesOnlyOldReleaseAndOldRequestEpochs",
             "incompleteOrWrongBundledUpdateDoesNotReplaceInstalledModel",
             "interruptedModelPromotionRestoresValidPreviousFiles",
             "lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun",

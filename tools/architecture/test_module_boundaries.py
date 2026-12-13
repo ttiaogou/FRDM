@@ -941,6 +941,12 @@ class ModuleBoundariesTest(unittest.TestCase):
              "if (!requestSlot.tryEnter()) {", "if (false) {"),
             ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
              "requestSlot.leave()", "requestSlot.release()"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "if (!lifecycle.isCurrent(token))", "if (false)"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "if (!lifecycle.isCurrent(epoch))", "if (false)"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "private val engineLock = Any()", "private val otherLock = Any()"),
         ):
             target = self.root / path
             source = target.read_text(encoding="utf-8")

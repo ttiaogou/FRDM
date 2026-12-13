@@ -29,12 +29,9 @@ internal class OcrEngineHolder(
 
     @Volatile private var cachedEngine: PaddleOCR? = null
 
-    @Volatile private var engineCreateCount = 0L
+    private var engineCreateCount = 0L
 
     @Volatile private var releaseFailed = false
-
-    /** Lock-free snapshot for lifecycle callbacks; it never waits on inference ownership. */
-    val currentCreationCount: Long get() = engineCreateCount
 
     internal data class Acquisition(
         val engine: PaddleOCR,

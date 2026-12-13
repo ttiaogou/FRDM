@@ -2,6 +2,7 @@ package com.freedom.ocr.plugin.runtime
 
 import org.junit.Test
 import com.freedom.ocr.plugin.OcrPluginRequestSlot
+import com.freedom.ocr.plugin.OcrPluginLifecycle
 import com.freedom.ocr.plugin.model.BundledModelFile
 import com.freedom.ocr.plugin.model.prepareBundledModel
 import java.io.File
@@ -33,6 +34,36 @@ class OcrPluginRuntimeProtectionTest {
         slot.leave()
         assertTrue(slot.tryEnter())
         slot.leave()
+    }
+
+    @Test
+    fun retiredBindingRejectsLateDecodedRequestAndKeepsReleaseCurrent() {
+        val lifecycle = OcrPluginLifecycle()
+        assertNull(lifecycle.requestEpoch())
+        lifecycle.bind()
+        val request = requireNotNull(lifecycle.requestEpoch())
+        val release = lifecycle.retire()
+        assertNull(lifecycle.requestEpoch())
+        assertFalse(lifecycle.isCurrent(request))
+        assertTrue(lifecycle.isCurrent(release))
+    }
+
+    @Test
+    fun rebindInvalidatesOnlyOldReleaseAndOldRequestEpochs() {
+        val lifecycle = OcrPluginLifecycle()
+        lifecycle.bind()
+        val first = requireNotNull(lifecycle.requestEpoch())
+        val release = lifecycle.retire()
+        lifecycle.bind()
+        val second = requireNotNull(lifecycle.requestEpoch())
+        assertFalse(lifecycle.isCurrent(first))
+        assertFalse(lifecycle.isCurrent(release))
+        assertTrue(lifecycle.isCurrent(second))
+        val unbind = lifecycle.retire()
+        val destroy = lifecycle.retire()
+        assertFalse(lifecycle.isCurrent(unbind))
+        assertTrue(lifecycle.isCurrent(destroy))
+        assertNull(lifecycle.requestEpoch())
     }
 
     private fun bundledSpec(path: String, text: String) = BundledModelFile(

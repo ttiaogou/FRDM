@@ -1,6 +1,13 @@
 # Main 检查点
 
-## 当前专项｜PLG-F05-C 有限握手时间边界及旧注册等待收敛（候选，CI_PENDING）
+## 当前专项｜PLG-F05-D1 引擎释放与生命周期交错治理（候选，CI_PENDING）
+
+- 仓库 ttiaogou/FRDM；候选 codex/plg-main-20261212；固定基线 811605e6883bfce28aa675a56ad8d687ad9cca58，F05-C CI49075552393 SUCCESS；Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec 未修改。
+- PLG-F05-D1：修复解绑/销毁发生在首次引擎创建期间因 creationCount 变化跳过释放，以及图片解码跨退休代次后重新加载引擎；原生命周期令牌改为绑定事实的不可复用身份，解码前捕获、engineLock 内取得模型/引擎前复核；生命周期释放仅按自身当前退休令牌及原安全隔离事实裁决。原物理请求槽和引擎锁移至插件进程唯一实例，避免服务重建与共享模型目录/原生调用交错；各服务仍只释放自己的 holder。保留实际推理退出/Bitmap 清理前占用、原 watchdog、失败隔离、签名及 IPC 合同；未新增恢复任务或重试。原 A08 文件新增2项生命周期身份回归，原架构检测新增反例；CI_PENDING，真机 NOT_RUN。
+- 验证：授权接口固定源码和差异审查；未在本地执行完整 Gradle/Python 或 Android 真机。真实解绑冷加载、解码跨代次、销毁重建、原生释放失败及长时间阻塞待设备验证。F05-D2/D3/D4、F06及正式发行证据待验；不核销，不合入 Main。
+- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F05-D1 记录。
+
+## 既有专项｜PLG-F05-C 有限握手时间边界及旧注册等待收敛（候选，CI_PENDING）
 
 - 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `0000ef9908201249739edff5aa81857c7b9d4743`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F05-B 固定候选 0000ef9908201249739edff5aa81857c7b9d4743，CI49073467846 completed/SUCCESS：架构、全模块回归、双 APK 构建及校验上传五 job 成功；CodeQL skipped，真实 Android 安装/网络/设备 NOT_RUN。
 - 已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F05-C 候选（F05-01/02）：原 bindPlugin 与自动重连 verifyCurrentProxy 都在编排线程同步 getInfo，前后期限判断无法退出未返回的 IPC。现 OCR Host 复用已有 OcrOperationGate/awaitOcrOperation 物理槽与有界等待合同，单独一个握手槽实例（不能嵌套获取已被识别持有的原槽），两条握手使用同一槽、同一绝对期限和真实调用租约；只在物理工作实际退出后释放租约及槽，不 cancel Future、不伪造 Binder 退出、不强行解绑、不启动重叠握手。逻辑超时拒绝迟到结果并进入既有失败退休和终态，后续请求只有在真实握手退出后可取得新握手槽；平台同步 IPC 永不返回时该槽保持 BUSY，不能承诺强制恢复。识别原物理占用及已核验代理门禁不变，握手租约只允许受信当前未核验代理读取 PluginInfo，共用原注册 lease 计数及释放。普通请求发现未核验代理改由唯一恢复 owner 接纳，不再直接核验；已知安装代次变化在旧注册等待之前判定并跳过，通过原 bindAndPublishPlugin 重新核验；永久安装/权限/协议条件直接结束当前操作，不再盲目重绑。复用原2次绑定尝试、8秒连接等待、400毫秒重试间隔及60秒绝对预算；发布前再次检查当前操作及期限。无新模块、协调器、定时器、恢复重试策略或状态机；新增物理握手工作线程由既有 launchOwned 创建，最大单在途。B07 新增2项真实 JVM 槽/租约回归，既有架构检测/反例原位增强，设备 NOT_RUN。
