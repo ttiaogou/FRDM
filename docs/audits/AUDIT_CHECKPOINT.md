@@ -1,42 +1,11 @@
 # Main 检查点
 
-## NAV-P6 架构许可残留及内部无用符号退役（复审施工02；候选 CI_PENDING；设备 NOT_RUN）
+## 当前专项｜NAV 公共导航治理正式整合（生产候选 CI_SUCCESS；main CI_PENDING；设备 NOT_RUN）
 
-- 基线 5c8b69dfc7799e6618c218cd4b1c03659c76fbfc / CI49130012664 SUCCESS（五必需job通过，CodeQL原配置SKIPPED）。复审施工02（G09/G10、B13/B16/B17）：固定HEAD完整事务模块13生产+3测试Kotlin反查childOf唯一自身定义，未见直接或字符串消费者；删除Entry.childOf，无替代实现。动态详情与附近生产源码不使用ComponentReturn，原verify.py附近import白名单及业务能力调用白名单退役对应许可，保留招呼/动态首页真实使用及附近submitClosingNavigation、资料执行合同。原A01 test_business_capability_rejects_implementation_and_host_bypass原位追加两路径旧导入/全名调用反例、合法消费者正例及附近独立import门禁反例；旧断言及ledger不变。无新增文件、目录、依赖、运行状态或业务流程修改；本候选实际删除编译及完整CI_PENDING，设备NOT_RUN，待V1/V2/V3/E1，不核销。
-- 后续：同SHA真实删除编译/架构及全量CI，V1余项/V2/V3/E1按第104节，未获授权不改main；临时workflow整合前退役。
-
-## NAV-P5 公共导航到达确认（复审施工01；固定候选 CI49130012664 SUCCESS；设备 NOT_RUN）
-
-- 基线 794cee6cdad06f2c072bf816d894050314bb8ab5 / CI49123061477 SUCCESS。第104节施工01（原G06/B09/T-N06）：公共Navigation原settledTransition首侧锁定导致同一合法scope内A→B→B不能在本轮确认；已提交返回首源侧同类问题原位收敛。既有read循环最多首次5及确认5读，换侧不重置预算；版本、实际采样间隔>=500ms、原窗口/连接/配置/代次与当前授权核实，明确同侧两独立样本；未知/冲突重置局部候选，不用单样本确认；已确认目的仅清局部checkpoint，不重派；未决物理槽、回执、发送、业务识别及G05其他待证范围不改。现有A03新增两项，旧测试保留；B03两既有夹具独立采样时钟补计真实导航等待，业务模拟时钟不改。旧失败由源码路径静态证明，实际旧版新增测试未执行；固定候选 5c8b69dfc7799e6618c218cd4b1c03659c76fbfc CI49130012664 SUCCESS，设备NOT_RUN，原始故障包未定位，不核销。
-- 后续：原保护逐断言对账及V1/V2/V3/E1；临时workflow与main不改。
-
-## NAV-P4C 招呼/消息返回排他证据（固定候选 CI49123061477 SUCCESS；设备 NOT_RUN）
-
-- P4B固定候选 `9b1509c552fd0690d703e2819a8f2de769cc81ad` CI49119530811 SUCCESS。G05：原GreetingList.workspace的标题保留可见/几何/非保护，不以enabled识别；覆盖raw搜索无必要listview RecyclerView才报告排除，缺字段/未知class/disabled/歧义不当排除。MessageInbox原覆盖域分离list结构候选与原usable列表，无候选报告INBOX_LIST_EXCLUDED，不可用/歧义保留INBOX_LIST_STRUCTURE；明确招呼选中标题完整页也沿INBOX_OTHER_TAB_CONFIRMED表达。招呼ComponentReturn双方正向+明确对方排除，独立fresh、两样本、runtime权威、回执/排空及已注册主业务交接、原CAS保留。原B01/B02追加实际结束导航未知不归还、恢复不重派等反例，登记不变。G07C聊天/资料/个人动态同样本重复已退出；动态详情、动态首页、招呼raw locator的partial/保护范围不等价，原门禁保留。C07独立竞争检查保留。其他外部source Boolean排他合同未证明，G05尚未总核销；原始包未定位、设备NOT_RUN；本节为P4C历史固定候选，main及workflow不改。
-
-## NAV-P4B 局部页面匹配/排除/未知（固定候选 CI49119530811 SUCCESS；设备 NOT_RUN）
-
-- P4A固定候选 `5f0e7441e498d92f8ef4c500853bce79a1b530b0` CI49117388155 SUCCESS，必需五job通过，CodeQL按原配置SKIPPED。原个人动态 origin(profileSurface) 正向资料壳不等于选中关于；PersonalFeed.matches false可能是动态标签缺证或计数不可解析，原settledTransition/意外父页/returnToComponent将其当排除。原profile tabs结构抽取同一局部字段合同，新增internal profileTabSelection：实际唯一选中动态/关于为true/false，缺失/冲突/相关字段缺证为null，不以count、enabled或clickable裁决身份。PersonalFeed身份/读取与count解耦，仍由parent原personalDynamicTab计数准入；同一window及原origin身份正向和明确关于共同证明返回，实际动态正向证明来源。个人动态进入/新鲜locator/settledTransition/意外父页/returnToComponent/scoped调用原位消费该证据，scoped对外仍Boolean正向。原两样本、当前权、真实回执、物理排空、raw门禁和原动作/计数预算保留；无新重试、状态、目录或公开接口。原B03 personalTabCountAndTerminalMarkersAreScopedToTheActualList、personalUnknownOrTransientParentDoesNotEndVisit增加实际标签三态、count无关、缺选/冲突不推进；原断言保留、登记不变。其他会话/资料跨页面、动态详情父源callback、招呼返回的外部Boolean负证据未证明等效，动态首页同一选中类别的互斥可直接消费正向，不全局加三态门禁。C07和原raw/过滤门禁保留；G05尚未总核销，P5未启动。原始观测包未定位、设备NOT_RUN，main与workflow不改。
-
-## NAV-P4A 页面证据及同样本门禁（固定候选 CI49117388155 SUCCESS；设备 NOT_RUN）
-
-- G07B固定候选 `d83c6cc6ae2f9540d4c0b1935d816d40145af04e` CI49116198674 SUCCESS，必需五job通过，CodeQL按原配置SKIPPED。G05：MessageInbox选中标题是结构身份，不要求enabled；唯一列表、可见几何/保护分支、选中标题相关字段/稳定partial、其他锚点与raw row合同保持；disabled消息正向、disabled招呼排他、标题缺证UNKNOWN均经原业务准入/读取夹具追加断言。G07C：PersonalDynamicTransaction.finish原PageTree门禁与profileShell重复解析同一准备样本，原profileShell拆为原page入口及internal同树消费，实际控件规则不改、fresh独立读取；原B03追加同树、fresh及标题变化反例。动态详情、动态首页和招呼raw与过滤树partial/保护分支覆盖不同，缺等价证据不删除整树门禁。C07原runtime guard不改，原RA firstDispatchUsesFreshTargetEvidenceInsteadOfOriginalContentRevision追加竞争UNKNOWN实际派发反证，保留其余7场景。全局boolean/跨调用排他语义未证等效不强改，G05余项尚未核销、P5未启动。无新增目录/文件/接口、测试文件/具名用例及ledger不变；无新等待/重试/补偿/工作流变化；main不改、原始包缺失、设备NOT_RUN。
-
-## NAV-P3B 共享页面结构与专属定位归位（固定候选 CI49116198674 SUCCESS；设备 NOT_RUN）
-
-- 基线 `a3fdd67cdb1b7df153f673dab63c9b9e7dbe7fe7` CI49107120772 SUCCESS，G07A工程通过；用户已独立批准page目录。原PageTree/Entry/MOMO/几何/局部缺失分类迁入page/PageTree.kt，MessageInbox.kt仅包变更并实际删除旧路径，原requireText/requireRows、raw与过滤树合同不合并。CHAT/PROFILE原条件分别进入ConversationTransaction/ProfileTransaction专属locator；原ReturnSource/backControl/returnTo适配退役，共用原returnToComponent单流程，内部树/新鲜locator参数接线、不增公开接口，保留准备一次解析与独立fresh、原结构门禁、真实回读及全部安全条件。私聊/招呼双消费者、Gradle、原测试与架构准入/旧路径反证原位迁移；实际CI待验证。G07C、P4未施工；原始包未定位、设备未测，未核销；main与工作流不改。
-
-## NAV-P3A 同样本重复解析消除（候选 CI_PENDING；设备 NOT_RUN）
-
-- 基线 `e8c692d12e2d26c4b221f34ff4fbc9e3b1b7a4aa` CI49105858423 SUCCESS（架构、全模块、登记及非法编译反证、双APK与签名交付；CodeQL原配置SKIPPED）。G07A：原 Navigation.returnTo 的CHAT/PROFILE初次PageTree门禁与backControl同一样本双解析，现一次PageTree供两者消费；私有共用流程保留现有结构门禁、原专用ComponentReturn接口和调用者专用locator、新样本独立解析及来源排他、当前页与最终运行层写权校验、原两次确认与等待。不引入跨样本缓存，不增加公开入口，不提前删除整树门禁。新增原PublicTransactionTest遍历计数与原/变化/消失/歧义控件反例，登记原位；测试代理直接执行真实locator，不冒充物理派发。首候选 4c9d1bd35418fad2b5ae986cab39b2ad4e2cf6bc CI49106640817 FAILURE：架构与双APK成功；job151056682704 的 transactions:testDebugUnitTest 78项中1项失败，PublicTransactionTest.kt:448 fresh遍历计数断言。源码 NodeSnapshot.children = Collections.unmodifiableList(ArrayList(children))，构造时复制计数列表，原计数未观测实际解析；仅JVM夹具以反射安装只读计数列表包装原不可变children，断言零起点和两次真实PageTree.read正控制，原准备一次/独立fresh一次/歧义零提交及各控件断言不改。无生产、工作流或登记变化。用户已独立批准G07B page目录与迁移，但原第63节及89节规定A通过后实施B；修正版 CI49107120772 SUCCESS，G07B候选施工见上，G07C不施工。原始故障包仍未取得、设备NOT_RUN，暂不核销。工作流及main不改。
-
-## NAV-P2 通用事务动作消费与导航分离（固定候选 CI49105858423 SUCCESS；设备 NOT_RUN）
-
-- 用户独立批准唯一 `transactions/action/TransactionAction.kt` 同模块目录；基线 `c7d7bab04a31ad349aaae8a66d3ec943a889d3ec` CI49103707267 SUCCESS（架构、全模块及登记门禁、实际非法编译反证、双APK及签名交付成功，CodeQL原配置SKIPPED）。NAV-P1工程通过，设备未测。原ActionStep、Pending/Future、精确回执、tap/swipeUp/perform/submit原定义退出Navigation；五事务及ComponentReturn持有本地internal TransactionAction，消息直接消费且无navigation导入。PageTree/MessageInbox及页面确认保留原位。首次精确回执即退休关联；真实页面证明结束入口/返回及实际局部作业消费才退休相应局部引用，返回已确认清局部checkpoint；持久发送票据与独立回读保留，动作消费者不释放运行层预约、无新执行入口/全局状态/补偿/重试。真实调用侧仍8秒，统一 TRANSACTION_ACTION_RECEIPT 名称，不冒充物理期限。原保护与职责门禁等效迁移，新增A03实际8秒等待超时、迟到/错身份/重复/新ID/退休反例，登记原位；静态核查不等于实际CI。临时自动触发不改，正式合入前清除。设备NOT_RUN、原始故障包未定位，不核销。
-
-## NAV-P1 公共导航提交语义权威（候选 CI_PENDING；设备 NOT_RUN）
-
-- 基线 main `f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42`，原基线 CI49095336743 SUCCESS；独立 `work/public-navigation-20261213`。原处拆分预约前拒绝与预约后不确定，不增加恢复机制、等待、调度器或写权；原真实回执与排空、发送独立回读不变。原拒绝等待、同步回执与真实异步等待测试迁移，新增运行层五种引擎返回/异常组合、消息 worker 明确未受理及未知结果持久化/回读保护，登记原位更新。首次候选 960855f0748a71076276b844abf439224da0f4b8 CI49102763653 FAILURE：架构与OCR APK通过；job151044419635及151044484762均在 runtime:compileDebugKotlin 因 SubmissionUnknown 误声明于 Admission 而失败，后续模块测试/交付未完成。原位将声明移回 ActionResult，Admission 恢复基线原文，其他生产逻辑和测试不改。用户批准临时分支自动触发：仅在现有 workflow push.branches 加入 work/public-navigation-20261213，正式整合前必须恢复 main 原触发配置。修正版 286ad48a9b4f6a5df6f041cba66f7720d45bc05a CI49103249402 FAILURE：架构、主与OCR APK通过；job151045943804 的 :received-greetings:testDebugUnitTest 六项失败，12项中6项失败。共同 RoundHarness 在 submitAction 内同步交付精确 COMPLETED 回执，但 run 强制 WAIT_STARTED/WAIT_ENDED，与 NAV-P1 已到回执无需等待的合同冲突。原位迁移夹具：异步返回用测试门闩延迟真实回执至进入等待，保留原动作/租约/等待ID、8秒、开始终结结果及先于归还的完整断言；同步返回要求无等待且直接归还。原6项业务用例及登记、生产源码、工作流均不改。定向反查 NAVIGATION_RECEIPT/WAIT_STARTED/AWAIT_ACTION_RECEIPT 消费者，其他直接导航等待测试已迁移，app及runtime的独立等待与物理回执保护保留。固定候选 c7d7bab04a31ad349aaae8a66d3ec943a889d3ec CI49103707267 SUCCESS，原始导航故障包未定位，设备 NOT_RUN。禁止提前核销或进入 P2；保留以下并行工程历史及有效未结事项。
+- 基线 main `f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42`，固定专项生产候选 `8eed434848a71433b67c3ca5eddecb0e1126bf40`；E1完成，V1/V2/V3源码裁决。固定生产候选 8eed434848a71433b67c3ca5eddecb0e1126bf40 / CI49131297292 SUCCESS（五必需job通过，CodeQL原配置SKIPPED）；E1核验29份XML、709 Gradle用例零失败/错误/跳过，52 Python通过，登记755→761、零删除；四项非法访问编译拒绝及正常编译恢复，双APK签名/哈希与发布通过；App 26 DEX定向旧符号零残留（专项交接第110节）。
+- P1 CI49103707267、P2 CI49105858423、P3A CI49107120772、P3B CI49116198674、P4A CI49117388155、P4B CI49119530811、P4C CI49123061477、P5 CI49130012664、P6 CI49131297292 均SUCCESS；固定SHA与历史失败/修复证据留原台账及Git。26来源/10G/22B/40D/12N组级对账，非穷尽组合实证。
+- 退役旧混合提交、导航动作消费/页面定义/路径/返回适配、childOf及多余ComponentReturn许可；保留物理回执/排空、独立fresh、原有限等待、逐级结果、普通跨根交接及附近两段合同。V1组合排他、V2重复共享采集join及等待参数合理性（后续专项）、V3真实注册招呼持久CAS组合竞态、旧版新增反例未实跑、原始故障包未定位、设备NOT_RUN保留，不宣称原断言全部穷尽或历史故障核销。main整合CI_PENDING。
+- 用户授权正式整合；原main workflow blob `7569497222473b39052d3565e50efe7385109302` 精确恢复，生产与测试不再修改。其他专项检查点及核销索引原样保留；待main CI实际核验，不宣称正式APK设备验收完成。
 
 ## OCR 原生故障专项｜单元四（原候选 CI_SUCCESS；整合 CI_PENDING；设备 NOT_RUN）
 
