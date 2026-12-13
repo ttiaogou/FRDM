@@ -370,8 +370,8 @@ def ocr_module_boundaries(root):
                 method = re.search(r"(?ms)^    private fun exitQuarantinedProcess\([^\n]*\) \{.*?^    \}", source)
                 assert method is not None, "OCR process exit must belong to its private fault owner"
                 body = method.group()
-                markers = ("OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault)",
-                           "processExitMarker().createNewFile()", "if (!claimed)", "return",
+                markers = ("OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault, releaseUnusedExit = {",
+                           "processExitMarker().delete()", "processExitMarker().createNewFile()", "if (!claimed)", "return",
                            "android.os.Process.killProcess(android.os.Process.myPid())")
                 assert all(body.count(marker) == 1 for marker in markers), "OCR process exit must preserve fault identity, durable budget and self PID"
                 assert [body.index(marker) for marker in markers] == sorted(body.index(marker) for marker in markers), "OCR process exit admission order changed"

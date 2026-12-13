@@ -482,7 +482,11 @@ class OcrPluginService : Service() {
     /** The only authorized process exit. Never take engineLock or touch native resources here. */
     private fun exitQuarantinedProcess(requestId: String, fault: OcrEngineRecoveryGuard.Failure) {
         val claimed = synchronized(processExitBudgetLock) {
-            OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault) {
+            OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault, releaseUnusedExit = {
+                if (!runCatching { processExitMarker().delete() }.getOrDefault(false)) {
+                    logStage(requestId, "PROCESS_EXIT_BUDGET_RESET_FAILED", "reason=UNUSED_RESERVATION")
+                }
+            }) {
                 // Atomic creation survives process recreation. Any storage failure denies exit.
                 runCatching { processExitMarker().createNewFile() }.getOrDefault(false)
             }

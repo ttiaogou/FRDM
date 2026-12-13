@@ -110,10 +110,15 @@ internal class OcrEngineRecoveryGuard(
         fun claimProcessExit(
             processFailure: AtomicReference<Failure?>,
             fault: Failure,
+            releaseUnusedExit: () -> Unit,
             reserveExit: () -> Boolean,
         ): Boolean {
             if (fault.exitClaimed || processFailure.get() !== fault || !reserveExit()) return false
-            return processFailure.compareAndSet(fault, Failure(fault.reason, exitClaimed = true))
+            if (processFailure.compareAndSet(fault, Failure(fault.reason, exitClaimed = true))) return true
+            // Safe retirement won while the durable reservation was being acquired.
+            // Only our newly acquired reservation can be returned; never clear another fault's budget.
+            releaseUnusedExit()
+            return false
         }
 
         // Model preparation (including bundled asset install/hash) and native engine
