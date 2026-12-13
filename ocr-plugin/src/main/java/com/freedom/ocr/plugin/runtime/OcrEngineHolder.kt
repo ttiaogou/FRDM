@@ -123,12 +123,12 @@ internal class OcrEngineHolder(
     }
 
     /** Called under the service engine lock only after the failed inference has returned. */
-    fun isolateAfterTimeout(acquisition: Acquisition): Boolean =
+    fun retireTimedOutAcquisition(acquisition: Acquisition, reason: String): Boolean =
         synchronized(lock) {
             check(cachedEngine === acquisition.engine && engineCreateCount == acquisition.creationCount) {
                 "Timed-out OCR acquisition is not the current engine"
             }
-            runCatching { releaseLocked("INFERENCE_TIMEOUT") }.isSuccess
+            runCatching { releaseLocked(reason) }.isSuccess
         }
 
     private fun releaseLocked(reason: String) {
