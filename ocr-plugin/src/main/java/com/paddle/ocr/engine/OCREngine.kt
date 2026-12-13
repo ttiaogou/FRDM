@@ -14,35 +14,31 @@
 
 package com.paddle.ocr.engine
 
-import android.content.Context
 import android.graphics.Bitmap
 import com.paddle.ocr.EngineConfig
 import com.paddle.ocr.PaddleOCRConfig
 import com.paddle.ocr.model.ModelConfig
-import com.paddle.ocr.model.OCRError
 import com.paddle.ocr.model.OCRResult
 import com.paddle.ocr.postprocess.BoxSorter
 import com.paddle.ocr.postprocess.QuadTextCrop
 import com.paddle.ocr.util.BitmapUtils
+import java.io.File
 
 class OCREngine(
-    context: Context,
     private val config: PaddleOCRConfig,
     engineConfig: EngineConfig,
-    detModelAsset: String = "models/det/inference.onnx",
-    recModelAsset: String = "models/rec/inference.onnx",
-    recConfigAsset: String = "models/rec/inference.yml",
+    detModel: File,
+    recModel: File,
+    recConfig: File,
 ) {
-    private val ortManager = ORTSessionManager(context, engineConfig)
+    private val ortManager = ORTSessionManager(engineConfig)
     private val detectionEngine: DetectionEngine
     private val recognitionEngine: RecognitionEngine
-    val coldLoadTimeMs: Long get() = ortManager.coldLoadTimeMs
 
     init {
         val configured = try {
-            ortManager.loadModels(detModelAsset, recModelAsset)
-            val recModelConfig = ModelConfig.parse(context, recConfigAsset)
-            recModelConfig
+            ortManager.loadModels(detModel, recModel)
+            ModelConfig.parse(recConfig)
         } catch (t: Throwable) {
             try {
                 ortManager.release()
@@ -56,45 +52,20 @@ class OCREngine(
         recognitionEngine = RecognitionEngine(ortManager, configured.characterList)
     }
 
-    // Freedom adaptation: only the request's detection resize limit changes here.
-    fun run(
-        bitmap: Bitmap,
-        detMaxSideLimit: Int? = null,
-        requestId: String = "sdk-bitmap",
-        inferenceStartedAtMs: Long? = null
-    ): OCREngineResult =
-        run(
-            bitmap, detMaxSideLimit, requestId,
-            OcrInferenceDeadline(
-                android.os.SystemClock::elapsedRealtime,
-                startedAtMs = inferenceStartedAtMs ?: android.os.SystemClock.elapsedRealtime(),
-            )
-        )
-
     internal fun run(
         bitmap: Bitmap,
-        detMaxSideLimit: Int?,
+        detMaxSideLimit: Int,
         requestId: String,
         inferenceDeadline: OcrInferenceDeadline,
     ): OCREngineResult =
         ortManager.withInferenceDeadline(requestId, inferenceDeadline) {
             val srcMat = BitmapUtils.bitmapToBGRMat(bitmap)
-            runWithOwnedMat(srcMat, detMaxSideLimit ?: config.detMaxSideLimit)
-        }
-
-    fun run(imageBytes: ByteArray): OCREngineResult =
-        ortManager.withInferenceDeadline("sdk-bytes") {
-            val srcMat = BitmapUtils.imdecodeBGR(imageBytes)
-            if (srcMat.empty()) {
-                closeOcrNativeResource("SOURCE_MAT") { srcMat.release() }
-                throw OCRError.InvalidImage()
-            }
-            runWithOwnedMat(srcMat)
+            runWithOwnedMat(srcMat, detMaxSideLimit)
         }
 
     private fun runWithOwnedMat(
         srcMat: org.opencv.core.Mat,
-        detMaxSideLimit: Int = config.detMaxSideLimit,
+        detMaxSideLimit: Int,
     ): OCREngineResult {
         var primaryFailure: Throwable? = null
         return try {

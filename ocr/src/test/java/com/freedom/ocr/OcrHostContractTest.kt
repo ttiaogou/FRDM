@@ -942,10 +942,12 @@ class OcrHostContractTest {
         assertEquals(timeoutKinds, OcrPluginFailureKind.entries.filter { it.isOcrTimeoutKind() }.toSet())
         assertTrue(OcrPluginFailureKind.BINDER_DIED.isRetryableOcrConnectionBindFailure())
         assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryableOcrConnectionBindFailure())
-        assertTrue(isColdLoadTimeoutSignal(IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)))
-        assertFalse(isColdLoadTimeoutSignal(IllegalStateException("cold load timeout")))
-        assertTrue(isNativeInferenceTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL)))
-        assertFalse(isNativeInferenceTimeoutSignal(IllegalStateException("native timeout")))
+        assertEquals(OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+            ocrPluginFailureKindFromSignal(IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)))
+        assertNull(ocrPluginFailureKindFromSignal(IllegalStateException("cold load timeout")))
+        assertEquals(OcrPluginFailureKind.OCR_NO_PROGRESS,
+            ocrPluginFailureKindFromSignal(IllegalStateException(OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL)))
+        assertNull(ocrPluginFailureKindFromSignal(IllegalStateException("native timeout")))
     }
 
     @Test

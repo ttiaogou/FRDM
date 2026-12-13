@@ -11,7 +11,7 @@ internal class OcrEngineRecoveryGuard(
     private val nowMs: () -> Long,
     private val escalate: (String) -> Unit,
     private val phase: Phase = Phase.INFERENCE,
-    private var inferenceDeadline: OcrInferenceDeadline? = null,
+    private val inferenceDeadline: OcrInferenceDeadline? = null,
 ) {
     enum class Phase { INFERENCE, COLD_LOAD }
 
@@ -32,12 +32,6 @@ internal class OcrEngineRecoveryGuard(
         escalate(reason)
         return true
     }
-
-    fun observeInferenceDeadline(deadline: OcrInferenceDeadline) =
-        synchronized(lock) {
-            check(phase == Phase.INFERENCE && inferenceDeadline == null)
-            inferenceDeadline = deadline
-        }
 
     fun escalateReleaseFailure(): Boolean = escalateOnce("ENGINE_RELEASE_FAILED")
 

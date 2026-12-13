@@ -2,26 +2,18 @@
 // Licensed under the Apache License, Version 2.0.
 package com.paddle.ocr.model
 
-import android.content.Context
 import com.paddle.ocr.util.YamlUtils
 import java.io.File
 
-/** PaddleOCR character dictionary loader with support for an app-private downloaded YAML file. */
+/** PaddleOCR character dictionary from the plugin manager's verified private model file. */
 data class ModelConfig(
     val characterList: List<String>,
 ) {
     companion object {
-        fun parse(
-            context: Context,
-            assetPath: String
-        ): ModelConfig {
+        fun parse(file: File): ModelConfig {
+            val assetPath = file.absolutePath
             val content = try {
-                val file = File(assetPath)
-                if (file.isAbsolute && file.isFile) file.readText()
-                else context.assets
-                    .open(assetPath)
-                    .bufferedReader()
-                    .use { it.readText() }
+                file.readText()
             } catch (t: Throwable) {
                 throw OCRError.ConfigParseFailed(assetPath, t)
             }

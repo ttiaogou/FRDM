@@ -18,8 +18,8 @@ object OpenCVUtils {
     private var initialized = false
 
     @Synchronized
-    fun init(context: Context): Boolean {
-        if (initialized) return true
+    fun init(context: Context) {
+        if (initialized) return
 
         val appContext = context.applicationContext
         val nativeLibraryDir = appContext.applicationInfo.nativeLibraryDir
@@ -47,7 +47,6 @@ object OpenCVUtils {
                 LOG_TAG,
                 "OPENCV_LOAD_SUCCESS;loader=OpenCVLoader.initLocal;abi=${Build.SUPPORTED_ABIS.joinToString(",")}",
             )
-            return true
         } catch (failure: Throwable) {
             Log.e(
                 LOG_TAG,

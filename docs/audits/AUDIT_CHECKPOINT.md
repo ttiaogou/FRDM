@@ -1,6 +1,13 @@
 # Main 检查点
 
-## 当前专项｜PLG-F05-D1 引擎释放与生命周期交错治理（候选，CI_PENDING）
+## 当前专项｜PLG-F05-D2～D4 统一治理闭环（候选，CI_PENDING）
+
+- 仓库 ttiaogou/FRDM；候选 codex/plg-main-20261212；固定基线 bd4b2f5b7577b8926da14a04d11381892d2b00a2，D1 CI49076960412 SUCCESS（架构、全登记回归、双APK构建及校验上传成功，CodeQL skipped）；Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec 不动。
+- PLG-F05-D2～D4：同一施工单位完成剩余必要性裁决及定向反查；固定候选 bd4b2f5b 的196个受版本控制源码/测试/工程文件读取0失败，固定生成SDK20源文件均读回；旧多插件扫描/版本选择/空闲解绑/请求重放/混合诊断状态/旧主版本门禁/创建次数释放门禁未见生产残留，负向测试、实际v1合同保留。人工核验合成只读预览依据原需求保留，不宣称真实样本已实现。退役宿主两个仅测试使用的超时包装、无实例的冷加载异常类、测试专属deadline后置注入、重复固定服务查询、独立APK内未消费的SDK通用create/recognize/字节数组入口及默认资源/asset回退、无消费者冷加载getter、OpenCV恒true返回。实际文件由原model manager传入，真实deadline、原生清理、真实推理算法不变。修复选择图预览构造Throwable及Handler拒绝投递后的Bitmap释放、BUSY/退休Binder拒绝时附带诊断FD关闭。原A08文件新增1项实际文件字典回归，原超时及硬guard测试直接使用真实分类/构造，既有架构门禁增加反例；无新文件/模块/状态机/线程/恢复策略，CI_PENDING，真机NOT_RUN。
+- 九项自检：根因/职责/前置/依赖/副作用/复用/预留/防御性源级核对；完整闭环工程CI_PENDING、真实平台NOT_RUN，生成源定向查阅不等同本地生成或DEX核验。F06复核最终完整树、双APK、测试登记及所有已知限制；不提前核销，不合入Main。
+- 原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 记录完整裁决、保留项及验证边界。
+
+## 既有专项｜PLG-F05-D1 引擎释放与生命周期交错治理（候选，CI_PENDING）
 
 - 仓库 ttiaogou/FRDM；候选 codex/plg-main-20261212；固定基线 811605e6883bfce28aa675a56ad8d687ad9cca58，F05-C CI49075552393 SUCCESS；Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec 未修改。
 - PLG-F05-D1：修复解绑/销毁发生在首次引擎创建期间因 creationCount 变化跳过释放，以及图片解码跨退休代次后重新加载引擎；原生命周期令牌改为绑定事实的不可复用身份，解码前捕获、engineLock 内取得模型/引擎前复核；生命周期释放仅按自身当前退休令牌及原安全隔离事实裁决。原物理请求槽和引擎锁移至插件进程唯一实例，避免服务重建与共享模型目录/原生调用交错；各服务仍只释放自己的 holder。保留实际推理退出/Bitmap 清理前占用、原 watchdog、失败隔离、签名及 IPC 合同；未新增恢复任务或重试。原 A08 文件新增2项生命周期身份回归，原架构检测新增反例；CI_PENDING，真机 NOT_RUN。

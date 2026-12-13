@@ -432,6 +432,8 @@ def ocr_ui_boundary(root):
     selected = re.search(r"(?ms)^    fun onImageSelected\(uri: Uri\?\) \{.*?^    \}", source)
     assert selected is not None and "startRecognition(bitmap, token)" in selected.group(), \
         "A successfully decoded selection must submit OCR directly"
+    assert "catch (failure: Throwable)" in selected.group() and "bitmap.recycle()" in selected.group(), "Preview construction failure must release the decoded bitmap"
+    assert "if (!mainHandler.post {" in selected.group() and "}) decoded.getOrNull()?.let { (bitmap, preview) -> bitmap.recycle(); preview.recycle() }" in selected.group(), "Undelivered image results must release both bitmaps"
     assert "formatOcrRecognitionResult(lines, elapsed)" in source and "识别耗时" in source, \
         "OCR UI must show actual result and elapsed time"
 
@@ -848,11 +850,11 @@ def observation(root):
     request_slot = ocr_plugin.split("internal class OcrPluginRequestSlot", 1)[1].split("class OcrPluginService", 1)[0]
     assert "AtomicBoolean(false)" in request_slot and "compareAndSet(false, true)" in request_slot, "Plugin OCR requests need immediate single-slot admission"
     detect_request = ocr_plugin.split("private fun detectInternal(", 1)[1].split("override fun onBind(", 1)[0]
-    assert "if (!requestSlot.tryEnter()) {" in detect_request, "Busy plugin calls must not wait or decode input"
-    busy_rejection_start = detect_request.index("if (!requestSlot.tryEnter()) {")
+    assert "if (epoch == null || !requestSlot.tryEnter()) {" in detect_request, "Busy or retired plugin calls must not wait or decode input"
+    busy_rejection_start = detect_request.index("if (epoch == null || !requestSlot.tryEnter()) {")
     busy_rejection_end = detect_request.index("OcrImageFdDecoder.decode", busy_rejection_start)
     busy_rejection = detect_request[busy_rejection_start:busy_rejection_end]
-    assert "runCatching { imageFd.close() }" in busy_rejection and "throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)" in busy_rejection, "Busy plugin calls must release their incoming FD and return immediately"
+    assert "runCatching { imageFd.close() }" in busy_rejection and "Log.closeRejectedRequest(options.extras)" in busy_rejection and "throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)" in busy_rejection, "Busy plugin calls must release both incoming FDs and return immediately"
     assert "requestSlot.leave()" in detect_request and "finally" in detect_request, "Plugin OCR slot must release only after physical request cleanup"
     assert "synchronized(imageRequestLock)" not in ocr_plugin, "Plugin OCR requests must not queue on a monitor"
     release_flow = ocr_plugin.split("private fun scheduleLifecycleRelease(", 1)[1].split("private fun releaseEngineWithRecovery(", 1)[0]
@@ -876,6 +878,7 @@ def observation(root):
     relay = code_without_comments((root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt").read_text(encoding="utf-8"))
     ort = code_without_comments((root / "ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt").read_text(encoding="utf-8"))
     assert 'journals[requestId]?.append("WARN", message())' in relay, "Native termination start evidence must only build for its existing request pipe"
+    assert "fun closeRejectedRequest(extras: Bundle?)" in relay and "requestDescriptor(extras)?.close()" in relay, "Rejected requests must close their received diagnostic descriptor"
     assert "Log.deadlineSignalStarting(requestId) {" in ort, "Native termination start must defer pipe-only formatting"
     assert "options.setTerminate(true)" in ort, "Preserve actual native termination"
     assert "includeResultPerformance = options.extras?.getBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true) ?: true" in ocr_plugin, "Legacy OCR callers must retain the existing optional result metadata"

@@ -47,6 +47,23 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertFalse((verify.ROOT / "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt").exists())
         plugin = (verify.ROOT / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt").read_text(encoding="utf-8")
         self.assertNotIn("AutoJs6 plugin API", plugin)
+        self.assertNotIn("refreshServiceInfo", host)
+        self.assertEqual(host.count("getServiceInfo("), 2)  # Android API variants in the single fixed query.
+        self.assertNotIn("isNativeInferenceTimeoutSignal", manager)
+        self.assertNotIn("isColdLoadTimeoutSignal", manager)
+        self.assertNotIn("OcrColdLoadTimeout", plugin)
+        sdk = verify.ROOT / "ocr-plugin/src/main/java/com/paddle/ocr"
+        paddle = (sdk / "PaddleOCR.kt").read_text(encoding="utf-8")
+        engine = (sdk / "engine/OCREngine.kt").read_text(encoding="utf-8")
+        ort = (sdk / "engine/ORTSessionManager.kt").read_text(encoding="utf-8")
+        model = (sdk / "model/ModelConfig.kt").read_text(encoding="utf-8")
+        self.assertEqual(paddle.count("suspend fun create("), 1)
+        self.assertNotIn("suspend fun recognize(", paddle)
+        self.assertIn("recognizeWithDeadline(", paddle)
+        self.assertNotIn("sdk-bitmap", engine)
+        self.assertNotIn("sdk-bytes", engine)
+        self.assertNotIn("context.assets", ort + model)
+        self.assertIn("deadline: OcrInferenceDeadline,", ort)
 
     def test_ocr_image_selection_is_the_single_direct_recognition_entry(self):
         import shutil
@@ -61,6 +78,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             original.replace("manager.connectionStatus()", "manager.preflight()", 1),
             original.replace('filledAction(context, "选择图片并识别"', 'filledAction(context, "开始 OCR 识别"'),
             original.replace("        beginImageSelection()\n    }", "        updateTestControls()\n    }", 1),
+            original.replace("}) decoded.getOrNull()?.let { (bitmap, preview) -> bitmap.recycle(); preview.recycle() }", "}) Unit", 1),
+            original.replace("catch (failure: Throwable)", "catch (failure: Exception)", 1),
         ):
             target.write_text(invalid, encoding="utf-8")
             with self.subTest(source=invalid), self.assertRaises(AssertionError):
@@ -938,7 +957,11 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
              "OcrPluginContract.EXTRA_QUAD,", '"removed_quad",'),
             ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
-             "if (!requestSlot.tryEnter()) {", "if (false) {"),
+             "if (epoch == null || !requestSlot.tryEnter()) {", "if (false) {"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
+             "Log.closeRejectedRequest(options.extras)", "Unit"),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt",
+             "requestDescriptor(extras)?.close()", "Unit"),
             ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
              "requestSlot.leave()", "requestSlot.release()"),
             ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",

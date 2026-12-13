@@ -503,6 +503,7 @@
             "pluginRequestSlotRejectsBusyCallsWithoutBlockingOrReleasingCurrentOwner",
             "retiredBindingRejectsLateDecodedRequestAndKeepsReleaseCurrent",
             "rebindInvalidatesOnlyOldReleaseAndOldRequestEpochs",
+            "characterDictionaryReadsOnlySuppliedModelFile",
             "incompleteOrWrongBundledUpdateDoesNotReplaceInstalledModel",
             "interruptedModelPromotionRestoresValidPreviousFiles",
             "lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun",

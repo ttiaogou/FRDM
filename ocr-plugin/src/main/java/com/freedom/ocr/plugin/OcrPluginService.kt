@@ -99,12 +99,10 @@ class OcrPluginService : Service() {
             options: OcrOptions,
             includeResultPerformance: Boolean,
         ): MutableList<OcrResult> {
-            val epoch = lifecycle.requestEpoch() ?: run {
+            val epoch = lifecycle.requestEpoch()
+            if (epoch == null || !requestSlot.tryEnter()) {
                 runCatching { imageFd.close() }
-                throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)
-            }
-            if (!requestSlot.tryEnter()) {
-                runCatching { imageFd.close() }
+                Log.closeRejectedRequest(options.extras)
                 throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)
             }
             try {
@@ -154,8 +152,6 @@ class OcrPluginService : Service() {
                                 // Stable IllegalStateException signal; the AIDL/Parcelable layout is unchanged.
                                 throw IllegalStateException(failure.message ?: OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)
                             }
-                            failure is OcrColdLoadTimeout ->
-                                throw IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)
                             failure is OcrNativeCleanupFailure ->
                                 throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
                             failure is IllegalArgumentException ->
@@ -417,8 +413,6 @@ class OcrPluginService : Service() {
             throw failure
         }
     }
-
-    private class OcrColdLoadTimeout : IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)
 
     private fun recoveryFailureSignal(reason: String?): String =
         when {

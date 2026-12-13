@@ -20,14 +20,22 @@ internal object OcrPluginDiagnosticRelay {
     private val requestPattern = Regex("(?:^|[; ])requestId=([^; ]+)")
 
     @Suppress("DEPRECATION")
+    private fun requestDescriptor(extras: Bundle?): ParcelFileDescriptor? =
+        runCatching {
+            extras?.getParcelable<ParcelFileDescriptor>(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD)
+        }.getOrNull()
+
+    /** A rejected Binder request still owns the diagnostic FD received in its options. */
+    fun closeRejectedRequest(extras: Bundle?) {
+        runCatching { requestDescriptor(extras)?.close() }
+    }
+
     fun <T> withRequest(
         requestId: String,
         extras: Bundle?,
         block: () -> T
     ): T {
-        val descriptor = runCatching {
-            extras?.getParcelable<ParcelFileDescriptor>(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD)
-        }.getOrNull() ?: return block()
+        val descriptor = requestDescriptor(extras) ?: return block()
         val journal = runCatching {
             val fd = descriptor.fileDescriptor
             Os.fcntlInt(fd, OsConstants.F_SETFL, Os.fcntlInt(fd, OsConstants.F_GETFL, 0) or OsConstants.O_NONBLOCK)

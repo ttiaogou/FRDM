@@ -66,6 +66,22 @@ class OcrPluginRuntimeProtectionTest {
         assertNull(lifecycle.requestEpoch())
     }
 
+    @Test
+    fun characterDictionaryReadsOnlySuppliedModelFile() {
+        val directory = Files.createTempDirectory("ocr-dictionary").toFile()
+        try {
+            val dictionary = File(directory, "inference.yml")
+            dictionary.writeText("PostProcess:\n  character_dict:\n    - A\n    - B\n")
+            assertEquals(listOf("A", "B", " "), com.paddle.ocr.model.ModelConfig.parse(dictionary).characterList)
+            assertTrue(dictionary.delete())
+            assertThrows(com.paddle.ocr.model.OCRError.ConfigParseFailed::class.java) {
+                com.paddle.ocr.model.ModelConfig.parse(dictionary)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun bundledSpec(path: String, text: String) = BundledModelFile(
         path, text.toByteArray().size.toLong(),
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) },
@@ -454,7 +470,7 @@ class OcrEngineRecoveryGuardTest {
         val failure = AtomicReference<Throwable?>()
         val deadline = OcrInferenceDeadline(clock::get)
         deadline.setTerminationHandler { entered.countDown(); release.await() }
-        val guard = OcrEngineRecoveryGuard(0, clock::get, { escalated.incrementAndGet() }).apply { observeInferenceDeadline(deadline) }
+        val guard = OcrEngineRecoveryGuard(0, clock::get, { escalated.incrementAndGet() }, inferenceDeadline = deadline)
         clock.set(5_000)
         val terminator = thread(isDaemon = true) { deadline.requestTerminationIfDue() }
         var owner: Thread? = null
@@ -702,9 +718,7 @@ class OcrEngineRecoveryGuardTest {
         val signals = AtomicInteger()
         val escalations = AtomicInteger()
         val deadline = OcrInferenceDeadline(clock::get, terminate = { signals.incrementAndGet() })
-        val guard = OcrEngineRecoveryGuard(0L, clock::get, { escalations.incrementAndGet() }).apply {
-            observeInferenceDeadline(deadline)
-        }
+        val guard = OcrEngineRecoveryGuard(0L, clock::get, { escalations.incrementAndGet() }, inferenceDeadline = deadline)
         for (sequence in 1L..3L) {
             clock.set(sequence * 4_000L)
             check(deadline.recordCompletedProgress(sequence, "recognition"))
@@ -728,7 +742,7 @@ class OcrEngineRecoveryGuardTest {
         val guard = OcrEngineRecoveryGuard(0L, clock::get, { reason ->
             check(reason == "EXIT_GRACE_EXPIRED")
             escalations.incrementAndGet()
-        }).apply { observeInferenceDeadline(deadline) }
+        }, inferenceDeadline = deadline)
         clock.set(4_000L)
         check(deadline.recordCompletedProgress(1L, "recognition"))
         clock.set(6_000L)
@@ -752,9 +766,7 @@ class OcrEngineRecoveryGuardTest {
         val signals = AtomicInteger()
         val escalations = AtomicInteger()
         val deadline = OcrInferenceDeadline(clock::get, terminate = { signals.incrementAndGet() })
-        val guard = OcrEngineRecoveryGuard(0L, clock::get, { escalations.incrementAndGet() }).apply {
-            observeInferenceDeadline(deadline)
-        }
+        val guard = OcrEngineRecoveryGuard(0L, clock::get, { escalations.incrementAndGet() }, inferenceDeadline = deadline)
         // Reproduce the ocr-78 guard delay, without pretending to reproduce Android scheduling.
         clock.set(58_883L)
         check(guard.escalateIfDue())

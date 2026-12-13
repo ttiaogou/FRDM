@@ -68,17 +68,6 @@ internal fun ocrPluginFailureKindFromSignal(failure: Exception): OcrPluginFailur
     }
 }
 
-internal fun isNativeInferenceTimeoutSignal(failure: Exception): Boolean =
-    ocrPluginFailureKindFromSignal(failure) in setOf(
-        OcrPluginFailureKind.OCR_TIMEOUT,
-        OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
-        OcrPluginFailureKind.OCR_NO_PROGRESS,
-        OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
-    )
-
-internal fun isColdLoadTimeoutSignal(failure: Exception): Boolean =
-    ocrPluginFailureKindFromSignal(failure) == OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT
-
 private fun Exception.asOcrPluginException(): OcrPluginException {
     if (this is OcrPluginException) return this
     if (this is DeadObjectException) return OcrPluginException(

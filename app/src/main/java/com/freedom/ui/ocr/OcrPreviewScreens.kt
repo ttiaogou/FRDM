@@ -418,12 +418,12 @@ class OcrPreviewScreens(
                 val bitmap = decodeSelectedImage(uri)
                 try {
                     bitmap to createPreviewBitmap(bitmap)
-                } catch (failure: Exception) {
+                } catch (failure: Throwable) {
                     bitmap.recycle()
                     throw failure
                 }
             }
-            mainHandler.post {
+            if (!mainHandler.post {
                 if (!isTestCurrent(token)) {
                     decoded.getOrNull()?.let { (bitmap, preview) -> bitmap.recycle(); preview.recycle() }
                     return@post
@@ -446,7 +446,7 @@ class OcrPreviewScreens(
                     testStatus?.text = failure.message ?: "无法读取所选图片。"
                 })
                 updateTestControls()
-            }
+            }) decoded.getOrNull()?.let { (bitmap, preview) -> bitmap.recycle(); preview.recycle() }
         }
     }
 

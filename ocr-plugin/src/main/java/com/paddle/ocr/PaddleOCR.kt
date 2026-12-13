@@ -14,7 +14,6 @@
 
 package com.paddle.ocr
 
-import android.content.Context
 import android.graphics.Bitmap
 import com.paddle.ocr.engine.OCREngine
 import com.paddle.ocr.engine.OCREngineResult
@@ -22,83 +21,34 @@ import com.paddle.ocr.model.OCRRunResult
 import com.paddle.ocr.model.OCRError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class PaddleOCR private constructor(
     private val engine: OCREngine,
 ) {
-    /** Time spent loading ONNX models (milliseconds). */
-    val coldLoadTimeMs: Long get() = engine.coldLoadTimeMs
-
     companion object {
-        suspend fun create(context: Context): PaddleOCR {
-            val appContext = context.applicationContext
-            return withContext(Dispatchers.IO) {
-                val engine = OCREngine(appContext, PaddleOCRConfig(), EngineConfig())
-                PaddleOCR(engine)
-            }
-        }
-
         suspend fun create(
-            context: Context,
-            config: PaddleOCRConfig,
-            engineConfig: EngineConfig = EngineConfig(),
-        ): PaddleOCR {
-            val appContext = context.applicationContext
-            return withContext(Dispatchers.IO) {
-                val engine = OCREngine(appContext, config, engineConfig)
-                PaddleOCR(engine)
-            }
-        }
-
-        suspend fun create(
-            context: Context,
             config: PaddleOCRConfig,
             engineConfig: EngineConfig,
-            detModelAssetPath: String,
-            recModelAssetPath: String,
-            recConfigAssetPath: String,
+            detModel: File,
+            recModel: File,
+            recConfig: File,
         ): PaddleOCR {
-            val appContext = context.applicationContext
             return withContext(Dispatchers.IO) {
-                val engine = OCREngine(
-                    appContext, config, engineConfig,
-                    detModelAsset = detModelAssetPath,
-                    recModelAsset = recModelAssetPath,
-                    recConfigAsset = recConfigAssetPath,
-                )
+                val engine = OCREngine(config, engineConfig, detModel, recModel, recConfig)
                 PaddleOCR(engine)
             }
         }
-    }
-
-    // Freedom adaptation: per-image resize limit, without rebuilding the ONNX sessions.
-    suspend fun recognize(
-        bitmap: Bitmap,
-        detMaxSideLimit: Int? = null,
-        requestId: String = "sdk-bitmap",
-        inferenceStartedAtMs: Long? = null
-    ): OCRRunResult {
-        if (bitmap.width == 0 || bitmap.height == 0) {
-            throw OCRError.InvalidImage()
-        }
-        return recognizeResult { engine.run(bitmap, detMaxSideLimit, requestId, inferenceStartedAtMs) }
     }
 
     internal suspend fun recognizeWithDeadline(
         bitmap: Bitmap,
-        detMaxSideLimit: Int?,
+        detMaxSideLimit: Int,
         requestId: String,
         inferenceDeadline: com.paddle.ocr.engine.OcrInferenceDeadline,
     ): OCRRunResult {
         if (bitmap.width == 0 || bitmap.height == 0) throw OCRError.InvalidImage()
         return recognizeResult { engine.run(bitmap, detMaxSideLimit, requestId, inferenceDeadline) }
-    }
-
-    suspend fun recognize(imageBytes: ByteArray): OCRRunResult {
-        if (imageBytes.isEmpty()) {
-            throw OCRError.InvalidImage()
-        }
-        return recognizeResult { engine.run(imageBytes) }
     }
 
     private suspend fun recognizeResult(runEngine: () -> OCREngineResult): OCRRunResult {

@@ -74,7 +74,7 @@ internal class OcrEngineHolder(
             val openCvStartedAt = SystemClock.elapsedRealtime()
             Log
                 .i(LOG_TAG, "OCR_ENGINE_STAGE stage=OPENCV_INIT_START;modelId=${files.modelId};pid=${android.os.Process.myPid()};thread=${Thread.currentThread().name}")
-            val openCvReady = try {
+            try {
                 OpenCVUtils.init(appContext)
             } catch (failure: Throwable) {
                 Log.e(
@@ -91,24 +91,18 @@ internal class OcrEngineHolder(
                 )
             }
             Log
-                .i(LOG_TAG, "OCR_ENGINE_STAGE stage=OPENCV_INIT_END;success=$openCvReady;durationMs=${SystemClock.elapsedRealtime() - openCvStartedAt}")
-            check(openCvReady) {
-                "OCR 插件中的 OpenCV 运行库初始化失败；abi=${android.os.Build.SUPPORTED_ABIS.joinToString(",")};" +
-                    "nativeLibraryDir=${appContext.applicationInfo.nativeLibraryDir}"
-            }
-
+                .i(LOG_TAG, "OCR_ENGINE_STAGE stage=OPENCV_INIT_END;success=true;durationMs=${SystemClock.elapsedRealtime() - openCvStartedAt}")
             val createStartedAt = SystemClock.elapsedRealtime()
             Log
                 .i(LOG_TAG, "OCR_ENGINE_STAGE stage=PADDLE_CREATE_START;modelId=${files.modelId};version=${files.version};threads=${key.threads}")
             val created = try {
                 runBlocking(Dispatchers.IO) {
                     PaddleOCR.create(
-                        context = appContext,
                         config = key.config,
                         engineConfig = EngineConfig(numThreads = key.threads),
-                        detModelAssetPath = files.detectionModel.absolutePath,
-                        recModelAssetPath = files.recognitionModel.absolutePath,
-                        recConfigAssetPath = files.recognitionConfig.absolutePath,
+                        detModel = files.detectionModel,
+                        recModel = files.recognitionModel,
+                        recConfig = files.recognitionConfig,
                     )
                 }
             } catch (failure: Throwable) {

@@ -226,8 +226,11 @@ internal class OcrPluginHost(
         installationFailure(plugin) ?: if (!plugin.isConnectionCurrent()) OcrPluginFailureKind.BINDER_DIED else null
 
     private fun installationFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? {
-        val currentService = refreshServiceInfo(plugin.descriptor.serviceInfo)
-            ?: return OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
+        val currentService = try {
+            queryOcrService()
+        } catch (failure: Exception) {
+            return failure.toOcrPluginFailureKind()
+        } ?: return OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
         serviceIneligibility(currentService)?.let { return it.kind }
         if (!plugin.isInstallationCurrent()) return OcrPluginFailureKind.BIND_REJECTED
         return null
@@ -276,8 +279,11 @@ internal class OcrPluginHost(
         if (proxy.registrationGeneration != plugin.registrationGeneration || !plugin.isProxyCurrent(proxy)) {
             return OcrPluginException("OCR Binder 代理代次已退休", failureKind = OcrPluginFailureKind.BINDER_DIED)
         }
-        val currentService = refreshServiceInfo(plugin.descriptor.serviceInfo, onDiagnostic)
-            ?: return OcrPluginException("OCR 服务组件已不可见或已卸载", failureKind = OcrPluginFailureKind.SERVICE_NOT_DISCOVERED)
+        val currentService = try {
+            queryOcrService(onDiagnostic)
+        } catch (failure: Exception) {
+            return OcrPluginException("OCR 固定服务信息复核失败", failure, failure.toOcrPluginFailureKind())
+        } ?: return OcrPluginException("OCR 服务组件已不可见或已卸载", failureKind = OcrPluginFailureKind.SERVICE_NOT_DISCOVERED)
         serviceIneligibility(currentService)?.let {
             return OcrPluginException(it.message, failureKind = it.kind)
         }
@@ -334,28 +340,6 @@ internal class OcrPluginHost(
         } catch (failure: SecurityException) {
             onDiagnostic?.invoke("OCR_FIXED_SERVICE_QUERY_DENIED component=${component.flattenToShortString()}")
             throw OcrPluginUnavailableException("系统拒绝查询 Freedom OCR 固定服务组件", OcrPluginFailureKind.PERMISSION_DENIED, failure)
-        }
-    }
-
-    private fun refreshServiceInfo(
-        candidate: ServiceInfo,
-        onDiagnostic: ((String) -> Unit)? = null,
-    ): ServiceInfo? {
-        val component = ComponentName(candidate.packageName, candidate.name)
-        return try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                appContext.packageManager
-                    .getServiceInfo(component, PackageManager.ComponentInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong()))
-            } else {
-                @Suppress("DEPRECATION")
-                appContext.packageManager.getServiceInfo(component, PackageManager.MATCH_DISABLED_COMPONENTS)
-            }
-        } catch (error: Exception) {
-            onDiagnostic?.invoke(
-                "OCR_SERVICE_INFO_REFRESH_FAILED component=${component.flattenToShortString()};" +
-                    "type=${error.javaClass.simpleName};message=${error.message ?: "无异常消息"}"
-            )
-            null
         }
     }
 

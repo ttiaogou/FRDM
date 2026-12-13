@@ -5,7 +5,6 @@ package com.paddle.ocr.engine
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import android.content.Context
 import android.os.SystemClock
 import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log
 import com.paddle.ocr.EngineConfig
@@ -16,7 +15,6 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 
 /** PaddleOCR ONNX session manager with support for app-private external model files. */
 class ORTSessionManager(
-    private val context: Context,
     private val config: EngineConfig,
 ) {
     private var env: OrtEnvironment? = null
@@ -37,7 +35,7 @@ class ORTSessionManager(
 
     internal fun <T> withInferenceDeadline(
         requestId: String,
-        deadline: OcrInferenceDeadline = OcrInferenceDeadline(SystemClock::elapsedRealtime),
+        deadline: OcrInferenceDeadline,
         run: () -> T,
     ): T {
         check(activeRequest == null) { "OCR engine already has an inference owner" }
@@ -137,8 +135,8 @@ class ORTSessionManager(
         private set
 
     fun loadModels(
-        detAssetPath: String,
-        recAssetPath: String
+        detModel: File,
+        recModel: File
     ) {
         val loadStart = SystemClock.elapsedRealtime()
         env = OrtEnvironment.getEnvironment()
@@ -148,8 +146,8 @@ class ORTSessionManager(
             opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             opts.setIntraOpNumThreads(config.numThreads)
             val ortEnv = env ?: throw OCRError.ModelLoadFailed("OCR", Exception("Environment not initialized"))
-            val detBytes = timedLoadStage("DETECTION_FILE_READ") { readModel(detAssetPath) }
-            val recBytes = timedLoadStage("RECOGNITION_FILE_READ") { readModel(recAssetPath) }
+            val detBytes = timedLoadStage("DETECTION_FILE_READ") { readModel(detModel) }
+            val recBytes = timedLoadStage("RECOGNITION_FILE_READ") { readModel(recModel) }
             try {
                 detSession = timedLoadStage("DETECTION_SESSION_CREATE") { ortEnv.createSession(detBytes, opts) }
             } catch (t: Throwable) {
@@ -247,14 +245,12 @@ class ORTSessionManager(
         cleanupFailure?.let { throw it }
     }
 
-    /** Prefer an absolute file path; retain asset lookup for bundled SDK/demo compatibility. */
-    private fun readModel(path: String): ByteArray {
+    /** The plugin model manager supplies the verified private model file. */
+    private fun readModel(file: File): ByteArray {
         return try {
-            val file = File(path)
-            if (file.isAbsolute && file.isFile) file.readBytes()
-            else context.assets.open(path).use { it.readBytes() }
+            file.readBytes()
         } catch (t: Throwable) {
-            throw OCRError.ModelNotFound(path, t)
+            throw OCRError.ModelNotFound(file.absolutePath, t)
         }
     }
 
