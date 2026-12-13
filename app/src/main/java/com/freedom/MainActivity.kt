@@ -31,8 +31,6 @@ class MainActivity : Activity() {
     private var exportDestination: Uri? = null
     private var exportHandle: ObservationExportHandle? = null
     private var saving = false
-    private val privateReplyConfiguration by lazy { PrivateReplyConfiguration(applicationContext) }
-    private val imagePool by lazy { ImagePoolMediaStore(applicationContext) }
 
     @Volatile private var destroyed = false
 
@@ -61,8 +59,6 @@ class MainActivity : Activity() {
             onOcrImagePicker = ::launchOcrImagePicker,
             onOcrSystemInstall = ::requestOcrSystemInstall,
             onSystemBarsDark = ::setSystemBarIcons,
-            onImageImport = ::launchPrivateImagePicker,
-            onImageClear = ::clearPrivateImages,
         )
         setContentView(requireNotNull(uiHost))
         uiHost?.requestApplyInsets()
@@ -343,15 +339,6 @@ class MainActivity : Activity() {
         data: android.content.Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == PRIVATE_IMAGE_REQUEST) {
-            if (resultCode == RESULT_OK && data != null) {
-                val uris = data.clipData?.let { clip ->
-                    (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
-                } ?: listOfNotNull(data.data)
-                if (uris.isNotEmpty()) importPrivateImages(uris.distinct().map(Uri::toString))
-            }
-            return
-        }
         if (requestCode == OCR_IMAGE_REQUEST) {
             uiHost?.onOcrImageSelected(if (resultCode == RESULT_OK) data?.data else null)
             return
@@ -415,58 +402,6 @@ class MainActivity : Activity() {
             isDaemon = true;
             start()
         }
-    }
-
-    private fun launchPrivateImagePicker() {
-        if (imagePoolBusy.get()) {
-            Toast.makeText(this, "图片池正在处理", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "image/*"
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }, PRIVATE_IMAGE_REQUEST)
-        } catch (_: Exception) {
-            Toast.makeText(this, "无法打开图片选择器", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun importPrivateImages(uris: List<String>) = runImagePoolOperation {
-        val result = imagePool.importImages(uris)
-        if (!privateReplyConfiguration.addResources(result.publishedUris.toSet()))
-            "图片已处理，但配置保存失败"
-        else if (result.unsupportedSystem) "Android 9 及以下不支持当前公共相册导入"
-        else "导入成功 ${result.publishedUris.size} 张，失败 ${result.failedCount} 张"
-    }
-
-    private fun clearPrivateImages() = runImagePoolOperation {
-        val settings = privateReplyConfiguration.read() ?: error("配置不可读取")
-        val failed = imagePool.removeFromPool(settings.resources.toList()).toSet()
-        if (!privateReplyConfiguration.removeResources(settings.resources - failed))
-            "图片已处理，但配置保存失败"
-        else if (failed.isEmpty()) "图片池已清空" else "部分图片无法移除，保留 ${failed.size} 张"
-    }
-
-    /** Explicit, bounded resource IO, independent of the runtime. The completed edit is
-     * saved even if the Activity was recreated; no detached Activity receives UI callbacks. */
-    private fun runImagePoolOperation(work: () -> String) {
-        if (!imagePoolBusy.compareAndSet(false, true)) {
-            Toast.makeText(this, "图片池正在处理", Toast.LENGTH_SHORT).show()
-            return
-        }
-        Thread({
-            val message = try { work() } catch (_: Exception) { "图片池处理失败" }
-            finally { imagePoolBusy.set(false) }
-            runOnUiThread {
-                if (!destroyed) {
-                    uiHost?.refreshFollowUpSettings()
-                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                }
-            }
-        }, "Freedom-Image-Pool").apply { isDaemon = true }.start()
     }
 
     private fun launchOcrImagePicker(): Boolean =
@@ -542,8 +477,6 @@ class MainActivity : Activity() {
     companion object {
         private const val EXPORT_REQUEST = 7301
         private const val OCR_IMAGE_REQUEST = 7302
-        private const val PRIVATE_IMAGE_REQUEST = 7303
-        private val imagePoolBusy = java.util.concurrent.atomic.AtomicBoolean(false)
         private val EXPORT_NAME = Regex("export-[a-f0-9-]{36}-[a-f0-9-]{36}\\.zip")
     }
 }

@@ -5,7 +5,6 @@ import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.conversation.api.ConversationScope
 import com.freedom.conversation.api.ConversationDataException
-import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.message.api.*
 import com.freedom.runtime.api.*
@@ -37,21 +36,6 @@ class ConversationEntry(
     val browsePersonalDynamics: Boolean = false,
     val locateEntryRegion: (PageSnapshot, NodeSnapshot) -> ScreenBounds? = { _, node -> node.bounds }
 ) {
-    /** Provided only by the admitted private-chat factory. Both thresholds belong
-     * to its business intent; the child transactions never read configuration. */
-    class FollowUps(
-        val data: PrivateReplyFollowUps,
-        val imageThreshold: Int,
-        val interceptionThreshold: Int,
-        val imageResourceCount: Int,
-        val readImageStatus: (PageSnapshot, OperationAuthorization, ScreenBounds, Boolean) -> MessageParser.ImageStatus
-    ) {
-        init {
-            require(imageThreshold >= 0 && interceptionThreshold >= 0 && imageResourceCount >= 0)
-            require(imageThreshold == 0 || interceptionThreshold == 0 || imageThreshold <= interceptionThreshold)
-        }
-    }
-
     init {
         require(peerName.isNotBlank() && peerName.length <= 256)
         require(expectedContactId == null || expectedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
@@ -178,22 +162,10 @@ fun createConversationTransaction(
     selected: ConversationEntry,
     request: MessageRequest,
     createMessage: (MessageTarget) -> MessageTransaction,
-    followUps: ConversationEntry.FollowUps? = null,
+    privateVisit: Boolean = false,
     createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
-): ConversationTransaction = ConversationTransactionImpl(runtime, selected, request, createMessage, createDetail, followUps)
-
-internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }
-
-/** Pending image owns the earlier slot; a possible historical dispatch is read-only even if disabled. */
-internal fun nextPrivateFollowUp(progress: PrivateReplyFollowUps.Progress, imageThreshold: Int,
-                                 interceptionThreshold: Int): PrivateFollowUpAction? = when {
-    progress.image == PrivateReplyFollowUps.Status.PENDING ->
-        PrivateFollowUpAction.IMAGE.takeIf { imageThreshold > 0 || progress.imageAttempt != null }
-    progress.interception == PrivateReplyFollowUps.Status.PENDING && interceptionThreshold > 0 ->
-        PrivateFollowUpAction.INTERCEPTION
-    else -> null
-}
+): ConversationTransaction = ConversationTransactionImpl(runtime, selected, request, createMessage, createDetail, privateVisit)
 
 internal class ConversationTransactionImpl(
     private val runtime: PublicRuntime,
@@ -201,7 +173,7 @@ internal class ConversationTransactionImpl(
     private val request: MessageRequest,
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
-    private val followUps: ConversationEntry.FollowUps? = null
+    private val privateVisit: Boolean
 ) : ConversationTransaction {
     override val id = "conversation-" + UUID.randomUUID()
     override val needsPageText = true
@@ -224,9 +196,6 @@ internal class ConversationTransactionImpl(
     private var message: MessageTransaction? = null
     private var messageAuth: ChildAuthorization? = null
     private var messageResult: MessageResult? = null
-    private var followUpChild: RuntimeTransaction? = null
-    private var followUpAuth: ChildAuthorization? = null
-    private var followUpReceipt: ChildResult? = null
     private var final: ConversationResult? = null
     private var unreturnedFinal: ChildResult? = null
 
@@ -282,99 +251,6 @@ internal class ConversationTransactionImpl(
         return null
     }
 
-    /** The direct parent consumes the formal child result, separately from parent-page proof.
-     * A non-returned terminal result stops this visit; it never authorizes a sibling. */
-    private fun advanceFollowUps(auth: ChildAuthorization, scope: ConversationScope,
-                                 config: ConversationEntry.FollowUps): ConversationResult? {
-        repeat(2) {
-            if (followUpChild == null) {
-                val saved = config.data.privateReplyProgress(scope)
-                val withdrawImage = config.imageThreshold == 0 &&
-                    saved.image == PrivateReplyFollowUps.Status.PENDING && saved.imageAttempt == null
-                val withdrawInterception = config.interceptionThreshold == 0 &&
-                    saved.interception == PrivateReplyFollowUps.Status.PENDING
-                var progress = if (withdrawImage || withdrawInterception)
-                    config.data.withdrawPrivateFollowUps(scope, withdrawImage, withdrawInterception)
-                else saved
-                // The durable reply count already belongs to this contact. Reconcile
-                // eligibility here even after a restart between confirm and arm.
-                val imageDue = config.imageThreshold > 0 && progress.count >= config.imageThreshold &&
-                    progress.image == PrivateReplyFollowUps.Status.NOT_DUE &&
-                    progress.interception != PrivateReplyFollowUps.Status.COMPLETED
-                val interceptionDue = config.interceptionThreshold > 0 &&
-                    progress.count >= config.interceptionThreshold &&
-                    progress.interception == PrivateReplyFollowUps.Status.NOT_DUE &&
-                    progress.image != PrivateReplyFollowUps.Status.PENDING
-                if (imageDue || interceptionDue)
-                    progress = config.data.armPrivateFollowUps(scope, imageDue, interceptionDue)
-                val action = nextPrivateFollowUp(progress, config.imageThreshold, config.interceptionThreshold)
-                    ?: return null
-                if (action == PrivateFollowUpAction.IMAGE && progress.imageAttempt == null &&
-                    config.imageResourceCount != 1)
-                    return ConversationResult(ConversationOutcome.FAILED, "IMAGE_RESOURCE_COUNT_UNAVAILABLE")
-                val parentPage: (PageSnapshot) -> Boolean = { sameChat(it) != null }
-                val page = nav.readExistingOrFresh(auth, parentPage)
-                    ?: return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_SOURCE_UNCONFIRMED")
-                val child: RuntimeTransaction = when (action) {
-                    PrivateFollowUpAction.IMAGE -> ImageSendTransaction(runtime, config.readImageStatus,
-                        progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
-                        { config.data.releasePrivateImage(scope, it) }, parentPage)
-                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(runtime, parentPage)
-                }
-                val granted = runtime.authorizeChild(auth, page.version, child) { _, result ->
-                    followUpReceipt = result
-                } ?: return retry("FOLLOW_UP_AUTHORIZATION_PENDING")
-                followUpChild = child
-                followUpAuth = granted
-            }
-            val child = checkNotNull(followUpChild)
-            val owner = checkNotNull(followUpAuth)
-            if (followUpReceipt == null) {
-                when (child) {
-                    is ImageSendTransaction -> child.execute(owner)
-                    is InterceptionTransaction -> child.execute(owner)
-                }
-            }
-            val receipt = followUpReceipt ?: return retry("FOLLOW_UP_IN_PROGRESS")
-            if (!nav.active(auth)) return retry("FOLLOW_UP_HANDOFF_PENDING")
-            if (receipt.status != ChildResult.Status.COMPLETED) {
-                followUpChild = null
-                followUpAuth = null
-                // Keep a false terminal receipt until this parent finishes its own handoff.
-                if (receipt.returnedToParent) followUpReceipt = null
-                val cancelInterception = child is ImageSendTransaction && config.interceptionThreshold > 0 &&
-                    (receipt.status == ChildResult.Status.UNKNOWN || child.checkpoint != null)
-                val cancelled = if (cancelInterception) try {
-                    config.data.withdrawPrivateFollowUps(scope, image = false, interception = true)
-                    true
-                } catch (_: ConversationDataException) {
-                    false
-                } else true
-                val outcome = when (receipt.status) {
-                    ChildResult.Status.UNKNOWN -> ConversationOutcome.SEND_UNKNOWN
-                    ChildResult.Status.CANCELLED -> ConversationOutcome.CANCELLED
-                    else -> ConversationOutcome.FAILED
-                }
-                return ConversationResult(outcome, if (!cancelled) "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED"
-                    else receipt.reason ?: "FOLLOW_UP_UNCONFIRMED")
-            }
-            val image = child is ImageSendTransaction
-            val checkpoint = (child as? ImageSendTransaction)?.checkpoint
-            val recorded = try {
-                config.data.completePrivateFollowUp(scope, image, checkpoint)
-            } catch (_: ConversationDataException) {
-                false // The data owner already reports storage/capacity failure; no success is fabricated.
-            }
-            followUpChild = null
-            followUpAuth = null
-            followUpReceipt = null
-            if (!recorded) return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_RECORD_UNCONFIRMED")
-            // The next iteration reads the newly committed progress and reconciles
-            // interception eligibility only after a confirmed image result.
-        }
-        return null
-    }
-
     override fun execute(auth: ChildAuthorization): ConversationResult {
         if (Looper.myLooper() == Looper.getMainLooper() || auth.owner != id || !busy.compareAndSet(false, true))
             return retry("WORKER_OR_INVOCATION_BUSY")
@@ -382,7 +258,7 @@ internal class ConversationTransactionImpl(
             if (authorization != null && authorization !== auth)
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_CHANGED")
             authorization = auth
-            if (profileAuth == null && messageAuth == null && followUpAuth == null && !nav.active(auth))
+            if (profileAuth == null && messageAuth == null && !nav.active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
             if (selected.locateSelectedAvatar != null) {
                 captureIdentity(auth, selected.sourceMatches, selected::avatarBounds)?.let { return it }
@@ -423,24 +299,6 @@ internal class ConversationTransactionImpl(
             }
             if (selected.locateSelectedAvatar == null) {
                 captureIdentity(auth, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
-            }
-            if (final == null && followUps != null && messageResult == null && messageAuth == null) {
-                val scope = ConversationScope(MOMO, checkNotNull(contactId))
-                val result = advanceFollowUps(auth, scope, followUps)
-                if (result?.outcome == ConversationOutcome.RETRYABLE) return result
-                final = result
-                // An image-only recovery cannot complete an unrelated new unread visit.
-                // Continue the existing message contract: its durable reply task, not
-                // contact-level media completion, decides whether this visit already sent.
-                if (final == null && followUps.interceptionThreshold > 0) {
-                    when (followUps.data.privateReplyProgress(scope).interception) {
-                        PrivateReplyFollowUps.Status.COMPLETED ->
-                            final = ConversationResult(ConversationOutcome.NO_REPLY, "PRIVATE_INTERCEPTION_ALREADY_ENABLED")
-                        PrivateReplyFollowUps.Status.PENDING ->
-                            final = retry("PRIVATE_INTERCEPTION_PENDING")
-                        PrivateReplyFollowUps.Status.NOT_DUE -> Unit
-                    }
-                }
             }
             if (final == null && (messageResult == null || messageAuth != null)) {
                 if (message == null) {
@@ -484,15 +342,6 @@ internal class ConversationTransactionImpl(
             }
             if (final == null) {
                 val result = checkNotNull(messageResult)
-                if (followUps != null && result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
-                    val scope = ConversationScope(MOMO, checkNotNull(contactId))
-                    val deferred = advanceFollowUps(auth, scope, followUps)
-                    if (deferred?.outcome == ConversationOutcome.RETRYABLE) return deferred
-                    if (deferred != null) final = deferred
-                    else if (followUps.interceptionThreshold > 0 &&
-                        followUps.data.privateReplyProgress(scope).interception == PrivateReplyFollowUps.Status.PENDING)
-                        final = retry("PRIVATE_INTERCEPTION_PENDING")
-                }
                 val outcome = when (result.outcome) {
                     MessageOutcome.SENT -> ConversationOutcome.SENT
                     MessageOutcome.ALREADY_COMPLETED -> ConversationOutcome.ALREADY_COMPLETED
@@ -516,20 +365,13 @@ internal class ConversationTransactionImpl(
                 runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, it)
                 return outcome
             }
-            if (followUpReceipt?.returnedToParent == false &&
-                nav.confirmed(auth) { sameChat(it) != null || selected.sourceMatches(it) } == null) {
-                val result = ChildResult(status, false, outcome.reason)
-                unreturnedFinal = result
-                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, result)
-                return outcome
-            }
             val returned = nav.returnToComponent(auth, back, { sameChat(it) != null }, selected.sourceMatches,
                 { _, tree -> chatBackControl(tree) },
                 { fresh -> PageTree.read(fresh, requireText = false)?.let(::chatBackControl) })
                 ?: run {
-                    // Only this private follow-up contract uses the deferred non-returned exit.
+                    // Preserve the private visit's deferred non-returned exit.
                     // The shared greeting flow retains its existing return policy.
-                    if (followUps != null && nav.active(auth)) {
+                    if (privateVisit && nav.active(auth)) {
                         val result = ChildResult(if (status == ChildResult.Status.COMPLETED)
                             ChildResult.Status.UNKNOWN else status, false, "CONVERSATION_RETURN_UNCONFIRMED")
                         unreturnedFinal = result
@@ -545,12 +387,9 @@ internal class ConversationTransactionImpl(
             Thread.currentThread().interrupt()
             return ConversationResult(ConversationOutcome.CANCELLED, "INTERRUPTED")
         } catch (e: ConversationDataException) {
-            if (followUps != null && nav.active(auth)) {
-                val failed = ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_DATA_" + e.code.name)
+            if (privateVisit && nav.active(auth)) {
+                val failed = ConversationResult(ConversationOutcome.FAILED, "CONVERSATION_DATA_" + e.code.name)
                 final = failed
-                followUpChild = null
-                followUpAuth = null
-                followUpReceipt = null
                 return failed // Next invocation consumes final via the original return path.
             }
             return retry("TRANSACTION_EXECUTION_UNCONFIRMED")

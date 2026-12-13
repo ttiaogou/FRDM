@@ -73,8 +73,7 @@
       "cases": [
         "emptyIntegerUsesZeroAndRejectsOverflow",
         "packageNameFeedbackChecksOnlyTheEnteredFormat",
-        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe",
-        "privateReplyThresholdKeepsImageBeforeInterceptionAndRequiresResource"
+        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe"
       ],
       "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
     },
@@ -457,8 +456,7 @@
         "coloredWordsArePreservedByExactIndependentCompositionAtEitherEdge",
         "coloredTextConflictOrMissingEvidenceCannotDeleteOrDuplicateOriginalWords",
         "edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage",
-        "completeLargeChatPageIsNotTruncatedAgainByTheParser",
-        "imageStatusColorsRequirePositiveConsistentEvidence"
+        "completeLargeChatPageIsNotTruncatedAgainByTheParser"
       ]
     },
     {
@@ -715,11 +713,7 @@
         "composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel",
         "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt",
         "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer",
-        "fixedSendDistinguishesUnacceptedAndUnknownSubmission",
-        "freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer",
-        "imageAppendProofRequiresNewExactOutgoingAndLocalStatus",
-        "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart",
-        "imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay"
+        "fixedSendDistinguishesUnacceptedAndUnknownSubmission"
       ]
     },
     {
@@ -748,11 +742,7 @@
         "navigationReadPreservesLastActualFailureWithoutPromotingPartial",
         "pageTreePreservesOnlyProvenExcludedDescendantOmissions",
         "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority",
-        "selectedRowGeometryDoesNotRequireUnrelatedText",
-        "interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion",
-        "privateFollowUpOrderUsesOnlyPendingEnabledChildren",
-        "interceptionFiveActionsReturnAndAlreadyOnNeverToggles",
-        "imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult"
+        "selectedRowGeometryDoesNotRequireUnrelatedText"
       ]
     },
     {
