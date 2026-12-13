@@ -269,7 +269,8 @@ internal class PersonalDynamicTransaction(
     private fun finish(auth: ChildAuthorization) {
         val page = nav.returnToComponent(
             auth, back, ::sourceMatches, origin,
-            { profileShell(it, requireText = false)?.let(::profileAboutTab) }
+            { _, tree -> profileShell(tree, requireText = false)?.let(::profileAboutTab) },
+            { fresh -> profileShell(fresh, requireText = false)?.let(::profileAboutTab) }
         ) ?: return
         val reason = failureReason
         val status = if (reason == null) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED

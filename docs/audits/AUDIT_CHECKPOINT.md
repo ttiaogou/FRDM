@@ -1,6 +1,10 @@
 # Main 检查点
 
-## NAV-P3B 共享页面结构与专属定位归位（候选 CI_PENDING；设备 NOT_RUN）
+## NAV-P4A 页面证据及同样本门禁（候选 CI_PENDING；设备 NOT_RUN）
+
+- G07B固定候选 `d83c6cc6ae2f9540d4c0b1935d816d40145af04e` CI49116198674 SUCCESS，必需五job通过，CodeQL按原配置SKIPPED。G05：MessageInbox选中标题是结构身份，不要求enabled；唯一列表、可见几何/保护分支、选中标题相关字段/稳定partial、其他锚点与raw row合同保持；disabled消息正向、disabled招呼排他、标题缺证UNKNOWN均经原业务准入/读取夹具追加断言。G07C：PersonalDynamicTransaction.finish原PageTree门禁与profileShell重复解析同一准备样本，原profileShell拆为原page入口及internal同树消费，实际控件规则不改、fresh独立读取；原B03追加同树、fresh及标题变化反例。动态详情、动态首页和招呼raw与过滤树partial/保护分支覆盖不同，缺等价证据不删除整树门禁。C07原runtime guard不改，原RA firstDispatchUsesFreshTargetEvidenceInsteadOfOriginalContentRevision追加竞争UNKNOWN实际派发反证，保留其余7场景。全局boolean/跨调用排他语义未证等效不强改，G05余项尚未核销、P5未启动。无新增目录/文件/接口、测试文件/具名用例及ledger不变；无新等待/重试/补偿/工作流变化；main不改、原始包缺失、设备NOT_RUN。
+
+## NAV-P3B 共享页面结构与专属定位归位（固定候选 CI49116198674 SUCCESS；设备 NOT_RUN）
 
 - 基线 `a3fdd67cdb1b7df153f673dab63c9b9e7dbe7fe7` CI49107120772 SUCCESS，G07A工程通过；用户已独立批准page目录。原PageTree/Entry/MOMO/几何/局部缺失分类迁入page/PageTree.kt，MessageInbox.kt仅包变更并实际删除旧路径，原requireText/requireRows、raw与过滤树合同不合并。CHAT/PROFILE原条件分别进入ConversationTransaction/ProfileTransaction专属locator；原ReturnSource/backControl/returnTo适配退役，共用原returnToComponent单流程，内部树/新鲜locator参数接线、不增公开接口，保留准备一次解析与独立fresh、原结构门禁、真实回读及全部安全条件。私聊/招呼双消费者、Gradle、原测试与架构准入/旧路径反证原位迁移；实际CI待验证。G07C、P4未施工；原始包未定位、设备未测，未核销；main与工作流不改。
 

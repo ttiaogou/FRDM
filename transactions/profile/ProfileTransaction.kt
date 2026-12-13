@@ -30,8 +30,12 @@ internal fun profileBackControl(tree: PageTree): ScreenBounds? {
     }?.node?.bounds
 }
 
-internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? {
-    val tree = PageTree.read(page, requireText = false) ?: return null
+internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? =
+    PageTree.read(page, requireText = false)?.let { profileShell(it, requireText) }
+
+/** Consume the already proved structure of this exact detached sample. */
+internal fun profileShell(tree: PageTree, requireText: Boolean): ProfileSurface? {
+    val page = tree.page
     val v = tree.visible
     // Identity, labels and scrolling consume visible, non-protected text.
     // Off-screen text does not participate in these original searches.

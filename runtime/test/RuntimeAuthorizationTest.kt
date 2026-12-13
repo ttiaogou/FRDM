@@ -1667,7 +1667,7 @@ class RuntimeAuthorizationTest {
     }
 
     @Test fun firstDispatchUsesFreshTargetEvidenceInsteadOfOriginalContentRevision() {
-        for (mode in listOf("unrelated", "replacement", "partial", "competing", "during_read", "topology", "revoked")) {
+        for (mode in listOf("unrelated", "replacement", "partial", "competing", "competing_unknown", "during_read", "topology", "revoked")) {
             val source = RuntimePageObservationTest.Source()
             val facts = CopyOnWriteArrayList<RuntimeFact>()
             var listener: GestureListener? = null
@@ -1683,8 +1683,15 @@ class RuntimeAuthorizationTest {
                 })
                 var ownerAdmissions = 0
                 val business = Business("target-owner") { ownerAdmissions++; true }
-                val competitor = Business("other-owner") { page ->
-                    page.nodes.children.any { it.viewId == "other-main" }
+                val competitor = object : Transaction("other-owner"), RuntimeBusiness {
+                    override val automatic = false
+                    override fun execute(lease: OperationLease): Long? = null
+                    override fun admissionRejection(page: PageSnapshot): String? = when {
+                        page.nodes.children.any { it.viewId == "other-main-unknown" } ->
+                            RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+                        page.nodes.children.any { it.viewId == "other-main" } -> null
+                        else -> "BUSINESS_REJECTED"
+                    }
                 }
                 runtime.register(business)
                 runtime.register(competitor)
@@ -1713,7 +1720,8 @@ class RuntimeAuthorizationTest {
                     }
                     "replacement" -> source.rootId = "other-target"
                     "partial" -> source.normalPartial = ReadRejection.NODE_UNAVAILABLE
-                    "competing" -> source.editorNode = NodeSnapshot("View", "other-main", null, null,
+                    "competing", "competing_unknown" -> source.editorNode = NodeSnapshot("View",
+                        if (mode == "competing") "other-main" else "other-main-unknown", null, null,
                         ScreenBounds(60, 60, 80, 80), true, false, emptyList(), false)
                     "during_read" -> source.actionAreaAllowed = {
                         source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
@@ -1757,6 +1765,16 @@ class RuntimeAuthorizationTest {
                         it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
                             it.reason == "FIRST_TARGET_PAGE_OWNERSHIP_CHANGED"
                     })
+                    "competing_unknown" -> {
+                        // The target itself is still freshly confirmed. Unknown competing
+                        // ownership is an independent reason to refuse the actual dispatch.
+                        assertNotNull(sampled)
+                        assertFalse(runtime.isPageCurrent(root, original))
+                        assertTrue(facts.any {
+                            it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
+                                it.reason == "FIRST_TARGET_PAGE_OWNERSHIP_UNKNOWN" && !it.faultConfirmed
+                        })
+                    }
                     "during_read" -> assertTrue(facts.any {
                         it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
                             it.reason == "FIRST_TARGET_SAMPLE_CHANGED"

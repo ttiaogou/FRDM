@@ -962,6 +962,24 @@ class DynamicReadingTest {
         check(list.regions.isNotEmpty() && list.scroll != null && !list.end)
         check(list.regions.contains(ScreenBounds(30, 302, 690, 343)))
         val selectedButNotClickable = profileSnapshot("动态18", true, tabClickable = false)
+        // Return preparation reuses the proven tree of the same page; the fresh
+        // locator independently parses its own sample with the original conditions.
+        val preparedTree = checkNotNull(com.freedom.transactions.page.PageTree.read(
+            selectedButNotClickable, requireText = false))
+        val preparedShell = checkNotNull(com.freedom.transactions.profile.profileShell(
+            preparedTree, requireText = false))
+        check(preparedShell.tree === preparedTree)
+        val freshShell = checkNotNull(com.freedom.transactions.profile.profileShell(
+            selectedButNotClickable, requireText = false))
+        check(freshShell.tree !== preparedTree)
+        check(com.freedom.transactions.profile.profileAboutTab(preparedShell) == ScreenBounds(0, 56, 360, 156))
+        check(com.freedom.transactions.profile.profileAboutTab(preparedShell) ==
+            com.freedom.transactions.profile.profileAboutTab(freshShell))
+        val moved = selectedButNotClickable.copy(nodes = selectedButNotClickable.nodes.transform {
+            if (it.text == "关于他") it.copyNode(text = "未知") else it
+        }, version = selectedButNotClickable.version + 1)
+        check(com.freedom.transactions.profile.profileShell(moved, requireText = false)
+            ?.let { com.freedom.transactions.profile.profileAboutTab(it) } == null)
         val selectedTab = checkNotNull(com.freedom.transactions.profile.personalDynamicTab(
             checkNotNull(com.freedom.transactions.profile.profileShell(selectedButNotClickable))
         ))

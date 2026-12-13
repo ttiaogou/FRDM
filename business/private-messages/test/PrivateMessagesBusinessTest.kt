@@ -17,9 +17,9 @@ class PrivateMessagesBusinessTest {
                      click: Boolean = false, children: List<NodeSnapshot> = emptyList(),
                      focus: Boolean? = null, action: Boolean? = null, visible: Boolean = true,
                      forward: Boolean? = null, backward: Boolean? = null, truncated: Boolean = false,
-                     selected: Boolean = false) =
+                     selected: Boolean = false, enabled: Boolean = true) =
         NodeSnapshot("android.widget.$kind", if (id.isBlank()) null else "com.immomo.momo:id/$id",
-            text, null, b, visible, click, children, truncated, enabled = true,
+            text, null, b, visible, click, children, truncated, enabled = enabled,
             scrollable = forward == true || backward == true, canScrollForward = forward,
             canScrollBackward = backward, focusable = focus, hasClickAction = action, selected = selected)
     private fun row(y: Int, name: String = "联系人", preview: String = "消息", count: String? = "1",
@@ -44,7 +44,8 @@ class PrivateMessagesBusinessTest {
                      forward: Boolean? = true, backward: Boolean? = true,
                      search: Boolean = true, partial: Boolean = false,
                      overlay: NodeSnapshot? = null, flat: Boolean = false,
-                     top: String? = null, bottom: Boolean = false): PageSnapshot {
+                     top: String? = null, bottom: Boolean = false,
+                     topEnabled: Boolean = true): PageSnapshot {
         val list = node("recyclerview", "RecyclerView", viewport, children = rows.toList(),
             forward = forward, backward = backward)
         val inner = node("session_list_inner_container", "FrameLayout", children = listOf(list))
@@ -58,7 +59,8 @@ class PrivateMessagesBusinessTest {
         val bar = node("appbar_id", "FrameLayout", children = listOf(toolbar))
         val tabs = top?.let {
             node("tablayout_id", "FrameLayout", children = listOf(
-                node("tab_title", "TextView", ScreenBounds(10, 10, 80, 65), it, selected = true)
+                node("tab_title", "TextView", ScreenBounds(10, 10, 80, 65), it,
+                    selected = true, enabled = topEnabled)
             ))
         }
         val bottomTab = if (bottom) node("maintab_layout_chat", "FrameLayout",
@@ -87,6 +89,15 @@ class PrivateMessagesBusinessTest {
         assertTrue(Inbox.matches(page(real, flat = true, search = false, bottom = true)))
         assertTrue(Inbox.matches(page(real, flat = true)))
         assertFalse(Inbox.matches(page(real, flat = true, top = "招呼", bottom = true)))
+        // The selected title is evidence of identity, not a requested click.
+        val disabledMessages = page(real, flat = true, search = false, top = "消息", topEnabled = false)
+        assertTrue(Inbox.matches(disabledMessages))
+        assertEquals(result.rows.first().hint, checkNotNull(Inbox.read(disabledMessages)).rows.single().hint)
+        for (label in listOf("招呼", "收到的招呼")) {
+            val disabledOther = page(real, flat = true, top = label, bottom = true, topEnabled = false)
+            assertFalse(Inbox.matches(disabledOther))
+            assertNull(Inbox.read(disabledOther))
+        }
         assertFalse(Inbox.matches(page(real, flat = true, search = false)))
         assertFalse(Inbox.matches(page(real, flat = true).let { original ->
             original.copy(nodes = node("", "FrameLayout", children =
@@ -152,6 +163,26 @@ class PrivateMessagesBusinessTest {
         val otherTab = sampled(page(row(200), top = "招呼", bottom = true,
             overlay = node("unrelated_text", "TextView", text = "长文字")), "unrelated_text")
         assertEquals("INBOX_OTHER_TAB_CONFIRMED", business.admissionRejection(otherTab))
+        val disabledMessage = sampled(page(row(200), search = false, top = "消息", topEnabled = false,
+            overlay = node("unrelated_text", "TextView", text = "长文字")), "unrelated_text")
+        assertNull(business.admissionRejection(disabledMessage))
+        assertNotNull(Inbox.read(disabledMessage))
+        for (label in listOf("招呼", "收到的招呼")) {
+            val disabledOther = page(row(200), top = label, bottom = true, topEnabled = false,
+                overlay = node("unrelated_text", "TextView", text = "长文字"))
+            val known = sampled(disabledOther, "unrelated_text")
+            assertEquals("INBOX_OTHER_TAB_CONFIRMED", business.admissionRejection(known))
+            assertFalse(Inbox.matches(known))
+            assertNull(Inbox.read(known))
+            // Truncated selected title is unknown, even with otherwise positive anchors.
+            assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+                business.admissionRejection(sampled(disabledOther, "tab_title")))
+            assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+                business.admissionRejection(sampled(disabledOther, "tab_title", classCut = true)))
+        }
+        assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+            business.admissionRejection(sampled(page(row(200), search = false, top = "消息",
+                topEnabled = false), "tab_title")))
         assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
             business.admissionRejection(sampled(full, "tab_title")))
         assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
