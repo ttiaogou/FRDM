@@ -1071,7 +1071,9 @@ class PublicTransactionTest {
                     if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { attempted -> attempted(); true }) return false
                     val index = requests.size
                     check(index < steps.size) { "Unexpected extra gesture" }
-                    assertEquals(steps[index].first.rect(), target)
+                    val expectedBounds = steps[index].first
+                    assertEquals(com.freedom.core.accessibility.api.ScreenRect(expectedBounds.left, expectedBounds.top,
+                        expectedBounds.right, expectedBounds.bottom), target)
                     beforeTap(index)
                     requests += request
                     source.display(steps[index].second)
