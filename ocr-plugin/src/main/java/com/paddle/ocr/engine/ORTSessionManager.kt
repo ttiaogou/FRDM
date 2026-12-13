@@ -269,34 +269,37 @@ class ORTSessionManager(
         } catch (t: Throwable) {
             throw OCRError.InferenceFailed(modelName, t)
         }
-        var runFailure: Throwable? = null
-        val result = try {
-            try {
-                scope.deadline.checkActive()
-                val nativeStartedAt = SystemClock.elapsedRealtime()
-                Log.i("FreedomOcrEngine", "OCR_NATIVE_RUN requestId=${scope.requestId};model=$modelName;phase=START")
-                try {
-                    session.run(mapOf(inputName to tensor), scope.options)
-                } finally {
-                    Log
-                        .i("FreedomOcrEngine", "OCR_NATIVE_RUN requestId=${scope.requestId};model=$modelName;phase=EXITED;durationMs=${SystemClock.elapsedRealtime() - nativeStartedAt}")
-                }
-            } catch (t: Throwable) {
-                scope.deadline.checkActive()
-                throw OCRError.InferenceFailed(modelName, t)
-            }
-        } catch (failure: Throwable) {
-            runFailure = failure
-            throw failure
-        } finally {
-            closeOcrNativeResource("INPUT_TENSOR", runFailure) { tensor.close() }
-        }
-        var outputFailure: Throwable? = null
+        // Own the result before leaving the native run boundary. Input cleanup or
+        // diagnostics may fail after session.run has already returned a result.
+        var ownedResult: OrtSession.Result? = null
+        var resultFailure: Throwable? = null
         val output = try {
+            var runFailure: Throwable? = null
+            try {
+                try {
+                    scope.deadline.checkActive()
+                    val nativeStartedAt = SystemClock.elapsedRealtime()
+                    Log.i("FreedomOcrEngine", "OCR_NATIVE_RUN requestId=${scope.requestId};model=$modelName;phase=START")
+                    try {
+                        ownedResult = session.run(mapOf(inputName to tensor), scope.options)
+                    } finally {
+                        Log
+                            .i("FreedomOcrEngine", "OCR_NATIVE_RUN requestId=${scope.requestId};model=$modelName;phase=EXITED;durationMs=${SystemClock.elapsedRealtime() - nativeStartedAt}")
+                    }
+                } catch (t: Throwable) {
+                    scope.deadline.checkActive()
+                    throw OCRError.InferenceFailed(modelName, t)
+                }
+            } catch (failure: Throwable) {
+                runFailure = failure
+                throw failure
+            } finally {
+                closeOcrNativeResource("INPUT_TENSOR", runFailure) { tensor.close() }
+            }
             try {
                 scope.deadline.checkActive()
                 val outputName = session.outputNames.iterator().next()
-                val ortValue = result
+                val ortValue = checkNotNull(ownedResult)
                     .get(outputName)
                     .orElseThrow { Exception("No output tensor found") }
                 val outputTensor = ortValue as? OnnxTensor
@@ -308,10 +311,12 @@ class ORTSessionManager(
                 throw OCRError.InferenceFailed(modelName, t)
             }
         } catch (failure: Throwable) {
-            outputFailure = failure
+            resultFailure = failure
             throw failure
         } finally {
-            closeOcrNativeResource("INFERENCE_RESULT", outputFailure) { result.close() }
+            ownedResult?.let { result ->
+                closeOcrNativeResource("INFERENCE_RESULT", resultFailure) { result.close() }
+            }
         }
         scope.deadline.checkActive()
         val progressSequence = ++scope.progressSequence

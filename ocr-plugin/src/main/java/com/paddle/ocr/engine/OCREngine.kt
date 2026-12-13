@@ -123,19 +123,21 @@ class OCREngine(
             val batchCrops = mutableListOf<org.opencv.core.Mat>()
             val batchBoxIndices = mutableListOf<Int>()
             var next = i
-            while (next < sortedBoxes.size && batchCrops.size < batchSize) {
-                val crop = QuadTextCrop.crop(srcMat, sortedBoxes[next])
-                if (crop.rows() > 0 && crop.cols() > 0) {
-                    batchCrops.add(crop)
-                    batchBoxIndices.add(next)
-                } else {
-                    closeOcrNativeResource("EMPTY_RECOGNITION_CROP") { crop.release() }
-                }
-                next++
-            }
-
             var batchFailure: Throwable? = null
             try {
+                while (next < sortedBoxes.size && batchCrops.size < batchSize) {
+                    val crop = QuadTextCrop.crop(srcMat, sortedBoxes[next])
+                    // Take ownership before inspecting the returned native Mat.
+                    batchCrops.add(crop)
+                    if (crop.rows() > 0 && crop.cols() > 0) {
+                        batchBoxIndices.add(next)
+                    } else {
+                        // Detach before close so an uncertain close is never retried.
+                        batchCrops.removeAt(batchCrops.lastIndex)
+                        closeOcrNativeResource("EMPTY_RECOGNITION_CROP") { crop.release() }
+                    }
+                    next++
+                }
                 ortManager.checkInferenceDeadline()
                 if (batchCrops.isNotEmpty()) {
                     val batchResult = recognitionEngine.recognize(batchCrops)
