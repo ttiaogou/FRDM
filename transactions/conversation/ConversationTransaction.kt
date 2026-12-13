@@ -4,6 +4,7 @@ import android.os.Looper
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.conversation.api.ConversationScope
+import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.message.api.*
@@ -226,6 +227,7 @@ internal class ConversationTransactionImpl(
     private var followUpAuth: ChildAuthorization? = null
     private var followUpReceipt: ChildResult? = null
     private var final: ConversationResult? = null
+    private var unreturnedFinal: ChildResult? = null
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean =
         selected.sourceMatches(page) !=
@@ -289,7 +291,8 @@ internal class ConversationTransactionImpl(
                 val action = nextPrivateFollowUp(progress, config.imageThreshold, config.interceptionThreshold)
                     ?: return null
                 val parentPage: (PageSnapshot) -> Boolean = { sameChat(it) != null }
-                val page = nav.readExistingOrFresh(auth, parentPage) ?: return retry("FOLLOW_UP_SOURCE_PENDING")
+                val page = nav.readExistingOrFresh(auth, parentPage)
+                    ?: return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_SOURCE_UNCONFIRMED")
                 val child: RuntimeTransaction = when (action) {
                     PrivateFollowUpAction.IMAGE -> ImageSendTransaction(runtime, config.readImageStatus,
                         progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
@@ -326,10 +329,15 @@ internal class ConversationTransactionImpl(
             }
             val image = child is ImageSendTransaction
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
-            if (!config.data.completePrivateFollowUp(scope, image, checkpoint)) return retry("FOLLOW_UP_RECORD_PENDING")
+            val recorded = try {
+                config.data.completePrivateFollowUp(scope, image, checkpoint)
+            } catch (_: ConversationDataException) {
+                false // The data owner already reports storage/capacity failure; no success is fabricated.
+            }
             followUpChild = null
             followUpAuth = null
             followUpReceipt = null
+            if (!recorded) return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_RECORD_UNCONFIRMED")
         }
         return null
     }
@@ -385,9 +393,8 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && followUps != null && messageResult == null && messageAuth == null) {
                 val scope = ConversationScope(MOMO, checkNotNull(contactId))
-                val progress = followUps.data.privateReplyProgress(scope)
-                val pending = nextPrivateFollowUp(progress, followUps.imageThreshold, followUps.interceptionThreshold)
-                if (followUpChild != null || pending != null) {
+                if (followUpChild != null || nextPrivateFollowUp(followUps.data.privateReplyProgress(scope),
+                        followUps.imageThreshold, followUps.interceptionThreshold) != null) {
                     val result = advanceFollowUps(auth, scope, followUps)
                     if (result?.outcome == ConversationOutcome.RETRYABLE) return result
                     final = result
@@ -449,10 +456,12 @@ internal class ConversationTransactionImpl(
                 val result = checkNotNull(messageResult)
                 if (followUps != null && result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
                     val scope = ConversationScope(MOMO, checkNotNull(contactId))
-                    val count = followUps.data.privateReplyProgress(scope).count
-                    followUps.data.armPrivateFollowUps(scope,
-                        followUps.imageThreshold > 0 && count >= followUps.imageThreshold,
-                        followUps.interceptionThreshold > 0 && count >= followUps.interceptionThreshold)
+                    if (followUpChild == null) {
+                        val count = followUps.data.privateReplyProgress(scope).count
+                        followUps.data.armPrivateFollowUps(scope,
+                            followUps.imageThreshold > 0 && count >= followUps.imageThreshold,
+                            followUps.interceptionThreshold > 0 && count >= followUps.interceptionThreshold)
+                    }
                     val deferred = advanceFollowUps(auth, scope, followUps)
                     if (deferred?.outcome == ConversationOutcome.RETRYABLE) return deferred
                     if (deferred != null) final = deferred
@@ -479,18 +488,31 @@ internal class ConversationTransactionImpl(
                 ConversationOutcome.CANCELLED -> ChildResult.Status.CANCELLED
                 else -> ChildResult.Status.FAILED
             }
+            unreturnedFinal?.let {
+                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, it)
+                return outcome
+            }
             if (followUpReceipt?.returnedToParent == false &&
                 nav.confirmed(auth) { sameChat(it) != null || selected.sourceMatches(it) } == null) {
-                // No verified parent route: propagate failure without claiming a return.
-                // completeChild(false) does not require parent-page evidence, but still gates drain.
-                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L,
-                    ChildResult(status, false, outcome.reason))
+                val result = ChildResult(status, false, outcome.reason)
+                unreturnedFinal = result
+                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, result)
                 return outcome
             }
             val returned = nav.returnToComponent(auth, back, { sameChat(it) != null }, selected.sourceMatches,
                 { _, tree -> chatBackControl(tree) },
                 { fresh -> PageTree.read(fresh, requireText = false)?.let(::chatBackControl) })
-                ?: return outcome
+                ?: run {
+                    // Only this private follow-up contract uses the deferred non-returned exit.
+                    // The shared greeting flow retains its existing return policy.
+                    if (followUps != null && nav.active(auth)) {
+                        val result = ChildResult(if (status == ChildResult.Status.COMPLETED)
+                            ChildResult.Status.UNKNOWN else status, false, "CONVERSATION_RETURN_UNCONFIRMED")
+                        unreturnedFinal = result
+                        runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, result)
+                    }
+                    return outcome
+                }
             return ConversationResult(
                 outcome.outcome, outcome.reason,
                 runtime.completeChild(auth, returned.version, ChildResult(status, true, outcome.reason))
@@ -498,6 +520,16 @@ internal class ConversationTransactionImpl(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return ConversationResult(ConversationOutcome.CANCELLED, "INTERRUPTED")
+        } catch (e: ConversationDataException) {
+            if (followUps != null && nav.active(auth)) {
+                val failed = ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_DATA_" + e.code.name)
+                final = failed
+                followUpChild = null
+                followUpAuth = null
+                followUpReceipt = null
+                return failed // Next invocation consumes final via the original return path.
+            }
+            return retry("TRANSACTION_EXECUTION_UNCONFIRMED")
         } catch (_: RuntimeException) {
             runCatching { runtime.reportPageFact(auth, "TRANSACTION_EXECUTION_UNCONFIRMED", RuntimeFactNature.FAULT) }
             return retry("TRANSACTION_EXECUTION_UNCONFIRMED")

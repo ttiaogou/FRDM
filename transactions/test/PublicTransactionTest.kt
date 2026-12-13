@@ -1176,6 +1176,14 @@ class PublicTransactionTest {
         val notReturned = replayFollowUp(chat, listOf(avatar.bounds to withoutBack, row to withoutBack),
             ChildResult.Status.FAILED, { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
         assertEquals("INTERCEPTION_CONTROL_NO_PROGRESS", notReturned.reason)
+        val missingReturn = settings(true, hasBack = false)
+        val missing = replayFollowUp(chat, listOf(avatar.bounds to missingReturn), ChildResult.Status.UNKNOWN,
+            { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
+        assertEquals("INTERCEPTION_RETURN_UNCONFIRMED", missing.reason)
+        val unchangedReturn = settings(true)
+        val stuck = replayFollowUp(chat, listOf(avatar.bounds to unchangedReturn, back.bounds to unchangedReturn),
+            ChildResult.Status.UNKNOWN, { InterceptionTransaction(it, parentMatches) }, expectedReturn = false)
+        assertEquals("INTERCEPTION_RETURN_UNCONFIRMED", stuck.reason)
     }
 
     @Test fun imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult() {
@@ -1241,6 +1249,22 @@ class PublicTransactionTest {
             { runtime -> ImageSendTransaction(runtime, { _, _, _, _ -> error("No image status read") },
                 null, { error("No image reservation") }, { error("No image release") }, parentMatches) })
         assertEquals("IMAGE_OPEN_NO_PROGRESS", unchanged.reason)
+        val emptyAlbum = surface(2, node("tab_title", "TextView", selector.bounds, "Freedom", click = true),
+            node("finish", "TextView", finish, "发送"))
+        val missing = replayFollowUp(initial, listOf(entry.bounds to surface(2, selector),
+            selector.bounds to surface(3, directory), directory.bounds to emptyAlbum),
+            ChildResult.Status.UNKNOWN, { runtime ->
+                ImageSendTransaction(runtime, { _, _, _, _ -> error("No image status read") },
+                    null, { error("No image reservation") }, { error("No image release") }, parentMatches)
+            }, expectedReturn = false)
+        assertEquals("SELECTION_UNCONFIRMED", missing.reason)
+        val reserveRejected = replayFollowUp(initial, listOf(entry.bounds to surface(2, selector),
+            selector.bounds to surface(3, directory), directory.bounds to album(false), pick.bounds to album(true)),
+            ChildResult.Status.FAILED, { runtime ->
+                ImageSendTransaction(runtime, { _, _, _, _ -> error("No image status read") },
+                    null, { false }, { error("Unproved reservation must not be cleared") }, parentMatches)
+            }, expectedReturn = false)
+        assertEquals("IMAGE_RESERVATION_UNCONFIRMED", reserveRejected.reason)
         // Restart with pending image: only existing row evidence may be examined. No album
         // entry, new send, or retry click is allowed for an offline or unproved result.
         fun restore(runtime: PublicRuntime) = ImageSendTransaction(runtime,
