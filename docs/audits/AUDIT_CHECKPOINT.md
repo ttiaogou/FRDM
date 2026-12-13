@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 私聊双目标专项｜P4 跨根准入反证补充（候选 CI_PENDING）
+
+- 固定基线 7f46e2957a8bf2c4a249e10cb7d222c482cd7f68 / CI49168917945 SUCCESS，原两项反射调用修复已通过。P4三剥离仍为固定fc55663基线的三份SUCCESS。
+- 源级整链：FreedomApplication:314–330 私聊唯一注册及配置/数据/图片证据接线，PrivateMessagesBusiness.drive:461起实际列表准入、持久visit、直接会话授权、真实回执消费/清理；ConversationTransaction.execute:380起实际入口/身份→消息→父advanceFollowUps→子结果与真实返回/false终态；runtime.release:1654起仅在当前根及无物理未决时释放，重新准入仍依真实主页面。正常有列表的失败轮次finishRound:443起复用CompletedInbox（同签名30秒复查，变化立即唤醒）；未归还且无列表的失败出口不伪造CompletedInbox或清除历史。静态未证明新的生产缺陷：仍停非列表不应重新准入；真实列表恢复允许新根，不能把周期历史重查等同成功，亦不永久封禁未完成访问。
+- B01原文件新增 deferredRootRequiresRealInboxBeforeNewLease，使用真实PublicRuntimeImpl、实际私聊admissionRejection及受控驱动/子终态，核实未知非列表延期释放后实际拒绝新根、恢复真实列表才有同代次新租约、旧根/子授权失效。原测试及登记保留，新增1项。受控驱动未运行Android Looper绑定的真实PrivateMessagesBusiness.drive/ConversationTransaction.execute，非完整主业务端到端，未模拟真实存储故障或连续合法列表重入下同一失败的全部组合；该范围仍待平台可执行证据。未改变生产、依赖、工作流或门禁，不核销设备NOT_RUN。CI_PENDING。
+
 ## 私聊双目标专项｜P4 CI修正（候选 CI_PENDING）
 
 - 最新失败基线 e0ca02cf1813102a60892980f51c172512b57a2f / CI49167955689 FAILURE：架构与双APK构建成功，transactions 88项2失败（imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult、interceptionFiveActionsReturnAndAlreadyOnNeverToggles），均为PublicTransactionTest.kt:1267 NoSuchMethodException。上一轮executeWorker改internal后旧JVM反射名称失效；原夹具改为类型明确的直接调用（含后续兄弟子事务），保留全部测试名称、断言、回放及授权/回执/动作计数保护，不改生产、门禁、工作流或测试登记。候选CI_PENDING，完整主业务入口/跨根无进展及设备NOT_RUN仍未核销。

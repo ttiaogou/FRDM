@@ -777,6 +777,7 @@
         "historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit",
         "completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords",
         "completedRoundWaitsForChangedRowsOrBoundedRecheck",
+        "deferredRootRequiresRealInboxBeforeNewLease",
         "completeLargeInboxIsNotTruncatedAgainByTheBusiness",
         "admissionRejectionExplainsActualStructureWithoutRelaxingRules",
         "localUnavailableRowsDoNotBlockOtherRowsOrNextViewport",
