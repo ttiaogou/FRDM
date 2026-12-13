@@ -34,7 +34,6 @@ internal object MessageVisualOcr {
         authorization: OperationAuthorization,
         ocr: OcrRecognition,
         previous: MessageObservation?,
-        admittedPartialRows: Set<Int>,
         callerCurrent: () -> Boolean,
         onRecognition: ((Int, String) -> Unit)?
     ): MessageObservation {
@@ -121,7 +120,7 @@ internal object MessageVisualOcr {
                     val pixels = ContentSeparation.Pixels(crop.width, crop.height, values)
                     val digest = cropDigest(pixels, frame.windowIsolated)
                     fingerprint = digest
-                    projectCurrent(native, row, previous, digest, admittedPartialRows,
+                    projectCurrent(native, row, previous, digest,
                         onFact = onRecognition?.let { { reason: String -> fact(row.rowIndex, reason) } }) {
                         ContentSeparation.project(pixels, recognize(full), ::recognize)
                     }
@@ -205,25 +204,23 @@ internal object MessageVisualOcr {
         row: MessageRow,
         previous: MessageObservation?,
         digest: String,
-        admittedPartialRows: Set<Int>,
         onFact: ((String) -> Unit)?,
         recognize: () -> Projection
     ): Projection {
-        val reused = reusableProjection(native, row, previous, digest, admittedPartialRows, onFact)
+        val reused = reusableProjection(native, row, previous, digest, onFact)
         if (reused == null) return recognize()
         onFact?.invoke(if (reused.status == ProjectionStatus.PARTIAL) "OCR_REUSED_PARTIAL" else "OCR_REUSED")
         return reused
     }
 
     /** Only the preceding observation of this transaction may supply OCR evidence.
-     * For PARTIAL, the data owner must already have admitted this row's usable text.
+     * A valid PARTIAL retains its original coverage and evidence; history admission is independent.
      * New snapshot/geometry/pixels are still verified by the caller and capture path. */
     internal fun reusableProjection(
         native: MessageObservation,
         row: MessageRow,
         previous: MessageObservation?,
         digest: String,
-        admittedPartialRows: Set<Int> = emptySet(),
         onRejection: ((String) -> Unit)? = null
     ): Projection? {
         fun rejected(reason: String): Projection? {
@@ -249,7 +246,7 @@ internal object MessageVisualOcr {
                     it.ocrRegion != row.ocrRegion -> "OCR_REUSE_REGION_CHANGED"
                     !it.structureConfirmed || !row.structureConfirmed -> "OCR_REUSE_STRUCTURE_UNPROVEN"
                     !(it.quality == ContentQuality.VERIFIED && it.projectionStatus == ProjectionStatus.COMPLETE ||
-                        it.projectionStatus == ProjectionStatus.PARTIAL && it.rowIndex in admittedPartialRows &&
+                        it.projectionStatus == ProjectionStatus.PARTIAL &&
                         it.kind == MessageKind.TEXT && !it.textProjection.isNullOrBlank()) ->
                         "OCR_REUSE_PROJECTION_INCOMPLETE"
                     it.cropDigest == null -> "OCR_REUSE_PREVIOUS_PIXELS_UNAVAILABLE"
@@ -278,7 +275,7 @@ internal object MessageVisualOcr {
         val resolved = row.structureConfirmed &&
             (p.text != null || p.quality == ContentQuality.NOT_TEXT)
         // Retain the existing transient pixel digest also for a successfully obtained
-        // partial projection. Admission is checked at reuse, not invented here.
+        // partial projection. Reuse still requires fresh matching pixels and original evidence.
         val reusable = p.evidence.executionFailure == null &&
             (p.quality == ContentQuality.VERIFIED && p.status == ProjectionStatus.COMPLETE &&
                 p.evidence.failure == null ||

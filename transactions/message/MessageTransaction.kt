@@ -424,9 +424,6 @@ internal class MessageTransactionImpl(
         // authority. Each independent receipt sample starts with no prior frame.
         var recognitionSource = previous?.observation
         var admitted = previous?.latest
-        var admittedPartialRows = previous?.rows
-            ?.filter { it.projectionCoverage == ProjectionCoverage.PARTIAL && it.qualifiedText() != null }
-            ?.mapTo(HashSet()) { it.rowIndex }.orEmpty()
         repeat(3) { attempt ->
             val number = attempt + 1
             if (!active(auth)) {
@@ -448,21 +445,11 @@ internal class MessageTransactionImpl(
                 if (proof.scope != scope) return@attemptResult "BIND_SCOPE_MISMATCH"
                 if (!proof.directChat) return@attemptResult "BIND_NOT_DIRECT_CHAT"
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
-                val source = recognitionSource
-                val observed = MessageParser.parse(current, capture, auth, ocr, source,
-                    admittedPartialRows = admittedPartialRows,
+                val observed = MessageParser.parse(current, capture, auth, ocr, recognitionSource,
                     onRecognition = fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row) } }) { active(auth) }
                 if (observed.ocrStatus !in setOf(OcrBatchStatus.STALE, OcrBatchStatus.FAILED) &&
                     observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
                 ) {
-                    // A newly recognized partial result is NOT admitted merely
-                    // because its index matches a previously admitted row.
-                    // Only the very same reused OCR evidence inherits admission.
-                    admittedPartialRows = observed.rows.filter { fresh ->
-                        fresh.rowIndex in admittedPartialRows &&
-                            fresh.ocrEvidence != null &&
-                            source?.rows?.singleOrNull { it.rowIndex == fresh.rowIndex }?.ocrEvidence === fresh.ocrEvidence
-                    }.mapTo(HashSet()) { it.rowIndex }
                     recognitionSource = observed
                 }
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
@@ -482,11 +469,6 @@ internal class MessageTransactionImpl(
                 // A saved result remains data even when its page is subsequently
                 // invalidated. Do not reuse unread selection or receipt evidence
                 // as an independent confirmation of another sample.
-                if (recognitionSource === observed) {
-                    admittedPartialRows = evidence.rows
-                        .filter { it.projectionCoverage == ProjectionCoverage.PARTIAL && it.qualifiedText() != null }
-                        .mapTo(HashSet()) { it.rowIndex }
-                }
                 if (!replyRequested && receiptSample == null) admitted = evidence
                 fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current, null)
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"

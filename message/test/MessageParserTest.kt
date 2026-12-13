@@ -426,23 +426,24 @@ class MessageParserTest {
         assertNull(reuse(previous(unresolved)))
         val partial = MessageVisualOcr.update(first.rows.single(),
             ContentSeparation.project(image, listOf(line("😊你好", ScreenBounds(4, 4, 70, 20)))), fingerprint)
-        assertNull(reuse(previous(partial)))
-        assertEquals("OCR_REUSE_PROJECTION_INCOMPLETE", reasons.last())
+        assertSame(partial.ocrEvidence, checkNotNull(reuse(previous(partial))).evidence)
         assertEquals(ProjectionStatus.PARTIAL, partial.projectionStatus)
         assertNotNull(partial.textProjection)
         val partialEvidence = checkNotNull(partial.ocrEvidence)
         assertNull(partialEvidence.executionFailure)
-        val admitted = setOf(partial.rowIndex)
+        val noText = MessageVisualOcr.update(first.rows.single(),
+            ContentSeparation.project(image, emptyList()), fingerprint)
+        assertEquals(ProjectionStatus.NONE, noText.projectionStatus)
         var recognitionCalls = 0
-        fun project(old: MessageObservation?, hash: String, allowed: Set<Int> = admitted) =
-            MessageVisualOcr.projectCurrent(fresh, fresh.rows.single(), old, hash, allowed,
+        fun project(old: MessageObservation?, hash: String) =
+            MessageVisualOcr.projectCurrent(fresh, fresh.rows.single(), old, hash,
                 onFact = { reasons += it }) {
                 recognitionCalls++
                 result
             }
 
         // Actual production branch: no recognizer invocation when the
-        // independently captured current pixels and admitted row still agree.
+        // independently captured current pixels and valid local evidence still agree.
         val same = project(previous(partial), fingerprint)
         assertEquals(0, recognitionCalls)
         assertEquals("OCR_REUSED_PARTIAL", reasons.last())
@@ -453,12 +454,12 @@ class MessageParserTest {
         assertSame(partialEvidence, same.evidence)
         assertSame(result, project(previous(partial), MessageVisualOcr.cropDigest(changed, true)))
         assertEquals(1, recognitionCalls)
-        assertSame(result, project(previous(partial), fingerprint, emptySet()))
+        assertSame(result, project(previous(noText), fingerprint))
         assertEquals(2, recognitionCalls)
         assertSame(result, project(previous(unresolved), fingerprint))
         assertEquals(3, recognitionCalls)
         // Independent receipt samples do not inherit the previous projection.
-        assertSame(result, project(null, fingerprint, emptySet()))
+        assertSame(result, project(null, fingerprint))
         assertEquals(4, recognitionCalls)
 
         // A completed new OCR observation can supply the next round even if
@@ -470,7 +471,7 @@ class MessageParserTest {
         val roundThree = MessageParser.parse(page(listOf(row(text = null)), version = 3))
         var retryCalls = 0
         val continued = MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
-            roundTwo, fingerprint, emptySet(), onFact = { reasons += it }) {
+            roundTwo, fingerprint, onFact = { reasons += it }) {
             retryCalls++
             result
         }
@@ -478,7 +479,7 @@ class MessageParserTest {
         assertEquals("OCR_REUSED", reasons.last())
         assertSame(result.evidence, continued.evidence)
         val withoutReport = MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
-            roundTwo, fingerprint, emptySet(), onFact = null) {
+            roundTwo, fingerprint, onFact = null) {
             retryCalls++
             result
         }
@@ -487,7 +488,7 @@ class MessageParserTest {
         assertEquals(continued.text, withoutReport.text)
         assertEquals(continued.status, withoutReport.status)
         assertSame(result, MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
-            roundTwo, MessageVisualOcr.cropDigest(changed, true), emptySet(), onFact = null) {
+            roundTwo, MessageVisualOcr.cropDigest(changed, true), onFact = null) {
             retryCalls++
             result
         })
