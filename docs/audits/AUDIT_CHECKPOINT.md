@@ -1,6 +1,6 @@
 # Main 检查点
 
-## 私聊后续功能专项｜第三批（候选，CI_PENDING，设备 NOT_RUN）
+## 私聊后续功能专项｜第三批最终收口（候选，CI_PENDING，设备 NOT_RUN）
 
 - 仓库 ttiaogou/FRDM；分支 feature/private-follow-up-extraction-20261213；Main f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42，PP-DEV b61a5b7eed16bdbefa381ceb5146ae64a2ac4412，均未修改。第二批起点 0524d24bf71e11edccf7039060d24f733354a6f9，CI49121300545 SUCCESS；固定生产候选 2c443c4a64ad7185d4de8b601413c12c9aff11cf。
 - PP-DEV AiReplyObservationRuntime.kt:5999 起以整次回复的 finalSendConfirmationId 计数，不以Main分段消息数量计数。现有ConversationData.confirm在任务真实COMPLETED转移及绑定的private-messages访问内原子累计，保留去重/跨任务清理/持久化异常；招呼无计数。原加密Codec v11兼容读取v1–v10；旧分支数据和配置不自动迁移，Main历史未登记计数不反推。数据计数与状态候选CI49122270990、49122569225 SUCCESS。
@@ -30,6 +30,17 @@
 - 容量反证：原65536去重收据上限在每次确认的同一全局快照persist中判断，累计到上限会阻断后续私聊文字确认，永久散列原始编码至少65536×66=4325376字节（约4.125MiB，未含scope及其他会话数据），且与现有8MiB总预算竞争，存在影响其他会话的风险。不能以CI通过冒充长期安全；禁止静默清空或重置用户计数。后续应裁决利用既有唯一回复收据状态转移实现压缩/保留期限与等效去重的方案；本批未改容量或保留策略。
 - 后续仍需完整历史断言映射、实际父子主业务链及退役删除模拟（源码移除与编译/回归/APK）、真实相册/图片发送/拦截/网络恢复真机验证。未取得设备证据及完整CI不得核销，临时工作流不得带入Main。
 
+
+### 第三批最终收口追加｜2026-12-13
+
+- 起点 f80526279e2cbb7770743f779d3c00b13a8c69a2，CI49124878566 SUCCESS；最新生产候选 65596ff46f2e804f9d3a062776049c8a0026cb38，CI49126960034 PENDING。Main/PP-DEV固定基线不动；规范与模块目录、runtime/gesture/accessibility/business/input/ai/ocr/observation原Blob保持不变。
+- 正向：完整文字回复的唯一原子完成转移累计→会话父事务消费配置、阈值/待办→逐个授权独立图片/拦截→原导航与动作回执→独立结果与实际返回→父事务持久核销→原私聊列表消费；同阈值未知图片不得开启拦截。反向：专属工厂仅由私聊注册消费，招呼继续原工厂；无独立租约、调度、截图入口、全局恢复状态、子事务互调；截图由原message边界消费，数据只有conversation所有者。交叉：旧专属READY/手势许可/兼容层不迁移；现有真实作用域、当前目标、结果和返回合同保留，历史纯实现测试不直接搬入。
+- 容量根因已修：74f0afa74cb63ed524559c55d3d6623410b3fb5a，CI49126719624 SUCCESS。正常及恢复两处MessageTransaction.confirm均使用原ticket.dispatchId作receiptId；ConversationData.ticketSegment核对原claim/dispatch/hash/baseline，confirm仅在实际SEND_UNKNOWN转COMPLETED时原子累计；同一确认重复调用不再次转移，过期旧ticket无任务则NOT_FOUND。退役候选永久receiptHashes索引及65536条运行上限，按联系人定长Int累计，达到配置可表达最大值饱和。Codec v12读取v1–v11，v10/11遗留散列读时验证并保留确切数量、待办/完成及图片未决检查点。新增测试覆盖旧格式、固定编码大小、65536后继续确认、重复收据、过期旧票据拒绝。原8192联系记录及8MiB总存储预算仍有效；不宣称任意伪造新任务/跨过期窗口重用任意receiptId的永久去重合同，生产事实唯一性由原票据转移承担，旧独立ledger API的该类输入不再有生产入口。
+- 历史直接图片节点缺口：PP-DEV MomoPrivateFollowUpRecoveryTest.MediaProofFixture和MomoImageSendEvidenceInspector.newImage接受content下直接ImageView；Main MomoMessages原来必须中间container。仅在现有通用解析器纳入已验证直接image_content形态，保持其他媒体及文本规则；图片结果补回原直接自方头像和状态图标在原列表/根内的必要证据。原MessageTransactionTest.imageAppendProofRequiresNewExactOutgoingAndLocalStatus补直接布局、通知行、并发对方图片、进度/未知/冲突、索引重复、历史边界变化、count-only断言；新增imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay覆盖精确文案、唯一按钮、额外遮挡、动作证据及部分树反例。该候选CI_PENDING，不提前宣称通过。
+- 测试登记全量集合对比：Main 652具名Gradle测试，候选665；原登记减少0，新增13，均在既有测试文件；无skip新增、无删除原用例。此为登记对账，不等于全部旧PP-DEV逐断言等效。新增真实运行层独立五动作回放、图片优先/独立阈值、存储恢复、旧直接布局和弹窗保护；旧混装输入/广告等非本专项保护保留Main自身原测试，不能以旧文件数量直接比较。
+- 联合物理删除反证：独立分支 audit/private-follow-up-removal-20261213，提交 a41b9c18876675e34509b0fe3b5773615f52a7c7，tree 062b93874b6ed25dee3b5382cfcee0c5a071c985，CI49126764445 SUCCESS（架构、动作/业务回归、双APK、发布通过；CodeQL原配置跳过）。候选删除5个新生产文件：ImagePoolMediaStore.kt、PrivateReplyConfiguration.kt、InterceptionTransaction.kt、ImageSendEvidence.kt、ImageSendTransaction.kt，恢复其余22个原文件（含测试/台账及后来直接图片结构增补）；最终65596ff4逆向构造树与已验证删除tree完全同一，262个Blob逐个对比差异0；相对Main全部262个Blob只有.github/workflows/android-build.yml临时触发差异，生产/测试无残留。不得合入或安装删除模拟APK。本证明联合源码可退出，不证明v12运行数据可以直接降级到旧Main。
+- 独立退出映射（静态、未分别编译）：拦截单独退出：删除transactions/conversation/InterceptionTransaction.kt，清除ConversationEntry.FollowUps.interceptionThreshold、PrivateFollowUpAction.INTERCEPTION/分派/拦截阻断及顺序、app配置和UI拦截字段、PrivateReplyFollowUps拦截待办及状态/核销和测试的专属分支；保留图片及共享回复累计。图片单独退出：删除ImageSendTransaction.kt、ImageSendEvidence.kt、ImagePoolMediaStore.kt；清除会话父事务IMAGE/图片阈值和预约消费、app图片资源配置/导入清理及接线、message专属imageStatus裁决/历史direct结构增量须按其他调用者证据决定是否保留；清除conversation专属imageAttempt/待办/完成及测试；保留拦截及共同计数。运行数据退役需兼容读取已部署Codec及真实资源处理，不能机械还原旧格式。
+- 保留未决：两个功能分别物理删除并独立编译尚未执行；PP-DEV组合闭环、延迟/错误返回、迟到回执及失败重发全场景逐断言等效仍有欠项；禁用已有待办图片后拦截如何处理及多个导入资源但唯一选择控件的真实行为需确认，不擅自改业务策略。真机NOT_RUN；不核销、不合入main。临时workflow必须排除。
 
 ## OCR 原生故障专项｜单元四（原候选 CI_SUCCESS；整合 CI_PENDING；设备 NOT_RUN）
 
