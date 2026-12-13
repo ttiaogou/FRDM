@@ -32,25 +32,12 @@ internal data class ContactIdentity(
     }
 }
 
-/** Confirmed complete private-chat reply facts outlive the transient reply-task/history retention.
- * Scope includes the existing platform/account/contact partition. No raw message or receipt is stored. */
-internal data class PrivateReplyLedger(
-    val scope: ConversationScope,
-    val count: Int,
-    val image: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
-    val interception: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
-    val imageAttempt: String? = null
-) {
-    fun progress() = PrivateReplyFollowUps.Progress(count, image, interception, imageAttempt)
-}
-
 internal data class State(
     val histories: List<History> = emptyList(),
     val tasks: List<ReplyTask> = emptyList(),
     val visits: List<VisitCheckpoint> = emptyList(),
     val identities: List<ContactIdentity> = emptyList(),
-    val rounds: List<VisitRoundCheckpoint> = emptyList(),
-    val privateReplies: List<PrivateReplyLedger> = emptyList()
+    val rounds: List<VisitRoundCheckpoint> = emptyList()
 )
 
 internal interface ConversationStorage {

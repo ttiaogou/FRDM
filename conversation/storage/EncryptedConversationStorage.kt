@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(12);
+            d.writeInt(9);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -223,14 +223,6 @@ internal object ConversationCodec {
                 d.writeInt(bytes.size)
                 d.write(bytes)
             }
-            d.writeInt(state.privateReplies.size)
-            state.privateReplies.forEach { ledger ->
-                d.scope(ledger.scope)
-                d.writeInt(ledger.count)
-                d.writeUTF(ledger.image.name)
-                d.writeUTF(ledger.interception.name)
-                d.nullable(ledger.imageAttempt)
-            }
         }
         return out.toByteArray()
     }
@@ -239,7 +231,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..12)
+            check(version in 1..9)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -324,33 +316,12 @@ internal object ConversationCodec {
                 check(text.toByteArray(Charsets.UTF_8).contentEquals(payload))
                 VisitRoundCheckpoint(owner, platform, id, text)
             }
-            fun privateReplies(): List<PrivateReplyLedger> {
-                var total = 0
-                return List(d.count(MAX_IDENTITIES)) {
-                    val scope = d.scope()
-                    val count = if (version >= 12) d.count(Int.MAX_VALUE) else {
-                        // v10/v11 candidate snapshots contained permanent receipt hashes.
-                        // Validate the historical layout once and preserve the exact count.
-                        val legacyCount = d.count(65536 - total)
-                        total += legacyCount
-                        val hashes = HashSet<String>()
-                        repeat(legacyCount) { check(hashes.add(d.readUTF().also(::requireHash))) }
-                        legacyCount
-                    }
-                    if (version >= 11) PrivateReplyLedger(scope, count,
-                        PrivateReplyFollowUps.Status.valueOf(d.readUTF()),
-                        PrivateReplyFollowUps.Status.valueOf(d.readUTF()), d.nullable())
-                    else PrivateReplyLedger(scope, count)
-                }
-            }
-            fun finish(identities: List<ContactIdentity>, rounds: List<VisitRoundCheckpoint>,
-                       privateReplies: List<PrivateReplyLedger> = emptyList()): State {
+            fun finish(identities: List<ContactIdentity>, rounds: List<VisitRoundCheckpoint>): State {
                 check(d.read() == -1)
-                return State(histories, tasks, visits, identities, rounds, privateReplies).also(::validate)
+                return State(histories, tasks, visits, identities, rounds).also(::validate)
             }
             when {
-                version >= 10 -> finish(identities(), rounds(), privateReplies())
-                version == 9 -> finish(identities(), rounds())
+                version >= 9 -> finish(identities(), rounds())
                 version == 8 -> {
                     // Main v8 stored identities; the isolated RG candidate v8 stored rounds.
                     // Accept only a complete, unambiguous authenticated layout.
@@ -369,15 +340,6 @@ internal object ConversationCodec {
     }
 
     private fun validate(s: State) {
-        check(s.privateReplies.size <= MAX_IDENTITIES)
-        check(s.privateReplies.map { it.scope }.distinct().size == s.privateReplies.size)
-        s.privateReplies.forEach { ledger ->
-            check(ledger.scope.accountId == ConversationScope.LOCAL_PARTITION && ledger.count > 0)
-            check(ledger.imageAttempt == null || (ledger.image == PrivateReplyFollowUps.Status.PENDING &&
-                ledger.imageAttempt.isNotBlank() && ledger.imageAttempt.length <= 512))
-            check(ledger.interception != PrivateReplyFollowUps.Status.COMPLETED ||
-                ledger.image != PrivateReplyFollowUps.Status.PENDING)
-        }
         check(s.visits.size <= MAX_VISITS)
         check(s.identities.size <= MAX_IDENTITIES)
         check(s.identities.map { it.platform to it.contactId }.distinct().size == s.identities.size)

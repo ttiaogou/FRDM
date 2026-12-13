@@ -17,7 +17,6 @@ import android.widget.Space
 import android.widget.Toast
 import android.widget.TextView
 import com.freedom.FreedomApplication
-import com.freedom.PrivateReplyConfiguration
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.business.receivedgreetings.GreetingSetting
 import com.freedom.R
@@ -43,8 +42,6 @@ class HomePage(
     private val onOpenMenu: (() -> Unit)? = null,
     private val onOpenPersonalization: (() -> Unit)? = null,
     private val onOpenExport: (() -> Unit)? = null,
-    private val onImageImport: (() -> Unit)? = null,
-    private val onImageClear: (() -> Unit)? = null,
     private val onUiEvent: (String, Boolean, String) -> Unit
 ) : LinearLayout(context) {
     private enum class Field(
@@ -60,8 +57,6 @@ class HomePage(
         ROUND_LIMIT("单轮招呼回复人数", "输入人数；0 表示处理全部符合条件的未读；留空按 0 保存", greeting = GreetingSetting.ROUND_LIMIT)
     }
 
-    private val privateReplyConfiguration = PrivateReplyConfiguration(context)
-    private val followUpLabels = mutableMapOf<Boolean, TextView>()
     private val greetingConfiguration = GreetingConfiguration(context)
     private var greetingSettings = greetingConfiguration.read()
     private var roundCard = false
@@ -145,9 +140,9 @@ class HomePage(
         scroll.addView(body, FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
         body.addView(targetSection())
         body.addView(personalizationRow(), marginParams(context.dp(2), context.dp(18), 0, 0))
-        body.addView(followUpRow("消息拦截", false), marginParams(0, context.dp(4), 0, 0))
+        body.addView(unavailableRow("消息拦截"), marginParams(0, context.dp(4), 0, 0))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
-        body.addView(followUpRow("图片预回复", true))
+        body.addView(unavailableRow("图片预回复"))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
         body.addView(Space(context), LayoutParams(1, 0, 1f))
         body.addView(filterCard(), marginParams(0, context.dp(12), 0, 0))
@@ -229,69 +224,15 @@ class HomePage(
             }, FrameLayout.LayoutParams(context.dp(24), context.dp(24), Gravity.CENTER))
         }
 
-    private fun followUpValue(image: Boolean): String {
-        val settings = privateReplyConfiguration.read() ?: return "读取失败"
-        return (if (image) settings.image else settings.interception).toString()
-    }
-
-    fun refreshFollowUpSettings() {
-        followUpLabels.forEach { (image, view) ->
-            view.text = followUpValue(image)
-            view.contentDescription = (if (image) "图片预回复 " else "消息拦截 ") + view.text
-        }
-    }
-
-    private fun followUpRow(title: String, image: Boolean): View =
+    private fun unavailableRow(title: String): View =
         horizontal(context).apply {
             minimumHeight = context.dp(54)
             addView(label(context, title, 14f, UiColors.forest, true), LayoutParams(0, -2, 1f))
-            val value = label(context, followUpValue(image), 20f, UiColors.forest, true, Gravity.END)
-            value.contentDescription = "$title ${value.text}"
-            followUpLabels[image] = value
-            addView(value, LayoutParams(-2, -2))
-            setOnClickListener { editFollowUp(image, title) }
+            addView(
+                label(context, "暂未接入", 12f, UiColors.secondary, gravity = Gravity.END),
+                LayoutParams(-2, -2)
+            )
         }
-
-    private fun editFollowUp(image: Boolean, title: String) {
-        val settings = privateReplyConfiguration.read()
-        if (settings == null) {
-            Toast.makeText(context, "配置不可读取", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val content = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
-        content.addView(label(context, title, 19f, UiColors.forest, true), LayoutParams(-1, context.dp(44)))
-        val input = editField(title, 18f, true).apply {
-            setText((if (image) settings.image else settings.interception).toString())
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-        content.addView(input, LayoutParams(-1, context.dp(52)))
-        content.addView(label(context, "累计回复达到阈值后执行；0 表示关闭", 12f, UiColors.muted),
-            marginParams(0, context.dp(8), 0, context.dp(6)))
-        if (image) {
-            content.addView(android.widget.Button(context).apply {
-                text = "导入图片（已导入 ${settings.resources.size} 张）"
-                setOnClickListener { windowDialog?.dismiss(); onImageImport?.invoke() }
-            }, LayoutParams(-1, -2))
-            if (settings.resources.isNotEmpty()) content.addView(android.widget.Button(context).apply {
-                text = "清空图片池"
-                setOnClickListener {
-                    android.app.AlertDialog.Builder(context).setTitle("清空图片池")
-                        .setMessage("只删除 Freedom 相册中的已导入副本，不删除原始图片。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("清空") { _, _ -> windowDialog?.dismiss(); onImageClear?.invoke() }.show()
-                }
-            }, LayoutParams(-1, -2))
-        }
-        val error = label(context, "", 12f, UiColors.error).apply { minHeight = context.dp(28) }
-        content.addView(error, LayoutParams(-1, -2))
-        content.addView(dialogActions(context, "取消", "保存", onLeft = { windowDialog?.dismiss() }, onRight = {
-            val value = parseIntegerInput(input.text.toString())
-            val failure = if (value == null) "请输入有效数字" else privateReplyConfiguration.saveThreshold(image, value)
-            if (failure != null) error.text = failure
-            else { windowDialog?.dismiss(); refreshFollowUpSettings() }
-        }), LayoutParams(-1, context.dp(48)))
-        windowDialog = showUiDialog(context, content)
-    }
 
     private fun filterCard(): View =
         object : LinearLayout(context) {

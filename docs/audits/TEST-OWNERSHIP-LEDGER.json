@@ -73,8 +73,7 @@
       "cases": [
         "emptyIntegerUsesZeroAndRejectsOverflow",
         "packageNameFeedbackChecksOnlyTheEnteredFormat",
-        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe",
-        "privateReplyThresholdKeepsImageBeforeInterceptionAndRequiresResource"
+        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe"
       ],
       "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
     },
@@ -456,8 +455,7 @@
         "coloredWordsArePreservedByExactIndependentCompositionAtEitherEdge",
         "coloredTextConflictOrMissingEvidenceCannotDeleteOrDuplicateOriginalWords",
         "edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage",
-        "completeLargeChatPageIsNotTruncatedAgainByTheParser",
-        "imageStatusColorsRequirePositiveConsistentEvidence"
+        "completeLargeChatPageIsNotTruncatedAgainByTheParser"
       ]
     },
     {
@@ -685,10 +683,7 @@
         "identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart",
         "identityLookupPreservesSameNameAmbiguityAndUpdatesById",
         "identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites",
-        "mergedCodecPreservesBothLegacyV8LayoutsAndCombinedV9Records",
-        "privateReplyCountIsAtomicDeduplicatedAndIndependentOfGreetingsAndExpiry",
-        "privateFollowUpCompletionRequiresExactImageAttemptAndPreservesOrderAcrossRestart",
-        "privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies"
+        "mergedCodecPreservesBothLegacyV8LayoutsAndCombinedV9Records"
       ]
     },
     {
@@ -713,10 +708,7 @@
         "directionUncertaintyCutsOffOnlyUnprovenPrefix",
         "composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel",
         "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt",
-        "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer",
-        "freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer",
-        "imageAppendProofRequiresNewExactOutgoingAndLocalStatus",
-        "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart"
+        "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer"
       ]
     },
     {
@@ -741,11 +733,7 @@
         "navigationReadPreservesLastActualFailureWithoutPromotingPartial",
         "pageTreePreservesOnlyProvenExcludedDescendantOmissions",
         "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority",
-        "selectedRowGeometryDoesNotRequireUnrelatedText",
-        "interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion",
-        "privateFollowUpOrderUsesOnlyPendingEnabledChildren",
-        "interceptionFiveActionsReturnAndAlreadyOnNeverToggles",
-        "imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult"
+        "selectedRowGeometryDoesNotRequireUnrelatedText"
       ]
     },
     {

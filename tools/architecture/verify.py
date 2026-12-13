@@ -142,7 +142,7 @@ def execution_public_symbols(path, source):
         "ai/api/AiModels.kt": {"AiProvider", "ModelPreset", "AiCatalog", "Personalization", "ModelSettings", "KeyChange",
             "AiSettings", "AiRole", "AiMessage", "AiRequest", "AiError", "ContentState", "AiUsage", "AiMetadata",
             "AiResult", "AiFact"},
-        "conversation/api/ConversationData.kt": {"ConversationVisits", "VisitRounds", "ConversationReplies", "PrivateReplyFollowUps", "ConversationData"},
+        "conversation/api/ConversationData.kt": {"ConversationVisits", "VisitRounds", "ConversationReplies", "ConversationData"},
         "conversation/api/ConversationModels.kt": {"ConversationScope", "VisitCheckpoint", "VisitRoundCheckpoint", "Unread", "Badge", "Direction", "Kind", "Quality",
             "ProjectionCoverage", "MessageEvidence", "LatestObservation", "ContextMessage", "TaskState", "SegmentState",
             "DataError", "ConversationDataException", "ReplyRequest", "BaselineRow", "SendBaseline", "ReplySegment",
@@ -1236,8 +1236,6 @@ def independent_capability_boundary(root, paths):
                 "ConversationReplies": {"reconcileLatest", "enqueue", "task", "unknownTasks", "claim",
                     "resumeKnownFailure", "prepare", "recordInputProgress", "reserveDispatch", "confirm",
                     "unresolvedDispatch", "confirmNotDispatched", "failBeforeDispatch"},
-                "PrivateReplyFollowUps": {"privateReplyProgress", "armPrivateFollowUps", "reservePrivateImage",
-                    "releasePrivateImage", "completePrivateFollowUp"},
             },
             "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {
                 "OcrRecognition": {"recognize"},
@@ -1283,8 +1281,6 @@ def independent_capability_boundary(root, paths):
                 assert not re.search(r"\bConversationReplies\b", source), f"Reply data capability bypass: {path}"
             if path != RUNTIME_HOST and not path.startswith("business/"):
                 assert not re.search(r"\bConversationVisits\b", source), f"Visit data capability bypass: {path}"
-            if path not in {RUNTIME_HOST, "transactions/conversation/ConversationTransaction.kt"}:
-                assert not re.search(r"\bPrivateReplyFollowUps\b", source), f"Private follow-up data capability bypass: {path}"
             if path not in {RUNTIME_HOST, "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
                 assert not re.search(r"\b(?:VisitRounds|VisitRoundCheckpoint)\b", source), f"Round data capability bypass: {path}"
             assert not re.search(r"com\.freedom\.conversation\.storage\.", source), f"Conversation storage bypass: {path}"

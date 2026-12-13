@@ -122,31 +122,13 @@ interface ConversationReplies {
     ): ReplyTask
 }
 
-/** Passive, contact-scoped data used only by the direct conversation parent.
- * It never decides thresholds, page actions, recovery scheduling or operation authority. */
-interface PrivateReplyFollowUps {
-    enum class Status { NOT_DUE, PENDING, COMPLETED }
-    data class Progress(
-        val count: Int = 0,
-        val image: Status = Status.NOT_DUE,
-        val interception: Status = Status.NOT_DUE,
-        val imageAttempt: String? = null
-    )
-
-    fun privateReplyProgress(scope: ConversationScope): Progress
-    fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean, interceptionDue: Boolean): Progress
-    fun reservePrivateImage(scope: ConversationScope, checkpoint: String): Boolean
-    fun releasePrivateImage(scope: ConversationScope, checkpoint: String): Boolean
-    fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String? = null): Boolean
-}
-
 /** Process-owned data boundary, synchronous worker-thread calls.
  * No autonomous scheduler, page access, model request, or authorization of sending. */
 class ConversationData internal constructor(
     private val storage: ConversationStorage,
     private val clock: () -> Long,
     private val observation: ((DataFact) -> Unit)? = null
-) : VisitRounds, ConversationReplies, PrivateReplyFollowUps {
+) : VisitRounds, ConversationReplies {
     private constructor(context: Context, observation: ((DataFact) -> Unit)?) :
         this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis, observation)
 
@@ -182,7 +164,7 @@ class ConversationData internal constructor(
             next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
             next.visits.size > MAX_VISITS || next.rounds.size > MAX_ROUNDS ||
-            next.identities.size > MAX_IDENTITIES || next.privateReplies.size > MAX_IDENTITIES
+            next.identities.size > MAX_IDENTITIES
         ) {
             fact(DataFactKind.CAPACITY_REACHED, taskId);
             fail(DataError.CAPACITY)
@@ -641,70 +623,6 @@ class ConversationData internal constructor(
             state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
         }
 
-    /** A durable count and independent completion facts, not a second reply-task owner. */
-    override fun privateReplyProgress(scope: ConversationScope): PrivateReplyFollowUps.Progress = synchronized(lock) {
-        state(now()).privateReplies.singleOrNull { it.scope == scope }?.progress()
-            ?: PrivateReplyFollowUps.Progress()
-    }
-
-    override fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean, interceptionDue: Boolean):
-        PrivateReplyFollowUps.Progress = synchronized(lock) {
-        val s = state(now())
-        val old = s.privateReplies.singleOrNull { it.scope == scope }
-            ?: return@synchronized PrivateReplyFollowUps.Progress()
-        val next = old.copy(
-            image = if (imageDue && old.image == PrivateReplyFollowUps.Status.NOT_DUE &&
-                old.interception != PrivateReplyFollowUps.Status.COMPLETED)
-                PrivateReplyFollowUps.Status.PENDING else old.image,
-            interception = if (interceptionDue && old.interception == PrivateReplyFollowUps.Status.NOT_DUE)
-                PrivateReplyFollowUps.Status.PENDING else old.interception
-        )
-        if (next != old) replacePrivateReply(s, old, next)
-        next.progress()
-    }
-
-    override fun reservePrivateImage(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
-        require(checkpoint.isNotBlank() && checkpoint.length <= 512)
-        val s = state(now())
-        val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
-        if (old.image != PrivateReplyFollowUps.Status.PENDING) return@synchronized false
-        if (old.imageAttempt != null) return@synchronized old.imageAttempt == checkpoint
-        replacePrivateReply(s, old, old.copy(imageAttempt = checkpoint))
-        true
-    }
-
-    override fun releasePrivateImage(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
-        val s = state(now())
-        val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
-        if (old.image != PrivateReplyFollowUps.Status.PENDING) return@synchronized false
-        if (old.imageAttempt == null) return@synchronized true // Exact non-dispatch release may have lost its acknowledgement.
-        if (old.imageAttempt != checkpoint) return@synchronized false
-        replacePrivateReply(s, old, old.copy(imageAttempt = null))
-        true
-    }
-
-    override fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String?): Boolean =
-        synchronized(lock) {
-            val s = state(now())
-            val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
-            val status = if (image) old.image else old.interception
-            if (status == PrivateReplyFollowUps.Status.COMPLETED) return@synchronized true
-            if (status != PrivateReplyFollowUps.Status.PENDING) return@synchronized false
-            val next = if (image) {
-                if (checkpoint == null || old.imageAttempt != checkpoint) return@synchronized false
-                old.copy(image = PrivateReplyFollowUps.Status.COMPLETED, imageAttempt = null)
-            } else {
-                if (checkpoint != null || old.image == PrivateReplyFollowUps.Status.PENDING)
-                    return@synchronized false
-                old.copy(interception = PrivateReplyFollowUps.Status.COMPLETED)
-            }
-            replacePrivateReply(s, old, next)
-            true
-        }
-
-    private fun replacePrivateReply(s: State, old: PrivateReplyLedger, next: PrivateReplyLedger) =
-        persist(s.copy(privateReplies = s.privateReplies.map { if (it === old) next else it }))
-
     /** Same-conversation unresolved reservations, not a scheduler or replay queue. */
     override fun unknownTasks(scope: ConversationScope): List<ReplyTask> =
         synchronized(lock) {
@@ -914,30 +832,7 @@ class ConversationData internal constructor(
                 baseline = if (status == TaskState.COMPLETED) null else continuation,
                 projection = if (status == TaskState.COMPLETED) null else projection
             )
-            // The existing durable visit binds the send to its actual main business.
-            // A greeting or fixed reply must not contribute to the private-chat threshold.
-            val privateVisit = status == TaskState.COMPLETED &&
-                ticket.scope.accountId == ConversationScope.LOCAL_PARTITION &&
-                s.visits.any { visit ->
-                    visit.owner == "private-messages" && visit.platform == ticket.scope.platform &&
-                        visit.contactId == ticket.scope.contactId &&
-                        (visit.replyTaskId ?: visit.taskId) == ticket.taskId
-                }
-            val previous = s.privateReplies.singleOrNull { it.scope == ticket.scope }
-            // Exactly one authoritative SEND_UNKNOWN -> COMPLETED transition per task.
-            // Both production receipt callers bind receiptId to the dispatch ticket; an
-            // old ticket cannot confirm a different claim, nor an expired missing task.
-            // Do not keep a second permanent receipt index alongside the task owner.
-            val ledgers = if (privateVisit) {
-                val old = previous ?: PrivateReplyLedger(ticket.scope, 0)
-                // The configuration's maximum threshold is Int.MAX_VALUE. Once reached,
-                // saturate instead of wrapping or rejecting an otherwise valid text receipt.
-                val updatedLedger = old.copy(count = if (old.count == Int.MAX_VALUE) old.count else old.count + 1)
-                s.privateReplies.filterNot { it.scope == ticket.scope } + updatedLedger
-            } else s.privateReplies
-            // Publish count and authoritative send receipt in the same encrypted atomic write.
-            persist(s.copy(tasks = s.tasks.map { if (it === t) next else it }, privateReplies = ledgers),
-                next.request.taskId)
+            replace(s, t, next);
             fact(DataFactKind.SEND_CONFIRMED, next.request.taskId, ticket.dispatchId)
             if (status == TaskState.COMPLETED) fact(DataFactKind.TASK_COMPLETED, next.request.taskId)
             next
