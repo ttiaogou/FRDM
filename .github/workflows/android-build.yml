@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [audit/ci-efficiency-t7f-20261213]
+    branches: [work/ui-run-indicator-20261213]
   workflow_dispatch:
 
 permissions:
