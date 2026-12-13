@@ -7,6 +7,7 @@ import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.chatSurface
 import com.freedom.transactions.conversation.matchesOrigin
 import com.freedom.transactions.conversation.matchesMessageTarget
+import com.freedom.transactions.conversation.nextPrivateFollowUp
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
@@ -682,6 +683,19 @@ class PublicTransactionTest {
         assertEquals(ScreenBounds(0, 0, 400, 400), policy.dismiss(popup(true)))
         assertNull(policy.dismiss(popup(false)))
         assertNull(policy.offSwitch(page(node("", "FrameLayout", children = listOf(switch(false))))))
+    }
+
+    @Test fun privateFollowUpOrderUsesOnlyPendingEnabledChildren() {
+        val pending = com.freedom.conversation.api.PrivateReplyFollowUps.Status.PENDING
+        val completed = com.freedom.conversation.api.PrivateReplyFollowUps.Status.COMPLETED
+        val both = com.freedom.conversation.api.PrivateReplyFollowUps.Progress(3, pending, pending)
+        val image = com.freedom.transactions.conversation.PrivateFollowUpAction.IMAGE
+        val intercept = com.freedom.transactions.conversation.PrivateFollowUpAction.INTERCEPTION
+        assertEquals(image, nextPrivateFollowUp(both, 3, 3))
+        assertEquals(intercept, nextPrivateFollowUp(both.copy(image = completed), 3, 3))
+        assertNull(nextPrivateFollowUp(both, 0, 3))
+        assertNull(nextPrivateFollowUp(both.copy(image = completed), 3, 0))
+        assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = completed), 3, 3))
     }
 
 }

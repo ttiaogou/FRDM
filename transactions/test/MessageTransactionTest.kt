@@ -1031,4 +1031,17 @@ class MessageTransactionTest {
         assertNull(ImageSendEvidence.appended(chat(3, old, message(1, true), message(2, true)), baseline))
     }
 
+    @Test fun imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart() {
+        val boundary = ImageSendEvidence.Boundary(com.freedom.message.api.MessageDirection.OUTGOING,
+            com.freedom.message.api.MessageKind.TEXT, messageHash("原消息"))
+        val baseline = ImageSendEvidence.Baseline(8, 7, boundary)
+        val checkpoint = ImageSendEvidence.checkpoint("child-id", baseline)
+        assertEquals(baseline, ImageSendEvidence.restore(checkpoint))
+        assertFalse(checkpoint.contains("原消息"))
+        assertNull(ImageSendEvidence.restore("bad"))
+        assertNull(ImageSendEvidence.restore("id|1|2|||"))
+        assertEquals(ImageSendEvidence.Baseline(0, 0, null),
+            ImageSendEvidence.restore(ImageSendEvidence.checkpoint("empty", ImageSendEvidence.Baseline(0, 0, null))))
+    }
+
 }

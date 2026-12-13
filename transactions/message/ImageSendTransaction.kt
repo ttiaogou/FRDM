@@ -13,6 +13,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class ImageSendTransaction(
     private val runtime: PublicRuntime,
     private val readImageStatus: (PageSnapshot, OperationAuthorization, ScreenBounds, Boolean) -> MessageParser.ImageStatus,
+    private val restoredCheckpoint: String?,
+    private val reserveImage: (String) -> Boolean,
+    private val releaseImage: (String) -> Boolean,
     private val parentMatches: (PageSnapshot) -> Boolean
 ) : RuntimeTransaction {
     override val id = UUID.randomUUID().toString()
@@ -20,11 +23,13 @@ internal class ImageSendTransaction(
     private val nav = Navigation(runtime)
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, DIRECTORY, FREEDOM, SELECT, SEND, VERIFY, RETRY_OPEN, RETRY_CONFIRM, DONE }
-    @Volatile private var stage = Stage.OPEN
+    @Volatile private var stage = if (restoredCheckpoint == null) Stage.OPEN else Stage.VERIFY
     @Volatile private var step = ActionStep()
     private var sendAttempt: ActionStep? = null
     private var owner: ChildAuthorization? = null
-    private var baseline: ImageSendEvidence.Baseline? = null
+    private var baseline: ImageSendEvidence.Baseline? = restoredCheckpoint?.let(ImageSendEvidence::restore)
+    var checkpoint: String? = restoredCheckpoint
+        private set
     @Volatile private var albumWindow: Int? = null
     @Volatile private var originalWindow: Int? = null
     private var selectionRetried = false
@@ -62,7 +67,25 @@ internal class ImageSendTransaction(
     }
     private fun pending(reason: String) = ChildResult(ChildResult.Status.UNKNOWN, false, reason)
     private fun proof(page: PageSnapshot): ImageSendEvidence.Proof? =
-        if (original(page)) baseline?.let { ImageSendEvidence.appended(page, it) } else null
+        if (original(page)) baseline?.let { ImageSendEvidence.appended(page, it, restoredCheckpoint != null) } else null
+
+    private fun releaseKnownNonDispatch(): Boolean {
+        val reserved = checkpoint ?: return true
+        if (!releaseImage(reserved)) return false
+        checkpoint = null
+        return true
+    }
+
+    private fun handBack(auth: ChildAuthorization, page: PageSnapshot, result: ChildResult): ChildResult {
+        if (!runtime.completeChild(auth, page.version, result)) return pending("HANDOFF_PENDING")
+        returned = result
+        return result
+    }
+
+    /** The image may have been sent. Retain its durable boundary and return only
+     * after the actual original chat is observed; the parent can defer this visit. */
+    private fun handBackUnknown(auth: ChildAuthorization, page: PageSnapshot): ChildResult =
+        handBack(auth, page, ChildResult(ChildResult.Status.UNKNOWN, true, "IMAGE_RESULT_UNKNOWN"))
 
     private fun move(auth: ChildAuthorization, locate: (PageSnapshot) -> ScreenBounds?,
                      arrived: (PageSnapshot) -> Boolean): PageSnapshot? {
@@ -153,24 +176,35 @@ internal class ImageSendTransaction(
                             }
                             val page = nav.read(auth) { locate(it) != null } ?: return pending("SEND_TARGET_PENDING")
                             val target = locate(page) ?: return pending("SEND_TARGET_PENDING")
-                            if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
+                            // Write ahead once at the irreversible send boundary; no old action is replayed.
+                            val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
+                                .also { checkpoint = it }
+                            if (!reserveImage(saved)) return pending("IMAGE_RESERVATION_PENDING")
+                            if (nav.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) {
+                                if (!releaseKnownNonDispatch()) return pending("IMAGE_RESERVATION_PENDING")
                                 return pending("SEND_NOT_DISPATCHED")
+                            }
                         }
-                        if (!step.submitted || step.rejection != null) return pending("SEND_DISPATCH_UNCONFIRMED")
+                        if (!step.submitted) {
+                            if (!releaseKnownNonDispatch()) return pending("IMAGE_RESERVATION_PENDING")
+                            return pending("SEND_DISPATCH_UNCONFIRMED")
+                        }
                         // Retain the exact step until its late receipt settles. It may still
                         // prove non-dispatch; merely returning from tap() is not that proof.
                         sendAttempt = step
                         next(Stage.VERIFY)
                     }
                     Stage.VERIFY -> {
-                        val attempt = sendAttempt ?: return pending("SEND_DISPATCH_UNCONFIRMED")
-                        if (!attempt.submitted && attempt.status == GestureStatus.NOT_DISPATCHED) {
+                        val attempt = sendAttempt
+                        if (restoredCheckpoint == null && attempt == null) return pending("SEND_DISPATCH_UNCONFIRMED")
+                        if (attempt != null && !attempt.submitted && attempt.status == GestureStatus.NOT_DISPATCHED) {
+                            if (!releaseKnownNonDispatch()) return pending("IMAGE_RESERVATION_PENDING")
                             sendAttempt = null
                             next(Stage.SEND)
                             return pending("SEND_NOT_DISPATCHED")
                         }
                         val page = nav.read(auth, ::original) ?: return pending("IMAGE_RETURN_PENDING")
-                        val evidence = proof(page) ?: return pending("IMAGE_RESULT_UNKNOWN")
+                        val evidence = proof(page) ?: return handBackUnknown(auth, page)
                         when (evidence.status) {
                             ImageSendEvidence.Status.SUCCESS -> next(Stage.DONE)
                             ImageSendEvidence.Status.SENDING -> return pending("IMAGE_SENDING")
@@ -181,9 +215,9 @@ internal class ImageSendTransaction(
                             ImageSendEvidence.Status.UNKNOWN -> {
                                 // The historical crop classifier only promotes positive success here.
                                 val visual = readImageStatus(page, auth, evidence.bounds, evidence.clickable)
-                                if (visual != MessageParser.ImageStatus.SUCCESS) return pending("IMAGE_RESULT_UNKNOWN")
+                                if (visual != MessageParser.ImageStatus.SUCCESS) return handBackUnknown(auth, page)
                                 val fresh = nav.read(auth, ::original) ?: return pending("IMAGE_RESULT_UNKNOWN")
-                                if (proof(fresh) != evidence) return pending("IMAGE_RESULT_UNKNOWN")
+                                if (proof(fresh) != evidence) return handBackUnknown(auth, fresh)
                                 next(Stage.DONE)
                             }
                         }
@@ -243,12 +277,7 @@ internal class ImageSendTransaction(
                     }
                     Stage.DONE -> {
                         val page = nav.read(auth, ::original) ?: return pending("IMAGE_RETURN_PENDING")
-                        val result = ChildResult(ChildResult.Status.COMPLETED, true, "IMAGE_SENT_RETURNED")
-                        if (runtime.completeChild(auth, page.version, result)) {
-                            returned = result
-                            return result
-                        }
-                        return pending("HANDOFF_PENDING")
+                        return handBack(auth, page, ChildResult(ChildResult.Status.COMPLETED, true, "IMAGE_SENT_RETURNED"))
                     }
                 }
             }

@@ -714,7 +714,8 @@
         "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt",
         "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer",
         "freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer",
-        "imageAppendProofRequiresNewExactOutgoingAndLocalStatus"
+        "imageAppendProofRequiresNewExactOutgoingAndLocalStatus",
+        "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart"
       ]
     },
     {
@@ -740,7 +741,8 @@
         "pageTreePreservesOnlyProvenExcludedDescendantOmissions",
         "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority",
         "selectedRowGeometryDoesNotRequireUnrelatedText",
-        "interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion"
+        "interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion",
+        "privateFollowUpOrderUsesOnlyPendingEnabledChildren"
       ]
     },
     {
