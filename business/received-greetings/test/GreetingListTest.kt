@@ -274,7 +274,8 @@ class GreetingListTest {
         private val screens: List<NodeSnapshot>,
         private val failed: Set<String> = emptySet(),
         val data: RoundMemory = RoundMemory(),
-        private val noReply: Set<String> = emptySet()
+        private val noReply: Set<String> = emptySet(),
+        private val asynchronousReturn: Boolean = false
     ) {
         private var sequence = 1L
         private var index = 0
@@ -286,6 +287,7 @@ class GreetingListTest {
         var swipes = 0
         var returns = 0
         private var returnActionId: String? = null
+        private val returnWaitEntered = java.util.concurrent.CountDownLatch(1)
         private val returnWaitFacts = mutableListOf<List<Any?>>()
         private val returnWaitContexts = mutableListOf<Boolean>()
         private val returnTimeline = mutableListOf<String>()
@@ -349,8 +351,17 @@ class GreetingListTest {
                         }
                         else -> error("Unexpected gesture")
                     }
-                    business.onActionResult(RuntimeActionReceipt(lease, evidence.version,
-                        GestureResult(request.id, GestureStatus.COMPLETED)))
+                    val receipt = RuntimeActionReceipt(lease, evidence.version,
+                        GestureResult(request.id, GestureStatus.COMPLETED))
+                    if (asynchronousReturn && request.intent is GestureIntent.Tap) {
+                        // Hold the test platform receipt until navigation enters its real wait.
+                        Thread {
+                            check(returnWaitEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                            business.onActionResult(receipt)
+                        }.apply { isDaemon = true; start() }
+                    } else {
+                        business.onActionResult(receipt)
+                    }
                     ActionResult.Submitted(request.id)
                 }
                 "reportWaitFact" -> {
@@ -364,6 +375,7 @@ class GreetingListTest {
                     val (reason, outcome) = result
                     returnWaitFacts.add(listOf(args[0], id, args[2], reason, args[4], args[5], outcome, args[6]))
                     returnTimeline += args[2].toString()
+                    if (args[2] == RuntimeFactKind.WAIT_STARTED) returnWaitEntered.countDown()
                     Unit
                 }
                 "release" -> {
@@ -425,24 +437,31 @@ class GreetingListTest {
             repeat(80) { if (released == null) business.execute(lease) }
             check(released != null && returns == 1)
             val actionId = checkNotNull(returnActionId)
-            // Preserve the exact wait context, identity, duration, terminal
-            // result and pre-release order as independent observation assertions.
-            check(returnWaitContexts == listOf(true, true))
-            check(returnTimeline == listOf(RuntimeFactKind.WAIT_STARTED.name,
-                RuntimeFactKind.WAIT_ENDED.name, "RELEASE"))
-            check(returnWaitFacts.size == 2)
-            val started = returnWaitFacts[0]
-            val ended = returnWaitFacts[1]
-            check(started[0] === lease && ended[0] === lease)
-            check(started[7] == actionId && ended[7] == actionId)
-            check(started[1] is String && started[1] == ended[1])
-            check(started[2] == RuntimeFactKind.WAIT_STARTED && ended[2] == RuntimeFactKind.WAIT_ENDED)
-            check(started[3] == "AWAIT_ACTION_RECEIPT")
-            check(started[4] == "NAVIGATION_RECEIPT" && started[5] == 8000L)
-            check(started[6] == RuntimeFactOutcome.UNKNOWN)
-            check(ended[3] == GestureStatus.COMPLETED.name)
-            check(ended[4] == null && ended[5] == null)
-            check(ended[6] == RuntimeFactOutcome.SUCCESS)
+            if (asynchronousReturn) {
+                // Preserve the exact wait context, identity, duration, terminal
+                // result and pre-release order as independent observation assertions.
+                check(returnWaitContexts == listOf(true, true))
+                check(returnTimeline == listOf(RuntimeFactKind.WAIT_STARTED.name,
+                    RuntimeFactKind.WAIT_ENDED.name, "RELEASE"))
+                check(returnWaitFacts.size == 2)
+                val started = returnWaitFacts[0]
+                val ended = returnWaitFacts[1]
+                check(started[0] === lease && ended[0] === lease)
+                check(started[7] == actionId && ended[7] == actionId)
+                check(started[1] is String && started[1] == ended[1])
+                check(started[2] == RuntimeFactKind.WAIT_STARTED && ended[2] == RuntimeFactKind.WAIT_ENDED)
+                check(started[3] == "AWAIT_ACTION_RECEIPT")
+                check(started[4] == "NAVIGATION_RECEIPT" && started[5] == 8000L)
+                check(started[6] == RuntimeFactOutcome.UNKNOWN)
+                check(ended[3] == GestureStatus.COMPLETED.name)
+                check(ended[4] == null && ended[5] == null)
+                check(ended[6] == RuntimeFactOutcome.SUCCESS)
+            } else {
+                // A synchronous receipt is already authoritative before submit returns.
+                check(returnWaitContexts.isEmpty())
+                check(returnWaitFacts.isEmpty())
+                check(returnTimeline == listOf("RELEASE"))
+            }
             check(business.roundOutcomeOnHandoff(lease, evidence) { runtime.isPageCurrent(lease, evidence) } == released)
         }
     }
@@ -450,7 +469,8 @@ class GreetingListTest {
     @Test fun normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit() {
         val first = viewport(1, 3, true)
         val second = viewport(4, 3, false)
-        val limited = RoundHarness(GreetingSettings(roundLimit = 5), listOf(first, second))
+        val limited = RoundHarness(GreetingSettings(roundLimit = 5), listOf(first, second),
+            asynchronousReturn = true)
         limited.run()
         check(limited.selected == (1..5).map { "用户$it" } && limited.swipes == 1)
         check(limited.saved.isEmpty() && limited.released == RuntimeRoundOutcome.COMPLETE)
