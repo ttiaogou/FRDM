@@ -1876,9 +1876,11 @@ class RuntimeAuthorizationTest {
         val source = RuntimePageObservationTest.Source()
         val coordinates = GestureCoordinateContext(0, 100, 100, 1f, 0)
         var listener: GestureListener? = null
+        val submittedIds = mutableListOf<String>()
         val engine = object : GestureApi {
             override fun coordinates() = coordinates
             override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                submittedIds += request.id
                 listener = callback
                 return true
             }
@@ -1902,8 +1904,11 @@ class RuntimeAuthorizationTest {
             assertFalse(runtime.isPageCurrent(lease.copy(), page))
             assertFalse(runtime.isPageCurrent(lease, page.copy()))
             assertNull(runtime.gestureCoordinates(lease, page))
-            assertEquals(ActionResult.Rejected(ActionResult.Reason.ACTION_PENDING),
+            assertEquals(ActionResult.Rejected(ActionResult.Reason.ACTION_CHANNEL_BUSY),
                 runtime.submitAction(lease, page.version, request.copy(id = "second"), locateTarget = fixtureActionTarget(source.rootId, rect)))
+            assertEquals(listOf(request.id), submittedIds)
+            assertTrue(business.receipts.isEmpty())
+            assertTrue(business.drained.isEmpty())
             assertNull(runtime.authorizeChild(lease, page.version, Transaction("child")) { _, _ -> })
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION),
                 runtime.capturePage(lease, page, ScreenBounds(10, 10, 30, 30)))
@@ -1921,6 +1926,81 @@ class RuntimeAuthorizationTest {
             listener!!.onDrained(request.id)
             await { business.version() > page.version }
             assertTrue(runtime.isPageCurrent(lease, business.pages.last()))
+            assertEquals(listOf(request.id), business.receipts.map { it.result.id })
+            assertTrue(business.drained.isEmpty())
+        }
+    }
+
+    @Test fun submissionFactsDistinguishEngineRejectionUnknownAndSynchronousReceipt() {
+        for (mode in listOf("REJECTED", "THROW", "SYNC_TRUE", "SYNC_THROW", "SYNC_FALSE")) {
+            val source = RuntimePageObservationTest.Source()
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            val coordinates = GestureCoordinateContext(0, 100, 100, 1f, 0)
+            var listener: GestureListener? = null
+            val submitted = mutableListOf<String>()
+            PublicRuntimeImpl(source).use { runtime ->
+                runtime.installRuntimeFactSink { facts += it }
+                runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                    override fun coordinates() = coordinates
+                    override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                        listener = callback
+                        submitted += request.id
+                        if (mode.startsWith("SYNC")) {
+                            callback.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                            callback.onDrained(request.id)
+                        }
+                        if (mode == "THROW" || mode == "SYNC_THROW") error("submission failed")
+                        return mode == "SYNC_TRUE"
+                    }
+                    override fun cancel(id: String) = true
+                    override fun close() = Unit
+                })
+                val business = Business("submission-facts")
+                runtime.register(business)
+                runtime.start()
+                await { business.pages.isNotEmpty() }
+                val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+                pauseScheduledObservation(runtime).use {
+                    val page = business.pages.last()
+                    val rect = ScreenRect(10, 10, 30, 30)
+                    val request = GestureIntentRequest("submission-$mode", GestureIntent.Tap(rect, rect, 100),
+                        GestureExecutionContext(coordinates))
+                    val result = runtime.submitAction(lease, page.version, request,
+                        locateTarget = fixtureActionTarget(source.rootId, rect))
+                    val expected = when (mode) {
+                        "REJECTED" -> ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+                        "THROW", "SYNC_THROW" -> ActionResult.SubmissionUnknown(request.id)
+                        else -> ActionResult.Submitted(request.id)
+                    }
+                    assertEquals(mode, expected, result)
+                    assertEquals(listOf(request.id), submitted)
+                    if (mode == "REJECTED") {
+                        assertTrue(business.receipts.isEmpty())
+                        assertTrue(runtime.isPageCurrent(lease, page))
+                        assertEquals(1, facts.count { it.kind == RuntimeFactKind.ACTION_SUBMISSION && it.reason == "ENGINE_REJECTED" })
+                    } else {
+                        val receipt = business.receipts.single()
+                        assertSame(lease, receipt.authorization)
+                        assertEquals(page.version, receipt.pageVersion)
+                        assertEquals(request.id, receipt.result.id)
+                        assertEquals(if (mode == "THROW") GestureStatus.UNKNOWN else GestureStatus.COMPLETED,
+                            receipt.result.status)
+                        assertEquals(1, facts.count { it.kind == RuntimeFactKind.ACTION_RESULT })
+                        assertFalse(facts.any { it.kind == RuntimeFactKind.ACTION_SUBMISSION && it.reason == "ENGINE_REJECTED" })
+                        if (mode == "THROW") {
+                            assertEquals(ActionResult.Rejected(ActionResult.Reason.ACTION_CHANNEL_BUSY),
+                                runtime.submitAction(lease, page.version, request.copy(id = "second"),
+                                    locateTarget = fixtureActionTarget(source.rootId, rect)))
+                            assertEquals(listOf(request.id), submitted)
+                            assertFalse(runtime.release(lease))
+                            listener!!.onDrained(request.id)
+                            assertEquals(listOf(request.id), business.drained)
+                        }
+                        listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                        assertEquals(1, business.receipts.size)
+                    }
+                }
+            }
         }
     }
 

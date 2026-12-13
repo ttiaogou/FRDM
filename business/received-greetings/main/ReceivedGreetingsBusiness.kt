@@ -335,9 +335,9 @@ internal class ReceivedGreetingsBusiness(
         }
         return when (result) {
             is ActionResult.Submitted -> 500L
+            is ActionResult.SubmissionUnknown -> null
             is ActionResult.Rejected -> {
-                if (result.reason != ActionResult.Reason.ACTION_PENDING) scroll = null
-                else pending.status = GestureStatus.UNKNOWN
+                scroll = null
                 null
             }
         }

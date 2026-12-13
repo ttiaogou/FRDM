@@ -2182,7 +2182,7 @@ class PublicRuntimeImpl(
                 return rejectAction(ActionResult.Reason.INVALID_LEASE, authorization, request, pageVersion)
             if (!ownsLocked(authorization))
                 return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
-            if ((pendingAction != null || editorInFlight)) return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
+            if ((pendingAction != null || editorInFlight)) return rejectAction(ActionResult.Reason.ACTION_CHANNEL_BUSY, authorization, request, pageVersion)
             val evidence = page?.takeIf { it.version == pageVersion && freshEvidenceLocked(it, now) } ?: run {
                 scheduleLocked(0)
                 return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)
@@ -2260,9 +2260,11 @@ class PublicRuntimeImpl(
         } catch (_: RuntimeException) {
             handleActionResult(reservation, GestureResult(request.id, GestureStatus.UNKNOWN,
                 "submission_exception", faultConfirmed = true))
-            return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
+            return ActionResult.SubmissionUnknown(request.id)
         }
         synchronized(lock) {
+            // An exact synchronous receipt is stronger evidence than a contradictory submit return.
+            if (!accepted && reservation.reported) return ActionResult.Submitted(request.id)
             if (!accepted) actionFactLocked(
                 reservation, RuntimeFactKind.ACTION_SUBMISSION,
                 RuntimeFactOutcome.FAILURE, "ENGINE_REJECTED"

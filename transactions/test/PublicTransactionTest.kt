@@ -283,8 +283,9 @@ class PublicTransactionTest {
     @Test fun ambiguousSubmissionKeepsActionReservedUntilVerifiedReturnRecovery() {
         val step = ActionStep()
         step.reserve()
-        assertEquals(GestureStatus.UNKNOWN, step.reject(ActionResult.Reason.ACTION_PENDING))
-        assertTrue(step.submitted)
+        assertEquals(GestureStatus.NOT_DISPATCHED, step.reject(ActionResult.Reason.ACTION_CHANNEL_BUSY))
+        assertFalse(step.submitted)
+        step.reserve()
         step.settle(GestureStatus.UNKNOWN)
         assertTrue(step.submitted)
         step.reopenConfirmedReturn()
@@ -453,10 +454,10 @@ class PublicTransactionTest {
     }
 
     @Test fun completedReturnWithoutProgressReportsFaultAndRetainsRecovery() {
-        verifyReturnRecovery(GestureStatus.COMPLETED)
+        verifyReturnRecovery(GestureStatus.COMPLETED, asynchronous = true)
     }
 
-    private fun verifyReturnRecovery(firstStatus: GestureStatus) {
+    private fun verifyReturnRecovery(firstStatus: GestureStatus, asynchronous: Boolean = false) {
         val initial = profile()
         val destination = page(node("", "FrameLayout", children = listOf(
             node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标"),
@@ -480,8 +481,23 @@ class PublicTransactionTest {
         }
         PublicRuntimeImpl(source).use { runtime ->
             val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installRuntimeFactSink { facts += it }
-            val nav = Navigation(runtime)
+            val waitStarted = java.util.concurrent.LinkedBlockingQueue<RuntimeFact>()
+            runtime.installRuntimeFactSink {
+                facts += it
+                if (it.kind == RuntimeFactKind.WAIT_STARTED) waitStarted.add(it)
+            }
+            var rejectNext = true
+            val nav = Navigation(object : PublicRuntime by runtime {
+                override fun submitAction(authorization: OperationAuthorization, pageVersion: Long,
+                    request: GestureIntentRequest, expectedDraft: Pair<EditorTarget, String>?,
+                    locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
+                    if (rejectNext) {
+                        rejectNext = false
+                        return ActionResult.Rejected(ActionResult.Reason.ACTION_CHANNEL_BUSY)
+                    }
+                    return runtime.submitAction(authorization, pageVersion, request, expectedDraft, locateTarget)
+                }
+            })
             val requests = mutableListOf<GestureIntentRequest>()
             val api = object : GestureApi {
                 override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
@@ -493,8 +509,20 @@ class PublicTransactionTest {
                         source.shown = destination.nodes
                         source.state = source.state.copy(windowRevision = 2)
                     }
-                    listener.onResult(GestureResult(request.id, if (requests.size == 1) firstStatus else GestureStatus.UNKNOWN))
-                    listener.onDrained(request.id)
+                    val status = if (requests.size == 1) firstStatus else GestureStatus.UNKNOWN
+                    if (asynchronous) {
+                        Thread {
+                            if (waitStarted.poll(5, java.util.concurrent.TimeUnit.SECONDS) != null) {
+                                listener.onResult(GestureResult(request.id, status))
+                                listener.onDrained(request.id)
+                            }
+                        }.apply { isDaemon = true; start() }
+                    } else {
+                        listener.onResult(GestureResult(request.id, status))
+                        listener.onDrained(request.id)
+                        // A received result remains authoritative even if submit then throws.
+                        error("submission return unavailable")
+                    }
                     return true
                 }
                 override fun cancel(id: String) = false
@@ -533,6 +561,13 @@ class PublicTransactionTest {
             assertTrue(independentlyConfirmed.capturedAtMillis >= current.capturedAtMillis + 500L)
             val back = checkNotNull(backControl(checkNotNull(PageTree.read(independentlyConfirmed)), ReturnSource.PROFILE))
             val step = ActionStep()
+            assertEquals(GestureStatus.NOT_DISPATCHED, nav.tap(auth, independentlyConfirmed, back, step) { fresh ->
+                PageTree.read(fresh)?.let { backControl(it, ReturnSource.PROFILE) }
+            })
+            assertFalse(step.submitted)
+            assertEquals(ActionResult.Reason.ACTION_CHANNEL_BUSY, step.rejection)
+            assertTrue(requests.isEmpty())
+            assertFalse(facts.any { it.kind == RuntimeFactKind.WAIT_STARTED || it.kind == RuntimeFactKind.WAIT_ENDED })
             assertEquals(firstStatus, nav.tap(auth, independentlyConfirmed, back, step) { fresh ->
                 PageTree.read(fresh)?.let { backControl(it, ReturnSource.PROFILE) }
             })
@@ -546,9 +581,10 @@ class PublicTransactionTest {
             assertNotEquals(requests[0].id, requests[1].id)
             val starts = facts.filter { it.kind == RuntimeFactKind.WAIT_STARTED }
             val ends = facts.filter { it.kind == RuntimeFactKind.WAIT_ENDED }
-            assertEquals(2, starts.size)
-            assertEquals(2, ends.size)
-            assertEquals(2, starts.map { it.waitRequestId }.distinct().size)
+            val expectedWaits = if (asynchronous) 2 else 0
+            assertEquals(expectedWaits, starts.size)
+            assertEquals(expectedWaits, ends.size)
+            assertEquals(expectedWaits, starts.map { it.waitRequestId }.distinct().size)
             for ((index, pair) in starts.zip(ends).withIndex()) {
                 val (start, end) = pair
                 assertEquals(8000L, start.waitLimitMs)

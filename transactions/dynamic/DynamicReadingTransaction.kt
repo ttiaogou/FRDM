@@ -493,13 +493,10 @@ internal class DynamicReadingTransaction(
         }
         return when (submitted) {
             is ActionResult.Submitted -> 250L
+            is ActionResult.SubmissionUnknown -> null
             is ActionResult.Rejected -> {
-                if (submitted.reason == ActionResult.Reason.ACTION_PENDING) {
-                    if (step.status == null) step.status = GestureStatus.UNKNOWN
-                } else {
-                    pending = null
-                    if (kind == Kind.COMMENTS) returnRequested = true
-                }
+                pending = null
+                if (kind == Kind.COMMENTS) returnRequested = true
                 null
             }
         }

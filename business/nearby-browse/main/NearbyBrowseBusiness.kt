@@ -158,8 +158,9 @@ internal class NearbyBrowseBusiness(
             }
             return when (result) {
                 is ActionResult.Submitted -> random.nextLong(500, 701)
+                is ActionResult.SubmissionUnknown -> null
                 is ActionResult.Rejected -> {
-                    if (result.reason != ActionResult.Reason.ACTION_PENDING) closing = null
+                    closing = null
                     null
                 }
             }
@@ -199,12 +200,11 @@ internal class NearbyBrowseBusiness(
         }
         return when (submitted) {
             is ActionResult.Submitted -> random.nextLong(500, 701)
+            is ActionResult.SubmissionUnknown -> null
             is ActionResult.Rejected -> {
-                if (submitted.reason != ActionResult.Reason.ACTION_PENDING) {
-                    swipe = null
-                    // No action was reserved; choose again on the next fresh page.
-                    preferProfile = true
-                }
+                swipe = null
+                // No action was reserved; choose again on the next fresh page.
+                preferProfile = true
                 null
             }
         }
@@ -242,8 +242,9 @@ internal class NearbyBrowseBusiness(
         )
         return when (result) {
             is ActionResult.Submitted -> random.nextLong(500, 701)
+            is ActionResult.SubmissionUnknown -> null
             is ActionResult.Rejected -> {
-                if (result.reason != ActionResult.Reason.ACTION_PENDING) endingAction = null
+                endingAction = null
                 null
             }
         }

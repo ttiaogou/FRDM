@@ -423,10 +423,9 @@ internal class PrivateMessagesBusiness(
         }
         return when (result) {
             is ActionResult.Submitted -> true
+            is ActionResult.SubmissionUnknown -> false
             is ActionResult.Rejected -> {
-                // The runtime may report ACTION_PENDING after an engine submission exception.
-                // Keep the original checkpoint until its authoritative channel is free.
-                if (result.reason != ActionResult.Reason.ACTION_PENDING) pending = null
+                pending = null
                 false
             }
         }

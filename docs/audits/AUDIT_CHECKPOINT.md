@@ -1,5 +1,9 @@
 # Main 检查点
 
+## NAV-P1 公共导航提交语义权威（候选 CI_PENDING；设备 NOT_RUN）
+
+- 基线 main `f2cdcdb3a5a39f72b78d3e00fc788b4b13a86d42`，原基线 CI49095336743 SUCCESS；独立 `work/public-navigation-20261213`。原处拆分预约前拒绝与预约后不确定，不增加恢复机制、等待、调度器或写权；原真实回执与排空、发送独立回读不变。原拒绝等待、同步回执与真实异步等待测试迁移，新增运行层五种引擎返回/异常组合、消息 worker 明确未受理及未知结果持久化/回读保护，登记原位更新。候选未执行本地 Gradle/CI；不修改工作流，原始导航故障包未定位，设备 NOT_RUN。禁止提前核销或进入 P2；保留以下并行工程历史及有效未结事项。
+
 ## OCR 原生故障专项｜单元四（原候选 CI_SUCCESS；整合 CI_PENDING；设备 NOT_RUN）
 
 - 最终整合：原候选 19673a24c37d1dcce19cd0163d79be3cc3333560 的CI49093103113 SUCCESS，架构52项通过、全模块Gradle执行成功、双APK及交付job成功，CodeQL原配置跳过。最新main 46e0bb58862d08626c8132b61fd0767ed8feb5f0 自共同基线仅更新AGENTS.md及00分片，两文件与专项22文件无交集；完整重读新版AGENTS及适用分片。保留main两份规范原Blob与专项全部7个提交，整合候选重新CI。B07原42项保留、新增9项均登记；RuntimeAuthorizationTest原40项保留，两个夹具仅同步时序；A01原禁止终止测试按已批准方案B迁移，原禁止反例保留并增加受限退出反例。设备NOT_RUN，首次故障触发未确认，MAIN-OCR-01不核销；不合入main。

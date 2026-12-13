@@ -365,6 +365,7 @@
         "differentMainPageRevokesRootAndChildButUnknownPageDoesNot",
         "undispatchedAutomaticActionsUseBoundedRetryDespiteWindowEvents",
         "reservedActionDoesNotWithdrawPageFactButActualDispatchAndWriteChannelRemainProtected",
+        "submissionFactsDistinguishEngineRejectionUnknownAndSynchronousReceipt",
         "continuousDispatchDefersPageReadsUntilResult",
         "continuationRejectsTopologyChangeDuringFinalValidation",
         "establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain",
@@ -708,7 +709,8 @@
         "directionUncertaintyCutsOffOnlyUnprovenPrefix",
         "composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel",
         "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt",
-        "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer"
+        "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer",
+        "fixedSendDistinguishesUnacceptedAndUnknownSubmission"
       ]
     },
     {

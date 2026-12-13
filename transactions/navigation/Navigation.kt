@@ -176,10 +176,8 @@ internal class ActionStep {
 
     fun reject(reason: ActionResult.Reason): GestureStatus {
         rejection = reason
-        val result = if (reason == ActionResult.Reason.ACTION_PENDING)
-            GestureStatus.UNKNOWN else GestureStatus.NOT_DISPATCHED
-        settle(result)
-        return result
+        settle(GestureStatus.NOT_DISPATCHED)
+        return GestureStatus.NOT_DISPATCHED
     }
 
     /** Only navigation may call after two fresh source-only observations and a free channel.
@@ -380,15 +378,13 @@ internal class Navigation(
         }
         try {
             when (val submitted = runtime.submitAction(auth, page.version, request, expectedDraft, locateTarget)) {
-                is ActionResult.Rejected -> {
-                    val status = synchronized(this) {
-                        if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
-                        else step.reject(submitted.reason)
-                    }
-                    if (status == GestureStatus.NOT_DISPATCHED) return status
+                is ActionResult.Rejected -> return synchronized(this) {
+                    if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
+                    else step.reject(submitted.reason)
                 }
-                is ActionResult.Submitted -> Unit
+                is ActionResult.Submitted, is ActionResult.SubmissionUnknown -> Unit
             }
+            if (p.result.isDone) return p.result.getNow(GestureStatus.UNKNOWN)
             // The caller's receipt wait is distinct from the engine callback budget.
             val limitMs = TimeUnit.SECONDS.toMillis(8)
             val waitId = { "navigation-receipt/${request.id}" }
