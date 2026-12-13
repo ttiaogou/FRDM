@@ -810,8 +810,12 @@ def observation(root):
     assert "OcrLifecycleStateMachine" not in ocr_manager + ocr_lifecycle and "stateMachine" not in ocr_manager, "OCR observations must not retain a mixed lifecycle authority"
     assert "ALLOWED_TRANSITIONS" not in ocr_lifecycle and "OCR_STATE_TRANSITION_REJECTED" not in ocr_manager, "Retired diagnostic transition permission must not suppress actual source facts"
     assert "activeRequestGeneration != requestGeneration" in request_flow and "SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs" in request_flow and "!plugin.isProxyCurrent(callProxy)" in request_flow, "Late OCR results must still be rejected by the current request and Binder identity"
-    assert "if (recoveryId != null && cached == null)" in admission_flow, "A missing cached binding during connection ownership must defer rather than bind in parallel"
-    assert "connectionOperationId == null" in request_flow and "bindingEpoch == requestBindingEpoch" in request_flow and "activePlugin === requestPlugin" in request_flow, "A canceled request can only initiate recovery for its original active connection generation"
+    assert "if (recoveryId != null)" in admission_flow, "A new request must defer while a connection operation owns the slot"
+    preflight_flow = ocr_manager.split("override fun preflight(", 1)[1].split("override fun recognize(", 1)[0]
+    assert "retireBindingLocked(" not in preflight_flow and "releaseBinding()" not in preflight_flow, "Preflight cannot retire another connection operation"
+    recovery_admission = ocr_manager.split("private fun requestConnectionRecovery(", 1)[1].split("private fun isCurrentConnectionRecovery(", 1)[0]
+    assert "isConnectionGenerationCurrent(previousProxyGeneration)" in recovery_admission and "bindingEpoch != expectedEpoch" in recovery_admission and "activePlugin !== plugin" in recovery_admission, "Recovery must belong to the current binding and proxy/loss generation"
+    assert "recoverLostRequestProxy(requestPlugin, requestBindingEpoch, requestProxy)" in request_flow, "Request failure can only report loss of its own proxy"
     assert "OcrRecoveryAction" not in ocr_lifecycle and "requiresFreshOcrObservation" not in ocr_lifecycle and "OCR_CLIENT_ENGINE_CHANNEL_RETIRED" not in ocr_manager, "Retired request replay classification and its unused diagnostic branch"
     assert "pendingRecoveryRegistrationGeneration" not in ocr_manager and "recoveryCompleted" not in ocr_manager, "Binder recovery must not depend on a later successful OCR request"
     ocr_host = root / "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt"
@@ -819,6 +823,9 @@ def observation(root):
         ocr_host_code = code_without_comments(ocr_host.read_text(encoding="utf-8"))
         assert "setConnectionLostListener" in ocr_host_code and "retireProxy(null" in ocr_host_code and "OcrPluginFailureKind.SERVICE_DISCONNECTED" in ocr_host_code, "Android disconnect callback must reach the connection owner"
         assert "retireProxy(binder" in ocr_host_code and "OcrPluginFailureKind.BINDER_DIED" in ocr_host_code, "Binder death must reach the connection owner"
+        connected_callback = ocr_host_code.split("override fun onServiceConnected(", 1)[1].split("override fun onServiceDisconnected(", 1)[0]
+        verified_proxy = ocr_host_code.split("internal class OcrPluginBinding(", 1)[1].split("internal fun markProxyVerified(", 1)[1].split("internal fun isConnectionCurrent()", 1)[0]
+        assert "pendingConnectionLoss = null" not in connected_callback and "pendingConnectionLoss = null" in verified_proxy, "Only verified reconnection may settle the pending loss, not an unverified platform callback"
         assert "OCR_BIND_RECOVERY_MAX_ATTEMPTS = 2" in ocr_host_code and "OCR_BIND_CONNECT_TIMEOUT_SECONDS = 8L" in ocr_host_code and "OCR_BIND_RETRY_DELAY_MS = 400L" in ocr_host_code, "Keep the existing finite bind recovery contract"
     assert "if (diagnosticSink != null && requestGeneration < 0L)" in ocr_manager, "OCR pre-admission physical outcome is archive-only"
     assert "if (!operationGate.acquire(0L))" in ocr_manager, "Host OCR admission must reject busy calls without waiting"

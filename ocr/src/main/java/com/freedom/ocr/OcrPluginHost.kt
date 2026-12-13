@@ -559,6 +559,9 @@ internal class BoundOcrPlugin internal constructor(
         timeoutMs: Long
     ): OcrBinderSnapshot? = binding.awaitAutomaticReconnect(previousProxyGeneration, timeoutMs)
 
+    internal fun isConnectionGenerationCurrent(generation: Long): Boolean =
+        binding.isConnectionGenerationCurrent(generation)
+
     internal fun setConnectionLostListener(listener: (OcrPluginFailureKind, Long) -> Unit) =
         binding.setConnectionLostListener(listener)
 
@@ -612,8 +615,7 @@ internal class OcrPluginBinding(
     private var activeCallLeases: Int = 0
     private var registrationClosed = false
     private var failure: Throwable? = null
-    private var lastConnectionLoss: OcrPluginFailureKind? = null
-    private var lastConnectionLossProxyGeneration: Long? = null
+    private var pendingConnectionLoss: Pair<OcrPluginFailureKind, Long>? = null
     private var connectionLostListener: ((OcrPluginFailureKind, Long) -> Unit)? = null
     private var closed = false
     private val connection: ServiceConnection
@@ -671,8 +673,6 @@ internal class OcrPluginBinding(
                         deathRecipient = recipient
                         proxyGeneration++
                         verifiedProxyGeneration = -1L
-                        lastConnectionLoss = null
-                        lastConnectionLossProxyGeneration = null
                         latch.countDown()
                         (stateLock as java.lang.Object).notifyAll()
                         previous
@@ -789,10 +789,13 @@ internal class OcrPluginBinding(
     internal fun setConnectionLostListener(listener: (OcrPluginFailureKind, Long) -> Unit) {
         val lost = synchronized(stateLock) {
             connectionLostListener = listener
-            lastConnectionLoss?.let { failure -> lastConnectionLossProxyGeneration?.let { generation -> failure to generation } }
+            pendingConnectionLoss ?: if (currentProxy() == null) OcrPluginFailureKind.BINDER_DIED to proxyGeneration else null
         }
         lost?.let { (failure, generation) -> listener(failure, generation) }
     }
+
+    internal fun isConnectionGenerationCurrent(generation: Long): Boolean =
+        synchronized(stateLock) { proxyGeneration == generation || pendingConnectionLoss?.second == generation }
 
     internal fun isProxyCurrent(proxy: OcrBinderSnapshot): Boolean =
         synchronized(stateLock) {
@@ -842,8 +845,12 @@ internal class OcrPluginBinding(
         proxy: OcrBinderSnapshot,
         updatedDescriptor: InstalledOcrPlugin? = null
     ) {
-        check(isProxyCurrent(proxy)) { "Cannot verify a retired OCR Binder proxy" }
-        verifiedProxyGeneration = proxy.proxyGeneration
+        synchronized(stateLock) {
+            check(isProxyCurrent(proxy)) { "Cannot verify a retired OCR Binder proxy" }
+            verifiedProxyGeneration = proxy.proxyGeneration
+            // A raw connection callback does not settle the loss; a verified new proxy does.
+            pendingConnectionLoss = null
+        }
     }
 
     internal fun isConnectionCurrent(): Boolean = currentProxy() != null
@@ -895,8 +902,7 @@ internal class OcrPluginBinding(
             deathRecipient = null
             proxyGeneration++
             verifiedProxyGeneration = -1L
-            lastConnectionLoss = connectionFailure
-            lastConnectionLossProxyGeneration = proxyGeneration
+            pendingConnectionLoss = connectionFailure to proxyGeneration
             (stateLock as java.lang.Object).notifyAll()
             Triple(binder, recipient, connectionLostListener to proxyGeneration)
         }
@@ -920,7 +926,6 @@ internal class OcrPluginBinding(
         synchronized(stateLock) {
             if (closed) return
             if (error != null && failure == null) failure = error
-            if (failureKind != null) lastConnectionLoss = failureKind
             closed = true
             binder = connectedBinder
             recipient = deathRecipient
@@ -937,7 +942,7 @@ internal class OcrPluginBinding(
             latch.countDown()
             (stateLock as java.lang.Object).notifyAll()
             listener = if (error == null) null else connectionLostListener
-            lastConnectionLossProxyGeneration = lossGeneration
+            pendingConnectionLoss = failureKind?.let { it to failureGeneration }
         }
         if (binder != null && recipient != null) runCatching { binder.unlinkToDeath(recipient, 0) }
         if (unbind) registration.close()

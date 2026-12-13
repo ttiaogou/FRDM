@@ -1,11 +1,11 @@
 # Main 检查点
 
-## 当前专项｜PLG-F02 连接生命周期及失败终态（候选，CI_PENDING）
+## 当前专项｜PLG-F03 连接退休权与有限恢复闭环（候选，CI_PENDING）
 
-- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `e2e1da27c10f3ab01b61f5a09df0395c2fe329b4`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F01 固定候选 e2e1da27c10f3ab01b61f5a09df0395c2fe329b4，CI49067676352 completed/SUCCESS：架构、登记回归、配对 APK 构建及候选校验上传五 job 成功；CodeQL skipped，设备 NOT_RUN；临时触发配置须在最终整合前恢复 Main 原配置。
-- 已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责总表/总图/权威状态、持续治理与业务回归保护规范。PLG-F02 候选：R3-01 根因是连接操作结束后无失败事实，空绑定被统一投影为 NOT_CONNECTED。现 OcrManager 原 lock 下仅持有 connectionFailed（连接建立/恢复失败终态事实，不是请求准入或平行状态机）；启动激活真实失败、当前绑定失败、永久连接条件及当前恢复耗尽写入，核验发布清除；取消、旧操作、BUSY 不冒充普通绑定失败。恢复失败在同一 owner 下退休自身绑定并结束操作，锁外释放，失败收尾不再重新接线。状态投影区分 NOT_CONNECTED/CONNECTING/CONNECTED/RECOVERING/UNAVAILABLE，关闭优先；安装查询仍独立。失败不阻止后续按原入口重连，识别期限/取消/代次、物理槽、唯一 host.bindPlugin、原 2 次/8 秒/400ms 与启动唤醒不变。既有 connectionSnapshotSeparatesRequestOutcomeFromConnectionHealth 增强失败无绑定、下一次连接/恢复、成功/关闭优先断言；去掉重复断言，不新增用例名称、测试文件或生产抽象。源码核查，F02 CI_PENDING、真机 NOT_RUN；启动预检越权释放、成功恢复监听接线交错及管理刷新待 F03/F04，不核销。
-- 本轮两处生产文件净增25行（OcrManager +24、OcrRuntimeFacts +1），新增的是无法由空绑定推导的失败终态以及失败退出路径，不增加状态机、协调器、线程、重试、IPC 或新模块。原测试登记不变。
-- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F02 节；MAIN-OCR-01、职责归属表与检查点同步。仅授权接口核查，无完整本地 Android/Gradle 环境；候选 CI 结果待回读，不冒充 Manager/Binder 真机验证。F03/F04/F05/F06 未施工，Main 未授权合入；临时触发配置仍保留于候选。
+- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `3aea69a3cd37d9a00637d961ca436fcc637826c3`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F02 固定候选 3aea69a3cd37d9a00637d961ca436fcc637826c3，CI49068390879 completed/SUCCESS：架构、登记回归、配对 APK 构建及校验上传五 job 成功；CodeQL skipped，设备 NOT_RUN。
+- 已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F03 候选：R3-02/R3-04，退役预检无所有权的 releaseBinding 及仅关闭使用的包装，管理器关闭在原锁内退休自己的连接、锁外释放；预检只核验当前已验证代理并报告本次结果。原 Host 两个断线字段合并为 pendingConnectionLoss（失败分类+既有代理代次），不在未验证的 onServiceConnected 清除；仅同代次核验成功原子清除。监听接线重报未解决的真实丢失，Manager 按原 binding epoch、操作 ID、现有 proxy/loss generation 接纳；迟到已解决旧断线不得启动恢复，新的真实丢失仍能接纳。请求只可报告其尚未退休且真实不可用的原代理，代次已前进则由原回调处理，原生失败不冒充连接失败；两条请求故障报告共用路径。普通接入在连接操作活跃时直接 BUSY，收敛重复准入及相同五种连接失败分类，保留原有限预算、签名/协议/物理租约、启动唤醒与独立请求结果。未增加线程、状态机、计时器或去重缓存。源码和现有架构反例增强，F03 CI_PENDING、真实 Binder 并发/设备 NOT_RUN；F04 管理刷新待施工，不提前核销。
+- 生产源码净删22行（OcrManager -28、OcrPluginHost +5、OcrRuntimeFacts +1），原测试登记不变；既有架构检测/反例保护预检无退休权、真实连接核验才清失联事实、运行所有权和关闭释放。
+- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F03 节；MAIN-OCR-01、职责归属表及检查点同步。仅授权接口静态核查，无完整本地 Android/Gradle 环境；候选 CI 结果待回读，不冒充真实 Manager/Binder 验证。F04/F05/F06 待施工；临时触发配置仍仅在候选，Main 未授权合入。
 
 ## 既有专项证据｜三专项统一整合（原记录，CI_PENDING）
 

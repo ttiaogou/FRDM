@@ -55,13 +55,14 @@ enum class OcrPluginFailureKind {
 }
 
 /** Failures that describe a connection/bind boundary, not OCR/model execution. */
-internal fun OcrPluginFailureKind.isRetryableOcrConnectionBindFailure(): Boolean = this in setOf(
+internal fun OcrPluginFailureKind.isRetryableOcrConnectionBindFailure(): Boolean = when (this) {
     OcrPluginFailureKind.BIND_REJECTED,
     OcrPluginFailureKind.BIND_TIMEOUT,
     OcrPluginFailureKind.SERVICE_DISCONNECTED,
     OcrPluginFailureKind.BINDER_DIED,
-    OcrPluginFailureKind.REMOTE_CALL_FAILED,
-)
+    OcrPluginFailureKind.REMOTE_CALL_FAILED -> true
+    else -> false
+}
 
 internal class OcrRequestCancelledException : java.util.concurrent.CancellationException("OCR_REQUEST_CANCELLED")
 

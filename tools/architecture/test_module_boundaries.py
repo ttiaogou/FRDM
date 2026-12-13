@@ -67,7 +67,9 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertIn("diagnosticChannel?.finishAsync(idleHandler)", manager)
         self.assertIn("fun startBackgroundPreflight(activity: Activity)", manager)
         self.assertIn("override fun close()", manager)
-        self.assertIn("releaseBinding()", manager)
+        close = manager.split("override fun close()", 1)[1].split("private fun isActiveRequestGeneration(", 1)[0]
+        self.assertIn("retireBindingLocked()", close)
+        self.assertIn("previous?.close()", close)
 
     def test_whole_module_graph_rejects_new_edges_and_scope_changes(self):
         modules = verify.MODULE_DEPENDENCIES
@@ -873,6 +875,12 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
              "host.awaitVerifiedReconnect(",
              "host.awaitAutomaticReconnect("),
+            ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
+             "override fun preflight(correlationId: String?): InstalledOcrPlugin {",
+             "override fun preflight(correlationId: String?): InstalledOcrPlugin {\n        releaseBinding()"),
+            ("ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt",
+             "verifiedProxyGeneration = -1L\n                        latch.countDown()",
+             "verifiedProxyGeneration = -1L\n                        pendingConnectionLoss = null\n                        latch.countDown()"),
             ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
              "if (diagnosticSink != null && requestGeneration < 0L)",
              "if (requestGeneration < 0L)"),
