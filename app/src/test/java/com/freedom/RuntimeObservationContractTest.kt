@@ -1795,23 +1795,23 @@ class RuntimeObservationContractTest {
                     listOf(toolbar, list) + if (hasEditor) listOf(composer) else emptyList())
             }
             val source = object : AccessibilityClient {
-                @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
-                    AccessibilityTarget(window.packageName), 1, 1, true, 1)
-                @Volatile var shown = chat(false)
-                override fun status() = state
+                @Volatile private var displayed = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                    AccessibilityTarget(window.packageName), 1, 1, true, 1) to chat(false)
+                override fun status() = displayed.first
                 override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                     AccessibilityReadResult.Success(AutoCloseable {})
                 override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
                 override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(window)
                 override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
                                           onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
-                    AccessibilityReadResult.Success(shown)
+                    AccessibilityReadResult.Success(displayed.second)
                 override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
                                                   includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
                     error("No physical dispatch in JVM fixture")
                 fun display(nodes: NodeSnapshot) {
-                    shown = nodes
-                    state = state.copy(windowRevision = state.windowRevision + 1)
+                    val current = displayed.first
+                    // Publish the simulated content and its revision together.
+                    displayed = current.copy(windowRevision = current.windowRevision + 1) to nodes
                 }
             }
             val storageType = Class.forName("com.freedom.conversation.storage.ConversationStorage")
@@ -1844,6 +1844,8 @@ class RuntimeObservationContractTest {
                 val admitted = CountDownLatch(1)
                 assertTrue(runtime.register(object : RuntimeBusiness {
                     override val id = "private-messages"
+                    // Match the real private-message parent text requirement across child handoffs.
+                    override val needsPageText = true
                     override fun admissionRejection(page: PageSnapshot): String? = null
                     override fun execute(auth: OperationLease): Long? {
                         lease.compareAndSet(null, auth)
@@ -1912,7 +1914,15 @@ class RuntimeObservationContractTest {
                             .withRoundOrigin(parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)),
                             pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
                     }
-                    val page = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                    val read = runtime.refreshPage()
+                    check(read is AccessibilityReadResult.Success) {
+                        when (read) {
+                            is AccessibilityReadResult.Partial -> "Expected complete page: ${read.reason}, stage=${read.queryStage}, revision=${read.value.windowRevision}"
+                            is AccessibilityReadResult.Rejected -> "Expected complete page: ${read.reason}, stage=${read.queryStage}"
+                            else -> "Expected complete page"
+                        }
+                    }
+                    val page = read.value
                     val auth = checkNotNull(runtime.authorizeChild(parent, page.version, transaction) { owner, result ->
                         consumed.add(result to checkNotNull(transaction.resultFor(owner)))
                     })
