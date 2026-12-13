@@ -15,21 +15,21 @@ internal class OcrEngineRecoveryGuard(
     private val escalate: (String) -> Unit,
     private val phase: Phase = Phase.INFERENCE,
     private val inferenceDeadline: OcrInferenceDeadline? = null,
+    private val onQuarantined: (Failure) -> Unit = {},
 ) {
     enum class Phase { INFERENCE, COLD_LOAD }
-    class Failure(val reason: String)
+    class Failure(val reason: String, val exitClaimed: Boolean = false)
 
     private val lock = Any()
     private var finished = false
     private var escalation: Failure? = null
 
     fun escalateIfDue(): Boolean {
-        val reason = synchronized(lock) {
+        val failure = synchronized(lock) {
             if (finished || escalation != null) return false
-            dueReasonLocked()?.also(::claimLocked)
+            dueReasonLocked()?.let(::claimLocked)
         } ?: return false
-        // Diagnostics stay outside the guard lock; isolation has already been published.
-        escalate(reason)
+        notifyFailure(failure)
         return true
     }
 
@@ -49,24 +49,30 @@ internal class OcrEngineRecoveryGuard(
     }
 
     private fun escalateOnce(reason: String): Boolean {
-        val claimed = synchronized(lock) {
-            if (finished || escalation != null) false else {
-                claimLocked(reason)
-                true
-            }
+        val failure = synchronized(lock) {
+            if (finished || escalation != null) return false
+            claimLocked(reason)
         }
-        if (!claimed) return false
-        // Claim first, then invoke outside the lock; competing callers cannot duplicate it.
-        escalate(reason)
+        notifyFailure(failure)
         return true
     }
 
     // Called only under lock: publish the existing process quarantine before the
     // service worker can finish and release its physical request slot. No I/O here.
-    private fun claimLocked(reason: String) {
+    private fun claimLocked(reason: String): Failure {
         val failure = Failure(reason)
         escalation = failure
         processFailure.compareAndSet(null, failure)
+        return failure
+    }
+
+    // Schedule only the actual current fault, outside the guard lock, before diagnostics.
+    private fun notifyFailure(failure: Failure) {
+        try {
+            if (processFailure.get() === failure) onQuarantined(failure)
+        } finally {
+            escalate(failure.reason)
+        }
     }
 
     fun failureReason(): String? = synchronized(lock) { escalation?.reason }
@@ -76,15 +82,15 @@ internal class OcrEngineRecoveryGuard(
      * Keep quarantine throughout that work; an old token cannot clear a newer failure.
      */
     fun finish(retireAfterHardExit: (() -> Boolean)? = null): Boolean {
-        var reason: String? = null
+        var newlyClaimed: Failure? = null
         val failure = synchronized(lock) {
             if (finished) return escalation == null
-            if (escalation == null) reason = dueReasonLocked()?.also(::claimLocked)
+            if (escalation == null) newlyClaimed = dueReasonLocked()?.let(::claimLocked)
             finished = true
             escalation
         }
         // A delayed watchdog cannot authorize late success; keep the same one-shot claim.
-        reason?.let(escalate)
+        newlyClaimed?.let(::notifyFailure)
         if (failure == null) return true
         if ((failure.reason == "EXIT_GRACE_EXPIRED" || failure.reason == "COLD_LOAD_DEADLINE_EXPIRED") &&
             processFailure.get() === failure && retireAfterHardExit?.invoke() == true
@@ -95,6 +101,21 @@ internal class OcrEngineRecoveryGuard(
     }
 
     companion object {
+        const val PROCESS_EXIT_GRACE_MS = 10_000L
+
+        /** Called only after the additional grace on the existing recovery executor.
+         * Reserve the cross-process budget first; CAS arbitrates against safe retirement.
+         * Once exit wins, the original fault token can no longer clear quarantine.
+         */
+        fun claimProcessExit(
+            processFailure: AtomicReference<Failure?>,
+            fault: Failure,
+            reserveExit: () -> Boolean,
+        ): Boolean {
+            if (fault.exitClaimed || processFailure.get() !== fault || !reserveExit()) return false
+            return processFailure.compareAndSet(fault, Failure(fault.reason, exitClaimed = true))
+        }
+
         // Model preparation (including bundled asset install/hash) and native engine
         // acquisition share this separate hard limit; they have no RunOptions to cancel.
         const val COLD_LOAD_BUDGET_MS = 30_000L

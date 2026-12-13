@@ -683,6 +683,57 @@ class OcrEngineRecoveryGuardTest {
     }
 
 
+    @Test fun unresolvedQuarantineSchedulesOneIdentityAndExitCannotReviveOldRequest() {
+        val process = AtomicReference<OcrEngineRecoveryGuard.Failure?>(null)
+        val clock = AtomicLong(0L)
+        val scheduled = mutableListOf<OcrEngineRecoveryGuard.Failure>()
+        val guard = OcrEngineRecoveryGuard(process, 0, clock::get, {}, onQuarantined = { scheduled += it })
+        clock.set(5_000)
+        check(!guard.escalateIfDue() && scheduled.isEmpty())
+        clock.set(7_000)
+        check(guard.escalateIfDue() && !guard.escalateIfDue())
+        val fault = scheduled.single()
+        check(process.get() === fault)
+        var reserved = 0
+        check(OcrEngineRecoveryGuard.claimProcessExit(process, fault) { reserved++; true })
+        check(process.get()?.exitClaimed == true && process.get()?.reason == fault.reason)
+        check(!guard.finish { error("exit already owns the fault") })
+        check(!OcrEngineRecoveryGuard.claimProcessExit(process, fault) { error("duplicate reservation") })
+        check(reserved == 1)
+    }
+
+    @Test fun safeRetirementAndForeignQuarantineDefeatDelayedProcessExit() {
+        val process = AtomicReference<OcrEngineRecoveryGuard.Failure?>(null)
+        val guard = OcrEngineRecoveryGuard(process, 0L, { 7_000L }, {})
+        check(guard.escalateIfDue())
+        val old = checkNotNull(process.get())
+        check(!guard.finish { true } && process.get() == null)
+        check(!OcrEngineRecoveryGuard.claimProcessExit(process, old) { error("safe fault must not reserve") })
+        val next = OcrEngineRecoveryGuard.Failure("EXIT_GRACE_EXPIRED")
+        process.set(next)
+        check(!OcrEngineRecoveryGuard.claimProcessExit(process, old) { error("foreign fault") })
+        check(!OcrEngineRecoveryGuard.claimProcessExit(process, next) { false })
+        check(process.get() === next)
+    }
+
+    @Test fun processExitBudgetSurvivesProcessRecreationUntilFreshSuccess() {
+        val directory = java.nio.file.Files.createTempDirectory("ocr-exit-budget").toFile()
+        val marker = java.io.File(directory, "ocr-recovery-exit")
+        try {
+            fun attempt(): Boolean {
+                val fault = OcrEngineRecoveryGuard.Failure("ENGINE_RELEASE_FAILED")
+                val process = AtomicReference<OcrEngineRecoveryGuard.Failure?>(fault)
+                return OcrEngineRecoveryGuard.claimProcessExit(process, fault) { marker.createNewFile() }
+            }
+            check(attempt())
+            check(!attempt()) // New in-memory process state must not reset the disk budget.
+            check(marker.delete()) // Only a successful fresh recognition clears the marker.
+            check(attempt())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun hardTimeoutRecoveryWaitsForRetirementAndNeverRevivesOldRequest() {
         for (phase in OcrEngineRecoveryGuard.Phase.values()) {
             val clock = AtomicLong(0)

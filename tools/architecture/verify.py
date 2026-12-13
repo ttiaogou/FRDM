@@ -361,11 +361,27 @@ def ocr_module_boundaries(root):
         "OCR plugin must depend on the shared API"
     assert not re.search(r'project\s*\(\s*":(?:app|ocr|gesture|accessibility|observation)"', plugin_build), \
         "OCR plugin must not depend on host or business modules"
+    # Approved exception: a single self-PID exit in the existing service, only
+    # after a delayed, identity-bound fault claim and durable one-shot budget.
     for path in (plugin / "src/main").rglob("*"):
         if path.is_file() and path.suffix in {".kt", ".java"}:
             source = code_without_comments(path.read_text(encoding="utf-8"))
+            if path == plugin_service_path and "exitQuarantinedProcess(" in source:
+                method = re.search(r"(?ms)^    private fun exitQuarantinedProcess\([^\n]*\) \{.*?^    \}", source)
+                assert method is not None, "OCR process exit must belong to its private fault owner"
+                body = method.group()
+                markers = ("OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault)",
+                           "processExitMarker().createNewFile()", "if (!claimed)", "return",
+                           "android.os.Process.killProcess(android.os.Process.myPid())")
+                assert all(body.count(marker) == 1 for marker in markers), "OCR process exit must preserve fault identity, durable budget and self PID"
+                assert [body.index(marker) for marker in markers] == sorted(body.index(marker) for marker in markers), "OCR process exit admission order changed"
+                assert source.count("exitQuarantinedProcess(") == 2, "OCR process exit must have one scheduled caller"
+                schedule = re.search(r"(?ms)^    private fun scheduleQuarantinedProcessExit\([^\n]*\) \{.*?^    \}", source)
+                assert schedule is not None and "RECOVERY_WATCHDOG.schedule(" in schedule.group() and "{ exitQuarantinedProcess(requestId, fault) }" in schedule.group() and "OcrEngineRecoveryGuard.PROCESS_EXIT_GRACE_MS, TimeUnit.MILLISECONDS" in schedule.group(), "OCR process exit must use its delayed fault owner"
+                assert source.count("scheduleQuarantinedProcessExit(") == 2 and "onQuarantined = { fault ->" in source and "scheduleQuarantinedProcessExit(requestId, fault)" in source, "OCR process exit must originate in the quarantine callback"
+                source = source.replace("android.os.Process.killProcess(android.os.Process.myPid())", "", 1)
             assert not re.search(r"\b(?:killProcess|exitProcess|stopSelf|stopSelfResult|stopService|forceStopPackage|restartOcrPluginProcess)\s*\(|\bSystem\s*\.\s*exit\s*\(|\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*(?:exit|halt)\s*\(", source), \
-                f"OCR plugin must not terminate its service or process: {path}"
+                f"OCR plugin must not terminate its service or process outside approved fault exit: {path}"
     plugin_sources = sorted(p for p in plugin.rglob("*.kt") if "/src/main/" in p.as_posix())
     for path in plugin_sources:
         source = path.read_text(encoding="utf-8")
