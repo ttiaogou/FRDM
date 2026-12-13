@@ -1,10 +1,10 @@
 # Main 检查点
 
-## 当前专项｜PLG-F05-A 固定单插件直接化与无消费者退役（候选，CI_PENDING）
+## 当前专项｜PLG-F05-A 架构反例修正（候选，CI_PENDING）
 
 - 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `ee0a0e2d09e6e26201da6320051dec1ba6238f90`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F04 固定候选 ee0a0e2d09e6e26201da6320051dec1ba6238f90，CI49070383544 completed/SUCCESS：架构、登记回归、配对 APK 构建及校验上传五 job 成功；CodeQL skipped，真实慢网络、Binder 及设备 NOT_RUN。
 - 已读 AGENTS.md、00/01/11/12/13/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F05-A 候选：F05-04/05/06，固定单插件 UI 原位退役 displayedPlugins/visiblePackages/selectedPackage/PluginRow/updatePluginRow 及动态行排序，单一固定行、固定安装卸载目标、单一发行元数据展示；不改外部发行目录 schema、安装版本/签名/hash 校验及系统确认。首页选择图片并识别打开原对话框后立即走现有 beginImageSelection，保留取消后重新选择和每次选择直接识别一次、图片资源和代次保护。目录尚无结果、未配置及读取失败如实区分，不冒充已确认无发行。退役内部 installedPackageRevision 包装、OcrPluginBinding.markProxyVerified 未消费参数、BoundOcrPlugin 更新描述符无调用依据的 nullable 默认分支、OcrEngineHolder.isLoaded 只写字段和 releaseLocked 无差异 Boolean 返回；保留真实描述符更新、APK 安装代次复核、引擎缓存、释放异常/隔离及生命周期保护。idleHandler 仅原对象更名 mainHandler，原诊断收尾和连接通知保持。无新模块、状态机、线程、缓存或协议变更。原架构用例保留并增加首击打开选择器反例及单插件结构保护，原测试登记不变。F05-A CI_PENDING、真机 NOT_RUN；不提前核销。
-- 生产净删64行（OcrPreviewScreens -48、OcrPluginHost -9、OcrEngineHolder -7、OcrManager 0）。当前累计相对 Main 预计净删325行，实际以候选 Git 差异为准。无完整本地 Android/Gradle 环境；候选 CI 结果待回读，不冒充 UI/Binder/资源并发验证。F05 余项：F05-B（F05-03）下载完成且页面失效时未移交 APK 释放、HTTP 失败出口；F05-C（F05-01/02）同步 getInfo 无完整恢复时间退出保证及已知安装身份失效后旧注册等待；F05-D（F05-07）引擎释放交错、全仓反向残留与九项最终复审；正式发行签名/授权资产及 MPL 对应源可获取性、真实 Android/Binder/网络/设备均保留待验证。最终仅删除候选临时 push 分支触发配置，保留有效发行目录和 URL 验证工作流改动。F06 待验。
+- 生产净删64行（OcrPreviewScreens -48、OcrPluginHost -9、OcrEngineHolder -7、OcrManager 0）。当前累计相对 Main 预计净删325行，实际以候选 Git 差异为准。无完整本地 Android/Gradle 环境；F05-A 首次 CI49072304873：架构 Job 150948452430 失败，原 test_ocr_image_selection_is_the_single_direct_recognition_entry 新增反例未被拦截（AssertionError not raised）；业务及模块回归 Job 150948452605 成功，APK 构建/上传及 CodeQL 跳过。根因是首次选图源码检查误接纳重新选择按钮中的同名回调。原 verify.py 检查收紧为 showTest 内独立调用行，原反例及全部保护保留；对固定原源码及原反例做针对性匹配核查，正向命中、反例拒绝；非完整 Python/Gradle 执行。生产代码不变。修正版 CI_PENDING；F05-B 已定位原未移交 APK 迟到返回未释放及 openConnection 建连/HTTP 非成功出口未断开的根因，遵守分批门禁，F05-A 修正版 CI 通过前不提交 F05-B 生产修改。 不冒充 UI/Binder/资源并发验证。F05 余项：F05-B（F05-03）下载完成且页面失效时未移交 APK 释放、HTTP 失败出口；F05-C（F05-01/02）同步 getInfo 无完整恢复时间退出保证及已知安装身份失效后旧注册等待；F05-D（F05-07）引擎释放交错、全仓反向残留与九项最终复审；正式发行签名/授权资产及 MPL 对应源可获取性、真实 Android/Binder/网络/设备均保留待验证。最终仅删除候选临时 push 分支触发配置，保留有效发行目录和 URL 验证工作流改动。F06 待验。
 - 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F05-A 节；MAIN-OCR-01 原位登记，职责归属表及检查点同步，不提前写核销索引；不合入 Main。
 
 ## 既有专项证据｜三专项统一整合（原记录，CI_PENDING）
