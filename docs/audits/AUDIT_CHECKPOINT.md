@@ -1,9 +1,9 @@
 # Main 检查点
 
-## 消息证据最小必要治理｜P2-A 候选（CI_PENDING；设备 NOT_RUN）
+## 消息证据最小必要治理｜P2-B1 候选（CI_PENDING；设备 NOT_RUN）
 
-- C01–C07经用户全部批准，C06方案A。专项分支 audit/message-evidence-contract-20261213；main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35。P1-A1 ba122d5b / 临时触发63af009b / CI49157541196 SUCCESS；P1-A2 6135e726 / CI49158667987 SUCCESS；P1-B 76ca9945 / CI49160297818 SUCCESS（五必需job通过，CodeQL原配置跳过）。临时workflow仅候选，整合前恢复届时main；T3不合入。阶段专属发前/回执按需识别留P3。
-- P2-A：AiRequest显式不可变目标位置集合；事务按已选入站稳定身份及修订在真实上下文定位单目标，PENDING别名需匹配原触发合同，不再以末项角色或末项身份推断目标。AI校验非空合法目标索引及入站角色，沿原隐私安全筛选、受阻目标不提交、非目标历史过滤后映射实际序号，保持原顺序/正文、DeepSeek真实角色标注及其他provider原角色，系统提示明确目标；保留双协议、三次既有尝试、fallback及安全、授权、原持久去重/发送状态。不修改存储格式，不启用多来信覆盖核销，真实远端兼容/设备NOT_RUN。原AiModelSystemTest、MessageTransactionTest、RuntimeObservationContractTest原位迁移并补目标、过滤、原序、隐私、非法位置/角色、不可变集合断言，无新增测试文件或登记。CI_PENDING，P2-B实际覆盖事实、旧任务迁移、已读未覆盖及P3–P6仍待施工，事故精确拒绝分支PARTIAL。
+- C01–C07经用户全部批准，C06方案A。专项分支 audit/message-evidence-contract-20261213；main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35。P1-A1 ba122d5b / 临时触发63af009b / CI49157541196 SUCCESS；P1-A2 6135e726 / CI49158667987 SUCCESS；P1-B 76ca9945 / CI49160297818 SUCCESS；P2-A 372dc825 / CI49161600573 SUCCESS（五必需job通过，CodeQL原配置跳过）。临时workflow仅候选，整合前恢复届时main；T3不合入。阶段专属发前/回执按需识别留P3。
+- P2-B1：在唯一会话数据owner原ReplyRequest内以不可变有界replyTargets替代单触发字段，复用原BaselineRow身份修订值；同作用域所有目标原子去重，完全相同身份集合沿用原任务，部分交叠拒绝，所有目标入站/正文/修订在原enqueue/claim验证；固定空集合，实际事务暂仍单目标。原加密v10布局按版本读旧v1–9仅迁移记录的单触发，不猜测实际覆盖；保留未知预约、确认状态、访问、容量及保留合同。原数据/事务/app观测用例迁移，增加旧v9解码/重编码、多目标重启/别名/交叠、容量及不可变断言；测试登记不变。未启用生产多目标选择/实际远端与本地处置核销，P2-B2/P4继续；旧APK降级不能读v10，正式交付前验证升级/回退策略。CI_PENDING，设备NOT_RUN；事故精确拒绝分支PARTIAL。
 
 ## 当前专项｜NAV 公共导航治理正式整合（生产候选 CI_SUCCESS；main CI_PENDING；设备 NOT_RUN）
 

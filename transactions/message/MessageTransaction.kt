@@ -605,7 +605,9 @@ internal class MessageTransactionImpl(
                         }
                     }
 
-                    existing = data.enqueue(ReplyRequest(scope, taskId, trigger?.stableMessageId, trigger?.contentRevision))
+                    existing = data.enqueue(ReplyRequest(scope, taskId, trigger?.let {
+                        listOf(BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision))
+                    }.orEmpty()))
                     taskId = checkNotNull(existing).request.taskId
                 }
                 // enqueue may bind this visit to an earlier canonical FAILED task.
@@ -635,12 +637,11 @@ internal class MessageTransactionImpl(
                     claim = owner
                     segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
                 } else {
-                    // An existing PENDING alias must still refer to the selected durable trigger.
-                    if (mode is MessageMode.Generated && replyTargetIndices.singleOrNull()?.let { index ->
+                    // A PENDING alias must refer to the same frozen target versions.
+                    if (mode is MessageMode.Generated && replyTargetIndices.map { index ->
                             val selected = context[index]
-                            selected.stableMessageId == task.request.triggerMessageId &&
-                                selected.contentRevision == task.request.triggerRevision
-                        } != true
+                            BaselineRow(checkNotNull(selected.stableMessageId), selected.contentRevision)
+                        }.toSet() != task.request.replyTargets.toSet()
                     ) return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
                     if (!active(auth)) return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
                     val acquired = data.claim(scope, taskId)
@@ -944,9 +945,9 @@ internal class MessageTransactionImpl(
         mode: MessageMode
     ): Boolean =
         when (mode) {
-            is MessageMode.Generated -> task.request.triggerMessageId != null
+            is MessageMode.Generated -> task.request.replyTargets.isNotEmpty()
             is MessageMode.Fixed ->
-                task.request.triggerMessageId == null &&
+                task.request.replyTargets.isEmpty() &&
                     (task.segments.isEmpty() || task.segments.map { it.textHash } == listOf(messageHash(mode.text)))
         }
 

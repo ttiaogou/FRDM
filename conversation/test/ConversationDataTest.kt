@@ -43,7 +43,9 @@ class ConversationDataTest {
         fun saved(target: ConversationScope = scope) =
             disk.load().histories.singleOrNull { it.scope == target }?.rows.orEmpty()
         fun claim(id: String = "task", trigger: MessageEvidence? = null): ReplyTask {
-            data.enqueue(ReplyRequest(scope, id, trigger?.stableMessageId, trigger?.contentRevision))
+            data.enqueue(ReplyRequest(scope, id, trigger?.let {
+                listOf(BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision))
+            }.orEmpty()))
             return data.claim(scope, id).also { assertTrue(it.acquired) }.task
         }
         fun prepared(id: String = "task", texts: List<String> = listOf("回复")): ReplyTask {
@@ -71,7 +73,7 @@ class ConversationDataTest {
         val original = f.data.rememberVisit(VisitCheckpoint(owner, scope.platform, "visit",
             hashText("name"), hashText("row"), null))
         val visit = f.data.bindVisit(original, scope.contactId)
-        f.data.enqueue(ReplyRequest(scope, visit.taskId, null, null))
+        f.data.enqueue(ReplyRequest(scope, visit.taskId, emptyList()))
         val claim = f.data.claim(scope, visit.taskId).task
         f.data.prepare(scope, visit.taskId, claim.claimId!!, listOf("回复"))
         val ticket = f.data.reserveDispatch(scope, visit.taskId, claim.claimId!!, 0, "回复", "dispatch-round")
@@ -112,7 +114,7 @@ class ConversationDataTest {
             hashText("name"), hashText("row"), null)), scope.contactId)
         val checkpoint = VisitRoundCheckpoint("business", "momo", "round", "state")
         assertTrue(f.data.commitRound(null, checkpoint))
-        f.data.enqueue(ReplyRequest(scope, visit.taskId, null, null))
+        f.data.enqueue(ReplyRequest(scope, visit.taskId, emptyList()))
         val claim = f.data.claim(scope, visit.taskId).task
         f.data.prepare(scope, visit.taskId, claim.claimId!!, listOf("回复"))
         val ticket = f.data.reserveDispatch(scope, visit.taskId, claim.claimId!!, 0, "回复", "dispatch")
@@ -173,7 +175,7 @@ class ConversationDataTest {
         assertEquals(f.scope.contactId, bound.contactId)
         fails(DataError.CONFLICT) { restarted.bindVisit(v, "another-contact") }
         assertFalse(restarted.clearVisit(v))
-        restarted.enqueue(ReplyRequest(scope, v.taskId, null, null))
+        restarted.enqueue(ReplyRequest(scope, v.taskId, emptyList()))
         val reopened = f.restart()
         assertEquals(listOf(bound), reopened.pendingVisits("business", scope.platform))
         assertTrue(reopened.clearVisit(bound))
@@ -300,11 +302,11 @@ class ConversationDataTest {
         val scope = ConversationScope(f.scope.platform, f.scope.contactId)
         val observed = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "消息")), 1)).rows.single()
         val trigger = checkNotNull(observed.stableMessageId)
-        val original = f.data.enqueue(ReplyRequest(scope, "original", trigger, observed.contentRevision))
+        val original = f.data.enqueue(ReplyRequest(scope, "original", listOf(BaselineRow(trigger, observed.contentRevision))))
         val v = f.data.rememberVisit(VisitCheckpoint("business", scope.platform,
             "visit-alias", hashText("name"), hashText("row"), 1))
         f.data.bindVisit(v, f.scope.contactId)
-        val duplicate = f.data.enqueue(ReplyRequest(scope, v.taskId, trigger, observed.contentRevision))
+        val duplicate = f.data.enqueue(ReplyRequest(scope, v.taskId, listOf(BaselineRow(trigger, observed.contentRevision))))
         assertEquals(original.request.taskId, duplicate.request.taskId)
         val restart = f.restart()
         val saved = restart.pendingVisits("business", scope.platform).single()
@@ -458,7 +460,7 @@ class ConversationDataTest {
         assertEquals(listOf("旧回复", "本月有空吗"), observed.context.map { it.text })
         assertEquals(listOf("本月有空吗"), observed.replyRows.mapNotNull { it.qualifiedText() })
         val trigger = observed.replyRows.first()
-        val task = mixed.data.enqueue(ReplyRequest(mixed.scope, "mixed-task", trigger.stableMessageId, trigger.contentRevision))
+        val task = mixed.data.enqueue(ReplyRequest(mixed.scope, "mixed-task", listOf(BaselineRow(checkNotNull(trigger.stableMessageId), trigger.contentRevision))))
         assertTrue(mixed.data.claim(mixed.scope, task.request.taskId).acquired)
 
         val noTrigger = Fixture()
@@ -488,11 +490,11 @@ class ConversationDataTest {
         assertNotEquals(first.rows[1].stableMessageId, actual.replyRows.first().stableMessageId)
         assertEquals(first.rows.map { it.stableMessageId }, actual.rows.take(3).map { it.stableMessageId })
         val trigger = actual.replyRows.last()
-        val task = f.data.enqueue(ReplyRequest(f.scope, "task", trigger.stableMessageId, trigger.contentRevision))
+        val task = f.data.enqueue(ReplyRequest(f.scope, "task", listOf(BaselineRow(checkNotNull(trigger.stableMessageId), trigger.contentRevision))))
         val replay = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, unreadCount = 1))
         assertEquals(trigger.stableMessageId, replay.replyRows.single().stableMessageId)
         assertEquals(task.request.taskId, f.restart().enqueue(ReplyRequest(f.scope, "replay",
-            replay.replyRows.single().stableMessageId, replay.replyRows.single().contentRevision)).request.taskId)
+            listOf(BaselineRow(checkNotNull(replay.replyRows.single().stableMessageId), replay.replyRows.single().contentRevision)))).request.taskId)
         f.time++
         val later = fresh.mapIndexed { index, row ->
             f.row(null, checkNotNull(row.rawText), index, "later", direction = row.direction)
@@ -579,7 +581,7 @@ class ConversationDataTest {
     @Test fun taskClaimsAreAtomicAndContentRevisionCannotCreateSecondTask() {
         val f = Fixture()
         val row = f.observe(f.row(null, "前"), f.row(null, "你好", 1), f.row(null, "后", 2)).rows[1]
-        f.data.enqueue(ReplyRequest(f.scope, "task", row.stableMessageId, row.contentRevision))
+        f.data.enqueue(ReplyRequest(f.scope, "task", listOf(BaselineRow(checkNotNull(row.stableMessageId), row.contentRevision))))
         val start = CountDownLatch(1)
         val wins = AtomicInteger()
         val threads = List(8) { thread {
@@ -592,9 +594,40 @@ class ConversationDataTest {
         val correction = f.observe(f.row(null, "前", 0, "batch-2"), f.row(null, "修正", 1, "batch-2"),
             f.row(null, "后", 2, "batch-2")).rows[1]
         assertEquals(row.stableMessageId, correction.stableMessageId)
-        val duplicate = f.data.enqueue(ReplyRequest(f.scope, "another", correction.stableMessageId, correction.contentRevision))
+        val duplicate = f.data.enqueue(ReplyRequest(f.scope, "another", listOf(BaselineRow(checkNotNull(correction.stableMessageId), correction.contentRevision))))
         assertEquals("task", duplicate.request.taskId)
         assertFalse(f.data.claim(f.scope, "task").acquired)
+
+        val batch = Fixture()
+        val incoming = batch.observe(batch.row(null, "甲"), batch.row(null, "乙", 1),
+            batch.row(null, "丙", 2)).rows.map {
+            BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision)
+        }
+        val mutable = incoming.take(2).toMutableList()
+        val request = ReplyRequest(batch.scope, "batch", mutable)
+        mutable.clear()
+        assertEquals(incoming.take(2), request.replyTargets)
+        batch.data.enqueue(request)
+        assertEquals(request.replyTargets, batch.restart().task(batch.scope, "batch")!!.request.replyTargets)
+        assertEquals("batch", batch.data.enqueue(ReplyRequest(batch.scope, "alias",
+            incoming.take(2).reversed())).request.taskId)
+        fails(DataError.CONFLICT) {
+            batch.data.enqueue(ReplyRequest(batch.scope, "overlap", incoming.drop(1)))
+        }
+        fails(DataError.CONFLICT) {
+            batch.data.enqueue(ReplyRequest(batch.scope, "batch", incoming))
+        }
+        fails(DataError.CONFLICT) {
+            batch.data.enqueue(ReplyRequest(batch.scope, "subset", incoming.take(1)))
+        }
+        val next = batch.data.enqueue(ReplyRequest(batch.scope, "next", incoming.drop(2)))
+        assertEquals("next", next.request.taskId)
+        assertTrue(batch.data.claim(batch.scope, "batch").acquired)
+        assertFalse(batch.data.claim(batch.scope, "batch").acquired)
+        assertEquals(incoming.take(2), batch.restart().task(batch.scope, "batch")!!.request.replyTargets)
+        val malformed = listOf(listOf(incoming[0], incoming[0]),
+            List(31) { BaselineRow("target-$it", hashText("x")) })
+        malformed.forEach { assertTrue(runCatching { ReplyRequest(batch.scope, "bad", it) }.isFailure) }
     }
 
     @Test fun claimRejectsStaleOrUnqualifiedTriggerAndAllowsNewSameTextMessage() {
@@ -602,7 +635,7 @@ class ConversationDataTest {
         val rows = f.observe(f.row(null, "前"), f.row(null, "同文", 1), f.row(null, "锚", 2),
             f.row(null, "同文", 3)).rows
         val first = rows[1]; val second = rows[3]
-        f.data.enqueue(ReplyRequest(f.scope, "first", first.stableMessageId, first.contentRevision))
+        f.data.enqueue(ReplyRequest(f.scope, "first", listOf(BaselineRow(checkNotNull(first.stableMessageId), first.contentRevision))))
         f.time++
         val revised = f.observe(f.row(null, "前", 0, "batch-2"), f.row(null, "改变", 1, "batch-2"),
             f.row(null, "锚", 2, "batch-2"), f.row(null, "同文", 3, "batch-2"))
@@ -610,7 +643,7 @@ class ConversationDataTest {
         fails(DataError.INVALID_EVIDENCE) { f.data.claim(f.scope, "first") }
         assertEquals(TaskState.EXECUTING, f.claim("second", second).state)
         fails(DataError.INVALID_EVIDENCE) {
-            f.data.enqueue(ReplyRequest(f.scope, "invalid", "missing", hashText("内容")))
+            f.data.enqueue(ReplyRequest(f.scope, "invalid", listOf(BaselineRow("missing", hashText("内容")))))
         }
     }
 
@@ -904,11 +937,11 @@ class ConversationDataTest {
         f.data.reserveDispatch(f.scope, "task", task.claimId!!, 0, "回复", "dispatch")
         val stored = f.disk.load()
         f.disk.save(State(stored.histories, stored.tasks + List(MAX_TASKS - 1) { i ->
-            ReplyTask(ReplyRequest(f.scope, "pending-$i", null, null), TaskState.PENDING, null,
+            ReplyTask(ReplyRequest(f.scope, "pending-$i", emptyList()), TaskState.PENDING, null,
                 0, f.time, f.time, 0, emptyList())
         }))
         val restored = f.restart()
-        fails(DataError.CAPACITY) { restored.enqueue(ReplyRequest(f.scope, "overflow", null, null)) }
+        fails(DataError.CAPACITY) { restored.enqueue(ReplyRequest(f.scope, "overflow", emptyList())) }
         val matches = restored.unknownTasks(f.scope)
         assertEquals(listOf("task"), matches.map { it.request.taskId })
         assertEquals(TaskState.SEND_UNKNOWN, matches.single().state)
@@ -1008,6 +1041,26 @@ class ConversationDataTest {
         assertEquals(TaskState.SEND_UNKNOWN, decoded.tasks.single().state)
         assertNull(decoded.tasks.single().segments.single().baseline)
         assertNull(ConversationCodec.decode(ConversationCodec.encode(decoded)).tasks.single().segments.single().baseline)
+        assertTrue(decoded.tasks.single().request.replyTargets.isEmpty())
+
+        // Exact legacy v9 task layout: migrate only the recorded trigger, not guessed history.
+        val v9 = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(v9).use { d ->
+            d.writeInt(9); d.writeInt(0); d.writeInt(1)
+            listOf("momo", "account", "contact", "conversation", "legacy").forEach(d::writeUTF)
+            d.writeBoolean(true); d.writeUTF("old-trigger")
+            d.writeBoolean(true); d.writeUTF(hashText("旧正文"))
+            d.writeUTF("PENDING"); d.writeBoolean(false)
+            d.writeInt(0); d.writeLong(1000); d.writeLong(1000); d.writeLong(0)
+            d.writeInt(0); d.writeBoolean(false); d.writeBoolean(false)
+            repeat(3) { d.writeInt(0) }
+        }
+        val legacy = ConversationCodec.decode(v9.toByteArray())
+        val expected = listOf(BaselineRow("old-trigger", hashText("旧正文")))
+        assertEquals(expected, legacy.tasks.single().request.replyTargets)
+        val migrated = ConversationCodec.encode(legacy)
+        assertEquals(10, java.io.DataInputStream(java.io.ByteArrayInputStream(migrated)).readInt())
+        assertEquals(expected, ConversationCodec.decode(migrated).tasks.single().request.replyTargets)
     }
 
 
@@ -1041,7 +1094,7 @@ class ConversationDataTest {
         assertFalse(combined.reused)
         assertEquals(listOf("你好", "新的"), combined.context.map { it.text })
         assertEquals(saved.stableMessageId, combined.rows.first().stableMessageId)
-        restored.enqueue(ReplyRequest(f.scope, "task", saved.stableMessageId, saved.contentRevision))
+        restored.enqueue(ReplyRequest(f.scope, "task", listOf(BaselineRow(checkNotNull(saved.stableMessageId), saved.contentRevision))))
         assertTrue(restored.claim(f.scope, "task").acquired)
     }
 

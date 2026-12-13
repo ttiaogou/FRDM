@@ -377,7 +377,7 @@ class MessageTransactionTest {
                 "original", System.currentTimeMillis()))
             val admitted = checkNotNull(first.reconcileLatest(scope, raw, 1))
             val incoming = admitted.rows.single()
-            first.enqueue(ReplyRequest(scope, "original", incoming.stableMessageId, incoming.contentRevision))
+            first.enqueue(ReplyRequest(scope, "original", listOf(BaselineRow(checkNotNull(incoming.stableMessageId), incoming.contentRevision))))
             val claimed = first.claim(scope, "original").task
             first.prepare(scope, "original", checkNotNull(claimed.claimId), listOf("回"),
                 baseline(incoming), continuationProjection(admitted.rows))

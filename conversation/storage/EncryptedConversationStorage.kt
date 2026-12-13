@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(9);
+            d.writeInt(10);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -156,8 +156,11 @@ internal object ConversationCodec {
                 val r = t.request
                 d.scope(r.scope);
                 d.writeUTF(r.taskId);
-                d.nullable(r.triggerMessageId);
-                d.nullable(r.triggerRevision)
+                d.writeInt(r.replyTargets.size)
+                r.replyTargets.forEach { target ->
+                    d.writeUTF(target.messageId)
+                    d.writeUTF(target.revision)
+                }
                 d.writeUTF(t.state.name);
                 d.nullable(t.claimId);
                 d.writeInt(t.attempt)
@@ -231,7 +234,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..9)
+            check(version in 1..10)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -262,7 +265,18 @@ internal object ConversationCodec {
                 History(scope, first, messages, chainStart)
             }
             val tasks = List(d.count(MAX_TASKS)) {
-                val request = ReplyRequest(d.scope(), d.readUTF(), d.nullable(), d.nullable())
+                val scope = d.scope()
+                val taskId = d.readUTF()
+                val targets = if (version >= 10) List(d.count(30)) {
+                    BaselineRow(d.readUTF(), d.readUTF())
+                } else {
+                    // Older tasks prove only their single recorded trigger.
+                    val id = d.nullable()
+                    val revision = d.nullable()
+                    check((id == null) == (revision == null))
+                    if (id == null) emptyList() else listOf(BaselineRow(id, checkNotNull(revision)))
+                }
+                val request = ReplyRequest(scope, taskId, targets)
                 val state = TaskState.valueOf(d.readUTF());
                 val claim = d.nullable();
                 val attempt = d.readInt()
@@ -367,14 +381,10 @@ internal object ConversationCodec {
                 .distinct()
                 .size == s.tasks.size
         )
-        check(
-            s.tasks
-                .filter { it.request.triggerMessageId != null }
-                .map {
-                    it.request.scope to it.request.triggerMessageId
-                }.distinct()
-                .size == s.tasks.count { it.request.triggerMessageId != null }
-        )
+        val reservedTargets = s.tasks.flatMap { task ->
+            task.request.replyTargets.map { task.request.scope to it.messageId }
+        }
+        check(reservedTargets.distinct().size == reservedTargets.size)
         s.histories.forEach { h ->
             check(h.firstRecordedAtMillis > 0)
             check(

@@ -216,23 +216,24 @@ class ConversationDataException(
     val code: DataError
 ) : IllegalStateException(code.name)
 
-/** For a fixed message, triggerMessageId and triggerRevision are both null.
- * Otherwise the caller must supply a verified stable message identity, not the screen row key. */
+/** An empty target list denotes a fixed reply. Generated tasks freeze the exact
+ * ordered, verified inbound identities and revisions, not screen row keys. */
 class ReplyRequest(
     val scope: ConversationScope,
     val taskId: String,
-    val triggerMessageId: String?,
-    val triggerRevision: String?
+    replyTargets: List<BaselineRow>
 ) {
+    val replyTargets = immutable(replyTargets)
+
     init {
         requireId(taskId)
-        require((triggerMessageId == null) == (triggerRevision == null))
-        triggerMessageId?.let(::requireId);
-        triggerRevision?.let(::requireHash)
+        require(this.replyTargets.size <= 30 &&
+            this.replyTargets.map { it.messageId }.distinct().size == this.replyTargets.size)
     }
 }
 
-/** Before-dispatch ordered stable message evidence, never screen geometry or raw text. */
+/** Stable message identity and revision, shared by reply targets and send baselines.
+ * Neither use carries screen geometry or raw text. */
 data class BaselineRow(
     val messageId: String,
     val revision: String

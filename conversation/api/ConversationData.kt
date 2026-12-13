@@ -567,26 +567,25 @@ class ConversationData internal constructor(
             LatestObservation(mapped, context, history.isNotEmpty(), mapped.filter { it.rowIndex in selectedIndices })
         }
 
-    /** New task and trigger uniqueness are persisted together. A new task ID cannot bypass an
-     * existing claim for the same message, including an OCR content revision. */
+    /** New task and all target identities are reserved together. A new task ID
+     * cannot bypass an existing claim, including an OCR content revision. */
     override fun enqueue(request: ReplyRequest): ReplyTask =
         synchronized(lock) {
             val at = now();
             val s = state(at)
+            val targetIds = request.replyTargets.mapTo(HashSet()) { it.messageId }
             val matches = s.tasks.filter { t ->
                 t.request.scope == request.scope &&
-                    (
-                        t.request.taskId == request.taskId ||
-                            request.triggerMessageId != null &&
-                            t.request.triggerMessageId == request.triggerMessageId
-                    )
+                    (t.request.taskId == request.taskId ||
+                        t.request.replyTargets.any { it.messageId in targetIds })
             }
             if (matches.size > 1) fail(DataError.CONFLICT)
             matches.singleOrNull()?.let { existing ->
-                if (existing.request.taskId == request.taskId &&
-                    existing.request.triggerMessageId != request.triggerMessageId
-                ) fail(DataError.CONFLICT)
-                // The existing trigger may resolve to an earlier task ID. Keep that exact
+                // Partial overlap is not an alias of the same batch and must not
+                // silently consume its other targets or create a second claim.
+                if (existing.request.replyTargets.mapTo(HashSet()) { it.messageId } != targetIds)
+                    fail(DataError.CONFLICT)
+                // The existing targets may resolve to an earlier task ID. Keep that exact
                 // association with the write-ahead visit; never create a second reply task.
                 if (existing.request.taskId != request.taskId) {
                     val scope = request.scope
@@ -609,7 +608,7 @@ class ConversationData internal constructor(
                 }
                 return@synchronized existing
             }
-            verifyTrigger(s, request)
+            verifyTargets(s, request)
             val task = ReplyTask(request, TaskState.PENDING, null, 0, at, at, 0, emptyList())
             persist(s.copy(tasks = s.tasks + task), request.taskId);
             task
@@ -670,7 +669,7 @@ class ConversationData internal constructor(
         at: Long
     ): ClaimResult {
         if (at < t.cooldownUntilMillis) fail(DataError.COOLDOWN)
-        verifyTrigger(s, t.request)
+        verifyTargets(s, t.request)
         val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
         replace(s, t, next);
         fact(DataFactKind.TASK_CLAIMED, next.request.taskId)
@@ -899,18 +898,20 @@ class ConversationData internal constructor(
         return next
     }
 
-    private fun verifyTrigger(
+    private fun verifyTargets(
         s: State,
         request: ReplyRequest
     ) {
-        if (request.triggerMessageId == null) return
-        val trigger = s.histories.singleOrNull { it.scope == request.scope }?.rows?.singleOrNull {
-            it.stableMessageId == request.triggerMessageId
-        } ?: fail(DataError.INVALID_EVIDENCE)
-        if (trigger.direction != Direction.INCOMING ||
-            trigger.qualifiedText() == null ||
-            trigger.contentRevision != request.triggerRevision
-        ) fail(DataError.INVALID_EVIDENCE)
+        if (request.replyTargets.isEmpty()) return
+        val history = s.histories.singleOrNull { it.scope == request.scope }?.rows
+            ?: fail(DataError.INVALID_EVIDENCE)
+        for (target in request.replyTargets) {
+            val row = history.singleOrNull { it.stableMessageId == target.messageId }
+                ?: fail(DataError.INVALID_EVIDENCE)
+            if (row.direction != Direction.INCOMING || row.qualifiedText() == null ||
+                row.contentRevision != target.revision
+            ) fail(DataError.INVALID_EVIDENCE)
+        }
     }
 
     private fun find(
