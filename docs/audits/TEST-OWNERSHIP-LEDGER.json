@@ -539,6 +539,8 @@
         "requestTimeoutDoesNotDefineConnectionHealth",
         "completedReplyCannotOutliveDeadlineOrCancellation",
         "failureKindsKeepExecutionAndConnectionSemantics",
+        "handshakeTimeoutRetainsPhysicalLeaseUntilActualExitAndRefusesOverlap",
+        "failedHandshakeReleasesItsLeaseAndAllowsFreshAttempt",
         "connectionRecoveryKeepsItsOriginalFiniteAttemptAndTimeBudget",
         "fixedServiceQueryDistinguishesUninstalledFromMissingComponent",
         "managementBindFactsRetainOnlyAllowedFields",

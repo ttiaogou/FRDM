@@ -949,6 +949,57 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun handshakeTimeoutRetainsPhysicalLeaseUntilActualExitAndRefusesOverlap() {
+        val gate = OcrOperationGate()
+        val entered = CountDownLatch(1)
+        val exit = CountDownLatch(1)
+        val releases = java.util.concurrent.atomic.AtomicInteger()
+        val now = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
+        try {
+            val timeout = assertThrows(OcrPluginException::class.java) {
+                gate.awaitHandshake(now() + 1_000L, now, { java.io.Closeable { releases.incrementAndGet() } }) {
+                    entered.countDown()
+                    exit.await()
+                    "late"
+                }
+            }
+            assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, timeout.failureKind)
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertEquals(0, releases.get())
+            val busy = assertThrows(OcrPluginException::class.java) {
+                gate.awaitHandshake(now() + 2_000L, now, { error("Overlapping handshake lease") }) {
+                    error("Overlapping handshake")
+                }
+            }
+            assertEquals(OcrPluginFailureKind.BUSY_DEFERRED, busy.failureKind)
+        } finally {
+            exit.countDown()
+        }
+        assertTrue(gate.acquire(2_000L))
+        gate.release()
+        assertEquals(1, releases.get())
+        assertEquals("fresh", gate.awaitHandshake(now() + 2_000L, now,
+            { java.io.Closeable { releases.incrementAndGet() } }) { "fresh" })
+        assertEquals(2, releases.get())
+    }
+
+    @Test
+    fun failedHandshakeReleasesItsLeaseAndAllowsFreshAttempt() {
+        val gate = OcrOperationGate()
+        val releases = java.util.concurrent.atomic.AtomicInteger()
+        val now = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
+        assertThrows(IOException::class.java) {
+            gate.awaitHandshake(now() + 2_000L, now, { java.io.Closeable { releases.incrementAndGet() } }) {
+                throw IOException("handshake failure")
+            }
+        }
+        assertEquals(1, releases.get())
+        assertEquals("fresh", gate.awaitHandshake(now() + 2_000L, now,
+            { java.io.Closeable { releases.incrementAndGet() } }) { "fresh" })
+        assertEquals(2, releases.get())
+    }
+
+    @Test
     fun connectionRecoveryKeepsItsOriginalFiniteAttemptAndTimeBudget() {
         assertEquals(2, OCR_BIND_RECOVERY_MAX_ATTEMPTS)
         assertEquals(8L, OCR_BIND_CONNECT_TIMEOUT_SECONDS)

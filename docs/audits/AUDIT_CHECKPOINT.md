@@ -1,12 +1,12 @@
 # Main 检查点
 
-## 当前专项｜PLG-F05-B 安装文件资源闭环与网络失败出口（候选，CI_PENDING）
+## 当前专项｜PLG-F05-C 有限握手时间边界及旧注册等待收敛（候选，CI_PENDING）
 
-- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `1f588039a066c7d020ec0a354a2df1a326d10b83`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F05-A 修正版固定候选 1f588039a066c7d020ec0a354a2df1a326d10b83，CI49072670585 completed/SUCCESS：架构、全模块回归、双 APK 构建及校验上传五 job 成功；CodeQL skipped，真实设备 NOT_RUN；首次架构失败证据保留。
-- 已读 AGENTS.md、00/01/11/12/13/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F05-B 候选（F05-03）：原下载结果遇失效页面直接返回导致未移交 APK 遗留；原页面持有已交系统 APK，销毁后 Activity 结果可能无消费者；HTTP connect/responseCode 异常及非 2xx/3xx 响应未断开。现未移交下载文件由原下载结果持有者在页面失效、投递失败、权限设置分支及移交异常处删除；成功打开 Android 安装器才把文件所有权移至现有 MainActivity，沿原 onActivityResult 在 UI 转发前释放，随现有 savedInstanceState 记录路径、恢复后仍可消费结果；单一安装结果槽防覆盖。UiHost 只转发原安装动作/结果，不新增管理器，UI 下载忙碌状态与图片识别占用分离。原 openConnection 收敛为同文件内部 openOcrReleaseConnection，失败/重定向在 finally 断开，只有 2xx 移交给原 downloadText/downloadFile（既有 finally 释放）；读循环响应已有 worker 中断。保留 HTTPS/受信地址、重定向/连接及读取超时、大小、SHA-256、签名/版本/包名校验、系统确认及原异常清理。无新增线程、定时器、补偿任务或运行状态机。新增两项 B07 可控 HttpURLConnection 回归及登记，原架构用例增强页面与 Activity 所有权约束。F05-B CI_PENDING、真机 NOT_RUN。
-- 生产源码净增37行（OcrPreviewScreens -1、UiHost +4、MainActivity +21、OcrPluginInstaller +13），新增为实际资源移交/结果生命周期与 HTTP 失败退出所必需；无新增生产文件。原 B07 测试文件新增2项及登记；既有架构用例增加断言。仅授权接口静态核查，未执行完整本地 Android/Gradle 或 Python 验证；本轮 CI 待回读。
-- 待验证：真实下载时关闭页面/Handler 投递失败、安装取消/权限/Activity 重建/系统结果回调、真实 HTTP 超时与磁盘删除失败；既有48小时孤儿文件回收仍仅作异常退出残留兜底，平台未送回结果或异常退出不声称即时回收，极端长时间安装超过保留周期及文件系统拒绝删除未验证；网络现有连接/读取超时不是整个下载的绝对截止。F05-C（F05-01/02）有限恢复时间边界及旧注册无意义等待；F05-D（F05-07）引擎释放交错、全仓反向残留与九项最终复审；正式发行签名/授权资产及 MPL 对应源可获取性、真实 Android/Binder/网络/设备未结；F06 待验。最终只移除候选临时分支触发配置，保留有效发行目录/URL 验证改动。
-- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F05-B 节；MAIN-OCR-01、职责归属表、测试登记及检查点同步，不提前核销，不合入 Main。
+- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `0000ef9908201249739edff5aa81857c7b9d4743`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F05-B 固定候选 0000ef9908201249739edff5aa81857c7b9d4743，CI49073467846 completed/SUCCESS：架构、全模块回归、双 APK 构建及校验上传五 job 成功；CodeQL skipped，真实 Android 安装/网络/设备 NOT_RUN。
+- 已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F05-C 候选（F05-01/02）：原 bindPlugin 与自动重连 verifyCurrentProxy 都在编排线程同步 getInfo，前后期限判断无法退出未返回的 IPC。现 OCR Host 复用已有 OcrOperationGate/awaitOcrOperation 物理槽与有界等待合同，单独一个握手槽实例（不能嵌套获取已被识别持有的原槽），两条握手使用同一槽、同一绝对期限和真实调用租约；只在物理工作实际退出后释放租约及槽，不 cancel Future、不伪造 Binder 退出、不强行解绑、不启动重叠握手。逻辑超时拒绝迟到结果并进入既有失败退休和终态，后续请求只有在真实握手退出后可取得新握手槽；平台同步 IPC 永不返回时该槽保持 BUSY，不能承诺强制恢复。识别原物理占用及已核验代理门禁不变，握手租约只允许受信当前未核验代理读取 PluginInfo，共用原注册 lease 计数及释放。普通请求发现未核验代理改由唯一恢复 owner 接纳，不再直接核验；已知安装代次变化在旧注册等待之前判定并跳过，通过原 bindAndPublishPlugin 重新核验；永久安装/权限/协议条件直接结束当前操作，不再盲目重绑。复用原2次绑定尝试、8秒连接等待、400毫秒重试间隔及60秒绝对预算；发布前再次检查当前操作及期限。无新模块、协调器、定时器、恢复重试策略或状态机；新增物理握手工作线程由既有 launchOwned 创建，最大单在途。B07 新增2项真实 JVM 槽/租约回归，既有架构检测/反例原位增强，设备 NOT_RUN。
+- 本轮修改 OcrPluginHost、OcrManager 两个生产文件；B07 原文件新增2项及登记；既有架构正反例增强。新增为实际握手逻辑等待与物理租约分离所需，不改变业务、插件 AIDL、识别算法、工作流或规范。仅授权接口静态核查，未本地运行 Gradle/完整 Python；候选 CI 待回读。
+- 待验证：真实远端 Binder getInfo 卡住、死亡、迟到回复及恢复后再次识别；Android PackageManager、bindService、unbindService 等系统调用也可能异常阻塞，本次只解决 PluginInfo 同步握手，不把它们承诺为绝对有界；握手超时时下一次连接尝试仍可能在握手准入前短暂创建并释放注册，不会启动第二个物理握手。F05-B 的 Android 安装取消、重建、网络及文件删除异常设备证据仍未结；F05-D（F05-07）引擎释放交错、全仓反向残留与九项最终复审；正式发行签名/授权资产及 MPL 对应源可获取性未结；F06 待验。最终只移除候选临时分支触发配置，保留有效发行目录/URL 验证改动。
+- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F05-C 节；MAIN-OCR-01、职责归属表、测试登记及检查点同步，不提前核销，不合入 Main。
 
 ## 既有专项证据｜三专项统一整合（原记录，CI_PENDING）
 

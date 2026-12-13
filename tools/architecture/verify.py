@@ -830,6 +830,10 @@ def observation(root):
         verified_proxy = ocr_host_code.split("internal class OcrPluginBinding(", 1)[1].split("internal fun markProxyVerified(", 1)[1].split("internal fun isConnectionCurrent()", 1)[0]
         assert "pendingConnectionLoss = null" not in connected_callback and "pendingConnectionLoss = null" in verified_proxy, "Only verified reconnection may settle the pending loss, not an unverified platform callback"
         assert "OCR_BIND_RECOVERY_MAX_ATTEMPTS = 2" in ocr_host_code and "OCR_BIND_CONNECT_TIMEOUT_SECONDS = 8L" in ocr_host_code and "OCR_BIND_RETRY_DELAY_MS = 400L" in ocr_host_code, "Keep the existing finite bind recovery contract"
+        assert ocr_host_code.count("handshakeGate.awaitHandshake(") == 2 and ocr_host_code.count("proxy.service.getInfo()") == 2, "Both live PluginInfo handshakes must share the physical gate and bounded wait"
+        reconnect = ocr_host_code.split("internal fun awaitVerifiedReconnect(", 1)[1].split("private fun verifyCurrentProxy(", 1)[0]
+        assert "installationFailure(plugin)" in reconnect and reconnect.index("installationFailure(plugin)") < reconnect.index("plugin.awaitAutomaticReconnect("), "Invalid installation identity must be rejected before old-registration wait"
+        assert "host.verifyCurrentProxy(" not in ocr_manager, "Only the connection owner may initiate verification of a new proxy"
     assert "if (diagnosticSink != null && requestGeneration < 0L)" in ocr_manager, "OCR pre-admission physical outcome is archive-only"
     assert "if (!operationGate.acquire(0L))" in ocr_manager, "Host OCR admission must reject busy calls without waiting"
     cancel_source = ocr_manager.split("override fun cancelRequest(", 1)[1].split("override fun installedPluginVersionCode(", 1)[0]

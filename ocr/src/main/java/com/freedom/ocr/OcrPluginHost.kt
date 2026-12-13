@@ -81,6 +81,8 @@ internal class OcrPluginHost(
     context: Context
 ) {
     private val appContext = context.applicationContext
+    // Recognition may already own its outer physical slot when it needs a handshake.
+    private val handshakeGate = OcrOperationGate()
 
     internal fun isTrustedPackage(packageName: String): Boolean =
         isFreedomOcrPackage(packageName) && hasTrustedOcrSignature(appContext, packageName)
@@ -173,7 +175,8 @@ internal class OcrPluginHost(
                 onEvent?.invoke(OcrPluginHostEvent(OcrPluginHostStage.BIND_CONNECTED, attempt, service.packageName, component))
                 val proxy = connection.currentProxy()
                     ?: throw OcrPluginException("OCR Binder 在 PluginInfo 核验前失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
-                val info = proxy.service.getInfo()
+                val info = handshakeGate.awaitHandshake(deadlineElapsedMs, SystemClock::elapsedRealtime,
+                    { connection.acquireHandshakeLease(proxy) }) { proxy.service.getInfo() }
                 requireCurrent()
                 if (!connection.isProxyCurrent(proxy) || !connection.isInstallationCurrent()) {
                     throw OcrPluginException("OCR Binder 或 APK 在 PluginInfo 核验期间失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
@@ -186,6 +189,7 @@ internal class OcrPluginHost(
                     OcrPluginHostStage.PLUGIN_INFO_VERIFIED, attempt,
                     service.packageName, component, "engine=${info.engine};version=${info.versionName}"
                 ))
+                requireCurrent()
                 connection.markProxyVerified(proxy)
                 binding = null // Transfer ownership only after successful verification.
                 return BoundOcrPlugin(descriptor, connection)
@@ -218,8 +222,10 @@ internal class OcrPluginHost(
         if (isFreedomOcrPackage(packageName)) readOcrPackageRevision(appContext, packageName)?.versionCode else null
 
     /** Recheck the live installation before reusing or publishing a previously verified Binder. */
-    internal fun cachedBindingFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? {
-        if (!plugin.isConnectionCurrent()) return OcrPluginFailureKind.BINDER_DIED
+    internal fun cachedBindingFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? =
+        installationFailure(plugin) ?: if (!plugin.isConnectionCurrent()) OcrPluginFailureKind.BINDER_DIED else null
+
+    private fun installationFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? {
         val currentService = refreshServiceInfo(plugin.descriptor.serviceInfo)
             ?: return OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
         serviceIneligibility(currentService)?.let { return it.kind }
@@ -231,20 +237,29 @@ internal class OcrPluginHost(
     internal fun awaitVerifiedReconnect(
         plugin: BoundOcrPlugin,
         previousProxyGeneration: Long,
-        timeoutMs: Long,
+        deadlineElapsedMs: Long,
         onDiagnostic: ((String) -> Unit)? = null,
     ): OcrBinderSnapshot? {
-        val waitMs = minOf(timeoutMs, TimeUnit.SECONDS.toMillis(OCR_BIND_CONNECT_TIMEOUT_SECONDS))
+        // A replaced installation cannot validate against the old registration.
+        installationFailure(plugin)?.let { failure ->
+            if (failure == OcrPluginFailureKind.BIND_REJECTED) return null
+            throw OcrPluginException("OCR 旧注册已不具备连接条件", failureKind = failure)
+        }
+        val waitMs = remainingOcrBindWaitMs(deadlineElapsedMs, SystemClock.elapsedRealtime(),
+            TimeUnit.SECONDS.toMillis(OCR_BIND_CONNECT_TIMEOUT_SECONDS))
         if (waitMs <= 0L || !plugin.isRegistrationCurrent()) return null
         onDiagnostic?.invoke("OCR_BINDER_RECONNECT_WAIT registrationGeneration=${plugin.registrationGeneration};previousProxyGeneration=$previousProxyGeneration;timeoutMs=$waitMs")
-        val proxy = plugin.awaitAutomaticReconnect(previousProxyGeneration, waitMs)
+        val proxy = plugin.currentProxy()?.takeIf {
+            it.proxyGeneration >= previousProxyGeneration && !plugin.isProxyVerified(it)
+        } ?: plugin.awaitAutomaticReconnect(previousProxyGeneration, waitMs)
         if (proxy == null) {
             onDiagnostic?.invoke("OCR_BINDER_RECONNECT_END registrationGeneration=${plugin.registrationGeneration};result=TIMEOUT_OR_TERMINAL")
             return null
         }
-        val failure = verifyCurrentProxy(plugin, proxy, onDiagnostic)
+        val failure = verifyCurrentProxy(plugin, proxy, deadlineElapsedMs, onDiagnostic)
         if (failure != null) {
             onDiagnostic?.invoke("OCR_BINDER_RECONNECT_REJECTED registrationGeneration=${plugin.registrationGeneration};proxyGeneration=${proxy.proxyGeneration};failure=${failure.failureKind}")
+            if (!failure.failureKind.isRetryableOcrConnectionBindFailure()) throw failure
             return null
         }
         onDiagnostic?.invoke("OCR_BINDER_RECONNECT_VERIFIED registrationGeneration=${proxy.registrationGeneration};proxyGeneration=${proxy.proxyGeneration}")
@@ -252,9 +267,10 @@ internal class OcrPluginHost(
     }
 
     /** Revalidate installation identity, service policy and live PluginInfo on a fresh proxy. */
-    internal fun verifyCurrentProxy(
+    private fun verifyCurrentProxy(
         plugin: BoundOcrPlugin,
         proxy: OcrBinderSnapshot,
+        deadlineElapsedMs: Long,
         onDiagnostic: ((String) -> Unit)? = null,
     ): OcrPluginException? {
         if (proxy.registrationGeneration != plugin.registrationGeneration || !plugin.isProxyCurrent(proxy)) {
@@ -269,8 +285,10 @@ internal class OcrPluginHost(
             return OcrPluginException("OCR 插件 APK 在 Binder 重连期间已更新", failureKind = OcrPluginFailureKind.BIND_REJECTED)
         }
         val info = try {
-            proxy.service.getInfo()
+            handshakeGate.awaitHandshake(deadlineElapsedMs, SystemClock::elapsedRealtime,
+                { plugin.acquireHandshakeLease(proxy) }) { proxy.service.getInfo() }
         } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
             return OcrPluginException(
                 "重连 Binder 的 PluginInfo 读取失败：${failure.message ?: failure.javaClass.simpleName}",
                 failure,
@@ -286,6 +304,9 @@ internal class OcrPluginHost(
                 "重连 OCR 插件协议不兼容：${incompatibility.description}",
                 failureKind = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE,
             )
+        }
+        if (SystemClock.elapsedRealtime() >= deadlineElapsedMs) {
+            return OcrPluginException("OCR 重连核验期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
         }
         plugin.markProxyVerified(proxy, InstalledOcrPlugin(currentService, info))
         return null
@@ -536,6 +557,8 @@ internal class BoundOcrPlugin internal constructor(
     internal fun isProxyVerified(proxy: OcrBinderSnapshot): Boolean = binding.isProxyVerified(proxy)
 
     internal fun acquireCallLease(proxy: OcrBinderSnapshot): Closeable? = binding.acquireCallLease(proxy)
+
+    internal fun acquireHandshakeLease(proxy: OcrBinderSnapshot): Closeable? = binding.acquireHandshakeLease(proxy)
 
     internal fun markProxyVerified(proxy: OcrBinderSnapshot, updatedDescriptor: InstalledOcrPlugin) {
         binding.markProxyVerified(proxy)
@@ -805,7 +828,11 @@ internal class OcrPluginBinding(
     internal fun isProxyVerified(proxy: OcrBinderSnapshot): Boolean =
         isProxyCurrent(proxy) && verifiedProxyGeneration == proxy.proxyGeneration
 
-    internal fun acquireCallLease(proxy: OcrBinderSnapshot): Closeable? {
+    internal fun acquireCallLease(proxy: OcrBinderSnapshot): Closeable? = acquireLease(proxy, requireVerified = true)
+
+    internal fun acquireHandshakeLease(proxy: OcrBinderSnapshot): Closeable? = acquireLease(proxy, requireVerified = false)
+
+    private fun acquireLease(proxy: OcrBinderSnapshot, requireVerified: Boolean): Closeable? {
         synchronized(stateLock) {
             if (closed ||
                 failure != null ||
@@ -813,7 +840,7 @@ internal class OcrPluginBinding(
                 proxy.proxyGeneration != proxyGeneration ||
                 connectedBinder !== proxy.service.asBinder() ||
                 connectedBinder?.isBinderAlive != true ||
-                verifiedProxyGeneration != proxy.proxyGeneration
+                (requireVerified && verifiedProxyGeneration != proxy.proxyGeneration)
             ) return null
             activeCallLeases++
         }
@@ -837,7 +864,9 @@ internal class OcrPluginBinding(
 
     internal fun markProxyVerified(proxy: OcrBinderSnapshot) {
         synchronized(stateLock) {
-            check(isProxyCurrent(proxy)) { "Cannot verify a retired OCR Binder proxy" }
+            if (!isProxyCurrent(proxy)) {
+                throw OcrPluginException("OCR Binder 核验代次已退休", failureKind = OcrPluginFailureKind.BINDER_DIED)
+            }
             verifiedProxyGeneration = proxy.proxyGeneration
             // A raw connection callback does not settle the loss; a verified new proxy does.
             pendingConnectionLoss = null
