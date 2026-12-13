@@ -2,6 +2,8 @@
 
 ## 私聊双目标专项｜P4 CI修正（候选 CI_PENDING）
 
+- 最新失败基线 e0ca02cf1813102a60892980f51c172512b57a2f / CI49167955689 FAILURE：架构与双APK构建成功，transactions 88项2失败（imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult、interceptionFiveActionsReturnAndAlreadyOnNeverToggles），均为PublicTransactionTest.kt:1267 NoSuchMethodException。上一轮executeWorker改internal后旧JVM反射名称失效；原夹具改为类型明确的直接调用（含后续兄弟子事务），保留全部测试名称、断言、回放及授权/回执/动作计数保护，不改生产、门禁、工作流或测试登记。候选CI_PENDING，完整主业务入口/跨根无进展及设备NOT_RUN仍未核销。
+
 - 正式专项基线 e6a726968c1e7a014a3d7629a207aa568b1e2bd4 / CI49165433462 FAILURE：架构、app与ocr APK构建SUCCESS；Groups2–3中transactions 88项1失败。下载原报告artifact16698295050，PublicTransactionTest.imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult 第1543行历史图片确认后真实调用父advanceFollowUps第1288行，根因InterceptionTransaction.execute第106行 Android Looper.myLooper未被JVM模拟；不是已证明生产发送失败。原三剥离候选均SUCCESS：49164988803、49165126584、49164850538（基线fc55663，历史兼容存储保留，不等同完整数据退役）。
 - 核查transactions全部16生产Kotlin文件：两个internal叶唯一执行调用者为ConversationTransactionImpl.advanceFollowUps，唯一生产入口为已经验证Looper非主线程的父execute。原叶重复Looper包装退役，原executeWorker成为单一内部入口并由父直接消费；保留原叶auth.owner/精确实例/active/互斥/终态/回执及runtime物理排空限制，其他公共事务不改。不修改测试、依赖、架构门禁、工作流或持久化。此项是线程边界收敛，须重新运行正式组合CI，旧剥离成功仅对应各自固定基线；设备NOT_RUN、完整主业务入口尚未覆盖，不核销。
 

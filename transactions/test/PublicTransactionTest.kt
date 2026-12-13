@@ -1095,7 +1095,7 @@ class PublicTransactionTest {
 
     /** Script only platform facts. Real transaction, Navigation, authorization, gesture guard,
      * receipt/drain, fresh page confirmation and completeChild all remain production code.
-     * As in MessageTransactionTest, invoke the worker behind Android's Looper entry check. */
+     * Invoke the leaf's internal worker directly; the production conversation parent owns the Android Looper entry check. */
     private fun replayFollowUp(
         initial: PageSnapshot,
         steps: List<Pair<ScreenBounds, PageSnapshot>>,
@@ -1264,11 +1264,14 @@ class PublicTransactionTest {
                 assertFalse(runtime.isCurrent(conversationAuth!!))
             }
             assertFalse(runtime.isCurrent(lease))
-            val worker = child.javaClass.getDeclaredMethod("executeWorker", ChildAuthorization::class.java)
-                .apply { isAccessible = true }
-            var result = worker.invoke(child, auth) as ChildResult
+            fun executeChild(): ChildResult = when (child) {
+                is ImageSendTransaction -> child.executeWorker(auth)
+                is InterceptionTransaction -> child.executeWorker(auth)
+                else -> error("Unexpected follow-up child")
+            }
+            var result = executeChild()
             repeat(3) {
-                if (runtime.isCurrent(auth)) result = worker.invoke(child, auth) as ChildResult
+                if (runtime.isCurrent(auth)) result = executeChild()
             }
             assertEquals(expected, result.status)
             assertEquals("Actual parent-page return: " + result.reason, expectedReturn, result.returnedToParent)
@@ -1277,7 +1280,7 @@ class PublicTransactionTest {
             assertEquals(result, consumed.single())
             assertFalse(runtime.isCurrent(auth))
             assertTrue(runtime.isCurrent(directParent))
-            assertEquals(result, worker.invoke(child, auth))
+            assertEquals(result, executeChild())
             assertEquals(steps.size, requests.size)
             assertEquals(1, consumed.size)
             if (conversation != null) {
@@ -1297,11 +1300,9 @@ class PublicTransactionTest {
                         assertTrue(runtime.isCurrent(siblingAuth))
                         assertFalse(runtime.isCurrent(directParent))
                         assertFalse(runtime.isCurrent(auth))
-                        val siblingWorker = sibling.javaClass.getDeclaredMethod("executeWorker", ChildAuthorization::class.java)
-                            .apply { isAccessible = true }
-                        var siblingResult = siblingWorker.invoke(sibling, siblingAuth) as ChildResult
+                        var siblingResult = sibling.executeWorker(siblingAuth)
                         repeat(3) {
-                            if (runtime.isCurrent(siblingAuth)) siblingResult = siblingWorker.invoke(sibling, siblingAuth) as ChildResult
+                            if (runtime.isCurrent(siblingAuth)) siblingResult = sibling.executeWorker(siblingAuth)
                         }
                         assertEquals(ChildResult.Status.COMPLETED, siblingResult.status)
                         assertTrue(siblingResult.returnedToParent)
