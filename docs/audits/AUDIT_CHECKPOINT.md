@@ -1,6 +1,10 @@
 # Main 检查点
 
-## NAV-P4B 局部页面匹配/排除/未知（候选 CI_PENDING；设备 NOT_RUN）
+## NAV-P4C 招呼/消息返回排他证据（候选 CI_PENDING；设备 NOT_RUN）
+
+- P4B固定候选 `9b1509c552fd0690d703e2819a8f2de769cc81ad` CI49119530811 SUCCESS。G05：原GreetingList.workspace的标题保留可见/几何/非保护，不以enabled识别；覆盖raw搜索无必要listview RecyclerView才报告排除，缺字段/未知class/disabled/歧义不当排除。MessageInbox原覆盖域分离list结构候选与原usable列表，无候选报告INBOX_LIST_EXCLUDED，不可用/歧义保留INBOX_LIST_STRUCTURE；明确招呼选中标题完整页也沿INBOX_OTHER_TAB_CONFIRMED表达。招呼ComponentReturn双方正向+明确对方排除，独立fresh、两样本、runtime权威、回执/排空及已注册主业务交接、原CAS保留。原B01/B02追加实际结束导航未知不归还、恢复不重派等反例，登记不变。G07C聊天/资料/个人动态同样本重复已退出；动态详情、动态首页、招呼raw locator的partial/保护范围不等价，原门禁保留。C07独立竞争检查保留。其他外部source Boolean排他合同未证明，G05尚未总核销；原始包未定位、设备NOT_RUN、P5未开始，main及workflow不改。
+
+## NAV-P4B 局部页面匹配/排除/未知（固定候选 CI49119530811 SUCCESS；设备 NOT_RUN）
 
 - P4A固定候选 `5f0e7441e498d92f8ef4c500853bce79a1b530b0` CI49117388155 SUCCESS，必需五job通过，CodeQL按原配置SKIPPED。原个人动态 origin(profileSurface) 正向资料壳不等于选中关于；PersonalFeed.matches false可能是动态标签缺证或计数不可解析，原settledTransition/意外父页/returnToComponent将其当排除。原profile tabs结构抽取同一局部字段合同，新增internal profileTabSelection：实际唯一选中动态/关于为true/false，缺失/冲突/相关字段缺证为null，不以count、enabled或clickable裁决身份。PersonalFeed身份/读取与count解耦，仍由parent原personalDynamicTab计数准入；同一window及原origin身份正向和明确关于共同证明返回，实际动态正向证明来源。个人动态进入/新鲜locator/settledTransition/意外父页/returnToComponent/scoped调用原位消费该证据，scoped对外仍Boolean正向。原两样本、当前权、真实回执、物理排空、raw门禁和原动作/计数预算保留；无新重试、状态、目录或公开接口。原B03 personalTabCountAndTerminalMarkersAreScopedToTheActualList、personalUnknownOrTransientParentDoesNotEndVisit增加实际标签三态、count无关、缺选/冲突不推进；原断言保留、登记不变。其他会话/资料跨页面、动态详情父源callback、招呼返回的外部Boolean负证据未证明等效，动态首页同一选中类别的互斥可直接消费正向，不全局加三态门禁。C07和原raw/过滤门禁保留；G05尚未总核销，P5未启动。原始观测包未定位、设备NOT_RUN，main与workflow不改。
 

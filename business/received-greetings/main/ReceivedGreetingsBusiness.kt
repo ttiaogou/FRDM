@@ -272,8 +272,14 @@ internal class ReceivedGreetingsBusiness(
             ending = Ending(lease, checkpoint, outcome)
         }
         val arrived = returnNavigation.returnTo(lease,
-            GreetingList::matches,
-            { messageInboxWorkspace(it, requireRows = false) != null },
+            { page ->
+                if (!GreetingList.matches(page)) false else {
+                    var rejection: String? = null
+                    messageInboxWorkspace(page, requireRows = false) { rejection = it }
+                    rejection == "INBOX_LIST_EXCLUDED" || rejection == "INBOX_OTHER_TAB_CONFIRMED"
+                }
+            },
+            { page -> messageInboxWorkspace(page, requireRows = false) != null && GreetingList.excludes(page) },
             GreetingList::backControl)
         // With private messages registered, the existing runtime handoff releases this root
         // on the actual destination. Without that module, Navigation confirms and we release.

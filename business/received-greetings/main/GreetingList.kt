@@ -18,8 +18,9 @@ private fun ScreenBounds.contains(b: ScreenBounds) = valid() && b.valid() &&
     left <= b.left && top <= b.top && right >= b.right && bottom >= b.bottom
 private fun ScreenBounds.overlaps(b: ScreenBounds) = valid() && b.valid() &&
     left < b.right && b.left < right && top < b.bottom && b.top < bottom
-private fun NodeSnapshot.usable(bounds: ScreenBounds) =
-    visibleToUser && enabled && !password && !editable && bounds.contains(this.bounds)
+private fun NodeSnapshot.visibleIn(bounds: ScreenBounds) =
+    visibleToUser && !password && !editable && bounds.contains(this.bounds)
+private fun NodeSnapshot.usable(bounds: ScreenBounds) = enabled && visibleIn(bounds)
 private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
     yield(this@nodes)
     children.forEach { yieldAll(it.nodes()) }
@@ -102,7 +103,10 @@ internal class GreetingList(
         list.children.filter { it.visibleToUser }.map { it.bounds }, rows.map { it.rowKey to it.badge })
 
     companion object {
-        private fun workspace(page: PageSnapshot): Pair<NodeSnapshot, NodeSnapshot>? {
+        private fun workspace(
+            page: PageSnapshot,
+            onExcluded: () -> Unit = {}
+        ): Pair<NodeSnapshot, NodeSnapshot>? {
             val window = page.window
             if (!window.isActive || window.packageName != MOMO || !window.bounds.valid()) return null
             val nodes = page.nodes.nodes().toList()
@@ -114,27 +118,42 @@ internal class GreetingList(
                         it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
                 ) return null
             } else if (nodes.any { it.truncated }) return null
+            // The covered raw search may exclude the required list structure.
+            // Missing title, disabled list and uncertain candidate are not exclusion.
+            val listIds = nodes.filter { it.id("listview") }
+            if (listIds.none { it.kind("RecyclerView") } &&
+                (page.partialReason == null || listIds.all { it.classNameRead == FieldRead.COMPLETE })
+            ) {
+                onExcluded()
+                return null
+            }
             val bar = nodes.singleOrNull { it.id("appbar_id") && it.usable(window.bounds) } ?: return null
             if (page.partialReason != null && (bar.nodes().any {
                     it.id("toolbar_id") && it.usable(bar.bounds) && it.classNameRead != FieldRead.COMPLETE
-                } || nodes.any { it.id("listview") && it.usable(window.bounds) && it.classNameRead != FieldRead.COMPLETE })
+                } || listIds.any { it.usable(window.bounds) && it.classNameRead != FieldRead.COMPLETE })
             ) return null
             val toolbar = bar.nodes().singleOrNull { it.id("toolbar_id") && it.kind("ViewGroup") &&
                 it.usable(bar.bounds) } ?: return null
             if (page.partialReason != null && toolbar.nodes().any {
-                    it.usable(toolbar.bounds) && it.classNameRead != FieldRead.COMPLETE
+                    it.visibleIn(toolbar.bounds) && it.classNameRead != FieldRead.COMPLETE
                 }) return null
-            val titles = toolbar.nodes().filter { it.kind("TextView") && it.usable(toolbar.bounds) }.toList()
+            val titles = toolbar.nodes().filter { it.kind("TextView") && it.visibleIn(toolbar.bounds) }.toList()
             if (page.partialReason != null && titles.any {
                     it.textRead != FieldRead.COMPLETE || it.contentDescriptionRead != FieldRead.COMPLETE
                 }) return null
             if (titles.count { title.matches(it.label()) } != 1) return null
-            val list = nodes.singleOrNull { it.id("listview") && it.kind("RecyclerView") &&
+            val list = listIds.singleOrNull { it.kind("RecyclerView") &&
                 it.usable(window.bounds) && it.bounds.top >= toolbar.bounds.bottom } ?: return null
             return list to toolbar
         }
 
         fun matches(page: PageSnapshot): Boolean = workspace(page) != null
+
+        fun excludes(page: PageSnapshot): Boolean {
+            var excluded = false
+            workspace(page) { excluded = true }
+            return excluded
+        }
 
         private fun back(toolbar: NodeSnapshot) = toolbar.children.singleOrNull {
             it.kind("ImageButton") && it.clickable && it.usable(toolbar.bounds) &&

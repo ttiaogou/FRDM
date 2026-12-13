@@ -45,9 +45,9 @@ class PrivateMessagesBusinessTest {
                      search: Boolean = true, partial: Boolean = false,
                      overlay: NodeSnapshot? = null, flat: Boolean = false,
                      top: String? = null, bottom: Boolean = false,
-                     topEnabled: Boolean = true): PageSnapshot {
+                     topEnabled: Boolean = true, listEnabled: Boolean = true): PageSnapshot {
         val list = node("recyclerview", "RecyclerView", viewport, children = rows.toList(),
-            forward = forward, backward = backward)
+            forward = forward, backward = backward, enabled = listEnabled)
         val inner = node("session_list_inner_container", "FrameLayout", children = listOf(list))
         val container = node("session_list_page_layout", "FrameLayout", children = listOf(inner))
         val pager = node("pagertabcontent", "ViewPager", children = listOf(if (flat) list else container))
@@ -89,6 +89,17 @@ class PrivateMessagesBusinessTest {
         assertTrue(Inbox.matches(page(real, flat = true, search = false, bottom = true)))
         assertTrue(Inbox.matches(page(real, flat = true)))
         assertFalse(Inbox.matches(page(real, flat = true, top = "招呼", bottom = true)))
+        var exclusion: String? = null
+        assertFalse(Inbox.matches(page(real, flat = true, top = "招呼", bottom = true)) { exclusion = it })
+        assertEquals("INBOX_OTHER_TAB_CONFIRMED", exclusion)
+        val noList = page(real).let { original ->
+            original.copy(nodes = node("", "FrameLayout", children =
+                original.nodes.children.filterNot { it.viewId == "com.immomo.momo:id/pagertabcontent" }))
+        }
+        assertFalse(Inbox.matches(noList) { exclusion = it })
+        assertEquals("INBOX_LIST_EXCLUDED", exclusion)
+        assertFalse(Inbox.matches(page(real, listEnabled = false)) { exclusion = it })
+        assertEquals("INBOX_LIST_STRUCTURE", exclusion)
         // The selected title is evidence of identity, not a requested click.
         val disabledMessages = page(real, flat = true, search = false, top = "消息", topEnabled = false)
         assertTrue(Inbox.matches(disabledMessages))

@@ -98,9 +98,14 @@ fun messageInboxWorkspace(
     fun under(p: Pair<NodeSnapshot, List<NodeSnapshot>>, id: String) =
         p.second.any { it.id(id) }
 
-    val list = visible.singleOrNull { p ->
+    // Covered structural absence is exclusion; unavailable candidates are not.
+    val listCandidates = entries.filter { p ->
         p.first.id("recyclerview") && p.first.kind("RecyclerView") &&
             under(p, "pagertabcontent") && !under(p, "active_rv")
+    }
+    if (listCandidates.isEmpty()) return reject("INBOX_LIST_EXCLUDED")
+    val list = listCandidates.singleOrNull { p ->
+        p.first.enabled && p.first.visibleIn(w.bounds)
     }?.first ?: return reject("INBOX_LIST_STRUCTURE")
     // This function also returns the original list for row consumers. Its raw
     // subtree must be complete, not only the filtered workspace entries.
@@ -129,7 +134,7 @@ fun messageInboxWorkspace(
     }
     // Explicit greetings selection is negative evidence, not an absent message label.
     val otherTop = selectedTitles.any { it.first.label() in setOf("招呼", "收到的招呼") }
-    if (otherTop) return reject(if (partial) "INBOX_OTHER_TAB_CONFIRMED" else "INBOX_ANCHOR_STRUCTURE")
+    if (otherTop) return reject("INBOX_OTHER_TAB_CONFIRMED")
     if (!(top || bottom || (search && contacts))) return reject("INBOX_ANCHOR_STRUCTURE")
     return list to entries
 }
