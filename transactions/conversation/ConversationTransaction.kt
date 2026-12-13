@@ -370,10 +370,19 @@ internal class ConversationTransactionImpl(
                 if (followUpChild != null || pending != null) {
                     val result = advanceFollowUps(auth, scope, followUps)
                     if (result?.outcome == ConversationOutcome.RETRYABLE) return result
-                    final = result ?: ConversationResult(ConversationOutcome.NO_REPLY, "PRIVATE_FOLLOW_UP_RECOVERED")
-                } else if (followUps.interceptionThreshold > 0 &&
-                    progress.interception == PrivateReplyFollowUps.Status.COMPLETED) {
-                    final = ConversationResult(ConversationOutcome.NO_REPLY, "PRIVATE_INTERCEPTION_ALREADY_ENABLED")
+                    final = result
+                    // An image-only recovery cannot complete an unrelated new unread visit.
+                    // Continue the existing message contract: its durable reply task, not
+                    // contact-level media completion, decides whether this visit already sent.
+                }
+                if (final == null && followUps.interceptionThreshold > 0) {
+                    when (followUps.data.privateReplyProgress(scope).interception) {
+                        PrivateReplyFollowUps.Status.COMPLETED ->
+                            final = ConversationResult(ConversationOutcome.NO_REPLY, "PRIVATE_INTERCEPTION_ALREADY_ENABLED")
+                        PrivateReplyFollowUps.Status.PENDING ->
+                            final = retry("PRIVATE_INTERCEPTION_PENDING")
+                        PrivateReplyFollowUps.Status.NOT_DUE -> Unit
+                    }
                 }
             }
             if (final == null && (messageResult == null || messageAuth != null)) {
@@ -427,6 +436,9 @@ internal class ConversationTransactionImpl(
                     val deferred = advanceFollowUps(auth, scope, followUps)
                     if (deferred?.outcome == ConversationOutcome.RETRYABLE) return deferred
                     if (deferred != null) final = deferred
+                    else if (followUps.interceptionThreshold > 0 &&
+                        followUps.data.privateReplyProgress(scope).interception == PrivateReplyFollowUps.Status.PENDING)
+                        final = retry("PRIVATE_INTERCEPTION_PENDING")
                 }
                 val outcome = when (result.outcome) {
                     MessageOutcome.SENT -> ConversationOutcome.SENT

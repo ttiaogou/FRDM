@@ -699,6 +699,12 @@ class PublicTransactionTest {
         assertNull(nextPrivateFollowUp(both, 0, 3))
         assertNull(nextPrivateFollowUp(both.copy(image = completed), 3, 0))
         assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = completed), 3, 3))
+        val notDue = com.freedom.conversation.api.PrivateReplyFollowUps.Status.NOT_DUE
+        assertEquals(image, nextPrivateFollowUp(both.copy(interception = notDue), 3, 5))
+        assertEquals(image, nextPrivateFollowUp(both.copy(interception = notDue), 3, 0))
+        assertEquals(intercept, nextPrivateFollowUp(both.copy(image = notDue), 0, 3))
+        assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = notDue), 3, 5))
+        assertNull(nextPrivateFollowUp(both.copy(image = notDue, interception = notDue), 3, 3))
     }
 
 
