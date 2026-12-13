@@ -9,7 +9,6 @@ internal const val MAX_TASKS = 1024
 internal const val MAX_VISITS = 512
 internal const val MAX_IDENTITIES = 8192
 internal const val MAX_ROUNDS = 32
-internal const val MAX_PRIVATE_RECEIPTS = 65536
 internal const val MAX_SEGMENTS = 30
 internal const val MAX_BYTES = 8 * 1024 * 1024
 
@@ -37,12 +36,12 @@ internal data class ContactIdentity(
  * Scope includes the existing platform/account/contact partition. No raw message or receipt is stored. */
 internal data class PrivateReplyLedger(
     val scope: ConversationScope,
-    val receiptHashes: Set<String>,
+    val count: Int,
     val image: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
     val interception: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
     val imageAttempt: String? = null
 ) {
-    fun progress() = PrivateReplyFollowUps.Progress(receiptHashes.size, image, interception, imageAttempt)
+    fun progress() = PrivateReplyFollowUps.Progress(count, image, interception, imageAttempt)
 }
 
 internal data class State(

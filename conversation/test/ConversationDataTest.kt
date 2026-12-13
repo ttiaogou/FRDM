@@ -1156,6 +1156,7 @@ class ConversationDataTest {
         f.time += RETENTION_MS + 1
         val expired = f.restart()
         assertNull(expired.task(scope, "private"))
+        fails(DataError.NOT_FOUND) { expired.confirm(ticket, receipt) }
         assertEquals(1, expired.privateReplyProgress(scope).count)
         assertEquals(0, expired.privateReplyProgress(ConversationScope("momo", "87654321")).count)
         val current = f.restart()
@@ -1216,6 +1217,52 @@ class ConversationDataTest {
         assertEquals(PrivateReplyFollowUps.Status.COMPLETED, completed.image)
         assertEquals(PrivateReplyFollowUps.Status.COMPLETED, completed.interception)
         assertNull(completed.imageAttempt)
+    }
+
+    @Test fun privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies() {
+        val scope = ConversationScope("momo", "12345678")
+        fun legacy(version: Int): ByteArray {
+            val bytes = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(bytes).use { out ->
+                out.writeInt(version)
+                repeat(5) { out.writeInt(0) } // history, tasks, visits, identities, rounds
+                out.writeInt(1)
+                listOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId).forEach(out::writeUTF)
+                out.writeInt(2)
+                out.writeUTF(hashText("old-receipt-1")); out.writeUTF(hashText("old-receipt-2"))
+                if (version == 11) {
+                    out.writeUTF("PENDING"); out.writeUTF("NOT_DUE")
+                    out.writeBoolean(true); out.writeUTF("exact-image-attempt")
+                }
+            }
+            return bytes.toByteArray()
+        }
+        for (version in 10..11) {
+            val state = ConversationCodec.decode(legacy(version))
+            val progress = state.privateReplies.single().progress()
+            assertEquals(2, progress.count)
+            assertEquals(if (version == 11) "exact-image-attempt" else null, progress.imageAttempt)
+            val roundTrip = ConversationCodec.decode(ConversationCodec.encode(state))
+            assertEquals(progress, roundTrip.privateReplies.single().progress())
+        }
+        // The former 65,536 lifetime-receipt cap would reject any further confirm.
+        val f = Fixture()
+        val small = ConversationCodec.encode(State(privateReplies = listOf(PrivateReplyLedger(scope, 1))))
+        f.disk.encoded = ConversationCodec.encode(State(privateReplies = listOf(PrivateReplyLedger(scope, 65536))))
+        assertEquals(small.size, f.disk.encoded!!.size)
+        val data = f.restart()
+        val visit = data.rememberVisit(VisitCheckpoint("private-messages", scope.platform, "after-cap",
+            hashText("name"), hashText("row"), null))
+        data.bindVisit(visit, scope.contactId)
+        data.enqueue(ReplyRequest(scope, visit.taskId, null, null))
+        val claim = data.claim(scope, visit.taskId).task.claimId!!
+        data.prepare(scope, visit.taskId, claim, listOf("回复"))
+        val ticket = data.reserveDispatch(scope, visit.taskId, claim, 0, "回复", "after-cap-dispatch")
+        val receipt = f.receipt(ticket.dispatchId, "after-cap-message")
+        data.confirm(ticket, receipt)
+        assertEquals(65537, f.restart().privateReplyProgress(scope).count)
+        data.confirm(ticket, receipt)
+        assertEquals(65537, f.restart().privateReplyProgress(scope).count)
     }
 
 }

@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(11);
+            d.writeInt(12);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -226,8 +226,7 @@ internal object ConversationCodec {
             d.writeInt(state.privateReplies.size)
             state.privateReplies.forEach { ledger ->
                 d.scope(ledger.scope)
-                d.writeInt(ledger.receiptHashes.size)
-                ledger.receiptHashes.sorted().forEach(d::writeUTF)
+                d.writeInt(ledger.count)
                 d.writeUTF(ledger.image.name)
                 d.writeUTF(ledger.interception.name)
                 d.nullable(ledger.imageAttempt)
@@ -240,7 +239,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..11)
+            check(version in 1..12)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -329,14 +328,19 @@ internal object ConversationCodec {
                 var total = 0
                 return List(d.count(MAX_IDENTITIES)) {
                     val scope = d.scope()
-                    val count = d.count(MAX_PRIVATE_RECEIPTS - total)
-                    total += count
-                    val hashes = List(count) { d.readUTF().also(::requireHash) }.toSet()
-                    check(hashes.size == count)
-                    if (version >= 11) PrivateReplyLedger(scope, hashes,
+                    val count = if (version >= 12) d.count(Int.MAX_VALUE) else {
+                        // v10/v11 candidate snapshots contained permanent receipt hashes.
+                        // Validate the historical layout once and preserve the exact count.
+                        val legacyCount = d.count(65536 - total)
+                        total += legacyCount
+                        val hashes = HashSet<String>()
+                        repeat(legacyCount) { check(hashes.add(d.readUTF().also(::requireHash))) }
+                        legacyCount
+                    }
+                    if (version >= 11) PrivateReplyLedger(scope, count,
                         PrivateReplyFollowUps.Status.valueOf(d.readUTF()),
                         PrivateReplyFollowUps.Status.valueOf(d.readUTF()), d.nullable())
-                    else PrivateReplyLedger(scope, hashes)
+                    else PrivateReplyLedger(scope, count)
                 }
             }
             fun finish(identities: List<ContactIdentity>, rounds: List<VisitRoundCheckpoint>,
@@ -367,10 +371,8 @@ internal object ConversationCodec {
     private fun validate(s: State) {
         check(s.privateReplies.size <= MAX_IDENTITIES)
         check(s.privateReplies.map { it.scope }.distinct().size == s.privateReplies.size)
-        check(s.privateReplies.sumOf { it.receiptHashes.size.toLong() } <= MAX_PRIVATE_RECEIPTS)
         s.privateReplies.forEach { ledger ->
-            check(ledger.scope.accountId == ConversationScope.LOCAL_PARTITION && ledger.receiptHashes.isNotEmpty())
-            ledger.receiptHashes.forEach(::requireHash)
+            check(ledger.scope.accountId == ConversationScope.LOCAL_PARTITION && ledger.count > 0)
             check(ledger.imageAttempt == null || (ledger.image == PrivateReplyFollowUps.Status.PENDING &&
                 ledger.imageAttempt.isNotBlank() && ledger.imageAttempt.length <= 512))
             check(ledger.interception != PrivateReplyFollowUps.Status.COMPLETED ||

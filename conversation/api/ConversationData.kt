@@ -182,8 +182,7 @@ class ConversationData internal constructor(
             next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
             next.visits.size > MAX_VISITS || next.rounds.size > MAX_ROUNDS ||
-            next.identities.size > MAX_IDENTITIES || next.privateReplies.size > MAX_IDENTITIES ||
-            next.privateReplies.sumOf { it.receiptHashes.size.toLong() } > MAX_PRIVATE_RECEIPTS
+            next.identities.size > MAX_IDENTITIES || next.privateReplies.size > MAX_IDENTITIES
         ) {
             fact(DataFactKind.CAPACITY_REACHED, taskId);
             fail(DataError.CAPACITY)
@@ -925,10 +924,15 @@ class ConversationData internal constructor(
                         (visit.replyTaskId ?: visit.taskId) == ticket.taskId
                 }
             val previous = s.privateReplies.singleOrNull { it.scope == ticket.scope }
-            val receiptHash = hashText(receipt.receiptId)
-            val ledgers = if (privateVisit && receiptHash !in previous?.receiptHashes.orEmpty()) {
-                val updatedLedger = (previous ?: PrivateReplyLedger(ticket.scope, emptySet()))
-                    .copy(receiptHashes = previous?.receiptHashes.orEmpty() + receiptHash)
+            // Exactly one authoritative SEND_UNKNOWN -> COMPLETED transition per task.
+            // Both production receipt callers bind receiptId to the dispatch ticket; an
+            // old ticket cannot confirm a different claim, nor an expired missing task.
+            // Do not keep a second permanent receipt index alongside the task owner.
+            val ledgers = if (privateVisit) {
+                val old = previous ?: PrivateReplyLedger(ticket.scope, 0)
+                // The configuration's maximum threshold is Int.MAX_VALUE. Once reached,
+                // saturate instead of wrapping or rejecting an otherwise valid text receipt.
+                val updatedLedger = old.copy(count = if (old.count == Int.MAX_VALUE) old.count else old.count + 1)
                 s.privateReplies.filterNot { it.scope == ticket.scope } + updatedLedger
             } else s.privateReplies
             // Publish count and authoritative send receipt in the same encrypted atomic write.

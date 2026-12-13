@@ -687,7 +687,8 @@
         "identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites",
         "mergedCodecPreservesBothLegacyV8LayoutsAndCombinedV9Records",
         "privateReplyCountIsAtomicDeduplicatedAndIndependentOfGreetingsAndExpiry",
-        "privateFollowUpCompletionRequiresExactImageAttemptAndPreservesOrderAcrossRestart"
+        "privateFollowUpCompletionRequiresExactImageAttemptAndPreservesOrderAcrossRestart",
+        "privateReplyCountCompactsLegacyReceiptsWithoutLosingProgressOrBlockingNewReplies"
       ]
     },
     {
