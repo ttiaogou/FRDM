@@ -195,9 +195,11 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
     val title = titles.singleOrNull { it.label().startsWith("动态") } ?: return null
     val value = Regex("""^动态\s*(\d*)$""").matchEntire(title.label())?.groupValues?.get(1) ?: return null
     val count = if (value.isEmpty()) 0 else value.toIntOrNull() ?: return null
-    val tab = tree.visible.singleOrNull { it.below(tabs) && title.below(it) &&
-        it.kind.endsWith("Tab") && it.node.clickable } ?: return null
-    val bounds = tab.node.bounds.takeIf { tree.usable(tab) && tabs.node.bounds.contains(it) }
+    val tabsForTitle = tree.visible.filter { it.below(tabs) && title.below(it) && it.kind.endsWith("Tab") }
+    val tab = tabsForTitle.singleOrNull() ?: return null
+    val bounds = tab.node.bounds.takeIf {
+        tab.node.clickable && tree.usable(tab) && tabs.node.bounds.contains(it)
+    }
     return PersonalTab(count, bounds, tab.node.selected || title.node.selected)
 }
 

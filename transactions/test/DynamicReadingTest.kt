@@ -914,7 +914,8 @@ class DynamicReadingTest {
         check(failures == listOf("DYNAMIC_CAPTURE_UNAVAILABLE"))
     }
 
-    private fun profileSnapshot(label: String, selected: Boolean, terminal: String? = null, outside: Boolean = false): PageSnapshot {
+    private fun profileSnapshot(label: String, selected: Boolean, terminal: String? = null,
+                                outside: Boolean = false, tabClickable: Boolean = true): PageSnapshot {
         fun node(kind: String, bounds: ScreenBounds, id: String? = null, text: String? = null,
                  children: List<NodeSnapshot> = emptyList(), click: Boolean = false, active: Boolean = false) =
             NodeSnapshot("android.widget." + kind, id?.let { "com.immomo.momo:id/" + it },
@@ -922,7 +923,7 @@ class DynamicReadingTest {
         fun tab(title: String, bounds: ScreenBounds, active: Boolean) =
             node("ActionBar\$Tab", bounds, children = listOf(
                 node("TextView", bounds, "tv_tab_title", title, active = active)
-            ), click = true, active = active)
+            ), click = if (title.startsWith("动态")) tabClickable else true, active = active)
         val tabs = node("HorizontalScrollView", ScreenBounds(0, 56, 720, 156), "tabs", children = listOf(
             tab("关于他", ScreenBounds(0, 56, 360, 156), !selected),
             tab(label, ScreenBounds(360, 56, 720, 156), selected)
@@ -960,6 +961,12 @@ class DynamicReadingTest {
         val list = checkNotNull(PersonalFeed.read(profileSnapshot("动态18", true)))
         check(list.regions.isNotEmpty() && list.scroll != null && !list.end)
         check(list.regions.contains(ScreenBounds(30, 302, 690, 343)))
+        val selectedButNotClickable = profileSnapshot("动态18", true, tabClickable = false)
+        val selectedTab = checkNotNull(com.freedom.transactions.profile.personalDynamicTab(
+            checkNotNull(com.freedom.transactions.profile.profileShell(selectedButNotClickable))
+        ))
+        check(selectedTab.selected && selectedTab.count == 18 && selectedTab.bounds == null)
+        check(PersonalFeed.read(selectedButNotClickable)?.regions?.isNotEmpty() == true)
         for (marker in listOf("已加载全部", "双向关注后可查看更多动态")) {
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker))?.end == true)
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker, outside = true))?.end == false)
