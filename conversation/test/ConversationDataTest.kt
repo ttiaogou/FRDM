@@ -630,8 +630,8 @@ class ConversationDataTest {
         fails(DataError.CONFLICT) {
             batch.data.enqueue(ReplyRequest(batch.scope, "subset", incoming.take(1)))
         }
-        val next = batch.data.enqueue(ReplyRequest(batch.scope, "next", incoming.drop(2)))
-        assertEquals("next", next.request.taskId)
+        val disjointTask = batch.data.enqueue(ReplyRequest(batch.scope, "next", incoming.drop(2)))
+        assertEquals("next", disjointTask.request.taskId)
         assertTrue(batch.data.claim(batch.scope, "batch").acquired)
         assertFalse(batch.data.claim(batch.scope, "batch").acquired)
         assertEquals(incoming.take(2), batch.restart().task(batch.scope, "batch")!!.request.replyTargets)
