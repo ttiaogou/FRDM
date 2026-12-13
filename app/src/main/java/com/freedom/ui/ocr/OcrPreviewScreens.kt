@@ -37,6 +37,7 @@ import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
 import com.freedom.ui.theme.roundedBackground
+import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -59,9 +60,16 @@ class OcrPreviewScreens(
         Thread(task, "Freedom-OCR-UI").apply { isDaemon = true }
     }
 
+    // Network work never occupies the local/image worker; both executors belong to this page.
+    private val networkWorker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "Freedom-OCR-Release-IO").apply { isDaemon = true }
+    }
+    private var connectionSubscription: Closeable? = null
+    private var catalogLoading = false
+
     @Volatile private var disposed = false
     private var managerGeneration = 0L
-    private var managerScanGeneration: Long? = null
+    private var localRefreshGeneration: Long? = null
     private var pendingManagerRefresh: Boolean? = null
 
     @Volatile private var testGeneration = 0L
@@ -105,51 +113,56 @@ class OcrPreviewScreens(
 
     private fun refreshManager(loadCatalog: Boolean) {
         if (disposed || managerView?.isAttachedToWindow != true) return
-        if (managerScanGeneration != null) {
+        if (localRefreshGeneration != null) {
             pendingManagerRefresh = loadCatalog || pendingManagerRefresh == true
             return
         }
         val token = ++managerGeneration
-        managerScanGeneration = token
-        val cached = managerSnapshot
+        localRefreshGeneration = token
         worker.submit {
             val installedVersion = manager.installedPluginVersionCode(MAIN_PLUGIN_PACKAGE)
-            val localSnapshot = ManagerSnapshot(
-                cached?.releases.orEmpty(),
-                cached?.catalogError,
-                installedVersion,
-                manager.connectionStatus(),
-                installedVersion != null &&
-                    manager.canUninstallPlugin(MAIN_PLUGIN_PACKAGE),
-            )
-            mainHandler.post { publishManagerSnapshot(token, localSnapshot, finished = !loadCatalog) }
-            if (loadCatalog) {
-                var releases = emptyList<OcrPluginReleaseMetadata>()
-                var catalogError: String?
-                try {
-                    releases = installer.loadLatestReleases()
-                    catalogError = null
-                } catch (failure: Exception) {
-                    catalogError = failure.message ?: failure.javaClass.simpleName
-                }
-                mainHandler.post {
-                    publishManagerSnapshot(token, localSnapshot.copy(releases = releases, catalogError = catalogError), finished = true)
+            val connection = manager.connectionStatus()
+            val uninstallable = installedVersion != null && manager.canUninstallPlugin(MAIN_PLUGIN_PACKAGE)
+            mainHandler.post {
+                localRefreshGeneration = null
+                if (!isManagerCurrent(token)) return@post
+                publishManagerSnapshot(ManagerSnapshot(
+                    managerSnapshot?.releases.orEmpty(), managerSnapshot?.catalogError,
+                    installedVersion, connection, uninstallable,
+                ))
+                if (loadCatalog) refreshCatalog()
+                pendingManagerRefresh?.let { pending ->
+                    pendingManagerRefresh = null
+                    refreshManager(pending)
                 }
             }
         }
     }
 
-    private fun publishManagerSnapshot(token: Long, snapshot: ManagerSnapshot, finished: Boolean) {
-        if (finished && managerScanGeneration == token) managerScanGeneration = null
-        if (!isManagerCurrent(token)) return
+    private fun refreshCatalog() {
+        if (catalogLoading) return
+        catalogLoading = true
+        networkWorker.submit {
+            val result = runCatching { installer.loadLatestReleases() }
+            mainHandler.post {
+                catalogLoading = false
+                if (disposed || managerView?.isAttachedToWindow != true) return@post
+                // Network owns only release metadata. Never republish an earlier local snapshot.
+                managerSnapshot?.let { current ->
+                    publishManagerSnapshot(current.copy(
+                        releases = result.getOrDefault(emptyList()),
+                        catalogError = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
+                    ))
+                }
+            }
+        }
+    }
+
+    private fun publishManagerSnapshot(snapshot: ManagerSnapshot) {
         managerSnapshot = snapshot
         renderManager(snapshot)
         if (pluginActionsDialog?.isShowing == true && !operationBusy) {
             renderPluginActionFields?.invoke(snapshot)
-        }
-        if (finished) pendingManagerRefresh?.let { pending ->
-            pendingManagerRefresh = null
-            refreshManager(pending)
         }
     }
 
@@ -289,11 +302,15 @@ class OcrPreviewScreens(
         managerView = root
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
-                view.removeOnAttachStateChangeListener(this)
+                connectionSubscription = manager.observeConnectionChanges { refreshManager(loadCatalog = false) }
                 refreshManager(loadCatalog = true)
             }
 
-            override fun onViewDetachedFromWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) {
+                connectionSubscription?.close()
+                connectionSubscription = null
+                pendingManagerRefresh = null
+            }
         })
         return root
     }
@@ -596,7 +613,7 @@ class OcrPreviewScreens(
         previewBitmap = null
         selectedImagePreview = null
         dialog.dismiss()
-        if (openManager && !disposed) refreshManager(loadCatalog = true)
+        if (openManager && !disposed) refreshManager(loadCatalog = false)
     }
 
     private fun isTestCurrent(token: Long): Boolean =
@@ -720,7 +737,7 @@ class OcrPreviewScreens(
         operationBusy = true
         pluginActionStatus?.text = "正在通过 HTTPS 发行目录下载并校验插件…"
         val dialogAtStart = pluginActionsDialog
-        worker.submit {
+        networkWorker.submit {
             val result = runCatching { installer.downloadPluginApk(packageName) }
             mainHandler.post {
                 operationBusy = false
@@ -771,7 +788,7 @@ class OcrPreviewScreens(
             testDialog?.isShowing != true && reviewDialog?.isShowing != true &&
             detailDialog?.isShowing != true
         ) {
-            refreshManager(loadCatalog = true)
+            refreshManager(loadCatalog = false)
         }
     }
 
@@ -794,7 +811,7 @@ class OcrPreviewScreens(
                 "卸载已取消或被系统拒绝，正在复核当前插件状态。"
             } else "卸载流程已结束，正在复核实际插件状态。"
         }
-        refreshManager(loadCatalog = true)
+        refreshManager(loadCatalog = false)
     }
 
     fun dispose() {
@@ -803,6 +820,8 @@ class OcrPreviewScreens(
         // Android may still be reading a submitted APK until its activity result arrives.
         managerGeneration++
         pendingManagerRefresh = null
+        connectionSubscription?.close()
+        connectionSubscription = null
         displayedPlugins.clear()
         closeTest(openManager = false)
         closePluginActions()
@@ -812,6 +831,7 @@ class OcrPreviewScreens(
         reviewDialog = null
         detailDialog = null
         worker.shutdownNow()
+        networkWorker.shutdownNow()
     }
 
     private fun header(

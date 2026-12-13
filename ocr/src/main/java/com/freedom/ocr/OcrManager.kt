@@ -573,6 +573,9 @@ interface OcrManagement : OcrRecognition {
 
     /** Read the live connection owner's state; never creates or probes a connection. */
     fun connectionStatus(): OcrConnectionStatus
+
+    /** Page-lifetime invalidation only; read connectionStatus() on a worker for current facts. */
+    fun observeConnectionChanges(listener: () -> Unit): Closeable
 }
 
 class OcrManager private constructor(
@@ -598,6 +601,30 @@ class OcrManager private constructor(
     /** Serializes startup preflight and OCR requests so one request cannot invalidate another's state. */
     private val operationGate = OcrOperationGate()
     private val idleHandler = Handler(Looper.getMainLooper())
+    private var connectionListener: (() -> Unit)? = null
+    private val connectionChanged = Runnable {
+        val listener = synchronized(lock) { connectionListener }
+        listener?.invoke()
+    }
+
+    override fun observeConnectionChanges(listener: () -> Unit): Closeable {
+        synchronized(lock) { connectionListener = listener }
+        return Closeable {
+            synchronized(lock) {
+                if (connectionListener === listener) {
+                    connectionListener = null
+                    idleHandler.removeCallbacks(connectionChanged)
+                }
+            }
+        }
+    }
+
+    /** Caller holds lock. Coalesce UI invalidations, never run a UI callback on a connection worker. */
+    private fun notifyConnectionChangedLocked() {
+        if (connectionListener == null) return
+        idleHandler.removeCallbacks(connectionChanged)
+        idleHandler.post(connectionChanged)
+    }
     private var backgroundPreflightStarted = false
     private var backgroundPreflightThread: Thread? = null
     private val requestSequence = AtomicLong(0L)
@@ -622,6 +649,7 @@ class OcrManager private constructor(
                 val kind = failure.asOcrPluginException().failureKind
                 if (kind != OcrPluginFailureKind.REQUEST_CANCELLED && activePlugin == null && connectionOperationId == null) {
                     connectionFailed = true
+                    notifyConnectionChangedLocked()
                 }
                 if (requestId != null) {
                     emitFact(null, "OCR_STARTUP_ACTIVATION_FAILED", requestId, phase = "BIND",
@@ -1218,7 +1246,7 @@ class OcrManager private constructor(
             Thread({ recoverConnection(plugin, expectedEpoch, recoveryId, failure, previousProxyGeneration) }, "Freedom-OCR-Connection-Recovery").apply {
                 isDaemon = true
                 connectionRecoveryThread = this
-            }
+            }.also { notifyConnectionChangedLocked() }
         }
         emitDiagnostic(null, "OCR_BINDER_RECOVERY requestId=$recoveryId;stage=STARTED;failure=$failure;mode=ONE_FINITE_FLOW")
         if (!isCurrentConnectionRecovery(recoveryId, expectedEpoch)) return
@@ -1308,6 +1336,7 @@ class OcrManager private constructor(
                     connectionOperationId = null
                     connectionOperationEpoch = -1L
                     if (connectionRecoveryThread === Thread.currentThread()) connectionRecoveryThread = null
+                    notifyConnectionChangedLocked()
                     activePlugin?.let { it to bindingEpoch }
                 } else null
             }
@@ -1443,6 +1472,7 @@ class OcrManager private constructor(
                 val id = "ocr-bind-${requestSequence.incrementAndGet()}"
                 connectionOperationId = id
                 connectionOperationEpoch = bindingEpoch
+                notifyConnectionChangedLocked()
                 id to old
             }
             epoch = synchronized(lock) { bindingEpoch }
@@ -1456,6 +1486,7 @@ class OcrManager private constructor(
             else {
                 connectionOperationId = owner
                 connectionOperationEpoch = epoch
+                notifyConnectionChangedLocked()
                 true
             }
         }
@@ -1495,6 +1526,7 @@ class OcrManager private constructor(
                     else {
                         connectionOperationId = null
                         connectionOperationEpoch = -1L
+                        notifyConnectionChangedLocked()
                         true
                     }
             }
@@ -1519,6 +1551,7 @@ class OcrManager private constructor(
                 if (connectionOperationId == ownerId) {
                     connectionOperationId = null
                     connectionOperationEpoch = -1L
+                    notifyConnectionChangedLocked()
                 }
             }
         }
@@ -1533,7 +1566,10 @@ class OcrManager private constructor(
             connectionRecoveryThread?.takeIf { it !== Thread.currentThread() }?.interrupt()
             connectionRecoveryThread = null
         }
-        return activePlugin.also { activePlugin = null }
+        return activePlugin.also {
+            activePlugin = null
+            notifyConnectionChangedLocked()
+        }
     }
 
     private fun safeOrigin(correlationId: String?, diagnosticScope: String?): Pair<String?, String?>? =

@@ -1,11 +1,11 @@
 # Main 检查点
 
-## 当前专项｜PLG-F03 连接退休权与有限恢复闭环（候选，CI_PENDING）
+## 当前专项｜PLG-F04 管理界面直接化（候选，CI_PENDING）
 
-- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `3aea69a3cd37d9a00637d961ca436fcc637826c3`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F02 固定候选 3aea69a3cd37d9a00637d961ca436fcc637826c3，CI49068390879 completed/SUCCESS：架构、登记回归、配对 APK 构建及校验上传五 job 成功；CodeQL skipped，设备 NOT_RUN。
-- 已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F03 候选：R3-02/R3-04，退役预检无所有权的 releaseBinding 及仅关闭使用的包装，管理器关闭在原锁内退休自己的连接、锁外释放；预检只核验当前已验证代理并报告本次结果。原 Host 两个断线字段合并为 pendingConnectionLoss（失败分类+既有代理代次），不在未验证的 onServiceConnected 清除；仅同代次核验成功原子清除。监听接线重报未解决的真实丢失，Manager 按原 binding epoch、操作 ID、现有 proxy/loss generation 接纳；迟到已解决旧断线不得启动恢复，新的真实丢失仍能接纳。请求只可报告其尚未退休且真实不可用的原代理，代次已前进则由原回调处理，原生失败不冒充连接失败；两条请求故障报告共用路径。普通接入在连接操作活跃时直接 BUSY，收敛重复准入及相同五种连接失败分类，保留原有限预算、签名/协议/物理租约、启动唤醒与独立请求结果。未增加线程、状态机、计时器或去重缓存。源码和现有架构反例增强，F03 CI_PENDING、真实 Binder 并发/设备 NOT_RUN；F04 管理刷新待施工，不提前核销。
-- 生产源码净删22行（OcrManager -28、OcrPluginHost +5、OcrRuntimeFacts +1），原测试登记不变；既有架构检测/反例保护预检无退休权、真实连接核验才清失联事实、运行所有权和关闭释放。
-- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F03 节；MAIN-OCR-01、职责归属表及检查点同步。仅授权接口静态核查，无完整本地 Android/Gradle 环境；候选 CI 结果待回读，不冒充真实 Manager/Binder 验证。F04/F05/F06 待施工；临时触发配置仍仅在候选，Main 未授权合入。
+- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `4f653bd463c3b59c7a8e4b22a87dd512c4280520`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F03 固定候选 4f653bd463c3b59c7a8e4b22a87dd512c4280520，CI49069126218 completed/SUCCESS：架构、登记回归、配对 APK 构建及校验上传五 job 成功；CodeQL skipped，真实 Binder 并发及设备 NOT_RUN。
+- 已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责总表/总图/权威状态、持续治理及业务回归保护规范。PLG-F04 候选：R3-05，退役串行的本地→在线→旧快照再次发布及网络持有本地刷新占用。页面原 worker 负责本地读取与图像测试，独立单线程 networkWorker 只承担发行目录与 APK 下载；本地先发布，网络完成在主线程只更新当前快照的 release/error 字段，不覆盖任何本地安装、卸载准入或连接事实。原本地单在途及一个合并刷新保留，网络目录最多一个在途，恢复界面、系统安装卸载结果、测试返回及连接变化只刷新本地，首次进入/用户刷新才读取目录。现有 OcrManager 原锁下单页面可关闭的连接变化通知复用既有主线程 Handler 合并投递，实际 owner 状态变更处触发，页面只读 connectionStatus()/系统安装事实，不以观测、日志或目录作为准入。附着订阅、脱离/销毁释放、两执行器随页面销毁；无轮询、额外连接、平行权威状态或恢复机制。保留现有单图选择自动识别、安全及资源归属。F04 CI_PENDING，真实网络阻塞、界面/Binder 时序及设备 NOT_RUN；F05/F06 待验，不核销。
+- 生产源码净增56行（OcrManager +36、OcrPreviewScreens +20）；新增为当前明确需求所必需的可注销事实通知和独立网络 I/O 生命周期，不新增架构模块。现有测试登记不变；原架构本地优先保护迁至实际两执行路径与最新快照合并，增加原位反例。
+- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F04 节；MAIN-OCR-01、职责归属表及检查点同步。仅授权接口静态核查，无完整本地 Android/Gradle 环境；候选 CI 结果待回读，不冒充实际 UI/Binder/网络并发验证。F05/F06 待施工；临时触发配置仍仅在候选，Main 未授权合入。
 
 ## 既有专项证据｜三专项统一整合（原记录，CI_PENDING）
 

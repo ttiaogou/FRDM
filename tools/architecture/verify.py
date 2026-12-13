@@ -851,8 +851,10 @@ def observation(root):
     assert "manager.connectionStatus()" in (root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt").read_text(encoding="utf-8"), "Management UI must read the single live connection owner"
     ocr_ui = (root / "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt").read_text(encoding="utf-8")
     manager_refresh = ocr_ui.split("private fun refreshManager(", 1)[1].split("private fun publishManagerSnapshot(", 1)[0]
-    assert manager_refresh.index("mainHandler.post") < manager_refresh.index("installer.loadLatestReleases()"), "Local installed/connection facts must be rendered before release network access"
-    assert "val localSnapshot = ManagerSnapshot(" in manager_refresh and "finished = !loadCatalog" in manager_refresh, "Remote catalog refresh must preserve an independently publishable local snapshot"
+    local_refresh, catalog_refresh = manager_refresh.split("private fun refreshCatalog(", 1)
+    assert "worker.submit" in local_refresh and "installer.loadLatestReleases()" not in local_refresh and local_refresh.index("publishManagerSnapshot(") < local_refresh.index("refreshCatalog()"), "Local state must publish before independent catalog access"
+    assert "networkWorker.submit" in catalog_refresh and "managerSnapshot?.let { current ->" in catalog_refresh and "current.copy(" in catalog_refresh, "Late catalog results must merge only into the latest local snapshot"
+    assert "observeConnectionChanges { refreshManager(loadCatalog = false) }" in ocr_ui and "connectionSubscription?.close()" in ocr_ui, "Visible management consumes owner invalidations without network or polling"
     assert 'val requestId = if (diagnosticSink != null) "startup-${requestSequence.incrementAndGet()}" else null' in ocr_manager, "OCR startup diagnostic identity requires an archive"
     assert "discoverInstalledPluginsWithDiagnostics" not in ocr_manager, "Management must not run a temporary Binder scan"
     assert "OCR_MANAGEMENT_SCAN_STARTED" not in ocr_manager and "OCR_MANAGEMENT_SCAN_FINISHED" not in ocr_manager, "Retired OCR management scan events"
@@ -1204,7 +1206,7 @@ def independent_capability_boundary(root, paths):
             "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {
                 "OcrRecognition": {"recognize"},
                 "OcrManagement : OcrRecognition": {"cancelRequest", "preflight", "installedPluginVersionCode",
-                    "canUninstallPlugin", "connectionStatus"},
+                    "canUninstallPlugin", "connectionStatus", "observeConnectionChanges"},
             },
         }
         for contract, methods in contracts.get(path, {}).items():
