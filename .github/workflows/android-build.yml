@@ -79,7 +79,7 @@ jobs:
               }
           }
           GRADLE
-          jfr configure --input profile.jfc --output "$RUNNER_TEMP/t2-waits.jfc" 'jdk.ThreadSleep#enabled=true' 'jdk.ThreadSleep#threshold=1ms' 'jdk.ThreadPark#enabled=true' 'jdk.ThreadPark#threshold=10ms' 'jdk.JavaMonitorWait#enabled=true' 'jdk.JavaMonitorWait#threshold=10ms'
+          jfr configure --input profile.jfc --output "$RUNNER_TEMP/t2-waits.jfc" 'jdk.ThreadSleep#enabled=true' 'jdk.ThreadSleep#threshold=1ms' 'jdk.ThreadPark#enabled=true' 'jdk.ThreadPark#threshold=10ms' 'jdk.JavaMonitorWait#enabled=true' 'jdk.JavaMonitorWait#threshold=10ms' 'jdk.InitialEnvironmentVariable#enabled=false' 'jdk.InitialSystemProperty#enabled=false'
       - name: Run all current module tests
         # Re-execute each test task, while allowing compilation and resource cache hits.
         env:
@@ -165,14 +165,6 @@ jobs:
           if not rows:
               raise SystemExit("No application wait stack evidence")
           PY
-      - name: Upload T2 raw JVM recordings
-        if: ${{ always() && matrix.mode == 'wait-profile' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: T2-jvm-waits-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/t2-jfr/**/*.jfr
-          if-no-files-found: error
-          retention-days: 3
       - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4
