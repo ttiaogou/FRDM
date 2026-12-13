@@ -1,9 +1,14 @@
 # Main 检查点
 
-## NAV-P5 公共导航到达确认（复审施工01；候选 CI_PENDING；设备 NOT_RUN）
+## NAV-P6 架构许可残留及内部无用符号退役（复审施工02；候选 CI_PENDING；设备 NOT_RUN）
 
-- 基线 794cee6cdad06f2c072bf816d894050314bb8ab5 / CI49123061477 SUCCESS。第104节施工01（原G06/B09/T-N06）：公共Navigation原settledTransition首侧锁定导致同一合法scope内A→B→B不能在本轮确认；已提交返回首源侧同类问题原位收敛。既有read循环最多首次5及确认5读，换侧不重置预算；版本、实际采样间隔>=500ms、原窗口/连接/配置/代次与当前授权核实，明确同侧两独立样本；未知/冲突重置局部候选，不用单样本确认；已确认目的仅清局部checkpoint，不重派；未决物理槽、回执、发送、业务识别及G05其他待证范围不改。现有A03新增两项，旧测试保留；B03两既有夹具独立采样时钟补计真实导航等待，业务模拟时钟不改。旧失败由源码路径静态证明，实际旧版新增测试未执行；本提交CI_PENDING，设备NOT_RUN，原始故障包未定位，不核销。
-- 后续：CI及原保护逐断言对账；施工02独立门禁及无用符号退役，V1余项/V2/V3/E1按第104节；临时workflow与main不改。
+- 基线 5c8b69dfc7799e6618c218cd4b1c03659c76fbfc / CI49130012664 SUCCESS（五必需job通过，CodeQL原配置SKIPPED）。复审施工02（G09/G10、B13/B16/B17）：固定HEAD完整事务模块13生产+3测试Kotlin反查childOf唯一自身定义，未见直接或字符串消费者；删除Entry.childOf，无替代实现。动态详情与附近生产源码不使用ComponentReturn，原verify.py附近import白名单及业务能力调用白名单退役对应许可，保留招呼/动态首页真实使用及附近submitClosingNavigation、资料执行合同。原A01 test_business_capability_rejects_implementation_and_host_bypass原位追加两路径旧导入/全名调用反例、合法消费者正例及附近独立import门禁反例；旧断言及ledger不变。无新增文件、目录、依赖、运行状态或业务流程修改；本候选实际删除编译及完整CI_PENDING，设备NOT_RUN，待V1/V2/V3/E1，不核销。
+- 后续：同SHA真实删除编译/架构及全量CI，V1余项/V2/V3/E1按第104节，未获授权不改main；临时workflow整合前退役。
+
+## NAV-P5 公共导航到达确认（复审施工01；固定候选 CI49130012664 SUCCESS；设备 NOT_RUN）
+
+- 基线 794cee6cdad06f2c072bf816d894050314bb8ab5 / CI49123061477 SUCCESS。第104节施工01（原G06/B09/T-N06）：公共Navigation原settledTransition首侧锁定导致同一合法scope内A→B→B不能在本轮确认；已提交返回首源侧同类问题原位收敛。既有read循环最多首次5及确认5读，换侧不重置预算；版本、实际采样间隔>=500ms、原窗口/连接/配置/代次与当前授权核实，明确同侧两独立样本；未知/冲突重置局部候选，不用单样本确认；已确认目的仅清局部checkpoint，不重派；未决物理槽、回执、发送、业务识别及G05其他待证范围不改。现有A03新增两项，旧测试保留；B03两既有夹具独立采样时钟补计真实导航等待，业务模拟时钟不改。旧失败由源码路径静态证明，实际旧版新增测试未执行；固定候选 5c8b69dfc7799e6618c218cd4b1c03659c76fbfc CI49130012664 SUCCESS，设备NOT_RUN，原始故障包未定位，不核销。
+- 后续：原保护逐断言对账及V1/V2/V3/E1；临时workflow与main不改。
 
 ## NAV-P4C 招呼/消息返回排他证据（固定候选 CI49123061477 SUCCESS；设备 NOT_RUN）
 

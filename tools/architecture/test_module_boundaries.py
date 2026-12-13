@@ -1170,6 +1170,54 @@ class ModuleBoundariesTest(unittest.TestCase):
             candidate.write_text(source, encoding="utf-8")
         verify.business_capability_boundary(self.root, list(positives))
 
+        # Previously permitted but retired consumers must no longer import or
+        # construct the public return adapter, even through a qualified name.
+        for path in ("transactions/dynamic/DynamicReadingTransaction.kt",
+                     "business/nearby-browse/main/NearbyBrowseBusiness.kt"):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            for source in (
+                "import com.freedom.transactions.navigation.ComponentReturn",
+                "import com.freedom.transactions.navigation.createComponentReturn",
+                "private val navigation = com.freedom.transactions.navigation.createComponentReturn(runtime)",
+            ):
+                candidate.write_text(source, encoding="utf-8")
+                with self.subTest(path=path, source=source), self.assertRaisesRegex(AssertionError, "Component return access bypass"):
+                    verify.business_capability_boundary(self.root, [path])
+            candidate.unlink()
+
+        # Actual consumers retain their existing capability.
+        for path, prefix in (
+            ("business/received-greetings/main/ReceivedGreetingsBusiness.kt", ""),
+            ("business/dynamic-browsing/main/DynamicBrowsingBusiness.kt",
+             "internal class DynamicBrowsingBusiness {}\nfun createDynamicBrowsingBusiness(): RuntimeBusiness = TODO()\n"),
+        ):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(prefix + "private val navigation = createComponentReturn(runtime)", encoding="utf-8")
+            verify.business_capability_boundary(self.root, [path])
+
+        # The nearby-specific import gate independently rejects the same old
+        # permissions while continuing to allow its profile visit contract.
+        nearby = self.root / "business/nearby-browse"
+        main = nearby / "main"
+        main.mkdir(parents=True, exist_ok=True)
+        (main / "NearbyPage.kt").write_text("package com.freedom.business.nearbybrowse", encoding="utf-8")
+        test = nearby / "test/NearbyPageTest.kt"
+        test.parent.mkdir(parents=True, exist_ok=True)
+        test.write_text("", encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
+        (self.root / "app/build.gradle").write_text("", encoding="utf-8")
+        (self.root / verify.RUNTIME_HOST).write_text("runtimeImpl.register(createNearbyBrowseBusiness(runtimeImpl) { })", encoding="utf-8")
+        candidate = main / "NearbyBrowseBusiness.kt"
+        allowed = "import com.freedom.transactions.profile.ProfileVisitTransaction"
+        candidate.write_text(allowed, encoding="utf-8")
+        verify.nearby_browse_boundary(self.root)
+        for symbol in ("ComponentReturn", "createComponentReturn"):
+            candidate.write_text(allowed + "\nimport com.freedom.transactions.navigation." + symbol, encoding="utf-8")
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(AssertionError, "Nearby dependency bypass"):
+                verify.nearby_browse_boundary(self.root)
+
     def test_private_messages_retirement_rejects_remaining_process_reference(self):
         (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
         host = self.root / verify.RUNTIME_HOST
