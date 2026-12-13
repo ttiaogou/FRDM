@@ -21,7 +21,6 @@ import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
 import com.freedom.conversation.api.DataFact
 import com.freedom.input.api.TextInput
-import com.freedom.message.api.MessageParser
 import com.freedom.input.api.InputStatus
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
@@ -313,9 +312,7 @@ class FreedomApplication : Application() {
 
     private fun privateConversationTransaction(entry: ConversationEntry, request: MessageRequest): ConversationTransaction {
         val config = PrivateReplyConfiguration(this).read() ?: error("PRIVATE_REPLY_CONFIGURATION_UNAVAILABLE")
-        val followUps = ConversationEntry.FollowUps(conversationData, config.image, config.interception, config.resources.size) {
-            page, auth, region, clickable -> MessageParser.imageStatus(page, runtimeImpl, auth, region, clickable)
-        }
+        val followUps = ConversationEntry.FollowUps(conversationData, config.interception)
         return createConversationTransaction(runtimeImpl, entry, request, ::messageTransaction, followUps) { source, locate ->
             createDynamicDetailTransaction(runtimeImpl, runtimeImpl, ocrOwner, source, locate)
         }

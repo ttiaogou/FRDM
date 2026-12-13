@@ -457,8 +457,7 @@
         "coloredWordsArePreservedByExactIndependentCompositionAtEitherEdge",
         "coloredTextConflictOrMissingEvidenceCannotDeleteOrDuplicateOriginalWords",
         "edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage",
-        "completeLargeChatPageIsNotTruncatedAgainByTheParser",
-        "imageStatusColorsRequirePositiveConsistentEvidence"
+        "completeLargeChatPageIsNotTruncatedAgainByTheParser"
       ]
     },
     {
@@ -715,11 +714,7 @@
         "composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel",
         "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt",
         "fixedMessageWorkerReturnsToParentAndDoesNotCreateTaskWithoutComposer",
-        "fixedSendDistinguishesUnacceptedAndUnknownSubmission",
-        "freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer",
-        "imageAppendProofRequiresNewExactOutgoingAndLocalStatus",
-        "imageAttemptCheckpointRetainsOnlyBoundaryAcrossRestart",
-        "imageRetryDialogRequiresExactOwnedControlsAndNoConflictingOverlay"
+        "fixedSendDistinguishesUnacceptedAndUnknownSubmission"
       ]
     },
     {
@@ -751,8 +746,7 @@
         "selectedRowGeometryDoesNotRequireUnrelatedText",
         "interceptionUsesOnlyOwnedSwitchAndLiveDismissRegion",
         "privateFollowUpOrderUsesOnlyPendingEnabledChildren",
-        "interceptionFiveActionsReturnAndAlreadyOnNeverToggles",
-        "imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult"
+        "interceptionFiveActionsReturnAndAlreadyOnNeverToggles"
       ]
     },
     {

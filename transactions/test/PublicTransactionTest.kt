@@ -18,8 +18,6 @@ import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.DataError
 import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.transactions.conversation.InterceptionTransaction
-import com.freedom.transactions.conversation.ImageSendTransaction
-import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.transactions.conversation.chatSurface
 import com.freedom.transactions.conversation.matchesOrigin
 import com.freedom.transactions.conversation.matchesMessageTarget
@@ -1027,71 +1025,18 @@ class PublicTransactionTest {
     }
 
     @Test fun privateFollowUpOrderUsesOnlyPendingEnabledChildren() {
-        val pending = com.freedom.conversation.api.PrivateReplyFollowUps.Status.PENDING
-        val completed = com.freedom.conversation.api.PrivateReplyFollowUps.Status.COMPLETED
-        val both = com.freedom.conversation.api.PrivateReplyFollowUps.Progress(3, pending, pending)
-        val image = com.freedom.transactions.conversation.PrivateFollowUpAction.IMAGE
+        val pending = PrivateReplyFollowUps.Status.PENDING
+        val completed = PrivateReplyFollowUps.Status.COMPLETED
+        val notDue = PrivateReplyFollowUps.Status.NOT_DUE
+        val eligible = PrivateReplyFollowUps.Progress(3, notDue, pending)
         val intercept = com.freedom.transactions.conversation.PrivateFollowUpAction.INTERCEPTION
-        assertEquals(image, nextPrivateFollowUp(both, 3, 3))
-        assertEquals(intercept, nextPrivateFollowUp(both.copy(image = completed), 3, 3))
-        assertNull(nextPrivateFollowUp(both, 0, 3))
-        assertEquals(image, nextPrivateFollowUp(both.copy(imageAttempt = "historical"), 0, 3))
-        assertNull(nextPrivateFollowUp(both.copy(image = completed), 3, 0))
-        assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = completed), 3, 3))
-        val notDue = com.freedom.conversation.api.PrivateReplyFollowUps.Status.NOT_DUE
-        assertEquals(image, nextPrivateFollowUp(both.copy(interception = notDue), 3, 5))
-        assertEquals(image, nextPrivateFollowUp(both.copy(interception = notDue), 3, 0))
-        assertEquals(intercept, nextPrivateFollowUp(both.copy(image = notDue), 0, 3))
-        assertNull(nextPrivateFollowUp(both.copy(image = completed, interception = notDue), 3, 5))
-        assertNull(nextPrivateFollowUp(both.copy(image = notDue, interception = notDue), 3, 3))
-
-        // The direct parent sees the host's configured count, not just the one
-        // selected picture visible in the album. A pending durable count is enough
-        // to reconstruct missing intent, but not to authorize an invalid resource.
-        for (resourceCount in listOf(0, 2)) {
-            val evidence = profile()
-            val auth = ChildAuthorization::class.java.getDeclaredConstructor(
-                String::class.java, String::class.java, RuntimeGeneration::class.java,
-                String::class.java, String::class.java, String::class.java)
-                .newInstance("parent", "conversation", evidence.generation, "test", "child", "root")
-            var progress = PrivateReplyFollowUps.Progress(count = 3)
-            var arms = 0
-            val data = java.lang.reflect.Proxy.newProxyInstance(PrivateReplyFollowUps::class.java.classLoader,
-                arrayOf(PrivateReplyFollowUps::class.java)) { _, method, args ->
-                when (method.name) {
-                    "privateReplyProgress" -> progress
-                    "armPrivateFollowUps" -> {
-                        assertEquals(true, args[1])
-                        assertEquals(true, args[2])
-                        arms++
-                        progress = both
-                        progress
-                    }
-                    else -> error("Unexpected data call: " + method.name)
-                }
-            } as PrivateReplyFollowUps
-            val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-                arrayOf(PublicRuntime::class.java)) { _, method, _ ->
-                error("Invalid resource count must not reach runtime: " + method.name)
-            } as PublicRuntime
-            val config = ConversationEntry.FollowUps(data, 3, 3, resourceCount) { _, _, _, _ ->
-                error("No visual read")
-            }
-            val conversation = createConversationTransaction(gateway,
-                ConversationEntry("目标", null, { false }, { null }, { null }, {}),
-                MessageRequest("resource-count", MessageMode.Fixed("unused")),
-                { error("No message child") }, config)
-            val advance = conversation.javaClass.getDeclaredMethod("advanceFollowUps",
-                ChildAuthorization::class.java, ConversationScope::class.java, ConversationEntry.FollowUps::class.java)
-                .apply { isAccessible = true }
-            val result = advance.invoke(conversation, auth, ConversationScope(MOMO, "12345678"), config) as ConversationResult
-            assertEquals(ConversationOutcome.FAILED, result.outcome)
-            assertEquals("IMAGE_RESOURCE_COUNT_UNAVAILABLE", result.reason)
-            assertEquals(1, arms)
-            assertEquals(both, progress)
-        }
+        assertEquals(intercept, nextPrivateFollowUp(eligible, 3))
+        assertEquals(intercept, nextPrivateFollowUp(eligible.copy(image = completed), 3))
+        assertNull(nextPrivateFollowUp(eligible, 0))
+        assertNull(nextPrivateFollowUp(eligible.copy(interception = completed), 3))
+        assertNull(nextPrivateFollowUp(eligible.copy(interception = notDue), 3))
+        assertNull(nextPrivateFollowUp(eligible.copy(image = pending, imageAttempt = "historical"), 3))
     }
-
 
     /** Script only platform facts. Real transaction, Navigation, authorization, gesture guard,
      * receipt/drain, fresh page confirmation and completeChild all remain production code.
@@ -1170,7 +1115,6 @@ class PublicTransactionTest {
             val consumed = mutableListOf<ChildResult>()
             val scope = ConversationScope(MOMO, "12345678")
             var recordCalls = 0
-            var withdrawals = 0
             // The actual conversation parent is placed at its child-result boundary.
             // Only the incoming platform facts and persistence rejection are scripted;
             // no fabricated leaf result or alternate consumer is used.
@@ -1181,25 +1125,17 @@ class PublicTransactionTest {
                     override fun armPrivateFollowUps(scope: ConversationScope, imageDue: Boolean,
                         interceptionDue: Boolean): PrivateReplyFollowUps.Progress = error("No re-arm")
                     override fun withdrawPrivateFollowUps(scope: ConversationScope, image: Boolean,
-                        interception: Boolean): PrivateReplyFollowUps.Progress {
-                        assertEquals(ConversationScope(MOMO, "12345678"), scope)
-                        assertFalse(image)
-                        assertTrue(interception)
-                        assertTrue(child is ImageSendTransaction)
-                        withdrawals++
-                        return PrivateReplyFollowUps.Progress(3, PrivateReplyFollowUps.Status.PENDING,
-                            PrivateReplyFollowUps.Status.NOT_DUE, (child as ImageSendTransaction).checkpoint)
-                    }
+                        interception: Boolean): PrivateReplyFollowUps.Progress = error("No withdrawal after interception result")
                     override fun reservePrivateImage(scope: ConversationScope, checkpoint: String) = error("No new reservation")
                     override fun releasePrivateImage(scope: ConversationScope, checkpoint: String) = error("No release")
                     override fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String?): Boolean {
                         assertEquals(ConversationScope(MOMO, "12345678"), scope)
-                        assertEquals(child is ImageSendTransaction, image)
-                        assertEquals((child as? ImageSendTransaction)?.checkpoint, checkpoint)
+                        assertFalse(image)
+                        assertNull(checkpoint)
                         recordCalls++
                         return failRecord()
                     }
-                }, 1, 1, 1, { _, _, _, _ -> error("No new image read") })
+                }, 1)
             }
             val conversation = config?.let {
                 createConversationTransaction(runtime,
@@ -1261,9 +1197,6 @@ class PublicTransactionTest {
                     assertEquals(result.reason, outcome.reason)
                     assertEquals(0, recordCalls)
                 }
-                assertEquals(if (child is ImageSendTransaction &&
-                    (expected == ChildResult.Status.UNKNOWN ||
-                        expected != ChildResult.Status.COMPLETED && child.checkpoint != null)) 1 else 0, withdrawals)
                 assertTrue(runtime.isCurrent(directParent))
                 assertEquals(steps.size, requests.size)
                 for (field in listOf("followUpChild", "followUpAuth")) {
@@ -1336,130 +1269,5 @@ class PublicTransactionTest {
         assertEquals("INTERCEPTION_RETURN_UNCONFIRMED", stuck.reason)
     }
 
-    @Test fun imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult() {
-        val entry = node("message_btn_selectpic", "ImageView", ScreenBounds(310, 720, 380, 780), click = true)
-        val title = node("chat_user_name", "TextView", ScreenBounds(100, 10, 300, 70), "目标")
-        fun raw(id: String, type: String, bounds: ScreenBounds, children: List<NodeSnapshot> = emptyList(),
-                click: Boolean = false, row: Int? = null, focus: Boolean? = null, action: Boolean? = null) =
-            NodeSnapshot("android.widget.$type", "$MOMO:id/$id", null, null, bounds, true, click,
-                children, false, enabled = true, rowIndex = row, rowSpan = row?.let { 1 },
-                columnIndex = row?.let { 0 }, columnSpan = row?.let { 1 }, focusable = focus, hasClickAction = action)
-        fun image(failed: Boolean): NodeSnapshot {
-            val avatar = raw("message_layout_avatarcontainer", "RelativeLayout", ScreenBounds(360, 110, 395, 160))
-            val bubble = ScreenBounds(60, 115, 250, 260)
-            val icon = ScreenBounds(270, 135, 310, 185)
-            val container = raw("message_layout_messagecontainer", "FrameLayout", bubble,
-                listOf(raw("image_content", "ImageView", bubble, click = true)))
-            val status = raw("message_status_view", "FrameLayout", icon, listOf(
-                raw("iv_message_status", "ImageView", icon, click = failed, focus = failed, action = failed),
-                raw("iv_message_status_svga", "ImageView", icon)))
-            val content = raw("message_content_layout", "RelativeLayout", ScreenBounds(40, 105, 350, 270),
-                listOf(container, status))
-            return raw("message_root", "RelativeLayout", ScreenBounds(0, 100, 400, 280),
-                listOf(avatar, content), row = 0)
-        }
-        fun chat(sent: Boolean = false, offline: Boolean = false, failed: Boolean = offline): PageSnapshot {
-            val rows = if (sent) listOf(image(failed)) else emptyList()
-            val list = NodeSnapshot("androidx.recyclerview.widget.RecyclerView", "$MOMO:id/message_chat_recycler_view",
-                null, null, ScreenBounds(0, 90, 400, 700), true, false, rows, false,
-                enabled = true, rowCount = rows.size)
-            val extra = if (offline) listOf(node("toptip_text", "TextView", ScreenBounds(0, 75, 400, 90),
-                "当前没有网络，通讯已断开")) else emptyList()
-            // Reproduce the already admitted original chat without composer or emotes.
-            // The shared message parser requires the actual toolbar/list chat evidence.
-            val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(330, 10, 390, 70), click = true)
-            return page(node("", "FrameLayout", children = listOf(title, avatar, entry, list) + extra))
-        }
-        val selector = node("tab_title", "TextView", ScreenBounds(80, 10, 260, 70), "相册", click = true)
-        val directory = node("diretory_name", "TextView", ScreenBounds(20, 120, 160, 175), "Freedom")
-        val pick = node("iv_item_select", "View", ScreenBounds(120, 170, 180, 230), click = true,
-            className = "android.view.View")
-        val finish = ScreenBounds(300, 10, 390, 70)
-        fun surface(id: Int, vararg children: NodeSnapshot): PageSnapshot =
-            page(node("", "FrameLayout", children = children.toList())).let { it.copy(window = it.window.copy(windowId = id)) }
-        fun album(selected: Boolean) = surface(2, node("tab_title", "TextView", selector.bounds, "Freedom", click = true),
-            pick, node("finish", "TextView", finish, if (selected) "发送(1)" else "发送", click = selected))
-        val initial = chat()
-        val sent = chat(true)
-        val parentMatches: (PageSnapshot) -> Boolean = { p ->
-            p.window.windowId == 1 && p.nodes.children.any { it.viewId == title.viewId }
-        }
-        assertEquals(ImageSendEvidence.Status.SUCCESS,
-            ImageSendEvidence.appended(sent, checkNotNull(ImageSendEvidence.baseline(initial)))?.status)
-        var checkpoint: String? = null
-        replayFollowUp(initial, listOf(entry.bounds to surface(2, selector), selector.bounds to surface(3, directory),
-            directory.bounds to album(false), pick.bounds to album(true), finish to sent),
-            ChildResult.Status.COMPLETED, { runtime ->
-                ImageSendTransaction(runtime, { _, _, _, _ -> error("Node-confirmed result requires no screenshot") },
-                    null, { check(checkpoint == null); checkpoint = it; true },
-                    { error("Confirmed dispatch must not release reservation") }, parentMatches)
-            }, { index -> if (index == 4) assertNotNull(checkpoint) else assertNull(checkpoint) })
-        val saved = checkNotNull(checkpoint)
-        val failed = chat(sent = true, failed = true)
-        val icon = ScreenBounds(270, 135, 310, 185)
-        val confirm = ScreenBounds(220, 480, 350, 530)
-        fun dialogButton(id: String, label: String, bounds: ScreenBounds) =
-            NodeSnapshot("android.widget.Button", id, label, null, bounds, true, true, emptyList(), false,
-                enabled = true, hasClickAction = true)
-        val dialog = surface(4, node("parentPanel", "LinearLayoutCompat", ScreenBounds(40, 250, 360, 560),
-            className = "androidx.appcompat.widget.LinearLayoutCompat", children = listOf(
-                node("alertTitle", "TextView", ScreenBounds(60, 270, 340, 320), "提示"),
-                NodeSnapshot("android.widget.TextView", "android:id/message", "重发该消息？", null,
-                    ScreenBounds(60, 340, 340, 400), true, false, emptyList(), false, enabled = true),
-                node("buttons", "LinearLayout", ScreenBounds(50, 450, 355, 550), children = listOf(
-                    dialogButton("android:id/button2", "取消", ScreenBounds(60, 480, 190, 530)),
-                    dialogButton("android:id/button1", "确认", confirm))))))
-        assertEquals(confirm, ImageSendEvidence.retryConfirm(dialog))
-        val firstSend = listOf(entry.bounds to surface(2, selector), selector.bounds to surface(3, directory),
-            directory.bounds to album(false), pick.bounds to album(true), finish to failed)
-        fun retryChild(runtime: PublicRuntime) = ImageSendTransaction(runtime,
-            { _, _, _, _ -> error("No visual request for confirmed row") }, null, { true },
-            { error("Possible dispatch must retain reservation") }, parentMatches)
-        replayFollowUp(initial, firstSend + listOf(icon to dialog, confirm to sent),
-            ChildResult.Status.COMPLETED, ::retryChild)
-        val exhausted = replayFollowUp(initial, firstSend + listOf(icon to dialog, confirm to failed),
-            ChildResult.Status.UNKNOWN, ::retryChild)
-        assertEquals("IMAGE_RETRY_EXHAUSTED", exhausted.reason)
-        val unconfirmed = replayFollowUp(initial, firstSend, ChildResult.Status.UNKNOWN, ::retryChild,
-            tapStatus = { if (it == 4) GestureStatus.UNKNOWN else GestureStatus.COMPLETED })
-        assertEquals("IMAGE_RETRY_SEND_UNCONFIRMED", unconfirmed.reason)
-        val unchanged = replayFollowUp(initial, listOf(entry.bounds to initial), ChildResult.Status.FAILED,
-            { runtime -> ImageSendTransaction(runtime, { _, _, _, _ -> error("No image status read") },
-                null, { error("No image reservation") }, { error("No image release") }, parentMatches) })
-        assertEquals("IMAGE_OPEN_NO_PROGRESS", unchanged.reason)
-        val emptyAlbum = surface(2, node("tab_title", "TextView", selector.bounds, "Freedom", click = true),
-            node("finish", "TextView", finish, "发送"))
-        val missing = replayFollowUp(initial, listOf(entry.bounds to surface(2, selector),
-            selector.bounds to surface(3, directory), directory.bounds to emptyAlbum),
-            ChildResult.Status.UNKNOWN, { runtime ->
-                ImageSendTransaction(runtime, { _, _, _, _ -> error("No image status read") },
-                    null, { error("No image reservation") }, { error("No image release") }, parentMatches)
-            }, expectedReturn = false)
-        assertEquals("SELECTION_UNCONFIRMED", missing.reason)
-        val reserveRejected = replayFollowUp(initial, listOf(entry.bounds to surface(2, selector),
-            selector.bounds to surface(3, directory), directory.bounds to album(false), pick.bounds to album(true)),
-            ChildResult.Status.FAILED, { runtime ->
-                ImageSendTransaction(runtime, { _, _, _, _ -> error("No image status read") },
-                    null, { false }, { error("Unproved reservation must not be cleared") }, parentMatches)
-            }, expectedReturn = false)
-        assertEquals("IMAGE_RESERVATION_UNCONFIRMED", reserveRejected.reason)
-        // Restart with pending image: only existing row evidence may be examined. No album
-        // entry, new send, or retry click is allowed for an offline or unproved result.
-        fun restore(runtime: PublicRuntime) = ImageSendTransaction(runtime,
-            { _, _, _, _ -> error("No visual request for these node facts") }, saved,
-            { error("Restored attempt must not reserve again") }, { error("Restored attempt must not release") }, parentMatches)
-        val restoredFailed = replayFollowUp(failed, emptyList(), ChildResult.Status.UNKNOWN, ::restore)
-        assertEquals("IMAGE_RETRY_SEND_UNCONFIRMED", restoredFailed.reason)
-        val offline = replayFollowUp(chat(true, true), emptyList(), ChildResult.Status.UNKNOWN, ::restore)
-        assertEquals("IMAGE_OFFLINE", offline.reason)
-        val unknown = replayFollowUp(initial, emptyList(), ChildResult.Status.UNKNOWN, ::restore)
-        assertEquals("IMAGE_RESULT_UNKNOWN", unknown.reason)
-        replayFollowUp(initial, emptyList(), ChildResult.Status.UNKNOWN, ::restore,
-            recordFailure = { error("Unknown image must not be recorded as completed") })
-        replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore)
-        replayFollowUp(sent, emptyList(), ChildResult.Status.COMPLETED, ::restore,
-            recordFailure = { false })
-        assertEquals(saved, checkpoint)
-    }
 
 }
