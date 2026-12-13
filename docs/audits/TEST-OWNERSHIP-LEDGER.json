@@ -727,6 +727,8 @@
         "ambiguousSubmissionKeepsActionReservedUntilVerifiedReturnRecovery",
         "transactionActionKeepsExactLateReceiptAndRetiresOnlyLocalCheckpoint",
         "builtInReturnParsesPreparationOnceAndRechecksFreshControlIndependently",
+        "navigationSettlesChangingSideWithinOriginalBudget",
+        "reservedReturnAcceptsStableDestinationWithoutAnotherDispatch",
         "unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl",
         "chatIdentityIsIndependentOfComposerAndActualLatestEvidence",
         "completeLargePageRetainsNavigationAndComposerEvidence",

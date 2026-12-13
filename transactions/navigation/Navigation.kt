@@ -89,28 +89,61 @@ internal class Navigation(
         auth: OperationAuthorization,
         first: PageSnapshot? = null,
         accept: (PageSnapshot) -> Boolean
-    ): PageSnapshot? {
-        val observed = first ?: read(auth, accept) ?: return null
-        Thread.sleep(Random.nextLong(500, 701))
-        return read(auth) { it.version > observed.version && it.window == observed.window && accept(it) }
+    ): PageSnapshot? = confirmSide(auth, first) { if (accept(it)) true else null }
+
+    private fun transitionSide(
+        page: PageSnapshot,
+        source: (PageSnapshot) -> Boolean,
+        destination: (PageSnapshot) -> Boolean
+    ): Boolean? {
+        val from = source(page)
+        val to = destination(page)
+        return if (from == to) null else to
     }
 
-    /** An unchanged source and an arrived destination must each have two matching samples.
-     * A source sample followed by a destination sample is not stable arrival. */
+    /** Keep one candidate within the existing confirmation read budget.
+     * A different observed side starts a new pair, not another read budget. */
+    private fun confirmSide(
+        auth: OperationAuthorization,
+        first: PageSnapshot?,
+        side: (PageSnapshot) -> Boolean?
+    ): PageSnapshot? {
+        val observed = first ?: read(auth) { side(it) != null } ?: return null
+        if (!active(auth) || !runtime.isPageCurrent(auth, observed)) return null
+        var candidateSide = side(observed) ?: return null
+        var candidate: PageSnapshot? = observed
+        var lastVersion = observed.version
+        Thread.sleep(Random.nextLong(500, 701))
+        return read(auth) { page ->
+            // A shared result or older version cannot become a second observation.
+            if (!runtime.isPageCurrent(auth, page) || page.version <= lastVersion) return@read false
+            lastVersion = page.version
+            val currentSide = if (page.generation == observed.generation &&
+                page.connectionGeneration == observed.connectionGeneration &&
+                page.configurationGeneration == observed.configurationGeneration &&
+                page.window == observed.window
+            ) side(page) else null
+            if (currentSide == null) {
+                candidate = null
+                return@read false
+            }
+            val previous = candidate
+            if (previous == null || currentSide != candidateSide) {
+                candidate = page
+                candidateSide = currentSide
+                return@read false
+            }
+            page.capturedAtMillis - previous.capturedAtMillis >= 500L
+        }
+    }
+
+    /** An unchanged source and an arrived destination each require two independent
+     * matching observations. A changed side does not consume a new retry budget. */
     fun settledTransition(
         auth: OperationAuthorization,
         source: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean
-    ): PageSnapshot? {
-        fun side(page: PageSnapshot): Boolean? {
-            val from = source(page)
-            val to = destination(page)
-            return if (from == to) null else to
-        }
-        val first = read(auth) { side(it) != null } ?: return null
-        val arrived = side(first) ?: return null
-        return confirmed(auth, first) { side(it) == arrived }
-    }
+    ): PageSnapshot? = confirmSide(auth, null) { transitionSide(it, source, destination) }
 
     fun returnToComponent(
         auth: OperationAuthorization,
@@ -129,23 +162,29 @@ internal class Navigation(
         preparedControl: (PageSnapshot, PageTree) -> ScreenBounds?,
         freshControl: (PageSnapshot) -> ScreenBounds?
     ): PageSnapshot? {
-        val destinationOnly: (PageSnapshot) -> Boolean = { destination(it) && !sourceMatches(it) }
-        val sourceOnly: (PageSnapshot) -> Boolean = { sourceMatches(it) && !destination(it) }
+        val side: (PageSnapshot) -> Boolean? = { transitionSide(it, sourceMatches, destination) }
+        val destinationOnly: (PageSnapshot) -> Boolean = { side(it) == true }
+        val sourceOnly: (PageSnapshot) -> Boolean = { side(it) == false }
         // Initial source preparation can reuse current evidence; arrival and
         // reserved-action recovery still require independent observations.
         val existing = if (!step.submitted && active(auth)) runtime.currentPage(auth)
             ?.takeIf { sourceOnly(it) && runtime.isPageCurrent(auth, it) } else null
-        var page = existing ?: read(auth) { destinationOnly(it) || sourceOnly(it) } ?: return null
-        if (destinationOnly(page)) return confirmed(auth, page, destinationOnly)?.also {
-            actionConsumer.clearReturnCheckpoint(step)
-        }
+        var page = existing ?: read(auth) { side(it) != null } ?: return null
         if (step.submitted) {
-            // Independent source/control evidence permits a new local checkpoint.
-            // Runtime alone decides whether the actual channel is free.
-            page = confirmed(auth, page, sourceOnly) ?: return null
+            // The reserved return may arrive while the source is being rechecked.
+            // Only a confirmed source can reopen the local checkpoint for another action.
+            page = confirmSide(auth, page, side) ?: return null
+            if (destinationOnly(page)) {
+                actionConsumer.clearReturnCheckpoint(step)
+                return page
+            }
             val completedWithoutReturn = actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED
             if (completedWithoutReturn)
                 runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", RuntimeFactNature.FAULT)
+        } else if (destinationOnly(page)) {
+            return confirmed(auth, page, destinationOnly)?.also {
+                actionConsumer.clearReturnCheckpoint(step)
+            }
         }
         // The structure gate and the caller's tree-based return locator consume this same sample.
         val tree = PageTree.read(page, requireText = false) ?: run {

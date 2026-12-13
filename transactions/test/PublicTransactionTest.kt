@@ -619,6 +619,106 @@ class PublicTransactionTest {
         assertNull(foreign.avatarBounds(snapshot))
     }
 
+    private fun navigationSamples(
+        samples: List<PageSnapshot>,
+        revokeAfter: Int? = null,
+        run: (Navigation, OperationLease) -> PageSnapshot?
+    ): Pair<PageSnapshot?, Int> {
+        val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java)
+            .newInstance("navigation-samples", samples.first().generation, "navigation-samples")
+        var reads = 0
+        var current: PageSnapshot? = null
+        fun owns(value: Any?) = value === auth && (revokeAfter == null || reads < revokeAfter)
+        val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> owns(args[0])
+                "isPageCurrent" -> owns(args[0]) && args[1] === current
+                "refreshPage" -> {
+                    current = samples.getOrNull(reads++)
+                    current?.let { AccessibilityReadResult.Success(it) }
+                        ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                }
+                "reportPageFact" -> Unit
+                else -> error("Unexpected navigation sample call: ${method.name}")
+            }
+        } as PublicRuntime
+        return run(Navigation(gateway, TransactionAction(gateway)), auth) to reads
+    }
+
+    @Test fun navigationSettlesChangingSideWithinOriginalBudget() {
+        val source = profile()
+        val destination = page(node("", "FrameLayout", children = listOf(
+            node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标"),
+            node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true)
+        )))
+        val unknown = page(node("unknown", "FrameLayout"))
+        val from: (PageSnapshot) -> Boolean = { profileSurface(it) != null }
+        val to: (PageSnapshot) -> Boolean = { chatSurface(it) != null }
+        assertTrue(from(source) && !to(source))
+        assertTrue(to(destination) && !from(destination))
+        assertFalse(from(unknown) || to(unknown))
+        fun sample(value: PageSnapshot, version: Long, at: Long = version * 600L) =
+            value.copy(version = version, capturedAtMillis = at)
+        val a = sample(source, 1)
+        val b = sample(destination, 2)
+        val b2 = sample(destination, 3)
+        fun settle(samples: List<PageSnapshot>, revokeAfter: Int? = null) =
+            navigationSamples(samples, revokeAfter) { nav, auth -> nav.settledTransition(auth, from, to) }
+        val (arrived, arrivalReads) = settle(listOf(a, b, b2))
+        assertSame(b2, arrived)
+        assertEquals(3, arrivalReads)
+        val a2 = sample(source, 2)
+        val (unchanged, unchangedReads) = settle(listOf(a, a2))
+        assertSame(a2, unchanged)
+        assertEquals(2, unchangedReads)
+        for (samples in listOf(
+            listOf(a, b),
+            listOf(a, b, sample(source, 3)),
+            listOf(a, b, b),
+            listOf(a, b, sample(destination, 3, b.capturedAtMillis + 100L)),
+            listOf(a, b, sample(unknown, 3), sample(destination, 4)),
+            listOf(a, b, b2.copy(window = b2.window.copy(windowId = 2))),
+            listOf(a, b, b2.copy(connectionGeneration = b2.connectionGeneration + 1))
+        )) {
+            val (unconfirmed, reads) = settle(samples)
+            assertNull(unconfirmed)
+            assertEquals("One initial read and at most five confirmation reads", 6, reads)
+        }
+        assertNull(settle(listOf(a, b, b2), revokeAfter = 2).first)
+        val late = sample(destination, 4)
+        val (recovered, recoveredReads) = settle(listOf(a, b, sample(unknown, 3), late, sample(destination, 5)))
+        assertEquals(5L, recovered?.version)
+        assertEquals(5, recoveredReads)
+        val (badFirst, badFirstReads) = navigationSamples(listOf(a, b, b2)) { nav, auth ->
+            nav.confirmed(auth, a, to)
+        }
+        assertNull(badFirst)
+        assertEquals(0, badFirstReads)
+    }
+
+    @Test fun reservedReturnAcceptsStableDestinationWithoutAnotherDispatch() {
+        val source = profile().copy(version = 1, capturedAtMillis = 600)
+        val destination = page(node("", "FrameLayout", children = listOf(
+            node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标"),
+            node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true)
+        ))).copy(version = 2, capturedAtMillis = 1200)
+        val final = destination.copy(version = 3, capturedAtMillis = 1800)
+        for (status in listOf(GestureStatus.COMPLETED, GestureStatus.UNKNOWN)) {
+            val step = ActionStep().apply { reserve(); settle(status) }
+            val (returned, reads) = navigationSamples(listOf(source, destination, final)) { nav, auth ->
+                nav.returnToComponent(auth, step, { profileSurface(it) != null }, { chatSurface(it) != null }) {
+                    error("Confirmed arrival must not locate or dispatch another return")
+                }
+            }
+            assertSame(final, returned)
+            assertEquals(3, reads)
+            assertFalse(step.submitted)
+            assertNull(step.status)
+        }
+    }
+
     @Test fun unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl() {
         verifyReturnRecovery(GestureStatus.UNKNOWN)
     }

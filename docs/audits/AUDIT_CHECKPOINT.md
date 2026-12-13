@@ -1,8 +1,13 @@
 # Main 检查点
 
-## NAV-P4C 招呼/消息返回排他证据（候选 CI_PENDING；设备 NOT_RUN）
+## NAV-P5 公共导航到达确认（复审施工01；候选 CI_PENDING；设备 NOT_RUN）
 
-- P4B固定候选 `9b1509c552fd0690d703e2819a8f2de769cc81ad` CI49119530811 SUCCESS。G05：原GreetingList.workspace的标题保留可见/几何/非保护，不以enabled识别；覆盖raw搜索无必要listview RecyclerView才报告排除，缺字段/未知class/disabled/歧义不当排除。MessageInbox原覆盖域分离list结构候选与原usable列表，无候选报告INBOX_LIST_EXCLUDED，不可用/歧义保留INBOX_LIST_STRUCTURE；明确招呼选中标题完整页也沿INBOX_OTHER_TAB_CONFIRMED表达。招呼ComponentReturn双方正向+明确对方排除，独立fresh、两样本、runtime权威、回执/排空及已注册主业务交接、原CAS保留。原B01/B02追加实际结束导航未知不归还、恢复不重派等反例，登记不变。G07C聊天/资料/个人动态同样本重复已退出；动态详情、动态首页、招呼raw locator的partial/保护范围不等价，原门禁保留。C07独立竞争检查保留。其他外部source Boolean排他合同未证明，G05尚未总核销；原始包未定位、设备NOT_RUN、P5未开始，main及workflow不改。
+- 基线 794cee6cdad06f2c072bf816d894050314bb8ab5 / CI49123061477 SUCCESS。第104节施工01（原G06/B09/T-N06）：公共Navigation原settledTransition首侧锁定导致同一合法scope内A→B→B不能在本轮确认；已提交返回首源侧同类问题原位收敛。既有read循环最多首次5及确认5读，换侧不重置预算；版本、实际采样间隔>=500ms、原窗口/连接/配置/代次与当前授权核实，明确同侧两独立样本；未知/冲突重置局部候选，不用单样本确认；已确认目的仅清局部checkpoint，不重派；未决物理槽、回执、发送、业务识别及G05其他待证范围不改。现有A03新增两项，旧测试保留；B03两既有夹具独立采样时钟补计真实导航等待，业务模拟时钟不改。旧失败由源码路径静态证明，实际旧版新增测试未执行；本提交CI_PENDING，设备NOT_RUN，原始故障包未定位，不核销。
+- 后续：CI及原保护逐断言对账；施工02独立门禁及无用符号退役，V1余项/V2/V3/E1按第104节；临时workflow与main不改。
+
+## NAV-P4C 招呼/消息返回排他证据（固定候选 CI49123061477 SUCCESS；设备 NOT_RUN）
+
+- P4B固定候选 `9b1509c552fd0690d703e2819a8f2de769cc81ad` CI49119530811 SUCCESS。G05：原GreetingList.workspace的标题保留可见/几何/非保护，不以enabled识别；覆盖raw搜索无必要listview RecyclerView才报告排除，缺字段/未知class/disabled/歧义不当排除。MessageInbox原覆盖域分离list结构候选与原usable列表，无候选报告INBOX_LIST_EXCLUDED，不可用/歧义保留INBOX_LIST_STRUCTURE；明确招呼选中标题完整页也沿INBOX_OTHER_TAB_CONFIRMED表达。招呼ComponentReturn双方正向+明确对方排除，独立fresh、两样本、runtime权威、回执/排空及已注册主业务交接、原CAS保留。原B01/B02追加实际结束导航未知不归还、恢复不重派等反例，登记不变。G07C聊天/资料/个人动态同样本重复已退出；动态详情、动态首页、招呼raw locator的partial/保护范围不等价，原门禁保留。C07独立竞争检查保留。其他外部source Boolean排他合同未证明，G05尚未总核销；原始包未定位、设备NOT_RUN；本节为P4C历史固定候选，main及workflow不改。
 
 ## NAV-P4B 局部页面匹配/排除/未知（固定候选 CI49119530811 SUCCESS；设备 NOT_RUN）
 

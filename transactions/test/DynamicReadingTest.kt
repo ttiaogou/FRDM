@@ -238,6 +238,8 @@ class DynamicReadingTest {
 
     private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
         var now = 1_000L
+        // Capture time includes actual navigation waits; the reading-plan clock stays simulated.
+        private val captureStartNanos = System.nanoTime()
         private var sequence = 0L
         private var scene = "feed"
         private var evidence: PageSnapshot? = null
@@ -284,7 +286,8 @@ class DynamicReadingTest {
                     val version = ++sequence
                     val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
                         window, true, false, emptyList(), false)
-                        else if (scene == "feed") raw else modifyDetail(raw), version, now,
+                        else if (scene == "feed") raw else modifyDetail(raw), version,
+                        now + (System.nanoTime() - captureStartNanos) / 1_000_000L,
                         partial = if (partial) ReadRejection.BUDGET_FIELD else null)
                         .let { if (partial) it.copy(windowRevisionAfterCapture = version,
                             windowRevisionAtDeliveryCheck = version) else it }
@@ -1188,6 +1191,7 @@ class DynamicReadingTest {
         }
         val plan = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(seed))
         var now = 1000L
+        private val captureStartNanos = System.nanoTime()
         var selected = false
         var entryStatus = GestureStatus.COMPLETED
         var swipeStatus = GestureStatus.COMPLETED
@@ -1245,7 +1249,8 @@ class DynamicReadingTest {
                     node.copyNode(enabled = false)
                 } else node
             }
-            return snapshot(if (unknownPage) root.copyNode(children = emptyList()) else root, ++version, now)
+            return snapshot(if (unknownPage) root.copyNode(children = emptyList()) else root, ++version,
+                now + (System.nanoTime() - captureStartNanos) / 1_000_000L)
         }
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
