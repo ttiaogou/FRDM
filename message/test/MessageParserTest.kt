@@ -392,7 +392,7 @@ class MessageParserTest {
         val reasons = mutableListOf<String>()
         fun reuse(old: MessageObservation? = previous(), hash: String = fingerprint,
                   current: MessageObservation = fresh) =
-            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash) { reasons += it }
+            MessageVisualOcr.reusableProjection(current, current.rows.last(), old, hash) { reasons += it }
 
         val reused = checkNotNull(reuse())
         assertTrue(reasons.isEmpty())
@@ -417,10 +417,45 @@ class MessageParserTest {
             assertEquals("OCR_REUSE_SCOPE_CHANGED", reasons.last())
         }
         val moved = MessageParser.parse(page(listOf(row(y = 220, text = null)), version = 2))
-        assertNull(reuse(current = moved))
+        assertNotEquals(first.rows.single().visualIdentity, moved.rows.single().visualIdentity)
+        assertNotEquals(first.rows.single().ocrRegion, moved.rows.single().ocrRegion)
+        assertSame(result.evidence, checkNotNull(reuse(current = moved)).evidence)
+        val shifted = MessageParser.parse(page(listOf(row(text = "新行"), row(y = 320, text = null)), version = 2))
+        val shiftedRow = shifted.rows.last()
+        assertNotEquals(recognized.rowIndex, shiftedRow.rowIndex)
+        assertNotEquals(recognized.visualIdentity, shiftedRow.visualIdentity)
+        assertNotEquals(recognized.ocrRegion, shiftedRow.ocrRegion)
+        var shiftedCalls = 0
+        val shiftedProjection = MessageVisualOcr.projectCurrent(shifted, shiftedRow, previous(), fingerprint,
+            onFact = { reasons += it }) {
+            shiftedCalls++
+            result
+        }
+        assertEquals(0, shiftedCalls)
+        assertEquals("OCR_REUSED", reasons.last())
+        val shiftedResult = MessageVisualOcr.update(shiftedRow, shiftedProjection, fingerprint)
+        assertSame(result.evidence, shiftedResult.ocrEvidence)
+        assertEquals(shiftedRow.rowIndex, shiftedResult.rowIndex)
+        assertEquals(shiftedRow.visualIdentity, shiftedResult.visualIdentity)
+        assertEquals(shiftedRow.ocrRegion, shiftedResult.ocrRegion)
+        assertSame(result, MessageVisualOcr.projectCurrent(shifted, shiftedRow, previous(),
+            MessageVisualOcr.cropDigest(changed, true), onFact = { reasons += it }) {
+            shiftedCalls++
+            result
+        })
+        assertEquals(1, shiftedCalls)
+        val twoRows = MessageParser.parse(page(listOf(row(text = null), row(y = 220, text = null))))
+        val ambiguous = MessageObservation(twoRows.id, true, ObservationStatus.COMPLETE, twoRows.listBounds,
+            twoRows.rows.map { MessageVisualOcr.update(it, result, fingerprint) }, OcrBatchStatus.COMPLETE)
+        assertNull(reuse(ambiguous, current = shifted))
+        assertEquals("OCR_REUSE_AMBIGUOUS_ROW", reasons.last())
+        val unproven = MessageParser.parse(page(listOf(row(text = null, marks = emptyList())), version = 2))
+        assertNull(reuse(current = unproven))
+        assertEquals("OCR_REUSE_STRUCTURE_UNPROVEN", reasons.last())
         val outgoing = MessageParser.parse(page(listOf(row(text = null,
             marks = listOf("message_layout_avatarcontainer"))), version = 2))
         assertNull(reuse(current = outgoing))
+        assertEquals("OCR_REUSE_LOCAL_EVIDENCE_UNPROVEN", reasons.last())
         val unresolved = MessageVisualOcr.update(first.rows.single(),
             ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED), fingerprint)
         assertNull(reuse(previous(unresolved)))
@@ -428,6 +463,9 @@ class MessageParserTest {
             ContentSeparation.project(image, listOf(line("😊你好", ScreenBounds(4, 4, 70, 20)))), fingerprint)
         assertSame(partial.ocrEvidence, checkNotNull(reuse(previous(partial))).evidence)
         assertEquals(ProjectionStatus.PARTIAL, partial.projectionStatus)
+        val movedPartial = checkNotNull(reuse(previous(partial), current = shifted))
+        assertEquals(ProjectionStatus.PARTIAL, movedPartial.status)
+        assertSame(partial.ocrEvidence, movedPartial.evidence)
         assertNotNull(partial.textProjection)
         val partialEvidence = checkNotNull(partial.ocrEvidence)
         assertNull(partialEvidence.executionFailure)
