@@ -53,7 +53,8 @@ internal class DynamicReadingTransaction(
     private val sourceMatches: (PageSnapshot) -> Boolean,
     private val locateRegions: (PageSnapshot) -> List<ScreenBounds>?,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) : DynamicDetailTransaction {
     override val id = "dynamic-detail-" + UUID.randomUUID()
     override val needsPageText = true
@@ -71,7 +72,7 @@ internal class DynamicReadingTransaction(
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer)
+    private val nav = Navigation(runtime, actionConsumer, navigationPause)
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     private var owner: ChildAuthorization? = null
@@ -268,18 +269,20 @@ internal class DynamicReadingTransaction(
         if (entered == null) {
             if (!atSource) return null
             var source = page
+            var confirmedParent: PageSnapshot? = null
             var regions = locateRegions(source)
             if (regions?.isEmpty() == true) {
                 // Re-observe the confirmed parent before treating a temporarily
                 // unavailable local target as an unperformed visit.
                 source = nav.confirmed(auth, source, sourceMatches) ?: return null
+                confirmedParent = source
                 regions = locateRegions(source)
             }
             if (regions.isNullOrEmpty()) {
                 failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
                     else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
                 returnRequested = true
-                return finish(auth)
+                return finish(auth, confirmedParent)
             }
             return submit(auth, source, Kind.ENTRY, tap(regions.random(random)), null)
         }
@@ -504,10 +507,11 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun finish(auth: ChildAuthorization): Long? {
+    private fun finish(auth: ChildAuthorization, confirmedParent: PageSnapshot? = null): Long? {
         retireAuxiliary()
         if (!active(auth)) return null
-        val page = nav.returnToComponent(auth, back,
+        // Reuse only the independent parent confirmation from this invocation.
+        val page = confirmedParent ?: nav.returnToComponent(auth, back,
             sourceMatches = { !sourceMatches(it) && owns(DynamicReadingPage.read(it)) },
             destination = sourceMatches,
             control = { DynamicReadingPage.read(it)?.takeIf(::owns)?.close }) ?: return null

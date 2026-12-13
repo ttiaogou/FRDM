@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 私聊后续事务与运行指示器/公共等待专项｜联合整合验证（CI_PENDING）
+
+- 固定共同基线 main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35；私聊候选 8d79ea013eae5b7fe7d0a9646fe7acd9102c1af7（CI49170021579 尚未确认完成）；运行指示器/稳定性候选 74c5e4be670598e393bd1edacacea50fb24b3763（CI49167629704 SUCCESS）。独立整合分支 integration/private-follow-ups-ui-20261213，保留两个父提交，原分支及 main 不改。
+- 三方差异：临时分支9个独占文件按原blob引入；共同修改的MessageTransactionTest、PublicTransactionTest及测试登记以精确上下文补丁合并，登记具名项并集725（含Gradle/Python）；原测试名称保留。生产文件无同路径冲突；公共导航/消息采样默认等待不变，动态返回复用独立确认事实，UI共享指示器及原观测/测试稳定性修改保留。尚待整合CI验证语义兼容；设备NOT_RUN、私聊完整主业务端到端与跨根合法列表反复重入等原未决不核销。
+- 工作流仅整合候选临时触发范围，保留已验分支Gradle daemon优化及原完整验收门禁；正式整合前另行裁决持久工程优化并排除临时触发配置。未授权合入main。
+
 ## 私聊双目标专项｜P4 跨根准入反证补充（候选 CI_PENDING）
 
 - 固定基线 7f46e2957a8bf2c4a249e10cb7d222c482cd7f68 / CI49168917945 SUCCESS，原两项反射调用修复已通过。P4三剥离仍为固定fc55663基线的三份SUCCESS。

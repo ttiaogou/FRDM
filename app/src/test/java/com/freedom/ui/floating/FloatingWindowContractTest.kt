@@ -109,6 +109,13 @@ class FloatingWindowContractTest {
         assertEquals(FloatingFactScope(7, root, leaf), scope("private-messages/7/$root", 7, leaf))
     }
 
+    @Test fun runIndicatorUsesVerticalUntilNormalActivity() {
+        assertEquals(com.freedom.R.drawable.ic_run_start, RunVisual.DISCONNECTED.iconRes)
+        assertEquals(com.freedom.R.drawable.ic_run_start, RunVisual.CONNECTED.iconRes)
+        assertEquals(com.freedom.R.drawable.ic_run_stop, RunVisual.NORMAL.iconRes)
+        assertEquals(com.freedom.R.drawable.ic_run_stop, RunVisual.ATTENTION.iconRes)
+    }
+
     @Test fun presentationUsesBindingAndOnlyCurrentRunNormalEvidence() {
         val feedback = FloatingRunFeedback()
         assertEquals(RunVisual.DISCONNECTED, feedback.presentation(false).visual)

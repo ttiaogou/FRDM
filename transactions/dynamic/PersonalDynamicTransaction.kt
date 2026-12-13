@@ -102,12 +102,13 @@ internal class PersonalDynamicTransaction(
     private val origin: (PageSnapshot) -> Boolean,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) : RuntimeTransaction {
     override val id = "personal-dynamic-" + UUID.randomUUID()
     override val needsPageText = true
     private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer)
+    private val nav = Navigation(runtime, actionConsumer, navigationPause)
     private val entry = ActionStep()
     private val back = ActionStep()
     private val time = ListActiveTime()
@@ -154,22 +155,24 @@ internal class PersonalDynamicTransaction(
         if (plan == null) {
             if (!entry.submitted) {
                 var page = nav.readExistingOrFresh(auth, ::parentMatches) ?: return
+                var confirmedParent: PageSnapshot? = null
                 var tab = profileShell(page, requireText = false)?.let(::personalDynamicTab)
                 if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
                     // Recheck the actual parent using the existing navigation confirmation.
                     page = nav.confirmed(auth, page, ::parentMatches) ?: return
+                    confirmedParent = page
                     tab = profileShell(page, requireText = false)?.let(::personalDynamicTab)
                 }
                 if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
                     failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
                     ending = true
-                    finish(auth)
+                    finish(auth, confirmedParent)
                     return
                 }
                 if (tab.count <= 10) {
                     failureReason = "PERSONAL_DYNAMIC_COUNT_INELIGIBLE"
                     ending = true
-                    finish(auth)
+                    finish(auth, confirmedParent)
                     return
                 }
                 val target = tab.bounds?.takeUnless { tab.selected } ?: return
@@ -188,7 +191,7 @@ internal class PersonalDynamicTransaction(
                 runtime.reportPageFact(auth, "PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS",
                     if (status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)
                 ending = true
-                finish(auth)
+                finish(auth, arrived)
                 return
             }
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
@@ -271,12 +274,17 @@ internal class PersonalDynamicTransaction(
         if (status != GestureStatus.NOT_DISPATCHED) scroll = step
     }
 
-    private fun finish(auth: ChildAuthorization) {
-        val page = nav.returnToComponent(
+    private fun finish(auth: ChildAuthorization, confirmedParent: PageSnapshot? = null) {
+        // A parent already independently confirmed in this invocation needs no second pair.
+        // If it is no longer current, the existing ending path re-observes on the next step.
+        val page = if (confirmedParent != null) {
+            confirmedParent.takeIf { runtime.isPageCurrent(auth, it) }
+        } else nav.returnToComponent(
             auth, back, ::sourceMatches, ::parentMatches,
             { _, tree -> profileShell(tree, requireText = false)?.let(::profileAboutTab) },
             { fresh -> profileShell(fresh, requireText = false)?.let(::profileAboutTab) }
-        ) ?: return
+        )
+        if (page == null) return
         val reason = failureReason
         val status = if (reason == null) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED
         runtime.completeChild(auth, page.version, ChildResult(status, true, reason))

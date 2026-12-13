@@ -652,6 +652,7 @@ class PublicTransactionTest {
     private fun navigationSamples(
         samples: List<PageSnapshot>,
         revokeAfter: Int? = null,
+        realPause: Boolean = false,
         run: (Navigation, OperationLease) -> PageSnapshot?
     ): Pair<PageSnapshot?, Int> {
         val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
@@ -674,7 +675,15 @@ class PublicTransactionTest {
                 else -> error("Unexpected navigation sample call: ${method.name}")
             }
         } as PublicRuntime
-        return run(Navigation(gateway, TransactionAction(gateway)), auth) to reads
+        val waits = mutableListOf<Long>()
+        val navigation = if (realPause) Navigation(gateway, TransactionAction(gateway))
+            else Navigation(gateway, TransactionAction(gateway)) { delay ->
+                assertTrue(delay in 500L..700L)
+                waits += delay
+            }
+        val result = run(navigation, auth)
+        if (!realPause && revokeAfter == null) assertEquals((reads - 1).coerceAtLeast(0), waits.size)
+        return result to reads
     }
 
     @Test fun navigationSettlesChangingSideWithinOriginalBudget() {
@@ -726,6 +735,24 @@ class PublicTransactionTest {
         }
         assertNull(badFirst)
         assertEquals(0, badFirstReads)
+
+        // Keep a real production-default cancellation check: interruption after the
+        // first sample must abort the actual wait before another observation.
+        var sideCalls = 0
+        val interrupted = try {
+            runCatching {
+                navigationSamples(listOf(a, b, b2), realPause = true) { nav, auth ->
+                    nav.settledTransition(auth, { page ->
+                        if (++sideCalls == 2) Thread.currentThread().interrupt()
+                        from(page)
+                    }, to)
+                }
+            }.exceptionOrNull()
+        } finally {
+            Thread.interrupted()
+        }
+        assertTrue(interrupted is InterruptedException)
+        assertEquals(2, sideCalls)
     }
 
     @Test fun reservedReturnAcceptsStableDestinationWithoutAnotherDispatch() {

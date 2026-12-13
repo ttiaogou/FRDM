@@ -59,6 +59,7 @@
         "platformHomeAndReleaseFailuresStayLocalAndAreNeverRetried",
         "lateClickStartsNewPairAndDragOrCancelClearsPair",
         "producerScopeRejectsConflictingIdentityWithoutArchive",
+        "runIndicatorUsesVerticalUntilNormalActivity",
         "presentationUsesBindingAndOnlyCurrentRunNormalEvidence",
         "allNonNormalNaturesHoldAttentionUntilTheirOwnScopeEnds",
         "seriesAndActionClosuresRequireExactSourceAndScope",

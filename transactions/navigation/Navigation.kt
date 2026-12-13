@@ -13,7 +13,8 @@ import kotlin.random.Random
  * The caller's action consumer owns local receipt association; no independent authorization. */
 internal class Navigation(
     private val runtime: PublicRuntime,
-    private val actionConsumer: TransactionAction
+    private val actionConsumer: TransactionAction,
+    private val pause: (Long) -> Unit = { Thread.sleep(it) }
 ) {
     fun active(auth: OperationAuthorization) = !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
@@ -79,7 +80,7 @@ internal class Navigation(
                 is AccessibilityReadResult.Rejected ->
                     readFailure("REJECTED", result.reason, result.queryStage)
             }
-            if (index < 4) Thread.sleep(Random.nextLong(500, 701))
+            if (index < 4) pause(Random.nextLong(500, 701))
         }
         if (active(auth)) runtime.reportPageFact(auth, lastReason, RuntimeFactNature.ANOMALY)
         return null
@@ -113,7 +114,7 @@ internal class Navigation(
         var candidateSide = side(observed) ?: return null
         var candidate: PageSnapshot? = observed
         var lastVersion = observed.version
-        Thread.sleep(Random.nextLong(500, 701))
+        pause(Random.nextLong(500, 701))
         return read(auth) { page ->
             // A shared result or older version cannot become a second observation.
             if (!runtime.isPageCurrent(auth, page) || page.version <= lastVersion) return@read false

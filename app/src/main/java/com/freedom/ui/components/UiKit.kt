@@ -176,13 +176,18 @@ internal fun runButtonBackground(context: Context, radius: Float) = StateListDra
     addState(intArrayOf(), context.roundedBackground(context.color(UiColors.darkPanel), radius))
 }
 
-internal enum class RunVisual { DISCONNECTED, CONNECTED, NORMAL, ATTENTION }
+internal enum class RunVisual(val iconRes: Int) {
+    DISCONNECTED(R.drawable.ic_run_start),
+    CONNECTED(R.drawable.ic_run_start),
+    NORMAL(R.drawable.ic_run_stop),
+    ATTENTION(R.drawable.ic_run_stop)
+}
 
 internal fun ImageView.renderConnectionIndicator(bound: Boolean) =
     renderRunVisual(if (bound) RunVisual.CONNECTED else RunVisual.DISCONNECTED)
 
 internal fun ImageView.renderRunVisual(visual: RunVisual) {
-    setImageResource(if (visual == RunVisual.DISCONNECTED) R.drawable.ic_run_start else R.drawable.ic_run_stop)
+    setImageResource(visual.iconRes)
     imageTintList = ColorStateList.valueOf(context.color(when (visual) {
         RunVisual.DISCONNECTED -> UiColors.panelMuted
         RunVisual.CONNECTED -> UiColors.runWaiting

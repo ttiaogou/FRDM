@@ -238,9 +238,10 @@ class DynamicReadingTest {
 
     private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
         var now = 1_000L
-        // Capture time includes actual navigation waits; the reading-plan clock stays simulated.
-        private val captureStartNanos = System.nanoTime()
+        // Navigation wait advances only the fixture's independent observation clock.
+        private var navigationElapsed = 0L
         private var sequence = 0L
+        val reads: Long get() = sequence
         private var scene = "feed"
         private var evidence: PageSnapshot? = null
         private fun atOrigin(page: PageSnapshot): Boolean {
@@ -287,7 +288,7 @@ class DynamicReadingTest {
                     val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
                         window, true, false, emptyList(), false)
                         else if (scene == "feed") raw else modifyDetail(raw), version,
-                        now + (System.nanoTime() - captureStartNanos) / 1_000_000L,
+                        now + navigationElapsed,
                         partial = if (partial) ReadRejection.BUDGET_FIELD else null)
                         .let { if (partial) it.copy(windowRevisionAfterCapture = version,
                             windowRevisionAtDeliveryCheck = version) else it }
@@ -371,7 +372,10 @@ class DynamicReadingTest {
                     val override = locateOverride
                     if (override == null) targetRegions else override()
                 } else emptyList() },
-                clock = { now }, random = Random(7))
+                clock = { now }, random = Random(7), navigationPause = { delay ->
+                    check(delay in 500L..700L)
+                    navigationElapsed += delay
+                })
             auth = ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
                 RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
                 .newInstance("root", child.id, RuntimeGeneration(1), "other-authorized-business", "child", "task")
@@ -635,6 +639,7 @@ class DynamicReadingTest {
         unavailable.advance()
         check(unavailable.requests.isEmpty())
         check(unavailable.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"))
+        check(unavailable.reads == 2L) // Initial parent and independent recheck, no duplicate return pair.
         check(unavailable.confirmedFaults.isEmpty())
 
         val unknown = DetailHarness("video")
@@ -1116,7 +1121,6 @@ class DynamicReadingTest {
             @Volatile var state = com.freedom.accessibility.api.AccessibilityStatus(
                 com.freedom.accessibility.api.AccessibilityAuthorization.GRANTED, true, true, 0,
                 com.freedom.accessibility.api.AccessibilityTarget(original.window.packageName), 1, 1, true, 1)
-            @Volatile var partial = false
             override fun status() = state
             override fun subscribe(observer: com.freedom.accessibility.api.AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
@@ -1125,7 +1129,7 @@ class DynamicReadingTest {
             override fun nodeSnapshot(windowId: Int?, includeText: Boolean,
                                       purpose: com.freedom.accessibility.api.CapturePurpose,
                                       onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
-                if (partial) AccessibilityReadResult.Partial(partialRoot, ReadRejection.NODE_UNAVAILABLE,
+                if (state.windowRevision == 2L) AccessibilityReadResult.Partial(partialRoot, ReadRejection.NODE_UNAVAILABLE,
                     queryStage = "TREE_TRAVERSAL") else AccessibilityReadResult.Success(original.nodes)
             override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
                 includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
@@ -1152,6 +1156,8 @@ class DynamicReadingTest {
             runtime.bindGestureHost(1, host)
             val parent = object : com.freedom.runtime.api.RuntimeBusiness {
                 override val id = "parent"
+                // Match the real text-consuming parent; granting the child must not change capture mode.
+                override val needsPageText = true
                 override fun admissionRejection(page: PageSnapshot): String? =
                     if (page.partialReason == null && PersonalFeed.matches(page)) null
                     else com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
@@ -1173,9 +1179,10 @@ class DynamicReadingTest {
                     PersonalFeed.read(page)?.regions
                 }, random = Random(1))
             val auth = checkNotNull(runtime.authorizeChild(root, initial.version, child) { _, _ -> })
-            source.partial = true
+            // A single source revision selects both the content and its capture identity.
             source.state = source.state.copy(windowRevision = 2)
-            check(child.execute(auth) == 250L)
+            val delay = child.execute(auth)
+            check(delay == 250L) { "Expected submitted entry, delay=$delay, requests=${requests.size}, consumedRevision=${consumed?.windowRevision}, partial=${consumed?.partialReason}" }
             val observed = checkNotNull(consumed)
             check(observed.partialReason == ReadRejection.NODE_UNAVAILABLE)
             check(observed.nodes === partialRoot)
@@ -1191,7 +1198,7 @@ class DynamicReadingTest {
         }
         val plan = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(seed))
         var now = 1000L
-        private val captureStartNanos = System.nanoTime()
+        private var navigationElapsed = 0L
         var selected = false
         var entryStatus = GestureStatus.COMPLETED
         var swipeStatus = GestureStatus.COMPLETED
@@ -1207,6 +1214,8 @@ class DynamicReadingTest {
         var parentSamples = 0
         var blockCurrent = false
         var rejectChild = false
+        var rejectCompletion = false
+        var invalidateOnEntryFailure = false
         var grants = 0
         var outcome: ChildResult? = null
         var locate: ((PageSnapshot) -> List<ScreenBounds>?)? = null
@@ -1250,7 +1259,7 @@ class DynamicReadingTest {
                 } else node
             }
             return snapshot(if (unknownPage) root.copyNode(children = emptyList()) else root, ++version,
-                now + (System.nanoTime() - captureStartNanos) / 1_000_000L)
+                now + navigationElapsed)
         }
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -1290,10 +1299,16 @@ class DynamicReadingTest {
                 }
                 "completeChild" -> {
                     check(args[0] === auth && args[1] == currentPage?.version && !selected)
-                    outcome = args[2] as ChildResult
-                    true
+                    if (rejectCompletion) false else {
+                        outcome = args[2] as ChildResult
+                        true
+                    }
                 }
-                "reportPageFact" -> { if (args[2] == RuntimeFactNature.FAULT) faults += args[1] as String; Unit }
+                "reportPageFact" -> {
+                    if (args[2] == RuntimeFactNature.FAULT) faults += args[1] as String
+                    if (invalidateOnEntryFailure && args[1] == "PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS") currentPage = null
+                    Unit
+                }
                 "reportWaitFact" -> Unit
                 else -> error("Unexpected personal runtime call: ${method.name}")
             }
@@ -1308,7 +1323,10 @@ class DynamicReadingTest {
                         override val id = "test-detail"
                         override fun execute(auth: ChildAuthorization): Long? = null
                     }
-                }, clock = { now }, random = Random(seed))
+                }, clock = { now }, random = Random(seed), navigationPause = { delay ->
+                    check(delay in 500L..700L)
+                    navigationElapsed += delay
+                })
             auth = authorization(visit.id)
         }
         fun advance() = visit.execute(auth)
@@ -1328,7 +1346,31 @@ class DynamicReadingTest {
         check(unavailable.requests.isEmpty() && !unavailable.selected)
         check(unavailable.outcome == ChildResult(ChildResult.Status.FAILED, true,
             "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"))
+        check(unavailable.reads == 2) // The existing stable parent evidence is sufficient.
         check(unavailable.faults.isEmpty())
+
+        val noProgress = PersonalHarness(ListReadingAction.SWIPE)
+        noProgress.entryStatus = GestureStatus.CANCELLED
+        noProgress.advance()
+        val failed = ChildResult(ChildResult.Status.FAILED, true, "PERSONAL_DYNAMIC_ENTRY_CANCELLED_NO_PROGRESS")
+        check(noProgress.outcome == failed && noProgress.requests.size == 1 && noProgress.reads == 3)
+
+        val stale = PersonalHarness(ListReadingAction.SWIPE)
+        stale.entryStatus = GestureStatus.CANCELLED
+        stale.invalidateOnEntryFailure = true
+        stale.advance()
+        check(stale.outcome == null && stale.requests.size == 1 && stale.reads == 3)
+        stale.advance()
+        check(stale.outcome == failed && stale.requests.size == 1 && stale.reads == 5)
+
+        val blocked = PersonalHarness(ListReadingAction.SWIPE)
+        blocked.entryStatus = GestureStatus.CANCELLED
+        blocked.rejectCompletion = true
+        blocked.advance()
+        check(blocked.outcome == null && blocked.requests.size == 1 && blocked.reads == 3)
+        blocked.rejectCompletion = false
+        blocked.advance()
+        check(blocked.outcome == failed && blocked.requests.size == 1 && blocked.reads == 5)
     }
 
     @Test fun personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity() {
