@@ -1,9 +1,9 @@
 # Main 检查点
 
-## 消息证据最小必要治理｜P1-A2 候选（CI_PENDING；设备 NOT_RUN）
+## 消息证据最小必要治理｜P1-B 候选（CI_PENDING；设备 NOT_RUN）
 
-- C01–C07经用户全部批准，C06方案A。专属分支 audit/message-evidence-contract-20261213，main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35；P1-A1生产ba122d5b，临时push触发63af009b，CI49157541196 SUCCESS（五必需job通过，CodeQL原配置跳过）。临时workflow仅候选使用，正式整合前精确恢复届时main内容。T3不合入。
-- P1-A2在既有reusableProjection内退役同槽位、绝对visualIdentity、绝对ocrRegion等值门禁：消费当前合法裁剪、正式结构/同方向、新版本与原作用域及真实像素摘要（尺寸与隔离来源）；唯一同像素同方向候选才复用，歧义/无归属/变像素仍原OCR；当前行身份、覆盖及原执行失败拒绝独立保留。未新增字段、缓存、全局状态、重试或新文件，未改历史对齐/回执/派发或按需识别范围；仍需P1-B、P2–P6。原MessageParserTest原位迁移旧位移门禁，增加换槽/位置变化零识别、当前几何身份保留、歧义、无归属、变像素及PARTIAL不晋级断言；原测试登记不变。CI_PENDING，设备NOT_RUN，原事故精确拒绝分支PARTIAL，性能收益待实际验证。
+- C01–C07经用户全部批准，C06方案A。专属分支 audit/message-evidence-contract-20261213；main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35。P1-A1 ba122d5b / 临时触发63af009b / CI49157541196 SUCCESS；P1-A2 6135e726 / CI49158667987 SUCCESS（五必需job通过，CodeQL原配置跳过）。临时workflow仅候选使用，正式整合前精确恢复届时main内容；T3不合入。
+- P1-B：原bindObservation在最后一个结构/方向不明行后截取后缀；旧OCR在此前识别无消费前缀。现由原MessageObservation.structurallyProvenSuffix派生唯一事实，原OCR recognitionCandidates与绑定直接消费；不删除观察原行、不改结构事实，不以正文失败截断，不伪造OCR完整，保留非空观察无后缀拒绝、STALE/作用域/实际裁剪/原预算/原历史/独立发送回执和安全门禁。原两个测试用例内扩充已证全范围、多截断、前缀排除、无候选及空后缀保护；测试登记不变。无新增生产文件、缓存、重试或独立状态；未实测截图/OCR请求次数。P1按需识别的阶段专属范围（正常已证旧消息在发前/回执不再无关识别、局部回执不依赖整批）仍依赖P3合同，留待联合施工；本批不提前放宽。CI_PENDING、设备NOT_RUN，原事故精确拒绝分支PARTIAL；P2–P6未施工。
 
 ## 当前专项｜NAV 公共导航治理正式整合（生产候选 CI_SUCCESS；main CI_PENDING；设备 NOT_RUN）
 

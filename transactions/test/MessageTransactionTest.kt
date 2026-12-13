@@ -926,13 +926,17 @@ class MessageTransactionTest {
         val proof = ConversationProof(scope, true, true)
         val uncertain = observe(false)
         assertEquals(com.freedom.message.api.MessageDirection.UNKNOWN, uncertain.rows[1].direction)
+        assertEquals(listOf(2, 3), uncertain.structurallyProvenSuffix.map { it.rowIndex })
         assertEquals(listOf("新消息一", "新消息二"),
             bindObservation(uncertain, proof, scope, "batch", 1000L)!!.map { it.rawText })
         val complete = observe(true)
         assertEquals(listOf("旧消息", "方向未知", "新消息一", "新消息二"), complete.rows.map { it.rawText })
+        assertEquals(complete.rows, complete.structurallyProvenSuffix)
         assertEquals(4, bindObservation(complete, proof, scope, "batch", 1000L)!!.size)
         val rejection = mutableListOf<String>()
-        assertNull(bindObservation(observe(true, false), proof, scope, "batch", 1000L) { rejection += it })
+        val unprovenTail = observe(true, false)
+        assertTrue(unprovenTail.structurallyProvenSuffix.isEmpty())
+        assertNull(bindObservation(unprovenTail, proof, scope, "batch", 1000L) { rejection += it })
         assertEquals(listOf("BIND_UNPROVEN_SUFFIX"), rejection)
     }
 

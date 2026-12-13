@@ -919,6 +919,8 @@ class MessageParserTest {
     @Test fun structuralObservationSurvivesContentUncertaintyButNotUnknownRowOwnership() {
         val native = MessageParser.parse(page(listOf(row(text = null), row(220, text = "你好"))))
         assertTrue(native.structureComplete)
+        assertEquals(native.rows, native.structurallyProvenSuffix)
+        assertEquals(listOf(0), MessageVisualOcr.recognitionCandidates(native).map { it.rowIndex })
         val candidate = native.rows.first()
         val result = ContentSeparation.project(pixels(), emptyList())
         val unresolved = MessageVisualOcr.update(candidate, result)
@@ -928,6 +930,7 @@ class MessageParserTest {
         val observation = MessageObservation(native.id, true, ObservationStatus.PARTIAL,
             native.listBounds, listOf(unresolved, native.rows.last()), OcrBatchStatus.COMPLETE)
         assertTrue(observation.structureComplete)
+        assertEquals(observation.rows, observation.structurallyProvenSuffix)
         val partial = ContentSeparation.project(pixels(), listOf(
             line("😊你好", ScreenBounds(4, 4, 70, 20), 0.50f)))
         val resolved = MessageVisualOcr.update(candidate, partial)
@@ -937,6 +940,22 @@ class MessageParserTest {
         val bad = MessageParser.parse(page(listOf(row(marks = listOf("message_iv_avatar_container",
             "message_layout_avatarcontainer")))))
         assertFalse(bad.structureComplete)
+        assertTrue(bad.structurallyProvenSuffix.isEmpty())
+        val mixed = MessageParser.parse(page(listOf(
+            row(text = null), row(220, marks = emptyList()), row(320, text = null),
+            row(420, marks = emptyList()), row(520, text = null), row(620))))
+        assertEquals(6, mixed.rows.size)
+        assertEquals(listOf(0, 2, 4), mixed.rows.filter { it.status == RowStatus.OCR_REQUIRED }.map { it.rowIndex })
+        assertEquals(listOf(4, 5), mixed.structurallyProvenSuffix.map { it.rowIndex })
+        assertEquals(listOf(4), MessageVisualOcr.recognitionCandidates(mixed).map { it.rowIndex })
+        val nativeSuffix = MessageParser.parse(page(listOf(
+            row(text = null), row(220, marks = emptyList()), row(320))))
+        assertEquals(listOf(2), nativeSuffix.structurallyProvenSuffix.map { it.rowIndex })
+        assertTrue(MessageVisualOcr.recognitionCandidates(nativeSuffix).isEmpty())
+        val unprovenTail = MessageParser.parse(page(listOf(row(text = null), row(850))))
+        assertFalse(unprovenTail.structureComplete)
+        assertTrue(unprovenTail.structurallyProvenSuffix.isEmpty())
+        assertTrue(MessageVisualOcr.recognitionCandidates(unprovenTail).isEmpty())
         assertFalse(MessageParser.parse(page(listOf(row(850)))).structureComplete)
         assertFalse(MessageObservation(native.id, true, ObservationStatus.STALE, native.listBounds,
             native.rows, OcrBatchStatus.STALE).structureComplete)

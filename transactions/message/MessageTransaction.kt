@@ -220,10 +220,8 @@ internal fun bindObservation(
         onRejection(rejection)
         return null
     }
-    val rows = observed.rows
-    val uncertain = rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed }
-    val suffix = rows.drop(uncertain + 1)
-    if (rows.isNotEmpty() && suffix.isEmpty()) {
+    val suffix = observed.structurallyProvenSuffix
+    if (observed.rows.isNotEmpty() && suffix.isEmpty()) {
         onRejection("BIND_UNPROVEN_SUFFIX")
         return null
     }

@@ -27,6 +27,11 @@ internal object MessageVisualOcr {
 
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
+    /** Do not recognize rows outside the same contiguous evidence range the
+     * transaction can bind. An uncertain body alone does not cut that range. */
+    internal fun recognitionCandidates(native: MessageObservation): List<MessageRow> =
+        native.structurallyProvenSuffix.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
+
     fun complete(
         native: MessageObservation,
         page: PageSnapshot,
@@ -40,7 +45,7 @@ internal object MessageVisualOcr {
         fun fact(row: Int, reason: String) {
             onRecognition?.let { sink -> runCatching { sink(row, reason) } }
         }
-        val candidates = native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
+        val candidates = recognitionCandidates(native)
         fun current() =
             try {
                 callerCurrent() && runtime.isPageCurrent(authorization, page)
@@ -64,7 +69,7 @@ internal object MessageVisualOcr {
             val completed = ArrayList<MessageRow>()
             var attempted = 0
             // Spend the existing bounded recognition budget on the most recent message rows first.
-            // Keep the original ordered slots, including older unattempted rows, in the result.
+            // Keep original ordered slots, including structurally excluded and unattempted rows.
             for (row in native.rows.asReversed()) {
                 val area = row.ocrRegion
                 if (row !in candidates || area == null) {

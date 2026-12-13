@@ -155,6 +155,11 @@ class MessageObservation internal constructor(
         status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) &&
         ocrStatus != OcrBatchStatus.STALE &&
         rows.all { it.structureConfirmed }
+
+    /** Latest contiguous rows with proven structure and direction; not history
+     * identity or proof of complete text. Keep all original rows in the observation. */
+    val structurallyProvenSuffix: List<MessageRow> get() =
+        rows.drop(rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed } + 1)
 }
 
 /** Structural facts from one detached chat-page scan; not contact identity or write permission. */
@@ -174,7 +179,7 @@ object MessageParser {
     fun parse(page: PageSnapshot): MessageObservation = MomoMessages.parse(page)
 
     /** Worker-thread read using the existing process OcrRecognition. Caller confirms the conversation;
-     * capture is requested only for rows with proven body geometry. */
+     * capture is requested only for OCR-needed rows in the structurally proven suffix. */
     fun parse(
         page: PageSnapshot,
         runtime: CaptureRuntime,
