@@ -385,8 +385,8 @@ class OcrPluginService : Service() {
         val armedElapsed = SystemClock.elapsedRealtime()
         val armedUptime = SystemClock.uptimeMillis()
         val dueAt = inferenceDeadline?.hardDeadlineAtMs() ?: (startedAt + budgetMs)
-        val recovery = OcrEngineRecoveryGuard(startedAt, SystemClock::elapsedRealtime, { reason ->
-            recordEngineFailure(requestId, reason, phase, inferenceDeadline?.snapshot()?.hardDeadlineAtMs ?: dueAt, armedElapsed, armedUptime)
+        val recovery = OcrEngineRecoveryGuard(ENGINE_FAILURE_REASON, startedAt, SystemClock::elapsedRealtime, { reason ->
+            reportEngineFailure(requestId, reason, phase, inferenceDeadline?.snapshot()?.hardDeadlineAtMs ?: dueAt, armedElapsed, armedUptime)
         }, phase, inferenceDeadline)
         val watchdog = try {
             scheduleElapsedDeadlineWatchdog(
@@ -423,7 +423,7 @@ class OcrPluginService : Service() {
             else -> OcrPluginContract.WATCHDOG_FAILURE_SIGNAL
         }
 
-    private fun recordEngineFailure(
+    private fun reportEngineFailure(
         requestId: String,
         reason: String,
         guardPhase: OcrEngineRecoveryGuard.Phase,
@@ -431,9 +431,8 @@ class OcrPluginService : Service() {
         armedElapsed: Long,
         armedUptime: Long,
     ) {
-        // Native ownership is uncertain: retain the first failure and never reuse unsafe resources.
+        // The guard has already published process quarantine before reporting.
         // Android and the user own service/process lifecycle, not the recognition engine.
-        ENGINE_FAILURE_REASON.compareAndSet(null, reason)
         val actualElapsed = SystemClock.elapsedRealtime()
         val actualUptime = SystemClock.uptimeMillis()
         Log.e(LOG_TAG, "OCR_ENGINE_RECOVERY requestId=$requestId;phase=ENGINE_ISOLATED;reason=$reason;pid=${android.os.Process.myPid()};guardPhase=$guardPhase;dueElapsedMs=$dueAt;actualElapsedMs=$actualElapsed;lateMs=${(actualElapsed - dueAt).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;actualUptimeMs=$actualUptime;thread=${Thread.currentThread().name}")

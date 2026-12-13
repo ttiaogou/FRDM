@@ -181,12 +181,12 @@ class OcrPluginRuntimeProtectionTest {
         fun coldLoadHasIndependentBudgetAndDoesNotConsumeHotInferenceBudget() {
             var now = 100L
             val reasons = mutableListOf<String>()
-            val cold = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) },
+            val cold = OcrEngineRecoveryGuard(AtomicReference<String?>(null), now, { now }, { reasons.add(it) },
                 OcrEngineRecoveryGuard.Phase.COLD_LOAD)
             now = 29_999L
             assertFalse(cold.escalateIfDue())
             assertTrue(cold.finish())
-            val hot = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) })
+            val hot = OcrEngineRecoveryGuard(AtomicReference<String?>(null), now, { now }, { reasons.add(it) })
             now += 6999L
             assertFalse(cold.escalateIfDue())
             assertFalse(hot.escalateIfDue())
@@ -198,7 +198,7 @@ class OcrPluginRuntimeProtectionTest {
         fun lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun() {
             var now = 0L
             val reasons = mutableListOf<String>()
-            val cold = OcrEngineRecoveryGuard(0L, { now }, { reasons.add(it) },
+            val cold = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, { now }, { reasons.add(it) },
                 OcrEngineRecoveryGuard.Phase.COLD_LOAD)
             now = 30_000L
             assertFalse(cold.finish())
@@ -215,7 +215,7 @@ class OcrPluginRuntimeProtectionTest {
                 entered.countDown()
                 release.await()
             })
-            val guard = OcrEngineRecoveryGuard(0L, now::get, { hardExit.countDown() })
+            val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, now::get, { hardExit.countDown() })
             now.set(5000L)
             val softWorker = Thread { deadline.requestTerminationIfDue() }.apply {
                 isDaemon = true
@@ -242,10 +242,10 @@ class OcrPluginRuntimeProtectionTest {
         fun actualExitAndCleanupRetireOldWatchdog() {
             var now = 0L
             val reasons = mutableListOf<String>()
-            val old = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) })
+            val old = OcrEngineRecoveryGuard(AtomicReference<String?>(null), now, { now }, { reasons.add(it) })
             now = 5500L
             assertTrue(old.finish())
-            val next = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) })
+            val next = OcrEngineRecoveryGuard(AtomicReference<String?>(null), now, { now }, { reasons.add(it) })
             now = 7000L
             assertFalse(old.escalateIfDue())
             assertFalse(next.escalateIfDue())
@@ -256,7 +256,7 @@ class OcrPluginRuntimeProtectionTest {
 
         fun failedReleaseEscalatesImmediatelyAndCannotPublishSuccess() {
             val reasons = mutableListOf<String>()
-            val guard = OcrEngineRecoveryGuard(0L, { 5500L }, { reasons.add(it) })
+            val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, { 5500L }, { reasons.add(it) })
             assertTrue(guard.escalateReleaseFailure())
             assertFalse(guard.escalateReleaseFailure())
             assertFalse(guard.finish())
@@ -393,7 +393,7 @@ class OcrEngineRecoveryGuardTest {
         val release = CountDownLatch(1)
         val exited = CountDownLatch(1)
         val reasons = mutableListOf<String>()
-        val cold = OcrEngineRecoveryGuard(0L, now::get, { reasons.add(it) },
+        val cold = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, now::get, { reasons.add(it) },
             OcrEngineRecoveryGuard.Phase.COLD_LOAD)
         val worker = Thread {
             entered.countDown()
@@ -420,7 +420,7 @@ class OcrEngineRecoveryGuardTest {
 
     @Test fun lateHotExitCannotSucceedBeforeDelayedWatchdog() {
         val reasons = mutableListOf<String>()
-        val hot = OcrEngineRecoveryGuard(0L, { 7000L }, { reasons.add(it) })
+        val hot = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, { 7000L }, { reasons.add(it) })
         assertFalse(hot.finish())
         assertFalse(hot.escalateIfDue())
         assertEquals(listOf("EXIT_GRACE_EXPIRED"), reasons)
@@ -430,7 +430,7 @@ class OcrEngineRecoveryGuardTest {
         var now = 100L
         val events = mutableListOf<String>()
         val deadline = OcrInferenceDeadline({ now }, { events.add("terminate") }, startedAtMs = now)
-        val guard = OcrEngineRecoveryGuard(now, { now }, { events.add(it) })
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), now, { now }, { events.add(it) })
         now = 5100L
         assertTrue(deadline.requestTerminationIfDue())
         assertThrows(OcrInferenceTimeout::class.java) { deadline.complete() }
@@ -448,7 +448,7 @@ class OcrEngineRecoveryGuardTest {
     @Test fun hardRecoveryWaitsForSoftBudgetAndExitGrace() {
         var now = 100L
         val reasons = mutableListOf<String>()
-        val guard = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) })
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), now, { now }, { reasons.add(it) })
         now = 7099L
         assertFalse(guard.escalateIfDue())
         now = 7100L
@@ -470,7 +470,7 @@ class OcrEngineRecoveryGuardTest {
         val failure = AtomicReference<Throwable?>()
         val deadline = OcrInferenceDeadline(clock::get)
         deadline.setTerminationHandler { entered.countDown(); release.await() }
-        val guard = OcrEngineRecoveryGuard(0, clock::get, { escalated.incrementAndGet() }, inferenceDeadline = deadline)
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0, clock::get, { escalated.incrementAndGet() }, inferenceDeadline = deadline)
         clock.set(5_000)
         val terminator = thread(isDaemon = true) { deadline.requestTerminationIfDue() }
         var owner: Thread? = null
@@ -529,7 +529,7 @@ class OcrEngineRecoveryGuardTest {
             val reason = AtomicReference<String>()
             val executor = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
             val budget = if (phase == OcrEngineRecoveryGuard.Phase.INFERENCE) 7_000L else 30_000L
-            val guard = OcrEngineRecoveryGuard(0, clock::get, { reason.set(it); fired.countDown() }, phase)
+            val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0, clock::get, { reason.set(it); fired.countDown() }, phase)
             val task = scheduleElapsedDeadlineWatchdog(executor, clock::get, budget) { guard.escalateIfDue() }
             try {
                 clock.set(budget - 1)
@@ -546,7 +546,7 @@ class OcrEngineRecoveryGuardTest {
     @Test fun delayedWatchdogCannotAuthorizeLateCompletion() {
         val clock = AtomicLong(0)
         val count = AtomicInteger()
-        val guard = OcrEngineRecoveryGuard(0, clock::get, { count.incrementAndGet() })
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0, clock::get, { count.incrementAndGet() })
         clock.set(7_000)
         check(!guard.finish() && !guard.escalateIfDue() && count.get() == 1)
         check(guard.failureReason() == "EXIT_GRACE_EXPIRED")
@@ -608,7 +608,8 @@ class OcrEngineRecoveryGuardTest {
         val release = CountDownLatch(1)
         val calls = AtomicInteger()
         val failure = AtomicReference<Throwable?>()
-        val guard = OcrEngineRecoveryGuard(0L, clock::get, {
+        val processFailure = AtomicReference<String?>(null)
+        val guard = OcrEngineRecoveryGuard(processFailure, 0L, clock::get, {
             calls.incrementAndGet()
             entered.countDown()
             release.await()
@@ -623,6 +624,7 @@ class OcrEngineRecoveryGuardTest {
             finisher.join(1_000L)
             check(!finisher.isAlive) { "finish waited for the external isolation callback" }
             check(result.get() == false)
+            check(processFailure.get() == "EXIT_GRACE_EXPIRED")
             check(!guard.escalateIfDue() && calls.get() == 1)
         } finally {
             release.countDown()
@@ -658,7 +660,7 @@ class OcrEngineRecoveryGuardTest {
     @Test fun watchdogSchedulingFailureHasAnExplicitOneShotEscalation() {
         val calls = AtomicInteger()
         val reason = AtomicReference<String?>()
-        val guard = OcrEngineRecoveryGuard(0L, { 0L }, {
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, { 0L }, {
             calls.incrementAndGet()
             reason.set(it)
         })
@@ -673,7 +675,7 @@ class OcrEngineRecoveryGuardTest {
         val failure = runCatching { closeOcrNativeResource("RUN_OPTIONS") { throw cause } }.exceptionOrNull()
         check(failure is OcrNativeCleanupFailure && failure.cause === cause && failure.resource == "RUN_OPTIONS")
         val count = AtomicInteger()
-        val guard = OcrEngineRecoveryGuard(0, { 0L }, { reason ->
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0, { 0L }, { reason ->
             check(reason == "ENGINE_RELEASE_FAILED"); count.incrementAndGet()
         })
         check(guard.escalateReleaseFailure())
@@ -711,6 +713,26 @@ class OcrEngineRecoveryGuardTest {
         val hostExpired = runCatching { host.checkActive() }.exceptionOrNull()
         check(hostExpired is OcrInferenceTimeout)
         check(hostExpired.kind == OcrInferenceTimeoutKind.HOST_REQUEST)
+
+        // Advance across the exact cutoff between cancellation and active checks.
+        for ((kind, cutoff, hostCap) in listOf(
+            Triple(OcrInferenceTimeoutKind.HOST_REQUEST, 8_000L, 10_000L),
+            Triple(OcrInferenceTimeoutKind.TOTAL_BUDGET, 30_000L, null),
+            Triple(OcrInferenceTimeoutKind.NO_PROGRESS, 5_000L, null),
+        )) {
+            val reads = AtomicInteger()
+            val crossing = OcrInferenceDeadline(
+                { if (reads.getAndIncrement() == 0) cutoff - 1L else cutoff },
+                totalBudgetMs = 30_000L,
+                noProgressBudgetMs = if (kind == OcrInferenceTimeoutKind.NO_PROGRESS) 5_000L else 40_000L,
+                startedAtMs = 0L,
+                hostDeadlineElapsedMs = hostCap,
+            )
+            val expired = runCatching { crossing.checkActive() }.exceptionOrNull()
+            check(expired is OcrInferenceTimeout && expired.kind == kind)
+            check(crossing.snapshot().status == OcrInferenceDeadline.Status.TIMED_OUT)
+            check(crossing.snapshot().hardDeadlineAtMs == cutoff + 2_000L)
+        }
     }
 
     @Test fun progressingImageCompletesBeyondLegacyBudgetAndRetiresGuard() {
@@ -718,7 +740,7 @@ class OcrEngineRecoveryGuardTest {
         val signals = AtomicInteger()
         val escalations = AtomicInteger()
         val deadline = OcrInferenceDeadline(clock::get, terminate = { signals.incrementAndGet() })
-        val guard = OcrEngineRecoveryGuard(0L, clock::get, { escalations.incrementAndGet() }, inferenceDeadline = deadline)
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, clock::get, { escalations.incrementAndGet() }, inferenceDeadline = deadline)
         for (sequence in 1L..3L) {
             clock.set(sequence * 4_000L)
             check(deadline.recordCompletedProgress(sequence, "recognition"))
@@ -739,7 +761,7 @@ class OcrEngineRecoveryGuardTest {
         val signals = AtomicInteger()
         val escalations = AtomicInteger()
         val deadline = OcrInferenceDeadline(clock::get, terminate = { signals.incrementAndGet() })
-        val guard = OcrEngineRecoveryGuard(0L, clock::get, { reason ->
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, clock::get, { reason ->
             check(reason == "EXIT_GRACE_EXPIRED")
             escalations.incrementAndGet()
         }, inferenceDeadline = deadline)
@@ -766,7 +788,7 @@ class OcrEngineRecoveryGuardTest {
         val signals = AtomicInteger()
         val escalations = AtomicInteger()
         val deadline = OcrInferenceDeadline(clock::get, terminate = { signals.incrementAndGet() })
-        val guard = OcrEngineRecoveryGuard(0L, clock::get, { escalations.incrementAndGet() }, inferenceDeadline = deadline)
+        val guard = OcrEngineRecoveryGuard(AtomicReference<String?>(null), 0L, clock::get, { escalations.incrementAndGet() }, inferenceDeadline = deadline)
         // Reproduce the ocr-78 guard delay, without pretending to reproduce Android scheduling.
         clock.set(58_883L)
         check(guard.escalateIfDue())

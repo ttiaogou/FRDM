@@ -151,7 +151,10 @@ internal class OcrInferenceDeadline(
         requestTerminationIfDue()
         synchronized(this) {
             if (terminationClaimed) throw timeoutExceptionLocked()
-            if (nowMs() - startedAtMs >= budgetMs) throw timeoutExceptionLocked()
+            if (nowMs() - startedAtMs >= budgetMs) {
+                freezeTimeoutLocked()
+                throw timeoutExceptionLocked()
+            }
             if (status == Status.TIMED_OUT) throw timeoutExceptionLocked()
             check(status == Status.ACTIVE && !retired) { "OCR inference deadline already retired" }
         }

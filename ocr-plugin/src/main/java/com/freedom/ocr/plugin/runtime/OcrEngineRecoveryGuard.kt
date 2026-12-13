@@ -1,12 +1,14 @@
 package com.freedom.ocr.plugin.runtime
 
 import com.paddle.ocr.engine.OcrInferenceDeadline
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Independent of the engine and native cancellation locks. A phase token remains live until
  * the actual acquisition or inference AND its cleanup have returned. Escalation is irreversible.
  */
 internal class OcrEngineRecoveryGuard(
+    private val processFailure: AtomicReference<String?>,
     private val startedAtMs: Long,
     private val nowMs: () -> Long,
     private val escalate: (String) -> Unit,
@@ -17,18 +19,14 @@ internal class OcrEngineRecoveryGuard(
 
     private val lock = Any()
     private var finished = false
-    private var escalated = false
     private var escalationReason: String? = null
 
     fun escalateIfDue(): Boolean {
         val reason = synchronized(lock) {
-            if (finished || escalated) return false
-            dueReasonLocked()?.also {
-                escalated = true;
-                escalationReason = it
-            }
+            if (finished || escalationReason != null) return false
+            dueReasonLocked()?.also(::claimLocked)
         } ?: return false
-        // Failure reporting and engine isolation run outside the guard lock.
+        // Diagnostics stay outside the guard lock; isolation has already been published.
         escalate(reason)
         return true
     }
@@ -50,9 +48,8 @@ internal class OcrEngineRecoveryGuard(
 
     private fun escalateOnce(reason: String): Boolean {
         val claimed = synchronized(lock) {
-            if (finished || escalated) false else {
-                escalated = true
-                escalationReason = reason
+            if (finished || escalationReason != null) false else {
+                claimLocked(reason)
                 true
             }
         }
@@ -62,21 +59,24 @@ internal class OcrEngineRecoveryGuard(
         return true
     }
 
+    // Called only under lock: publish the existing process quarantine before the
+    // service worker can finish and release its physical request slot. No I/O here.
+    private fun claimLocked(reason: String) {
+        escalationReason = reason
+        processFailure.compareAndSet(null, reason)
+    }
+
     fun failureReason(): String? = synchronized(lock) { escalationReason }
 
     /** Only the actual service worker may finish this guard, after cleanup. */
     fun finish(): Boolean {
         var reason: String? = null
         val safeExit = synchronized(lock) {
-            if (!finished && !escalated) {
-                reason = dueReasonLocked()
-                if (reason != null) {
-                    escalated = true
-                    escalationReason = reason
-                }
+            if (!finished && escalationReason == null) {
+                reason = dueReasonLocked()?.also(::claimLocked)
             }
             finished = true
-            !escalated
+            escalationReason == null
         }
         // A delayed watchdog cannot authorize late success; keep the same one-shot claim.
         reason?.let(escalate)
