@@ -683,6 +683,51 @@ class OcrEngineRecoveryGuardTest {
     }
 
 
+    @Test fun nativeResourceScopeReleasesPartialAcquisitionsAndPreservesFailure() {
+        val primary = IllegalStateException("operation failure")
+        val released = mutableListOf<String>()
+        val failure = runCatching {
+            withOcrNativeResources {
+                own("first", Any()) { released += "first"; error("first close") }
+                val second = own("second", Any()) { released += "second" }
+                release(second)
+                own("third", Any()) { released += "third"; error("third close") }
+                throw primary
+            }
+        }.exceptionOrNull()
+        check(failure is OcrNativeCleanupFailure && failure.resource == "third")
+        check(failure.suppressed.any { it === primary })
+        check(failure.suppressed.any { it is OcrNativeCleanupFailure && it.resource == "first" })
+        check(released == listOf("second", "third", "first"))
+    }
+
+    @Test fun nativeResourceScopeTransfersOutputOnlyAfterSafeTemporaryCleanup() {
+        val output = Any()
+        val released = mutableListOf<String>()
+        val returned = withOcrNativeResources {
+            own("temporary", Any()) { released += "temporary" }
+            transfer(own("output", output) { released += "output" })
+        }
+        check(returned === output && released == listOf("temporary"))
+        val failure = runCatching {
+            withOcrNativeResources {
+                own("temporary", Any()) { released += "failed temporary"; error("close") }
+                transfer(own("output", output) { released += "failed output" })
+            }
+        }.exceptionOrNull()
+        check(failure is OcrNativeCleanupFailure && failure.resource == "temporary")
+        check(released == listOf("temporary", "failed temporary", "failed output"))
+
+        var closeAttempts = 0
+        val earlyFailure = runCatching {
+            withOcrNativeResources {
+                val resource = own("early", Any()) { closeAttempts++; error("close") }
+                release(resource)
+            }
+        }.exceptionOrNull()
+        check(earlyFailure is OcrNativeCleanupFailure && closeAttempts == 1)
+    }
+
     @Test fun timeoutCauseSeparatesNoProgressTotalBudgetAndHostRequestCaps() {
         val noProgressClock = AtomicLong(0)
         val noProgress = OcrInferenceDeadline(noProgressClock::get)

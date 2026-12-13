@@ -482,6 +482,8 @@
             "duplicateOrRegressingProgressDoesNotRefreshDeadline",
             "softCancelAndHardRecoveryShareStartAndRetireOnlyAfterCleanup",
             "failedNativeCleanupIsTypedAndEscalatesOnlyOnce",
+            "nativeResourceScopeReleasesPartialAcquisitionsAndPreservesFailure",
+            "nativeResourceScopeTransfersOutputOnlyAfterSafeTemporaryCleanup",
             "timeoutCauseSeparatesNoProgressTotalBudgetAndHostRequestCaps",
             "normalCompletionRetiresWithoutLateNativeSignal",
             "hardRecoveryWaitsForSoftBudgetAndExitGrace",
