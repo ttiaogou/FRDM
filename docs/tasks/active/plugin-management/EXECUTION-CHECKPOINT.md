@@ -181,4 +181,15 @@ PLG-S01—S10 施工记录见本文件上文；PLG-S11/S12 状态以对应阶段
 - 源码对账（相对接管基线，按原文件与对应改名文件的文本行数）：OcrManager -133，旧状态机文件→OcrRuntimeFacts -170，FreedomApplication -2，ObservationEvent -4；生产净删309行。实际 Git diff 以最终候选回读为准。规范和工作流未改；原职责表、MAIN-OCR-01 台账、全局检查点、测试登记及本检查点同提交。
 - 验证：已核对上述源、核心消费者、测试映射、结构差异与 JSON 登记；本环境不能完整 clone/执行 Android Gradle，未声称本地 Gradle、架构测试或 APK 构建通过。候选 CI_PENDING；真机/并发交错 NOT_RUN，正式发行签名/授权资产缺口保留。未核销，未合入 Main。F01 后续以候选实际 CI 及复审裁决为准。
 
-- F01 CI 触发配置：用户授权在当前候选分支的既有 Freedom CI push branches 中临时加入 `codex/plg-main-20261212`，仅改变触发范围，保留全部 job、测试、签名与上传约束；正式整合前恢复 Main 原工作流，不将本临时触发配置带入 Main。F01 代码提交 `b2e6ada29d971307a09cbbf0f6e68f88d5366954`，本提交仅修改触发配置及本检查点；CI 实际结果待回读。
+- F01 CI 触发配置：用户授权在当前候选分支的既有 Freedom CI push branches 中临时加入 `codex/plg-main-20261212`，仅改变触发范围，保留全部 job、测试、签名与上传约束；正式整合前恢复 Main 原工作流，不将本临时触发配置带入 Main。F01 代码提交 `b2e6ada29d971307a09cbbf0f6e68f88d5366954`，本提交仅修改触发配置及本检查点；CI 实际结果：49067676352 completed/SUCCESS（触发配置提交 e2e1da27；五 job 成功、CodeQL skipped；设备 NOT_RUN）。
+
+## PLG-F02｜连接生命周期及失败终态闭环（接管候选）
+
+- 基线：`e2e1da27c10f3ab01b61f5a09df0395c2fe329b4`；Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 不动。F01 固定候选 e2e1da27c10f3ab01b61f5a09df0395c2fe329b4，CI49067676352 completed/SUCCESS：架构、登记回归、配对 APK 构建及候选校验上传五 job 成功；CodeQL skipped，设备 NOT_RUN；临时触发配置须在最终整合前恢复 Main 原配置。 本次已完整读取 AGENTS.md 与适用分片、职责归属及治理规范。
+- 生产证据：F01 后 OcrRuntimeFacts.kt 原状态投影在无绑定且无操作时一律返回 NOT_CONNECTED；OcrManager 普通绑定 finally 清操作 ID、恢复 finally 清操作 ID 并可能重装监听。旧失败证据只在日志存在，不能作为运行权威，R3-01 缺失终态成立。F02 不恢复诊断状态机。
+- 裁决与落点：PLG-F02 候选：R3-01 根因是连接操作结束后无失败事实，空绑定被统一投影为 NOT_CONNECTED。现 OcrManager 原 lock 下仅持有 connectionFailed（连接建立/恢复失败终态事实，不是请求准入或平行状态机）；启动激活真实失败、当前绑定失败、永久连接条件及当前恢复耗尽写入，核验发布清除；取消、旧操作、BUSY 不冒充普通绑定失败。恢复失败在同一 owner 下退休自身绑定并结束操作，锁外释放，失败收尾不再重新接线。状态投影区分 NOT_CONNECTED/CONNECTING/CONNECTED/RECOVERING/UNAVAILABLE，关闭优先；安装查询仍独立。失败不阻止后续按原入口重连，识别期限/取消/代次、物理槽、唯一 host.bindPlugin、原 2 次/8 秒/400ms 与启动唤醒不变。既有 connectionSnapshotSeparatesRequestOutcomeFromConnectionHealth 增强失败无绑定、下一次连接/恢复、成功/关闭优先断言；去掉重复断言，不新增用例名称、测试文件或生产抽象。源码核查，F02 CI_PENDING、真机 NOT_RUN；启动预检越权释放、成功恢复监听接线交错及管理刷新待 F03/F04，不核销。
+- 状态关系：初始/关闭→NOT_CONNECTED；当前普通操作→CONNECTING；当前恢复→RECOVERING；已验证健康 Binder→CONNECTED；注册不健康或连接操作真实终态失败→UNAVAILABLE。旧失败在下一次操作中被实时操作事实覆盖，成功核验发布后清除；不会成为新请求门禁。状态读取保留原 PackageManager/身份/代理校验在锁外，最终在原锁内读取当前 owner 事实；并发变化时不把旧绑定健康结果套到新绑定，瞬时快照不等于实时 UI 更新。
+- 失败出口：普通绑定 catch 只接受仍持 operation ID 和当前 epoch 的真实失败；共享 bindAndPublishPlugin 可能在发布后立即失效而原位递增 epoch，故恢复失败裁决依据当前 operation ID 及 operation epoch 与 bindingEpoch 一致，而不是已退休的初始 epoch。恢复 catch 在锁内写失败终态并退休自身连接，锁外复用现有 close/lease 释放；finally 仅当前成功操作再接线，失败操作 ID 已清，不再重装监听。F03 仍核查成功回调接线及预检 releaseBinding 越权，不宣称全部 Binder 交错已验证。
+- 测试：原 OcrHostContractTest.connectionSnapshotSeparatesRequestOutcomeFromConnectionHealth 去除重复 CONNECTED 断言，保留其原保护并增加失败无绑定、后续连接/恢复、成功及关闭优先；requestTimeoutDoesNotDefineConnectionHealth 仍走实际 awaitOcrOperation 并验证独立连接状态。原用例名称和 TEST-OWNERSHIP-LEDGER 无增删；既有架构检测增加对失败事实不进入识别执行的边界约束，不新增测试框架。
+- 生产源码净增25行（OcrManager +24，OcrRuntimeFacts +1），真实 Git 增删以最终候选对账为准。无 UI、引擎、插件 IPC、观测归档、业务或 workflow 变更。原 MAIN-OCR-01、职责表、全局检查点、本检查点同步；不提前写核销索引。
+- 验证：本轮仅授权接口静态源码/差异复核与现有测试合同增强；未本地运行 Gradle/Android 构建，F02 CI_PENDING。真实失效/恢复耗尽/后续新请求/并发/设备均 NOT_RUN，正式稳定签名及授权下载资产沿用原未决。F03/F04/F05/F06 待施工；不合入 Main。

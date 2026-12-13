@@ -1,11 +1,11 @@
 # Main 检查点
 
-## 当前专项｜PLG-F01 旧诊断状态机退役（候选，CI_PENDING）
+## 当前专项｜PLG-F02 连接生命周期及失败终态（候选，CI_PENDING）
 
-- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；接管基线 1df71c2a9d3bbc0e381353ac46f8bdc36d4ba961，Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec；最近有效候选 CI 49062774411（19fe069d；成功，CodeQL skipped，后继 1df71c2a 仅检查点）。已阅读 AGENTS.md、00/01/11/12/13/14/15 分片及职责总表/总图/权威状态、持续治理与业务回归保护规范。
-- PLG-F01 候选（基线 1df71c2a9d3bbc0e381353ac46f8bdc36d4ba961）：R3-03 原混合诊断状态机、17种状态、迁移许可矩阵、旧超时重置、previousState/stateSequence 专属投影及拒绝迁移事件退役；真实阶段/请求身份/失败分类直接沿既有 OCR 事实→宿主→统一观测提交，统一观测原序号/时间与历史通用属性读取保留。连接/请求实际所有权、绝对期限、取消、代次、物理占用与 Binder 租约不改。迁移原状态机测试为实际 awaitOcrOperation 迟到期限/取消拒绝与新请求通过、现有 dispatcher→观测非阻塞及真实注册一次释放的组件组合回归；登记测试名同步，原性能/隐私/等待关联保护保留。源码核查与候选提交不等于已执行 Gradle/CI/真机；F01 CI_PENDING，设备 NOT_RUN；F02 连接失败终态、F03 预检越权退休/有限恢复、F04 管理刷新解耦仍待施工，发行及其他原未结事项不核销。
-- 详细反查、修改和测试迁移见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F01 节。现有 MAIN-OCR-01 原位登记，职责表与测试台账同提交更新；不提前写入核销索引。不变更 Main、工作流或规范。
-- 接管验证环境仅可使用授权 GitHub 接口核对源与差异，无可用完整本地 Android/Gradle 构建环境；本次软件验收须由候选 CI 复核，真实 Android/Binder 与设备验证仍 NOT_RUN。不得把历史 CI 当作本轮验证。下一步仅在 F01 复审通过后推进 F02。
+- 仓库 ttiaogou/FRDM；只操作 codex/plg-main-20261212；本轮基线 `e2e1da27c10f3ab01b61f5a09df0395c2fe329b4`，Main `25f3abcf775ea1cc28f3a19dd287ee74f1b34eec` 未修改。F01 固定候选 e2e1da27c10f3ab01b61f5a09df0395c2fe329b4，CI49067676352 completed/SUCCESS：架构、登记回归、配对 APK 构建及候选校验上传五 job 成功；CodeQL skipped，设备 NOT_RUN；临时触发配置须在最终整合前恢复 Main 原配置。
+- 已读 AGENTS.md、00/01/11/12/13/14/15 分片、职责总表/总图/权威状态、持续治理与业务回归保护规范。PLG-F02 候选：R3-01 根因是连接操作结束后无失败事实，空绑定被统一投影为 NOT_CONNECTED。现 OcrManager 原 lock 下仅持有 connectionFailed（连接建立/恢复失败终态事实，不是请求准入或平行状态机）；启动激活真实失败、当前绑定失败、永久连接条件及当前恢复耗尽写入，核验发布清除；取消、旧操作、BUSY 不冒充普通绑定失败。恢复失败在同一 owner 下退休自身绑定并结束操作，锁外释放，失败收尾不再重新接线。状态投影区分 NOT_CONNECTED/CONNECTING/CONNECTED/RECOVERING/UNAVAILABLE，关闭优先；安装查询仍独立。失败不阻止后续按原入口重连，识别期限/取消/代次、物理槽、唯一 host.bindPlugin、原 2 次/8 秒/400ms 与启动唤醒不变。既有 connectionSnapshotSeparatesRequestOutcomeFromConnectionHealth 增强失败无绑定、下一次连接/恢复、成功/关闭优先断言；去掉重复断言，不新增用例名称、测试文件或生产抽象。源码核查，F02 CI_PENDING、真机 NOT_RUN；启动预检越权释放、成功恢复监听接线交错及管理刷新待 F03/F04，不核销。
+- 本轮两处生产文件净增25行（OcrManager +24、OcrRuntimeFacts +1），新增的是无法由空绑定推导的失败终态以及失败退出路径，不增加状态机、协调器、线程、重试、IPC 或新模块。原测试登记不变。
+- 详见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) 的 PLG-F02 节；MAIN-OCR-01、职责归属表与检查点同步。仅授权接口核查，无完整本地 Android/Gradle 环境；候选 CI 结果待回读，不冒充 Manager/Binder 真机验证。F03/F04/F05/F06 未施工，Main 未授权合入；临时触发配置仍保留于候选。
 
 ## 既有专项证据｜三专项统一整合（原记录，CI_PENDING）
 

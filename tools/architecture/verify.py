@@ -828,7 +828,8 @@ def observation(root):
     assert "fun connectionStatus(): OcrConnectionStatus" in ocr_manager and "override fun connectionStatus()" in ocr_manager, "The existing manager must own the live connection snapshot"
     assert "override fun hasHealthyConnection()" not in ocr_manager, "Do not keep a second boolean connection authority"
     connection_projection = ocr_lifecycle.split("internal fun ocrConnectionStatusFromFacts(", 1)[1].split("internal fun ", 1)[0]
-    assert "bindingHealthy" in connection_projection and "recoveryActive" in connection_projection, "Connection status must derive from live connection facts"
+    assert all(fact in connection_projection for fact in ("bindingHealthy", "recoveryActive", "connectionFailed")), "Connection status must include the owner's terminal failure even after the registration is retired"
+    assert "connectionFailed" not in request_flow, "The connection terminal fact must not control or be written by recognition requests"
     assert "hostVersionCode" not in ocr_host_code + ocr_manager and "REQUIRES_HOST_VERSION" not in ocr_host_code + ocr_manager + ocr_plugin, "Protocol compatibility must not be gated or diagnosed by host app version"
     request_slot = ocr_plugin.split("internal class OcrPluginRequestSlot", 1)[1].split("class OcrPluginService", 1)[0]
     assert "AtomicBoolean(false)" in request_slot and "compareAndSet(false, true)" in request_slot, "Plugin OCR requests need immediate single-slot admission"

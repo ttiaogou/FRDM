@@ -746,31 +746,48 @@ class OcrHostContractTest {
     fun connectionSnapshotSeparatesRequestOutcomeFromConnectionHealth() {
         assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
             closed = false, operationActive = false, recoveryActive = false,
-            hasBinding = true, bindingHealthy = true,
-        ))
-        assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
-            closed = false, operationActive = false, recoveryActive = false,
-            hasBinding = true, bindingHealthy = true,
-        ))
-        assertEquals(OcrConnectionStatus.RECOVERING, ocrConnectionStatusFromFacts(
-            closed = false, operationActive = true, recoveryActive = true,
-            hasBinding = false, bindingHealthy = false,
-        ))
-        assertEquals(OcrConnectionStatus.CONNECTING, ocrConnectionStatusFromFacts(
-            closed = false, operationActive = true, recoveryActive = false,
-            hasBinding = false, bindingHealthy = false,
-        ))
-        assertEquals(OcrConnectionStatus.NOT_CONNECTED, ocrConnectionStatusFromFacts(
-            closed = false, operationActive = false, recoveryActive = false,
-            hasBinding = false, bindingHealthy = false,
+            hasBinding = true, bindingHealthy = true, connectionFailed = false,
         ))
         assertEquals(OcrConnectionStatus.UNAVAILABLE, ocrConnectionStatusFromFacts(
             closed = false, operationActive = false, recoveryActive = false,
-            hasBinding = true, bindingHealthy = false,
+            hasBinding = false, bindingHealthy = false, connectionFailed = true,
+        ))
+        // A terminal failure must neither block the next connection attempt nor override its success.
+        assertEquals(OcrConnectionStatus.CONNECTING, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = true, recoveryActive = false,
+            hasBinding = false, bindingHealthy = false, connectionFailed = true,
+        ))
+        assertEquals(OcrConnectionStatus.RECOVERING, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = true, recoveryActive = true,
+            hasBinding = false, bindingHealthy = false, connectionFailed = true,
+        ))
+        assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = false, recoveryActive = false,
+            hasBinding = true, bindingHealthy = true, connectionFailed = true,
         ))
         assertEquals(OcrConnectionStatus.NOT_CONNECTED, ocrConnectionStatusFromFacts(
             closed = true, operationActive = false, recoveryActive = false,
-            hasBinding = true, bindingHealthy = true,
+            hasBinding = false, bindingHealthy = false, connectionFailed = true,
+        ))
+        assertEquals(OcrConnectionStatus.RECOVERING, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = true, recoveryActive = true,
+            hasBinding = false, bindingHealthy = false, connectionFailed = false,
+        ))
+        assertEquals(OcrConnectionStatus.CONNECTING, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = true, recoveryActive = false,
+            hasBinding = false, bindingHealthy = false, connectionFailed = false,
+        ))
+        assertEquals(OcrConnectionStatus.NOT_CONNECTED, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = false, recoveryActive = false,
+            hasBinding = false, bindingHealthy = false, connectionFailed = false,
+        ))
+        assertEquals(OcrConnectionStatus.UNAVAILABLE, ocrConnectionStatusFromFacts(
+            closed = false, operationActive = false, recoveryActive = false,
+            hasBinding = true, bindingHealthy = false, connectionFailed = false,
+        ))
+        assertEquals(OcrConnectionStatus.NOT_CONNECTED, ocrConnectionStatusFromFacts(
+            closed = true, operationActive = false, recoveryActive = false,
+            hasBinding = true, bindingHealthy = true, connectionFailed = false,
         ))
     }
 
@@ -817,7 +834,7 @@ class OcrHostContractTest {
         assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, expired.failureKind)
         assertEquals(OcrConnectionStatus.CONNECTED, ocrConnectionStatusFromFacts(
             closed = false, operationActive = false, recoveryActive = false,
-            hasBinding = true, bindingHealthy = true,
+            hasBinding = true, bindingHealthy = true, connectionFailed = false,
         ))
         assertEquals("fresh", awaitOcrOperation(CompletableFuture.completedFuture("fresh"),
             OcrRequestCancellation().apply { claim() }, 200L) { 100L })

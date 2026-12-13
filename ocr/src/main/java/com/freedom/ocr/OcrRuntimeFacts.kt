@@ -16,12 +16,13 @@ internal fun ocrConnectionStatusFromFacts(
     recoveryActive: Boolean,
     hasBinding: Boolean,
     bindingHealthy: Boolean,
+    connectionFailed: Boolean,
 ): OcrConnectionStatus {
     if (closed) return OcrConnectionStatus.NOT_CONNECTED
     if (recoveryActive) return OcrConnectionStatus.RECOVERING
     if (operationActive) return OcrConnectionStatus.CONNECTING
-    if (hasBinding) return if (bindingHealthy) OcrConnectionStatus.CONNECTED else OcrConnectionStatus.UNAVAILABLE
-    return OcrConnectionStatus.NOT_CONNECTED
+    if (hasBinding && bindingHealthy) return OcrConnectionStatus.CONNECTED
+    return if (hasBinding || connectionFailed) OcrConnectionStatus.UNAVAILABLE else OcrConnectionStatus.NOT_CONNECTED
 }
 
 /** 插件连接/调用失败的稳定分类；UI 和日志不再依赖自由文本猜测原因。 */
