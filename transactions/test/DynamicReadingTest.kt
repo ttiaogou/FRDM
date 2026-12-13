@@ -1121,7 +1121,6 @@ class DynamicReadingTest {
             @Volatile var state = com.freedom.accessibility.api.AccessibilityStatus(
                 com.freedom.accessibility.api.AccessibilityAuthorization.GRANTED, true, true, 0,
                 com.freedom.accessibility.api.AccessibilityTarget(original.window.packageName), 1, 1, true, 1)
-            @Volatile var partial = false
             override fun status() = state
             override fun subscribe(observer: com.freedom.accessibility.api.AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
@@ -1130,7 +1129,7 @@ class DynamicReadingTest {
             override fun nodeSnapshot(windowId: Int?, includeText: Boolean,
                                       purpose: com.freedom.accessibility.api.CapturePurpose,
                                       onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
-                if (partial) AccessibilityReadResult.Partial(partialRoot, ReadRejection.NODE_UNAVAILABLE,
+                if (state.windowRevision == 2L) AccessibilityReadResult.Partial(partialRoot, ReadRejection.NODE_UNAVAILABLE,
                     queryStage = "TREE_TRAVERSAL") else AccessibilityReadResult.Success(original.nodes)
             override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
                 includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
@@ -1157,6 +1156,8 @@ class DynamicReadingTest {
             runtime.bindGestureHost(1, host)
             val parent = object : com.freedom.runtime.api.RuntimeBusiness {
                 override val id = "parent"
+                // Match the real text-consuming parent; granting the child must not change capture mode.
+                override val needsPageText = true
                 override fun admissionRejection(page: PageSnapshot): String? =
                     if (page.partialReason == null && PersonalFeed.matches(page)) null
                     else com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
@@ -1178,9 +1179,10 @@ class DynamicReadingTest {
                     PersonalFeed.read(page)?.regions
                 }, random = Random(1))
             val auth = checkNotNull(runtime.authorizeChild(root, initial.version, child) { _, _ -> })
-            source.partial = true
+            // A single source revision selects both the content and its capture identity.
             source.state = source.state.copy(windowRevision = 2)
-            check(child.execute(auth) == 250L)
+            val delay = child.execute(auth)
+            check(delay == 250L) { "Expected submitted entry, delay=$delay, requests=${requests.size}, consumedRevision=${consumed?.windowRevision}, partial=${consumed?.partialReason}" }
             val observed = checkNotNull(consumed)
             check(observed.partialReason == ReadRejection.NODE_UNAVAILABLE)
             check(observed.nodes === partialRoot)
