@@ -567,8 +567,6 @@ class RuntimeObservationContractTest {
         val runtime = PublicRuntimeImpl(platform)
         val first = AtomicReference<OperationLease>()
         val replacement = AtomicReference<OperationLease>()
-        val rootPage = AtomicReference<PageSnapshot>()
-        val childPage = AtomicReference<PageSnapshot>()
         val firstExecuted = CountDownLatch(1)
         val nextExecuted = CountDownLatch(1)
         val consumed = AtomicReference<ChildAuthorization>()
@@ -585,12 +583,10 @@ class RuntimeObservationContractTest {
         }
         val child = object : RuntimeTransaction {
             override val id = "child"
-            override fun onPage(snapshot: PageSnapshot) { childPage.set(snapshot) }
         }
         assertTrue(runtime.register(object : RuntimeBusiness {
             override val id = "publication-contention-test"
             override fun admissionRejection(page: PageSnapshot): String? = null
-            override fun onPage(snapshot: PageSnapshot) { rootPage.set(snapshot) }
             override fun execute(lease: OperationLease): Long? {
                 if (first.compareAndSet(null, lease)) firstExecuted.countDown()
                 else if (lease.generation != first.get().generation &&
@@ -598,19 +594,15 @@ class RuntimeObservationContractTest {
                 return 30_000L
             }
         }))
-        fun awaitPage(page: AtomicReference<PageSnapshot>): PageSnapshot {
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (page.get() == null && System.nanoTime() < deadline) Thread.sleep(5)
-            return checkNotNull(page.get())
-        }
         val driver = java.util.concurrent.FutureTask {
             val generation = runtime.start()
             check(firstExecuted.await(5, TimeUnit.SECONDS))
             val parent = checkNotNull(first.get())
-            val authorization = checkNotNull(runtime.authorizeChild(parent, awaitPage(rootPage).version, child) { auth, _ ->
+            val authorization = checkNotNull(runtime.authorizeChild(parent,
+                checkNotNull(pageOrNull(runtime.requestPage(parent, PageDemand.Existing))).version, child) { auth, _ ->
                 consumed.set(auth)
             })
-            val page = awaitPage(childPage)
+            val page = checkNotNull(pageOrNull(runtime.requestPage(authorization, PageDemand.Existing)))
             runtime.reportWaitFact(authorization, { "publication-wait" }, RuntimeFactKind.WAIT_STARTED,
                 { "WAITING" to RuntimeFactOutcome.UNKNOWN }, waitObject = "AI_GENERATION")
             runtime.reportWaitFact(authorization, { "publication-wait" }, RuntimeFactKind.WAIT_ENDED,
@@ -1025,9 +1017,7 @@ class RuntimeObservationContractTest {
         val records = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
         val lease = AtomicReference<OperationLease>()
         val executed = CountDownLatch(1)
-        val rootPage = AtomicReference<PageSnapshot>()
-        val childPage = AtomicReference<PageSnapshot>()
-        val nestedPage = AtomicReference<PageSnapshot>()
+        val sampledWhileUnknown = AtomicReference<PageSnapshot>()
         val results = ConcurrentLinkedQueue<ChildAuthorization>()
         val actionReceipt = AtomicReference<RuntimeActionReceipt>()
         val drained = ConcurrentLinkedQueue<String>()
@@ -1040,7 +1030,10 @@ class RuntimeObservationContractTest {
         runtime.installRuntimeFactSink(segmentSink = { fact ->
             records.add(fact to submitRuntimeObservation(observation, fact, platform))
         }) { fact ->
-            if (fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason == "TEST_ACTION_RESULT_UNCONFIRMED") {
+            if (fact.kind == RuntimeFactKind.PAGE_SNAPSHOT) {
+                // Observe the actual detached sample, not a grant of current page authority.
+                fact.pageSnapshot?.let(sampledWhileUnknown::set)
+            } else if (fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason == "TEST_ACTION_RESULT_UNCONFIRMED") {
                 records.add(fact to submitRuntimeObservation(observation, fact, platform))
             } else if (fact.kind in setOf(RuntimeFactKind.ADMISSION, RuntimeFactKind.CHILD_AUTHORIZED,
                     RuntimeFactKind.CHILD_RESULT_CONSUMED, RuntimeFactKind.ACTION_REQUESTED,
@@ -1103,18 +1096,15 @@ class RuntimeObservationContractTest {
         })
         val child = object : RuntimeTransaction {
             override val id = "child"
-            override fun onPage(snapshot: PageSnapshot) { childPage.set(snapshot) }
         }
         val nested = object : RuntimeTransaction {
             override val id = "nested"
-            override fun onPage(snapshot: PageSnapshot) { nestedPage.set(snapshot) }
             override fun onActionResult(receipt: RuntimeActionReceipt) { actionReceipt.set(receipt) }
             override fun onActionChannelReleased(actionId: String) { drained.add(actionId) }
         }
         assertTrue(runtime.register(object : RuntimeBusiness {
             override val id = "child-drain-test"
             override fun admissionRejection(page: PageSnapshot): String? = null
-            override fun onPage(snapshot: PageSnapshot) { rootPage.set(snapshot) }
             override fun execute(issued: OperationLease): Long? {
                 if (lease.compareAndSet(null, issued)) executed.countDown()
                 return 30_000L
@@ -1123,28 +1113,28 @@ class RuntimeObservationContractTest {
         try {
             runtime.start()
             assertTrue(executed.await(5, TimeUnit.SECONDS))
-            await { rootPage.get() != null }
             val parent = checkNotNull(lease.get())
-            val first = checkNotNull(runtime.authorizeChild(parent, rootPage.get().version, child) { auth, _ ->
+            val rootPage = checkNotNull(pageOrNull(runtime.requestPage(parent, PageDemand.Existing)))
+            val first = checkNotNull(runtime.authorizeChild(parent, rootPage.version, child) { auth, _ ->
                 assertFalse(runtime.isCurrent(parent))
                 results.add(auth)
             })
             assertTrue("Child grant must reach actual observation validation", entered.await(5, TimeUnit.SECONDS))
             val firstFact = records.single { it.first.kind == RuntimeFactKind.CHILD_AUTHORIZED }
             val firstSubmission = firstFact.second as ObservationSubmission.Accepted
-            await { childPage.get() != null }
-            val second = checkNotNull(runtime.authorizeChild(first, childPage.get().version, nested) { auth, _ ->
+            val childPage = checkNotNull(pageOrNull(runtime.requestPage(first, PageDemand.Existing)))
+            val second = checkNotNull(runtime.authorizeChild(first, childPage.version, nested) { auth, _ ->
                 assertFalse(runtime.isCurrent(first))
                 results.add(auth)
             })
-            await { nestedPage.get() != null }
+            val nestedPage = checkNotNull(pageOrNull(runtime.requestPage(second, PageDemand.Existing)))
             assertTrue(runtime.isCurrent(second))
             assertFalse(runtime.isCurrent(first))
             assertFalse(runtime.isCurrent(parent))
             val rect = ScreenRect(10, 10, 30, 30)
             val request = GestureIntentRequest("child-drain-action", GestureIntent.Tap(rect, rect, 100),
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
-            val version = nestedPage.get().version
+            val version = nestedPage.version
             assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(second, version, request, locateTarget = { page ->
                 ScreenBounds(rect.left, rect.top, rect.right, rect.bottom).takeIf { page.nodes.viewId == node.viewId }
             }))
@@ -1161,8 +1151,10 @@ class RuntimeObservationContractTest {
             assertEquals(GestureStatus.UNKNOWN, unknown.result.status)
             assertEquals(version, unknown.pageVersion)
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
-            await { nestedPage.get().version > version }
-            assertFalse(runtime.completeChild(second, nestedPage.get().version, success))
+            await { (sampledWhileUnknown.get()?.version ?: 0L) > version }
+            val detached = checkNotNull(sampledWhileUnknown.get())
+            assertFalse(runtime.isPageCurrent(second, detached))
+            assertFalse(runtime.completeChild(second, detached.version, success))
             assertFalse(runtime.release(parent))
             assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Unknown action dispatched twice") })
             callback.onDrained(request.id)
@@ -1170,15 +1162,20 @@ class RuntimeObservationContractTest {
             assertTrue(runtime.isCurrent(second))
             runtime.reportPageFact(second, "TEST_ACTION_RESULT_UNCONFIRMED", RuntimeFactNature.ANOMALY,
                 actionId = request.id)
-            val fresh = nestedPage.get().version
-            await { nestedPage.get().version > fresh || runtime.isPageCurrent(second, nestedPage.get()) }
-            val before = childPage.get().version
-            assertTrue(runtime.completeChild(second, nestedPage.get().version, success))
+            var fresh: PageSnapshot? = null
+            await {
+                fresh = pageOrNull(runtime.requestPage(second, PageDemand.Existing))
+                fresh?.let { runtime.isPageCurrent(second, it) } == true
+            }
+            val returned = checkNotNull(fresh)
+            val before = childPage.version
+            assertTrue(runtime.completeChild(second, returned.version, success))
             assertEquals(listOf(second), results.toList())
             assertTrue(runtime.isCurrent(first))
             assertFalse(runtime.isCurrent(second))
-            await { childPage.get().version > before }
-            assertTrue(runtime.completeChild(first, childPage.get().version, success))
+            val parentPage = checkNotNull(pageOrNull(runtime.requestPage(first, PageDemand.Existing)))
+            assertTrue(parentPage.version > before)
+            assertTrue(runtime.completeChild(first, parentPage.version, success))
             assertEquals(listOf(second, first), results.toList())
             assertTrue(runtime.isCurrent(parent))
             callback.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
