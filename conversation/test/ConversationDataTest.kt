@@ -328,6 +328,70 @@ class ConversationDataTest {
         assertEquals(before, f.saved().map { it.stableMessageId })
     }
 
+    @Test fun clockRollbackDoesNotGiveChatMemoryAVetoOverCurrentFacts() {
+        val f = Fixture()
+        f.observe(f.row(null, "旧记忆"))
+        f.time--
+        val noText = checkNotNull(f.data.reconcileLatest(f.scope, listOf(
+            f.row(null, "当前出站", 0, "rollback", direction = Direction.OUTGOING),
+            f.row(null, "😊", 1, "rollback", quality = Quality.NOT_TEXT, kind = Kind.EMOJI)
+        ), setOf(1), true))
+        assertTrue(noText.replyRows.single().nonReplyMedia)
+        assertTrue(f.disk.load().histories.single().pendingReplyIds.isEmpty())
+        f.time--
+        val newText = checkNotNull(f.restart().reconcileLatest(f.scope, listOf(
+            f.row(null, "当前出站", 0, "new", direction = Direction.OUTGOING),
+            f.row(null, "现在的正文", 1, "new")
+        ), setOf(1), true))
+        assertEquals("现在的正文", newText.replyRows.single().qualifiedText())
+        assertNotNull(newText.replyRows.single().stableMessageId)
+
+        // An actual unclaimed obligation must retain its existing ordering protection.
+        val pending = Fixture()
+        val first = pending.observe(pending.row(null, "待处理"), replyRowIndices = setOf(0))
+        pending.time--
+        assertNull(pending.restart().reconcileLatest(pending.scope,
+            listOf(pending.row(null, "待处理", batch = "older")), setOf(0), true))
+        assertEquals(first.rows.single().stableMessageId, pending.saved().single().stableMessageId)
+    }
+
+    @Test fun ambiguousReservedRevisionAcceptsCurrentFactsWithoutInventingIdentity() {
+        val f = Fixture()
+        val old = f.observe(f.row(null, "同文", 0),
+            f.row(null, "旧尾", 1, direction = Direction.OUTGOING))
+        val target = old.rows.first()
+        val id = checkNotNull(target.stableMessageId)
+        val task = f.claim(trigger = target)
+        f.data.rejectGeneration(f.scope, task.request.taskId, checkNotNull(task.claimId),
+            ReplyTask.Generation.SAFETY_REJECTED, listOf(id))
+        f.time++
+        val fresh = listOf(f.row(null, "当前出站", 0, "fresh", direction = Direction.OUTGOING),
+            f.row(null, "同文", 1, "fresh"))
+        val before = f.saved().map { it.stableMessageId }
+        val actual = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, setOf(1), true))
+        assertEquals("同文", actual.rows.last().qualifiedText())
+        assertTrue(actual.rows.all { it.stableMessageId == null })
+        assertTrue(actual.replyRows.isEmpty())
+        assertFalse(actual.replySettled)
+        assertTrue(f.disk.load().histories.single().pendingReplyIds.isEmpty())
+        assertEquals(before, f.saved().map { it.stableMessageId })
+        assertTrue(checkNotNull(f.restart().task(f.scope, task.request.taskId)).safetyTerminal)
+
+        // Independent ordered evidence proves a distinct occurrence despite the same revision.
+        f.time++
+        val separated = checkNotNull(f.restart().reconcileLatest(f.scope, listOf(
+            f.row(null, "同文", 0, "separated"),
+            f.row(null, "旧尾", 1, "separated", direction = Direction.OUTGOING),
+            f.row(null, "同文", 2, "separated")
+        ), setOf(2), true))
+        val distinct = separated.replyRows.single()
+        assertEquals(target.contentRevision, distinct.contentRevision)
+        assertNotNull(distinct.stableMessageId)
+        assertNotEquals(id, distinct.stableMessageId)
+        assertEquals(id, separated.rows.first().stableMessageId)
+        assertTrue(checkNotNull(f.restart().task(f.scope, task.request.taskId)).safetyTerminal)
+    }
+
     @Test fun visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates() {
         val f = Fixture()
         val scope = ConversationScope(f.scope.platform, f.scope.contactId)

@@ -648,6 +648,10 @@ internal class MessageTransactionImpl(
                         is MessageMode.Fixed -> emptyList()
                         is MessageMode.Generated -> {
                             val selected = replyTargets(initial.replyRows)
+                            if (selected.isEmpty() &&
+                                initial.currentRange?.any { it.qualifiedText() != null } == true &&
+                                initial.rows.any { it.stableMessageId == null })
+                                return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
                             if (selected.isEmpty())
                                 return@execution MessageResult(MessageOutcome.RETRYABLE, when {
                                     freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"

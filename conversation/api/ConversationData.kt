@@ -470,8 +470,13 @@ class ConversationData internal constructor(
                 .filter { it.observationId == batch && it.stableMessageId != null }
                 .sortedBy { it.rowIndex }
             val orderedHistory = chain.ifEmpty { previous }
+            // A wall-clock change cannot veto an authorized current observation solely
+            // because chat memory is newer. Preserve the ordering guard only while
+            // an actual pending identity or live task depends on the saved sequence.
             val previousAt = previous.maxOfOrNull { it.observedAtMillis } ?: 0L
-            if (current.any { it.observedAtMillis < previousAt }) return@synchronized null
+            if ((pending.isNotEmpty() || liveTask) &&
+                current.any { it.observedAtMillis < previousAt }
+            ) return@synchronized null
 
             fun exact(
                 a: MessageEvidence,
@@ -585,16 +590,17 @@ class ConversationData internal constructor(
                 history.isEmpty() && (!replyRequested || scopedTasks.isEmpty()) ->
                     current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 replyRequested && pending.isEmpty() && !liveTask -> {
-                    // Reuse the existing detached-chain path when chat memory cannot align.
-                    // Do not create a new identity for any possible reserved occurrence.
+                    // Reuse the detached-chain path when chat memory cannot align.
+                    // Matching a reserved revision is ambiguity, not proof of the same occurrence.
+                    // Do not create a new identity while that actual task association is unproved.
                     val conflict = current.indexOfLast { row ->
                         history.any { it.stableMessageId in reservedIds && exact(it, row) } ||
                             row.direction == Direction.INCOMING && reserved.any { it.revision == row.contentRevision }
                     }
                     val detached = current.drop(conflict + 1)
                     if (conflict >= rangeStart || detached.isEmpty()) {
-                        if (!currentOnly) return@synchronized null
-                        // A current fact, not a successful identity merge or a send baseline.
+                        // Accept current facts even when a durable task association is ambiguous.
+                        // No new IDs, pending obligations or send baseline may be invented.
                         return@synchronized LatestObservation(current, lazyOf(emptyList()), history.isNotEmpty())
                     }
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
