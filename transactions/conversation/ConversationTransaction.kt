@@ -521,14 +521,14 @@ internal class ConversationTransactionImpl(
                 else -> ChildResult.Status.FAILED
             }
             unreturnedFinal?.let {
-                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, it)
+                runtime.completeChild(auth, pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.version ?: 0L, it)
                 return outcome
             }
             if (followUpReceipt?.returnedToParent == false &&
                 nav.confirmed(auth) { sameChat(it) != null || selected.sourceMatches(it) } == null) {
                 val result = ChildResult(status, false, outcome.reason)
                 unreturnedFinal = result
-                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, result)
+                runtime.completeChild(auth, pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.version ?: 0L, result)
                 return outcome
             }
             val returned = nav.returnToComponent(auth, back, { sameChat(it) != null }, selected.sourceMatches,
@@ -541,7 +541,7 @@ internal class ConversationTransactionImpl(
                         val result = ChildResult(if (status == ChildResult.Status.COMPLETED)
                             ChildResult.Status.UNKNOWN else status, false, "CONVERSATION_RETURN_UNCONFIRMED")
                         unreturnedFinal = result
-                        runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, result)
+                        runtime.completeChild(auth, pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.version ?: 0L, result)
                     }
                     return outcome
                 }

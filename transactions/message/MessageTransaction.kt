@@ -482,6 +482,7 @@ internal class MessageTransactionImpl(
         // authority. Independent receipt samples reuse only positively matched incoming pixels.
         var recognitionSource = previous?.observation
         var admitted = previous?.latest.takeIf { receiptSample == null }
+        var lastSampleVersion = previous?.page?.version.takeIf { receiptSample != null }
         repeat(3) { attempt ->
             val number = attempt + 1
             if (!active(auth)) {
@@ -490,7 +491,10 @@ internal class MessageTransactionImpl(
             }
             var page: PageSnapshot? = null
             val rejection = run attemptResult@{
-                val read = runtime.refreshPage()
+                val demand = if (receiptSample == null && attempt == 0) PageDemand.Current
+                    else PageDemand.Independent(lastSampleVersion)
+                val read = runtime.requestPage(auth, demand)
+                pageOrNull(read)?.let { lastSampleVersion = it.version }
                 val current = when (read) {
                     is AccessibilityReadResult.Success -> read.value
                     is AccessibilityReadResult.Partial -> read.value.takeIf { runtime.isPageCurrent(auth, it) }
@@ -1057,7 +1061,7 @@ internal class MessageTransactionImpl(
     ): MessageResult {
         if (!active(auth)) return result
         val page = try {
-            when (val read = runtime.refreshPage()) {
+            when (val read = runtime.requestPage(auth)) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> read.value
                 is AccessibilityReadResult.Rejected -> null

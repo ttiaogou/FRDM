@@ -1,6 +1,5 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
@@ -19,6 +18,8 @@ import com.freedom.runtime.api.RuntimeFactNature
 import com.freedom.runtime.api.ActionResult
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
+import com.freedom.runtime.api.PageDemand
+import com.freedom.runtime.api.pageOrNull
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
@@ -132,13 +133,11 @@ internal class DynamicReadingTransaction(
         owner = auth
         // During optional result checks, reuse still-current evidence rather than
         // invalidating an in-flight read by gratuitous explicit refreshes.
-        val page = ((if (firstInvocation || (auxiliary != null && pending == null))
-            runtime.currentPage(auth) else null)
-            ?: when (val read = runtime.refreshPage()) {
-                is AccessibilityReadResult.Success -> read.value
-                is AccessibilityReadResult.Partial -> read.value
-                is AccessibilityReadResult.Rejected -> null
-            })?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
+        val demand = pending?.let {
+            PageDemand.Independent(afterVersion = maxOf(it.version, it.stableVersion))
+        } ?: if (firstInvocation || auxiliary != null) PageDemand.Current else PageDemand.Independent()
+        val page = pageOrNull(runtime.requestPage(auth, demand))
+            ?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         pending?.let { p ->
@@ -460,7 +459,9 @@ internal class DynamicReadingTransaction(
             p.stableVersion = page.version
             return false
         }
-        return page.version > p.stableVersion && page.capturedAtMillis - first >= 500L
+        if (page.version <= p.stableVersion) return false
+        p.stableVersion = page.version
+        return page.capturedAtMillis - first >= 500L
     }
 
     private fun submit(auth: ChildAuthorization, page: PageSnapshot, kind: Kind, intent: GestureIntent,

@@ -637,7 +637,7 @@ class PublicRuntimeImpl(
                 if (synchronized(lock) { currentRun(expected) && lease != null })
                     droveAdmitted = driveAutomatic(expected, null) == true
                 if (synchronized(lock) { needsScheduledCaptureLocked(expected) }) {
-                    when (val result = refreshPage(expected, scheduled = true)) {
+                    when (val result = observePage(expected, scheduled = true)) {
                         is AccessibilityReadResult.Success -> null
                         is AccessibilityReadResult.Partial -> synchronized(lock) {
                             result.reason.takeUnless { currentEvidenceLocked() === result.value }
@@ -909,24 +909,54 @@ class PublicRuntimeImpl(
             System.nanoTime() / 1_000_000L - current.capturedAtMillis >= retryDelays.last()
     }
 
-    override fun currentPage(authorization: OperationAuthorization): PageSnapshot? = synchronized(lock) {
-        page?.takeIf { currentPageStatus(authorization, it) != null }
-    }
+    override fun requestPage(
+        authorization: OperationAuthorization,
+        demand: PageDemand
+    ): AccessibilityReadResult<PageSnapshot> =
+        supplyPage(authorization.generation, authorization = authorization, demand = demand)
 
-    override fun refreshPage(): AccessibilityReadResult<PageSnapshot> {
-        val expected = synchronized(lock) {
+    /** Runtime-owned observation, including unowned admission and handoff intervals. */
+    internal fun observePage(expected: RuntimeGeneration? = null, scheduled: Boolean = false): AccessibilityReadResult<PageSnapshot> {
+        val run = expected ?: synchronized(lock) {
             if (!running) return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             RuntimeGeneration(generation)
         }
-        return refreshPage(expected)
+        return supplyPage(run, scheduled)
     }
 
-    private fun refreshPage(
+    private fun PageDemand.acceptsSample(evidence: PageSnapshot, existing: Boolean): Boolean =
+        when (this) {
+            PageDemand.Existing, PageDemand.Current -> true
+            is PageDemand.Independent ->
+                (!existing || afterVersion != null || notBeforeMillis != null) &&
+                    (afterVersion == null || evidence.version > afterVersion) &&
+                    (notBeforeMillis == null || evidence.capturedAtMillis >= notBeforeMillis)
+        }
+
+    private fun supplyPage(
         expected: RuntimeGeneration,
-        scheduled: Boolean = false
+        scheduled: Boolean = false,
+        authorization: OperationAuthorization? = null,
+        demand: PageDemand = PageDemand.Current
     ): AccessibilityReadResult<PageSnapshot> {
         val (capture, owner) = synchronized(lock) {
+            if (authorization != null && !running) return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            if (authorization != null) {
+                val now = accessibility.status()
+                reconcileLocked(now)
+                now.rejection()?.let { return AccessibilityReadResult.Rejected(it) }
+                if (!ownsLocked(authorization))
+                    return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                val current = page?.takeIf {
+                    currentPageUsableLocked(authorization, it, now) && demand.acceptsSample(it, existing = true)
+                }
+                if (current != null) return current.partialReason?.let {
+                    AccessibilityReadResult.Partial(current, it, queryStage = current.queryStage)
+                } ?: AccessibilityReadResult.Success(current)
+                if (demand === PageDemand.Existing)
+                    return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            }
             if (editorInFlight || pendingAction?.reported == false)
                 return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
             val existing = capturing
@@ -965,12 +995,7 @@ class PublicRuntimeImpl(
             }
             return synchronized(lock) {
                 if (!currentRun(expected)) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                if (result is AccessibilityReadResult.Success) {
-                    return@synchronized validateCompleteDeliveryLocked(capture, result)
-                } else if (result is AccessibilityReadResult.Partial) {
-                    return@synchronized validatePartialDeliveryLocked(capture, result)
-                }
-                result
+                validateRequestedDeliveryLocked(capture, result, authorization, demand)
             }
         }
         var result: AccessibilityReadResult<PageSnapshot> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
@@ -984,7 +1009,32 @@ class PublicRuntimeImpl(
                 capture.result.complete(result)
             }
         }
-        return capture.result.getNow(result)
+        val completed = capture.result.getNow(result)
+        return if (authorization == null) completed else synchronized(lock) {
+            validateRequestedDeliveryLocked(capture, completed, authorization, demand)
+        }
+    }
+
+    private fun validateRequestedDeliveryLocked(
+        capture: PageCapture,
+        result: AccessibilityReadResult<PageSnapshot>,
+        authorization: OperationAuthorization?,
+        demand: PageDemand
+    ): AccessibilityReadResult<PageSnapshot> {
+        val delivered = when (result) {
+            is AccessibilityReadResult.Success -> validateCompleteDeliveryLocked(capture, result)
+            is AccessibilityReadResult.Partial -> validatePartialDeliveryLocked(capture, result)
+            is AccessibilityReadResult.Rejected -> return result
+        }
+        if (authorization == null || delivered is AccessibilityReadResult.Rejected) return delivered
+        if (!ownsLocked(authorization)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        val evidence = pageOrNull(delivered) ?: return delivered
+        if (!demand.acceptsSample(evidence, existing = false))
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        if (delivered is AccessibilityReadResult.Success &&
+            platform?.let { currentPageUsableLocked(authorization, evidence, it) } != true)
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        return delivered
     }
 
     private fun validateCompleteDeliveryLocked(
@@ -2028,11 +2078,15 @@ class PublicRuntimeImpl(
         reconcileLocked(now)
         // Reserving a command is not a page mutation. Actual unresolved platform
         // calls may change the page before an event arrives; do not claim freshness then.
-        now.takeIf {
-            ownsLocked(authorization) && freshEvidenceLocked(evidence, now) &&
-                !editorInFlight && pendingAction?.dispatchAttempted != true && pendingAction?.unknown != true
-        }
+        now.takeIf { currentPageUsableLocked(authorization, evidence, now) }
     }
+
+    private fun currentPageUsableLocked(
+        authorization: OperationAuthorization,
+        evidence: PageSnapshot,
+        now: AccessibilityStatus
+    ): Boolean = ownsLocked(authorization) && freshEvidenceLocked(evidence, now) &&
+        !editorInFlight && pendingAction?.dispatchAttempted != true && pendingAction?.unknown != true
 
     // Capture and coordinate acquisition still obey their original operation-channel
     // boundary. That boundary is not part of the ordinary current-page fact.

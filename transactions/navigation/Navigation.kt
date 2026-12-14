@@ -25,9 +25,9 @@ internal class Navigation(
         accept: (PageSnapshot) -> Boolean
     ): PageSnapshot? {
         if (!active(auth)) return null
-        val existing = runtime.currentPage(auth)
+        val existing = pageOrNull(runtime.requestPage(auth, PageDemand.Existing))
         if (existing != null && accept(existing) && runtime.isPageCurrent(auth, existing)) return existing
-        return read(auth, accept)
+        return readObservation(auth, false, existing?.version) { it.takeIf(accept) }
     }
 
     fun read(
@@ -40,14 +40,16 @@ internal class Navigation(
     fun <T : Any> readFact(
         auth: OperationAuthorization,
         consume: (PageSnapshot) -> T?
-    ): T? = readObservation(auth, true, consume)
+    ): T? = readObservation(auth, true, consume = consume)
 
     private fun <T : Any> readObservation(
         auth: OperationAuthorization,
         allowDetachedFact: Boolean,
+        afterVersion: Long? = null,
         consume: (PageSnapshot) -> T?
     ): T? {
         var lastReason = "PAGE_MATCH_UNCONFIRMED"
+        var lastSampleVersion = afterVersion
         fun readFailure(kind: String, reason: ReadRejection, stage: String?): String {
             val code = "PAGE_READ_${kind}_${reason.name}"
             return stage?.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,47}")) }
@@ -55,14 +57,16 @@ internal class Navigation(
         }
         repeat(5) { index ->
             if (!active(auth)) return null
-            lastReason = when (val result = runtime.refreshPage()) {
+            lastReason = when (val result = runtime.requestPage(auth, PageDemand.Independent(lastSampleVersion))) {
                 is AccessibilityReadResult.Success -> {
+                    lastSampleVersion = result.value.version
                     val fact = consume(result.value)
                     if (fact == null) "PAGE_MATCH_UNCONFIRMED"
                     else if (!runtime.isPageCurrent(auth, result.value)) "PAGE_CURRENT_UNCONFIRMED"
                     else return fact
                 }
                 is AccessibilityReadResult.Partial -> {
+                    lastSampleVersion = result.value.version
                     if (runtime.isPageCurrent(auth, result.value)) {
                         val fact = consume(result.value)
                         if (fact != null && runtime.isPageCurrent(auth, result.value)) return fact
@@ -115,9 +119,9 @@ internal class Navigation(
         var candidate: PageSnapshot? = observed
         var lastVersion = observed.version
         pause(Random.nextLong(500, 701))
-        return read(auth) { page ->
+        return readObservation(auth, false, lastVersion) { page ->
             // A shared result or older version cannot become a second observation.
-            if (!runtime.isPageCurrent(auth, page) || page.version <= lastVersion) return@read false
+            if (!runtime.isPageCurrent(auth, page) || page.version <= lastVersion) return@readObservation null
             lastVersion = page.version
             val currentSide = if (page.generation == observed.generation &&
                 page.connectionGeneration == observed.connectionGeneration &&
@@ -126,15 +130,15 @@ internal class Navigation(
             ) side(page) else null
             if (currentSide == null) {
                 candidate = null
-                return@read false
+                return@readObservation null
             }
             val previous = candidate
             if (previous == null || currentSide != candidateSide) {
                 candidate = page
                 candidateSide = currentSide
-                return@read false
+                return@readObservation null
             }
-            page.capturedAtMillis - previous.capturedAtMillis >= 500L
+            page.takeIf { it.capturedAtMillis - previous.capturedAtMillis >= 500L }
         }
     }
 
@@ -168,7 +172,7 @@ internal class Navigation(
         val sourceOnly: (PageSnapshot) -> Boolean = { side(it) == false }
         // Initial source preparation can reuse current evidence; arrival and
         // reserved-action recovery still require independent observations.
-        val existing = if (!step.submitted && active(auth)) runtime.currentPage(auth)
+        val existing = if (!step.submitted && active(auth)) pageOrNull(runtime.requestPage(auth, PageDemand.Existing))
             ?.takeIf { sourceOnly(it) && runtime.isPageCurrent(auth, it) } else null
         var page = existing ?: read(auth) { side(it) != null } ?: return null
         if (step.submitted) {

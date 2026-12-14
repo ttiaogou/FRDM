@@ -237,7 +237,7 @@ class MessageTransactionTest {
             val facts = mutableListOf<MessageFact>()
             var frameTesting = false
             val scriptedRuntime = object : PublicRuntime by runtime {
-                override fun refreshPage(): AccessibilityReadResult<PageSnapshot> = reads.removeFirst()
+                override fun requestPage(authorization: OperationAuthorization, demand: PageDemand): AccessibilityReadResult<PageSnapshot> = reads.removeFirst()
             }
             val target = object : MessageTarget {
                 override val scope = ConversationScope("momo", "peer")
@@ -266,7 +266,7 @@ class MessageTransactionTest {
                 Thread.sleep(10)
             val auth = checkNotNull(runtime.authorizeChild(checkNotNull(admitted.get()),
                 checkNotNull(pageSeen.get()).version, transaction) { _, _ -> })
-            val before = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val before = (runtime.requestPage(auth, PageDemand.Independent()) as AccessibilityReadResult.Success).value
             val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")), setOf(0))
             assertTrue(request.isCurrent())
             assertEquals("stored text", request.messages.single().text)
@@ -277,13 +277,13 @@ class MessageTransactionTest {
             // not the still-owned generation request.
             source.shown = page(emptyList()).nodes
             source.state = source.state.copy(windowRevision = 2)
-            runtime.refreshPage()
+            runtime.requestPage(auth, PageDemand.Independent())
             assertFalse(runtime.isPageCurrent(auth, before))
             assertTrue(runtime.isCurrent(auth))
             assertTrue(request.isCurrent())
             source.unavailable = true
             source.state = source.state.copy(windowRevision = 3)
-            runtime.refreshPage()
+            runtime.requestPage(auth, PageDemand.Independent())
             assertTrue(runtime.isCurrent(auth))
             assertTrue(request.isCurrent())
 
@@ -537,7 +537,7 @@ class MessageTransactionTest {
                                           expectedDraft: Pair<EditorTarget, String>?,
                                           locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
                     check(runtime.isCurrent(authorization) && typed == if (interleaved && sends == 1) "续" else "回")
-                    val current = checkNotNull(runtime.currentPage(authorization))
+                    val current = checkNotNull(pageOrNull(runtime.requestPage(authorization, PageDemand.Existing)))
                     val actual = checkNotNull(locateTarget(current))
                     val target = (request.intent as com.freedom.core.accessibility.gesture.GestureIntent.Tap).targetBounds
                     assertEquals(ScreenBounds(target.left, target.top, target.right, target.bottom), actual)
@@ -677,10 +677,10 @@ class MessageTransactionTest {
                     observe = if (reportFacts) ({ fact -> facts += fact }) else null)
                 // The fixture can change content while the real passive capture is in flight.
                 // A detached stale observation is not authority for the next child.
-                val sampled = runtime.refreshPage()
+                val sampled = runtime.requestPage(parent, PageDemand.Independent())
                 val fresh = if (sampled is AccessibilityReadResult.Partial && sampled.reason == ReadRejection.STALE) {
                     assertTrue(sampled.value.windowRevision < source.state.windowRevision)
-                    runtime.refreshPage()
+                    runtime.requestPage(parent, PageDemand.Independent())
                 } else sampled
                 assertTrue("Expected a complete current page before child authorization: $fresh",
                     fresh is AccessibilityReadResult.Success)

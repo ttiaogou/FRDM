@@ -323,18 +323,25 @@ class GreetingListTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> owns(args[0])
-                "currentPage" -> evidence.takeIf { owns(args[0]) }
                 "isPageCurrent" -> owns(args[0]) && args[1] === evidence
-                "refreshPage" -> {
-                    sequence++
-                    val root = if (!arrived) screens[index] else messagesPage().let {
-                        if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
-                            "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
-                            null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
-                            enabled = false))
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = evidence.takeIf { owns(args[0]) }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        sequence++
+                        val root = if (!arrived) screens[index] else messagesPage().let {
+                            if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
+                                "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
+                                null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
+                                enabled = false))
+                        }
+                        evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600)
+                        AccessibilityReadResult.Success(evidence)
                     }
-                    evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600)
-                    AccessibilityReadResult.Success(evidence)
                 }
                 "authorizeChild" -> {
                     check(owns(args[0]) && childAuth == null && args[1] == evidence.version && !arrived)

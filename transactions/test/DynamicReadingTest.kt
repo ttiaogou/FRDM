@@ -1,5 +1,7 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.runtime.api.pageOrNull
+import com.freedom.runtime.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
@@ -280,21 +282,28 @@ class DynamicReadingTest {
             when (method.name) {
                 "isCurrent" -> active && args[0] === auth
                 "isPageCurrent" -> active && !pendingEntry && args[0] === auth && args[1] === evidence
-                "currentPage" -> evidence.takeIf { active && !pendingEntry && args[0] === auth }
-                "refreshPage" -> {
-                    val raw = fixture(scene)
-                    val partial = partialDetail && scene != "feed" && !foreignPage
-                    val version = ++sequence
-                    val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
-                        window, true, false, emptyList(), false)
-                        else if (scene == "feed") raw else modifyDetail(raw), version,
-                        now + navigationElapsed,
-                        partial = if (partial) ReadRejection.BUDGET_FIELD else null)
-                        .let { if (partial) it.copy(windowRevisionAfterCapture = version,
-                            windowRevisionAtDeliveryCheck = version) else it }
-                    evidence = page
-                    if (partial) AccessibilityReadResult.Partial(page, ReadRejection.BUDGET_FIELD)
-                    else AccessibilityReadResult.Success(page)
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = evidence.takeIf { active && !pendingEntry && args[0] === auth }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        val raw = fixture(scene)
+                        val partial = partialDetail && scene != "feed" && !foreignPage
+                        val version = ++sequence
+                        val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
+                            window, true, false, emptyList(), false)
+                            else if (scene == "feed") raw else modifyDetail(raw), version,
+                            now + navigationElapsed,
+                            partial = if (partial) ReadRejection.BUDGET_FIELD else null)
+                            .let { if (partial) it.copy(windowRevisionAfterCapture = version,
+                                windowRevisionAtDeliveryCheck = version) else it }
+                        evidence = page
+                        if (partial) AccessibilityReadResult.Partial(page, ReadRejection.BUDGET_FIELD)
+                        else AccessibilityReadResult.Success(page)
+                    }
                 }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction" -> {
@@ -1171,7 +1180,7 @@ class DynamicReadingTest {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val root = checkNotNull(admitted.get())
-            val initial = checkNotNull(runtime.currentPage(root))
+            val initial = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
             var consumed: PageSnapshot? = null
             val child = DynamicReadingTransaction(runtime, DynamicText(), PersonalFeed::matches,
                 { page ->
@@ -1266,10 +1275,17 @@ class DynamicReadingTest {
             when (method.name) {
                 "isCurrent" -> outcome == null && args[0] === (detailAuth ?: auth)
                 "isPageCurrent" -> !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
-                "currentPage" -> currentPage.takeIf { !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) }
-                "refreshPage" -> {
-                    reads++
-                    AccessibilityReadResult.Success(page().also { currentPage = it })
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = currentPage.takeIf { !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        reads++
+                        AccessibilityReadResult.Success(page().also { currentPage = it })
+                    }
                 }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction" -> {

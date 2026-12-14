@@ -1,7 +1,6 @@
 package com.freedom.business.privatemessages
 
 import android.os.Looper
-import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.VisitCheckpoint
@@ -342,12 +341,6 @@ internal class PrivateMessagesBusiness(
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
-    private fun fresh() = when (val result = runtime.refreshPage()) {
-        is AccessibilityReadResult.Success -> result.value
-        is AccessibilityReadResult.Partial -> result.value
-        is AccessibilityReadResult.Rejected -> null
-    }
-
     /** Existing scroll checkpoint: physical receipt and fresh viewport evidence are separate. */
     internal class Pending(
         val pageVersion: Long,
@@ -471,7 +464,7 @@ internal class PrivateMessagesBusiness(
                 if (active.receipt == null || !runtime.isCurrent(auth)) active.child.execute(active.owner)
                 val receipt = active.receipt ?: return false
                 if (!runtime.isCurrent(auth)) return false
-                val page = fresh()
+                val page = pageOrNull(runtime.requestPage(auth))
                 if (page == null || !Inbox.matches(page) || !runtime.isPageCurrent(auth, page)) {
                     if (!receipt.returnedToParent && runtime.release(auth, RuntimeRoundOutcome.DEFERRED)) {
                         // No inbox proof: relinquish the round, retain the visit, never guess a navigation action.
@@ -497,7 +490,8 @@ internal class PrivateMessagesBusiness(
             }
 
             if (!runtime.isCurrent(auth)) return false
-            val page = (if (newlyAdmitted) runtime.currentPage(auth) else null) ?: fresh() ?: return false
+            val demand = if (newlyAdmitted) PageDemand.Current else PageDemand.Independent()
+            val page = pageOrNull(runtime.requestPage(auth, demand)) ?: return false
             val inbox = list(page) ?: return false
             if (!runtime.isPageCurrent(auth, page)) return false
             when (val settled = settleScroll(inbox)) {

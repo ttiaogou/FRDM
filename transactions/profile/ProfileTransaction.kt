@@ -415,7 +415,7 @@ internal class ProfileTransaction(
                     checkNotNull(dynamic).execute(childAuth)
                     if (dynamicResult?.returnedToParent != true || !nav.active(auth))
                         return ProfileResult(ProfileOutcome.RETRYABLE)
-                    if (nav.read(auth, ::sameProfile) == null)
+                    if (nav.readExistingOrFresh(auth, ::sameProfile) == null)
                         return ProfileResult(ProfileOutcome.RETRYABLE)
                     dynamicAuth = null
                     dynamicDone = true

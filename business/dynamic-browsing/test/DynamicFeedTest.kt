@@ -1,5 +1,6 @@
 package com.freedom.business.dynamicbrowsing
 
+import com.freedom.runtime.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
@@ -286,10 +287,17 @@ class DynamicFeedTest {
         var onSubmit: ((GestureIntentRequest) -> Unit)? = null
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
-                "currentPage" -> page.takeIf { args[0] === lease && released == 0 }
-                "refreshPage" -> {
-                    refreshCalls++
-                    AccessibilityReadResult.Success((refresh?.invoke() ?: page).also { page = it })
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = page.takeIf { args[0] === lease && released == 0 }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        refreshCalls++
+                        AccessibilityReadResult.Success((refresh?.invoke() ?: page).also { page = it })
+                    }
                 }
                 "isCurrent" -> args[0] === lease && released == 0
                 "isPageCurrent" -> args[0] === lease && args[1] === page && released == 0
@@ -612,12 +620,19 @@ class DynamicFeedTest {
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> owns(args[0])
-                "currentPage" -> page.takeIf { owns(args[0]) }
                 "isPageCurrent" -> owns(args[0]) && args[1] === page
-                "refreshPage" -> {
-                    sequence++
-                    page = snapshot(if (inVideo) fixture("video") else if (inNearby) nearbyPage(feed) else feed, sequence, sequence * 600)
-                    AccessibilityReadResult.Success(page)
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = page.takeIf { owns(args[0]) }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        sequence++
+                        page = snapshot(if (inVideo) fixture("video") else if (inNearby) nearbyPage(feed) else feed, sequence, sequence * 600)
+                        AccessibilityReadResult.Success(page)
+                    }
                 }
                 "authorizeChild" -> {
                     check(auth == null && args[0] === lease && args[1] == page.version && !inVideo)

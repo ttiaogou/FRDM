@@ -112,7 +112,7 @@ internal class InterceptionTransaction(
             terminal?.let { return resumeHandoff(auth, it) }
             // Reconcile only an observed original chat or a proven local component.
             // A missing component alone is never a navigation instruction.
-            val current = runtime.currentPage(auth)
+            val current = pageOrNull(runtime.requestPage(auth, PageDemand.Existing))
             if (current != null && stage != Stage.OPEN && stage != Stage.DONE && parentMatches(current) &&
                 nav.confirmed(auth, current, parentMatches) != null) {
                 next(if (stage == Stage.DISMISS || stage == Stage.BACK) Stage.DONE else Stage.OPEN)

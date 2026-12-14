@@ -1,5 +1,6 @@
 package com.freedom.business.nearbybrowse
 
+import com.freedom.runtime.api.PageDemand
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
@@ -228,9 +229,16 @@ class NearbyPageTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === (auth ?: lease)
-                "currentPage" -> snapshot.takeIf { args[0] === (auth ?: lease) }
                 "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
-                "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = snapshot.takeIf { args[0] === (auth ?: lease) }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else AccessibilityReadResult.Success(snapshot)
+                }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction", "submitClosingNavigation" -> {
                     check(args[0] === lease && args[1] == snapshot.version)
@@ -308,9 +316,16 @@ class NearbyPageTest {
                 arrayOf(PublicRuntime::class.java)) { _, method, args ->
                 when (method.name) {
                     "isCurrent" -> args[0] === lease
-                    "currentPage" -> snapshot.takeIf { args[0] === lease }
                     "isPageCurrent" -> args[0] === lease && args[1] === snapshot
-                    "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                    "requestPage" -> {
+                        val demand = args[1] as PageDemand
+                        val existing = snapshot.takeIf { args[0] === lease }
+                        if (demand !is PageDemand.Independent && existing != null) {
+                            existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                                ?: AccessibilityReadResult.Success(existing)
+                        } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                        else AccessibilityReadResult.Success(snapshot)
+                    }
                     "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                     "submitAction" -> {
                         requests += args[2] as GestureIntentRequest
@@ -352,9 +367,16 @@ class NearbyPageTest {
                 arrayOf(PublicRuntime::class.java)) { _, method, args ->
                 when (method.name) {
                     "isCurrent" -> args[0] === lease
-                    "currentPage" -> snapshot.takeIf { args[0] === lease }
                     "isPageCurrent" -> args[0] === lease && args[1] === snapshot
-                    "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                    "requestPage" -> {
+                        val demand = args[1] as PageDemand
+                        val existing = snapshot.takeIf { args[0] === lease }
+                        if (demand !is PageDemand.Independent && existing != null) {
+                            existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                                ?: AccessibilityReadResult.Success(existing)
+                        } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                        else AccessibilityReadResult.Success(snapshot)
+                    }
                     "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                     "submitAction", "submitClosingNavigation" -> {
                         requests += args[2] as GestureIntentRequest
@@ -427,9 +449,16 @@ class NearbyPageTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === (auth ?: lease)
-                "currentPage" -> snapshot.takeIf { args[0] === (auth ?: lease) }
                 "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
-                "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = snapshot.takeIf { args[0] === (auth ?: lease) }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else AccessibilityReadResult.Success(snapshot)
+                }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "reportPageFact" -> {
                     check(args[0] === lease && args[2] == RuntimeFactNature.ANOMALY)
@@ -542,9 +571,16 @@ class NearbyPageTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === lease
-                "currentPage" -> snapshot.takeIf { args[0] === lease }
                 "isPageCurrent" -> args[0] === lease && args[1] === snapshot
-                "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = snapshot.takeIf { args[0] === lease }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else AccessibilityReadResult.Success(snapshot)
+                }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction", "submitClosingNavigation" -> {
                     val request = args[2] as GestureIntentRequest
@@ -589,9 +625,16 @@ class NearbyPageTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === lease
-                "currentPage" -> snapshot.takeIf { args[0] === lease }
                 "isPageCurrent" -> args[0] === lease && args[1] === snapshot
-                "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = snapshot.takeIf { args[0] === lease }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else AccessibilityReadResult.Success(snapshot)
+                }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction", "submitClosingNavigation" -> {
                     val request = args[2] as GestureIntentRequest

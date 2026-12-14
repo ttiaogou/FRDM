@@ -461,7 +461,8 @@ class PublicTransactionTest {
                     arrayOf(PublicRuntime::class.java)) { _, method, args ->
                     when (method.name) {
                         "isCurrent" -> args[0] === auth
-                        "currentPage" -> initial
+                        "requestPage" -> if (args[0] === auth) AccessibilityReadResult.Success(initial)
+                            else AccessibilityReadResult.Rejected(ReadRejection.STALE)
                         "isPageCurrent" -> args[0] === auth && args[1] === initial
                         "gestureCoordinates" -> GestureCoordinateContext(0, 400, 800, 1f, 0)
                         "submitAction" -> {
@@ -528,7 +529,7 @@ class PublicTransactionTest {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val auth = checkNotNull(lease.get())
-            val current = checkNotNull(runtime.currentPage(auth))
+            val current = checkNotNull(pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
             val failures = listOf(
                 AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
                 AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION"),
@@ -539,7 +540,7 @@ class PublicTransactionTest {
             )
             var reads = 0
             val gateway = object : PublicRuntime by runtime {
-                override fun refreshPage(): AccessibilityReadResult<PageSnapshot> = failures[reads++]
+                override fun requestPage(authorization: OperationAuthorization, demand: PageDemand): AccessibilityReadResult<PageSnapshot> = failures[reads++]
             }
             assertNull(Navigation(gateway, TransactionAction(gateway)).read(auth) { error("Partial/rejected read is not a confirmed page") })
             assertEquals(5, reads)
@@ -548,7 +549,7 @@ class PublicTransactionTest {
             assertFalse(issue.faultConfirmed)
             assertFalse(facts.any { it.kind == RuntimeFactKind.PAGE_ISSUE &&
                 it.reason == "PAGE_MATCH_UNCONFIRMED" })
-            assertSame(current, runtime.currentPage(auth))
+            assertSame(current, pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
             assertTrue(runtime.isCurrent(auth))
         }
     }
@@ -605,7 +606,7 @@ class PublicTransactionTest {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val auth = checkNotNull(lease.get())
-            val previous = checkNotNull(runtime.currentPage(auth))
+            val previous = checkNotNull(pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
             source.partial = true
             var observed: PageSnapshot? = null
             val result = Navigation(runtime, TransactionAction(runtime)).readFact(auth) { sample ->
@@ -666,7 +667,7 @@ class PublicTransactionTest {
             when (method.name) {
                 "isCurrent" -> owns(args[0])
                 "isPageCurrent" -> owns(args[0]) && args[1] === current
-                "refreshPage" -> {
+                "requestPage" -> {
                     current = samples.getOrNull(reads++)
                     current?.let { AccessibilityReadResult.Success(it) }
                         ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
@@ -1279,7 +1280,7 @@ class PublicTransactionTest {
                 entry.reserve()
                 entry.settle(GestureStatus.COMPLETED)
             }
-            val parentPage = checkNotNull(runtime.currentPage(directParent))
+            val parentPage = checkNotNull(pageOrNull(runtime.requestPage(directParent, PageDemand.Existing)))
             val auth = checkNotNull(runtime.authorizeChild(directParent, parentPage.version, child) { owner, result ->
                 assertEquals(child.id, owner.owner)
                 consumed += result

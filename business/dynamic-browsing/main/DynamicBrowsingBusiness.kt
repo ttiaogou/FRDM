@@ -1,6 +1,5 @@
 package com.freedom.business.dynamicbrowsing
 
-import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
@@ -13,6 +12,8 @@ import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
+import com.freedom.runtime.api.PageDemand
+import com.freedom.runtime.api.pageOrNull
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
@@ -111,15 +112,10 @@ internal class DynamicBrowsingBusiness(
     /** Runs only under an issued root authorization; the selected card is not clicked here. */
     internal fun advance(lease: OperationLease): ListStep {
         if (lease.businessId != id || !runtime.isCurrent(lease)) return ListStep.Waiting
-        val page = (if (owner !== lease) runtime.currentPage(lease) else null)
-            ?: fresh() ?: return ListStep.Waiting
+        val demand = pending?.let { PageDemand.Independent(afterVersion = it.version) }
+            ?: if (owner !== lease) PageDemand.Current else PageDemand.Independent()
+        val page = pageOrNull(runtime.requestPage(lease, demand)) ?: return ListStep.Waiting
         return advance(lease, page)
-    }
-
-    private fun fresh() = when (val result = runtime.refreshPage()) {
-        is AccessibilityReadResult.Success -> result.value
-        is AccessibilityReadResult.Partial -> result.value
-        is AccessibilityReadResult.Rejected -> null
     }
 
     @Synchronized private fun advance(lease: OperationLease, page: PageSnapshot): ListStep {
@@ -239,7 +235,7 @@ internal class DynamicBrowsingBusiness(
         } else if (active != null) {
             if (active.result == null || !runtime.isCurrent(lease)) return active.child.execute(active.owner)
             val result = active.result ?: return null
-            val page = fresh() ?: return null
+            val page = pageOrNull(runtime.requestPage(lease)) ?: return null
             if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || !DynamicFeed.matches(page)) return null
             if (!acceptReturned(lease, active.chosen, result, page)) return null
             flight = null

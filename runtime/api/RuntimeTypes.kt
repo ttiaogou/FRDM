@@ -309,10 +309,23 @@ interface PageEvidence {
     fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean
 }
 
-/** Fresh bounded observation and current authorization. Concurrent explicit refreshes
- * may share the same in-flight observation; sequential explicit refreshes still read afresh. */
+/** Evidence demand, not permission to bypass the runtime's observation slot. */
+sealed interface PageDemand {
+    object Existing : PageDemand
+    object Current : PageDemand
+    data class Independent(val afterVersion: Long? = null, val notBeforeMillis: Long? = null) : PageDemand
+}
+
+/** Preserve the original result where the caller needs its rejection or partial reason. */
+fun pageOrNull(result: AccessibilityReadResult<PageSnapshot>): PageSnapshot? = when (result) {
+    is AccessibilityReadResult.Success -> result.value
+    is AccessibilityReadResult.Partial -> result.value
+    is AccessibilityReadResult.Rejected -> null
+}
+
+/** One authorized evidence supply. Physical observation remains owned by runtime. */
 interface PageAccess : PageEvidence {
-    fun refreshPage(): AccessibilityReadResult<PageSnapshot>
+    fun requestPage(authorization: OperationAuthorization, demand: PageDemand = PageDemand.Current): AccessibilityReadResult<PageSnapshot>
     fun isCurrent(authorization: OperationAuthorization): Boolean
 }
 
@@ -339,10 +352,6 @@ interface CaptureRuntime : PageEvidence {
 /** The admitted business and its children use the same single operation authority.
  * No caller can start/stop the run, register a business or access a platform editor or camera. */
 interface PublicRuntime : PageAccess {
-    /** Existing current evidence for an authorized consumer, without another platform read.
-     * Independent observations and action-result confirmation still use refreshPage(). */
-    fun currentPage(authorization: OperationAuthorization): PageSnapshot?
-
     fun authorizeChild(
         parent: OperationAuthorization,
         pageVersion: Long,

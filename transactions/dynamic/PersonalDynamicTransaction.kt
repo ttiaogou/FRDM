@@ -1,6 +1,5 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
@@ -197,14 +196,11 @@ internal class PersonalDynamicTransaction(
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
             confirmedEntry = arrived
         }
-        // The independent entry confirmation already supplied this invocation's page.
-        // Later list observations and post-action/child-result checks remain independent.
+        // A confirmed child return can supply the same current parent evidence.
+        // Post-scroll and other independent observations retain their original contract.
+        val demand = if (detailAuth != null) PageDemand.Current else PageDemand.Independent()
         val page = confirmedEntry?.takeIf { runtime.isPageCurrent(auth, it) }
-            ?: when (val read = runtime.refreshPage()) {
-                is AccessibilityReadResult.Success -> read.value
-                is AccessibilityReadResult.Partial -> read.value
-                is AccessibilityReadResult.Rejected -> null
-            }?.takeIf { runtime.isPageCurrent(auth, it) }
+            ?: pageOrNull(runtime.requestPage(auth, demand))?.takeIf { runtime.isPageCurrent(auth, it) }
         if (page == null || !sourceMatches(page)) {
             time.pause(clock())
             if (page != null && parentMatches(page)) {
