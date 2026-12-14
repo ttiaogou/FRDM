@@ -295,6 +295,7 @@
       "suite": "com.freedom.input.TextInputTest",
       "cases": [
         "inputRefreshPreservesSourceFailureWithoutInventingTargetLoss",
+        "directEditorReturnsRealReadbackAndRejectsCancelledOrStaleDispatch",
         "packsOneToThreeGraphemesWithoutWholeMultiCharacterWrite",
         "preservesExtendedGraphemeClusters",
         "confirmsEveryCumulativeWriteAndFinalText",

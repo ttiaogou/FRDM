@@ -5,9 +5,16 @@ import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.accessibility.api.EditorOutcome.Reason
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.AccessibilityReadResult
-import com.freedom.runtime.api.EditorRuntime
-import com.freedom.runtime.api.OperationLease
-import com.freedom.runtime.api.RuntimeGeneration
+import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.accessibility.api.AccessibilityAuthorization
+import com.freedom.accessibility.api.AccessibilityStatus
+import com.freedom.accessibility.api.AccessibilityTarget
+import com.freedom.accessibility.api.EditorDispatchGuard
+import com.freedom.accessibility.api.EditorTarget
+import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.WindowSnapshot
 import java.lang.reflect.Proxy
 import com.freedom.input.api.*
 import com.freedom.input.execution.InputExecution
@@ -43,19 +50,16 @@ class TextInputTest {
     private fun status(expected: InputStatus, result: InputResult) = assertEquals(expected, result.status)
 
     @Test fun inputRefreshPreservesSourceFailureWithoutInventingTargetLoss() {
-        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("root", RuntimeGeneration(1), "lease")
         var failure = AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = "PAGE_DELIVERY_CONTENT_CHANGED")
         var refreshes = 0
-        val runtime = Proxy.newProxyInstance(EditorRuntime::class.java.classLoader,
-            arrayOf(EditorRuntime::class.java)) { _, method, args ->
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
             when (method.name) {
-                "isCurrent" -> args[0] === lease
-                "requestPage" -> { assertSame(lease, args[0]); refreshes++; failure }
+                "readPage" -> { assertEquals(true, args[0]); refreshes++; failure }
                 else -> throw AssertionError("Failed read must not select or operate editor: " + method.name)
             }
-        } as EditorRuntime
-        val input = TextInput(runtime)
+        } as AccessibilityClient
+        val input = TextInput(platform)
         val cases = listOf(
             Triple(ReadRejection.STALE, "PAGE_DELIVERY_CONTENT_CHANGED", InputStatus.READ_UNAVAILABLE),
             Triple(ReadRejection.NODE_UNAVAILABLE, "ROOT_IDENTITY", InputStatus.READ_UNAVAILABLE),
@@ -68,7 +72,7 @@ class TextInputTest {
         )
         for ((reason, stage, expected) in cases) {
             failure = AccessibilityReadResult.Rejected(reason, queryStage = stage)
-            val result = input.enter(lease, "你好") { throw AssertionError("Must not select on failed read") }
+            val result = input.enter("你好", diagnosticScope = "test", isCancelled = { false }) { throw AssertionError("Must not select on failed read") }
             assertEquals(expected, result.status)
             assertEquals(reason, result.readReason)
             assertEquals(stage, result.queryStage)
@@ -77,6 +81,72 @@ class TextInputTest {
             assertEquals(InputFactNature.NORMAL, result.nature)
         }
         assertEquals(cases.size, refreshes)
+    }
+
+    @Test fun directEditorReturnsRealReadbackAndRejectsCancelledOrStaleDispatch() {
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val window = WindowSnapshot(1, "com.example.target", 1, bounds, true, true)
+        val original = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget(window.packageName), 1, 1, true)
+        var status = original
+        var cancelled = false
+        var invalidateBeforeDispatch = false
+        var cancelBeforeDispatch = false
+        var text = ""
+        var version = 0L
+        var reads = 0
+        var writes = 0
+        val target = EditorTarget("editor", "EditText", bounds)
+        val nodes = NodeSnapshot("EditText", "editor", null, null, bounds, true, false, emptyList(),
+            false, editable = true, enabled = true)
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
+            when (method.name) {
+                "status" -> status
+                "readPage" -> {
+                    assertEquals(true, args[0])
+                    AccessibilityReadResult.Success(PageSnapshot(window, nodes, ++version, version, status, status))
+                }
+                "accessEditor" -> {
+                    assertEquals(window, args[0])
+                    assertEquals(target, args[1])
+                    val operation = args[2] as EditorOperation
+                    if (invalidateBeforeDispatch) status = status.copy(windowRevision = status.windowRevision + 1)
+                    if (cancelBeforeDispatch) cancelled = true
+                    (args[3] as EditorDispatchGuard).execute {
+                        when (operation) {
+                            EditorOperation.Read -> { reads++; EditorOutcome.Text(text) }
+                            is EditorOperation.Replace -> {
+                                assertEquals(text, operation.expected)
+                                writes++
+                                text = operation.replacement
+                                EditorOutcome.Accepted
+                            }
+                        }
+                    }
+                }
+                else -> throw AssertionError(method.name)
+            }
+        } as AccessibilityClient
+        val input = TextInput(platform)
+        val result = input.enter("字", diagnosticScope = "test", isCancelled = { cancelled }) { target }
+        assertEquals(InputStatus.COMPLETE, result.status)
+        assertEquals(1, result.confirmedUtf16Length)
+        assertEquals(1, writes)
+        assertEquals(2, reads)
+        assertEquals(2L, version)
+        val page = PageSnapshot(window, nodes, ++version, version, status, status)
+        assertTrue(input.matches(page, target, "字") { cancelled })
+        val priorReads = reads
+        invalidateBeforeDispatch = true
+        assertFalse(input.matches(page, target, "字") { cancelled })
+        assertEquals(priorReads, reads)
+        invalidateBeforeDispatch = false
+        cancelBeforeDispatch = true
+        val current = PageSnapshot(window, nodes, ++version, version, status, status)
+        assertFalse(input.matches(current, target, "字") { cancelled })
+        assertEquals(priorReads, reads)
+        assertEquals(1, writes)
     }
 
     @Test fun packsOneToThreeGraphemesWithoutWholeMultiCharacterWrite() {

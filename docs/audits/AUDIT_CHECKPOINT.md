@@ -1,5 +1,9 @@
 # Main 检查点
 
+## 独立去中心化｜03A 现有工具直接调用：输入（候选，未验收）
+
+- 03A 输入工具（候选）：TextInput 直接持有现有 AccessibilityClient，readPage(includeText=true) 提供实际节点，accessEditor 返回真实 EditorOutcome；同次输入内仅复用刚读回且仍有效的页面用于紧接的写入，独立读回仍重新采样。调用者显式提供取消条件与诊断关联标识（后者不授予操作权）；保留局部会话选择、编辑器绑定、连接/配置变化隔离、平台最终检查、分段和真实结果。原读取失败用例改用实际平台接口夹具，新增直接读写/读回/取消和失效反例，登记同步；InputExecution、门禁、规范不改。上轮 CI49419914578 的 accessibility 编译及单元测试任务无失败，全仓失败在 input、message 旧引用。本批本地 Android 构建不可用，远端 CI PENDING。App TextInput 装配、MessageTransaction 调用者及消息截图/OCR 仍待接线，不宣称跨模块闭环或正式验收。
+
 ## 独立去中心化｜02 纯节点解析直接事实接线（候选，未验收）
 
 - 基线 `8be94ea1505c1462158969c674adc7e8916ff8fa`。原10个纯节点解析文件（DynamicFeed、NearbyPage、Inbox、GreetingList、MomoMessages、DynamicReadingPage、ImageSendEvidence、MomoComposer、MessageInbox、PageTree）直接改用 `com.freedom.accessibility.api.PageSnapshot`，原窗口、节点、局部完整性、结构、方向、几何、发送回读判定保持原样。9个文件仅替换导入；MomoMessages 的消息观测身份改用真实样本版本、请求开始的连接/配置/窗口修订、实际窗口及采样时间。配套修改现有 MessageParser 原生入口与 MessageObservationId，删除其旧中央运行代次字段，不伪造代次，不引入替代类型、采集、缓存或调度。

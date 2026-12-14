@@ -1,15 +1,14 @@
 package com.freedom.input.api
 
+import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.EditorDispatchGuard
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.accessibility.api.EditorOperation
 import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.accessibility.api.EditorTarget
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.input.execution.InputExecution
-import com.freedom.runtime.api.OperationAuthorization
-import com.freedom.runtime.api.PageDemand
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.EditorRuntime
 import java.util.UUID
 
 enum class InputStatus {
@@ -44,9 +43,9 @@ data class InputResult(
 )
 
 /** Independent text input. Caller supplies current conversation identity and an editor selector;
- * it never supplies a platform writer, lease factory, raw node, or a sending action. */
+ * it never supplies a platform writer, raw node, or a sending action. */
 class TextInput(
-    private val runtime: EditorRuntime,
+    private val accessibility: AccessibilityClient,
     private val onSegmentConfirmed: ((String, String, Int, Int, Int) -> Unit)? = null,
     private val onResult: ((String, String, Int, InputResult) -> Unit)? = null,
     private val onStarted: ((String, String, Int) -> Unit)? = null
@@ -54,32 +53,32 @@ class TextInput(
     private val execution = InputExecution<Request>(::access)
 
     private class Request(
-        val authorization: OperationAuthorization,
         val select: (PageSnapshot) -> EditorTarget?,
         val cancelled: () -> Boolean
     ) {
         var binding: Triple<String, Int, Pair<String, String>>? = null
+        var page: PageSnapshot? = null
     }
 
-    /** Off-main synchronous operation. The selector must confirm the same authorized conversation
+    /** Off-main synchronous operation. The selector must confirm the same conversation
      * on EACH fresh page, not merely the editor ID. A nonempty expectedPrefix is allowed only
      * when the calling transaction has established that this exact prefix belongs to its own input.
      * A focused editor can be prepared by the caller
-     * through existing authorized physical gestures if required by the target app. */
+     * through existing physical gestures if required by the target app. */
     fun enter(
-        authorization: OperationAuthorization,
         text: String,
         expectedPrefix: String = "",
         seed: Long? = null,
-        isCancelled: () -> Boolean = { false },
+        diagnosticScope: String,
+        isCancelled: () -> Boolean,
         selectEditor: (PageSnapshot) -> EditorTarget?
     ): InputResult {
-        val request = Request(authorization, selectEditor, isCancelled)
+        val request = Request(selectEditor, isCancelled)
         if (onSegmentConfirmed == null && onResult == null && onStarted == null) {
             return execution.enter(request, expectedPrefix, text, seed, isCancelled = isCancelled)
         }
         // An invocation identity is diagnostic only; it neither grants nor rechecks write authority.
-        val scope = authorization.diagnosticWaitScope
+        val scope = diagnosticScope
         val requestId = UUID.randomUUID().toString()
         return execution.enter(request, expectedPrefix, text, seed,
             onStarted = onStarted?.let { sink -> { sink(scope, requestId, text.length) } },
@@ -94,35 +93,54 @@ class TextInput(
 
     /** Final comparison on the exact supplied current page, with no write or refresh. */
     fun matches(
-        authorization: OperationAuthorization,
         page: PageSnapshot,
         target: EditorTarget,
-        expected: String
+        expected: String,
+        isCancelled: () -> Boolean
     ): Boolean =
-        (runtime.operateEditor(authorization, page, target, EditorOperation.Read) as? EditorOutcome.Text)?.value == expected &&
-            runtime.isPageCurrent(authorization, page)
+        (operate(page, target, EditorOperation.Read, isCancelled) as? EditorOutcome.Text)?.value == expected &&
+            !isCancelled() && page.isCurrent(accessibility.status())
+
+    private fun operate(
+        page: PageSnapshot,
+        target: EditorTarget,
+        operation: EditorOperation,
+        isCancelled: () -> Boolean
+    ): EditorOutcome {
+        fun rejected(): EditorOutcome.Rejected? = when {
+            isCancelled() -> EditorOutcome.Rejected(EditorOutcome.Reason.CANCELLED)
+            !page.isCurrent(accessibility.status()) -> EditorOutcome.Rejected(
+                EditorOutcome.Reason.UNAVAILABLE, readReason = ReadRejection.STALE)
+            else -> null
+        }
+        rejected()?.let { return it }
+        return accessibility.accessEditor(page.window, target, operation, EditorDispatchGuard { dispatch ->
+            rejected() ?: dispatch()
+        })
+    }
 
     private fun access(
         request: Request,
         operation: EditorOperation
     ): EditorOutcome {
         fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
-        if (request.cancelled() || !runtime.isCurrent(request.authorization))
-            return reject(EditorOutcome.Reason.CANCELLED)
-        val demand = if (operation is EditorOperation.Replace) PageDemand.Current else PageDemand.Independent()
-        val fresh = runtime.requestPage(request.authorization, demand)
+        if (request.cancelled()) return reject(EditorOutcome.Reason.CANCELLED)
+        val previous = request.page
+        val fresh = if (operation is EditorOperation.Replace && previous != null &&
+            previous.isCurrent(accessibility.status())) AccessibilityReadResult.Success(previous)
+        else accessibility.readPage(includeText = true)
         val page = when (fresh) {
             is AccessibilityReadResult.Success -> fresh.value
             is AccessibilityReadResult.Partial -> fresh.value.takeIf {
                 fresh.reason == ReadRejection.BUDGET_FIELD &&
                     it.partialReason == fresh.reason &&
                     it.sampledRevisionsUnchanged == true &&
-                    runtime.isPageCurrent(request.authorization, it)
+                    it.isCurrent(accessibility.status())
             } ?: return EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE,
                 readReason = fresh.reason, queryStage = fresh.queryStage)
             is AccessibilityReadResult.Rejected -> return EditorOutcome.Rejected(
                 when {
-                    !runtime.isCurrent(request.authorization) ||
+                    request.cancelled() ||
                         fresh.queryStage == "WAIT_INTERRUPTED" ||
                         fresh.reason in setOf(ReadRejection.NOT_AUTHORIZED, ReadRejection.AUTHORIZATION_UNKNOWN,
                             ReadRejection.DISCONNECTED) -> EditorOutcome.Reason.CANCELLED
@@ -134,8 +152,9 @@ class TextInput(
                 readReason = fresh.reason, queryStage = fresh.queryStage
             )
         }
-        if (page.generation != request.authorization.generation)
-            return reject(EditorOutcome.Reason.TARGET_LOST)
+        if (previous != null && (page.sampledStatus.connectionGeneration != previous.sampledStatus.connectionGeneration ||
+                page.sampledStatus.configurationGeneration != previous.sampledStatus.configurationGeneration))
+            return reject(EditorOutcome.Reason.CANCELLED)
         val target = request.select(page) ?: return EditorOutcome.Rejected(
             if (page.partialReason != null) EditorOutcome.Reason.UNAVAILABLE
             else EditorOutcome.Reason.TARGET_LOST,
@@ -146,7 +165,7 @@ class TextInput(
         val original = request.binding
         if (original != null && original != binding) return reject(EditorOutcome.Reason.TARGET_LOST)
         request.binding = binding
-        if (request.cancelled()) return reject(EditorOutcome.Reason.CANCELLED)
-        return runtime.operateEditor(request.authorization, page, target, operation)
+        request.page = page
+        return operate(page, target, operation, request.cancelled)
     }
 }
