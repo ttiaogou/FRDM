@@ -24,7 +24,7 @@ internal fun profileBackControl(tree: PageTree): ScreenBounds? {
     val visible = tree.visible
     val profileHeader = visible.any { it.id == "appbar_layout" || it.id == "personal_root_image" }
     return visible.singleOrNull { e ->
-        tree.usable(e) && e.node.clickable &&
+        tree.usable(e) &&
             e.kind == "ImageView" && e.id == "iv_back" &&
             (profileHeader || e.ancestor("rl_toolbar"))
     }?.node?.bounds
@@ -145,7 +145,6 @@ internal fun profileViewport(surface: ProfileSurface): ScreenBounds? {
     val containers = t.visible.filter {
         it.below(pager) &&
             it.kind == "RecyclerView" &&
-            it.node.scrollable &&
             it.node.enabled &&
             pager.node.bounds
                 .contains(it.node.bounds)
@@ -205,7 +204,10 @@ internal class ProfileResult(
 }
 
 /** Positive profile-tab evidence from the real tabs hierarchy, not the text node's coordinates. */
-internal data class PersonalTab(val count: Int, val bounds: ScreenBounds?, val selected: Boolean)
+internal data class PersonalTab(val label: String, val bounds: ScreenBounds?, val selected: Boolean) {
+    val count: Int? get() = Regex("""^动态\s*(\d*)$""").matchEntire(label)?.groupValues?.get(1)
+        ?.let { if (it.isEmpty()) 0 else it.toIntOrNull() }
+}
 
 private fun profileTabTitles(surface: ProfileSurface): Pair<Entry, List<Entry>>? {
     val tree = surface.tree
@@ -240,14 +242,12 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
     val tree = surface.tree
     val (tabs, titles) = profileTabTitles(surface) ?: return null
     val title = titles.singleOrNull { it.label().startsWith("动态") } ?: return null
-    val value = Regex("""^动态\s*(\d*)$""").matchEntire(title.label())?.groupValues?.get(1) ?: return null
-    val count = if (value.isEmpty()) 0 else value.toIntOrNull() ?: return null
     val tabsForTitle = tree.visible.filter { it.below(tabs) && title.below(it) && it.kind.endsWith("Tab") }
     val tab = tabsForTitle.singleOrNull() ?: return null
     val bounds = tab.node.bounds.takeIf {
-        tab.node.clickable && tree.usable(tab) && tabs.node.bounds.contains(it)
+        tree.usable(tab) && tabs.node.bounds.contains(it)
     }
-    return PersonalTab(count, bounds, tab.node.selected || title.node.selected)
+    return PersonalTab(title.label(), bounds, tab.node.selected || title.node.selected)
 }
 
 internal fun profileAboutTab(surface: ProfileSurface): ScreenBounds? {
@@ -255,7 +255,7 @@ internal fun profileAboutTab(surface: ProfileSurface): ScreenBounds? {
     val (tabs, titles) = profileTabTitles(surface) ?: return null
     val title = titles.singleOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
     return tree.visible.singleOrNull { it.below(tabs) && title.below(it) &&
-        it.kind.endsWith("Tab") && it.node.clickable && tree.usable(it) &&
+        it.kind.endsWith("Tab") && tree.usable(it) &&
         tabs.node.bounds.contains(it.node.bounds) }?.node?.bounds
 }
 
@@ -406,12 +406,12 @@ internal class ProfileTransaction(
                         accepted = profileShell(sample, requireText = false)?.takeIf(::sameProfile)
                         accepted != null
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    val tab = personalDynamicTab(checkNotNull(accepted))
-                    if (tab == null || tab.count <= 10) {
+                    val count = personalDynamicTab(checkNotNull(accepted))?.count
+                    if (count == null || count <= 10) {
                         dynamicDone = true
                     } else {
                         val child = PersonalDynamicTransaction(
-                            runtime, tab.count, profileWindow!!, ::sameProfile, createDetail
+                            runtime, count, profileWindow!!, ::sameProfile, createDetail
                         )
                         val granted = runtime.authorizeChild(auth, page.version, child) { _, result ->
                             dynamicResult = result
