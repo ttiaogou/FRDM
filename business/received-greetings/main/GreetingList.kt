@@ -181,7 +181,7 @@ internal class GreetingList(
             }
             val back = back(toolbar)
             val rows = list.children.mapNotNull { holder ->
-                if (!holder.kind("ViewGroup") || !holder.clickable || !holder.visibleToUser ||
+                if (!holder.kind("ViewGroup") || !holder.visibleToUser ||
                     !holder.bounds.overlaps(list.bounds)) return@mapNotNull null
                 // Do not enter nested recommendation/card lists.
                 val fields = holder.nodes().toList()
