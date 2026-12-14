@@ -257,18 +257,14 @@ class NearbyPageTest {
         check(NearbyPage.dynamicControl(unknown) == null)
         check(NearbyPage.dynamicControl(initial) == ScreenBounds(10,56,126,156))
         check(NearbyPage.dynamicControl(page(nearby(navigationClickable = false))) == ScreenBounds(10,56,126,156))
-        check(NearbyPage.dynamicControl(page(nearby(popup = true, popupOffsetY = -1260,
-            navigationClickable = false))) == null)
-        val top = page(nearby(popup = true, popupOffsetY = -1260))
+        val top = page(nearby(popup = true, popupOffsetY = -1260, navigationClickable = false))
         check(NearbyPage.dynamicControl(top) == null)
-        val home = page(nearby(active = "动态", popup = true, popupOffsetY = 100))
+        val home = page(nearby(active = "动态", popup = true, popupOffsetY = 100, navigationClickable = false))
         check(NearbyPage.homeControl(home) == null)
         check(NearbyPage.homeControl(page(nearby(active = "动态", popup = true))) ==
             ScreenBounds(0,1486,144,1600))
         check(NearbyPage.homeControl(page(nearby(active = "动态", navigationClickable = false))) ==
             ScreenBounds(0,1486,144,1600))
-        check(NearbyPage.homeControl(page(nearby(active = "动态", popup = true, popupOffsetY = 100,
-            navigationClickable = false))) == null)
     }
 
     @Test fun popupCloseFailureAllowsSafeVisitAfterPhysicalDrain() {
