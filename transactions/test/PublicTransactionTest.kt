@@ -45,12 +45,12 @@ class PublicTransactionTest {
         selected = selected, canScrollForward = forward, canScrollBackward = backward)
     private fun page(root: NodeSnapshot) = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
         WindowSnapshot(1, MOMO, 1, screen, true, true), 1, root, 1)
-    private fun profile(vararg fields: NodeSnapshot): PageSnapshot {
+    private fun profile(vararg fields: NodeSnapshot, scroll: Boolean = true): PageSnapshot {
         val back = node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
         val header = node("collapsingToolbarLayout", "FrameLayout", children = listOf(
             node("toolbar_id", "ViewGroup", children = listOf(node("rl_toolbar", "RelativeLayout", children = listOf(back))))))
         val bar = node("appbar_layout", "LinearLayout", children = listOf(header, node("tabs", "HorizontalScrollView")))
-        val list = node("", "RecyclerView", ScreenBounds(0, 240, 400, 800), scroll = true,
+        val list = node("", "RecyclerView", ScreenBounds(0, 240, 400, 800), scroll = scroll,
             children = fields.toList())
         val root = node("root_layout", "ViewGroup", children = listOf(bar,
             node("pagertabcontent", "ViewPager", children = listOf(list))))
@@ -145,6 +145,7 @@ class PublicTransactionTest {
         val surface = checkNotNull(profileSurface(profile(fixed)))
         assertNull(profileId(surface).value)
         assertEquals(ScreenBounds(0, 240, 400, 620), profileViewport(surface))
+        assertEquals(profileViewport(surface), profileViewport(checkNotNull(profileSurface(profile(fixed, scroll = false)))))
         assertNull(profileSurface(page(node("pagertabcontent", "ViewPager"))))
     }
 
@@ -155,7 +156,7 @@ class PublicTransactionTest {
         val flattened = page(node("", "FrameLayout", children = listOf(
             node("appbar_layout", "LinearLayout"),
             node("tabs", "HorizontalScrollView"),
-            node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
+            node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60))
         )))
         assertNotNull(profileSurface(flattened))
         assertEquals(ScreenBounds(10, 10, 50, 60), profileBackControl(checkNotNull(PageTree.read(flattened))))
