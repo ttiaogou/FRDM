@@ -68,7 +68,7 @@ private fun scrollDecision(
     val available = if (direction == VerticalSwipeDirection.UP) inbox.list.canScrollForward
     else inbox.list.canScrollBackward
     val b = inbox.scrollRegion ?: return Decision.Deferred("SCROLL_REGION_UNAVAILABLE")
-    return if (available == true || available == null && inbox.list.scrollable) Decision.Scroll(direction, b)
+    return if (available != false) Decision.Scroll(direction, b)
     else Decision.Deferred("SCROLL_CAPABILITY_UNCONFIRMED")
 }
 
