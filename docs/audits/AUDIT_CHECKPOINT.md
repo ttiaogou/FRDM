@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 页面证据 S07｜消息原生同样本基础扫描（候选 CI_PENDING）
+
+- 继承 S06 固定 `3d6366c02f9e09252c21f6ba09ea5afeaf038d0b` / CI49197765913 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）。S01–S06 工程验证通过；真实物理采集、解析耗时、独立轮询必要性及设备证据仍待 E1。
+- 根因：MomoMessages.chatPageStructure 与 parse 对同一 PageSnapshot 各自基础 scan；ChatSurface 的惰性消息及 MessageTransaction.frame 在已获会话证明后重读。原 ChatPageStructure 携带本次不可变样本的按需原生解析，原 MessageParser.parse 消费精确对象的基础 scan，ConversationProof 传递同一结构证据；其他样本沿原扫描。不使结构读取依赖正文、OCR 或编辑器，保留原行范围、方向、身份、数据所有权、OCR像素绑定与两次独立真实回执；R07原nativeObservation及ready同页派发保护不变。不新增跨样本缓存、模块、管理器、恢复或授权。
+- 原 MessageParserTest / PublicTransactionTest 原位增加根遍历单次/双次正控制、同元数据不同对象重新扫描、正文缺证仍拒绝和真实会话锚点消费；原 MessageTransactionTest worker 夹具消费原结构并保留发送、未知恢复及独立回执断言。未增加测试名或文件，不改工作流或 main。候选 CI_PENDING，设备 NOT_RUN。
+
 ## 页面证据 S06｜公共动态详情同样本解析（候选 CI_PENDING）
 
 - 继承 S05 固定 `d1060d0400cd9c75d8d1ff3fd2f7bb10bd7524de` / CI49196762857 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）。S01–S05 工程验证通过，剩余独立轮询必要性、实际采集及解析性能收益、设备证据尚未核销。

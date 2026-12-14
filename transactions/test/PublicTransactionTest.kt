@@ -1009,7 +1009,25 @@ class PublicTransactionTest {
         // Ordinary message changes do not revoke an established same-window target.
         // Neither a different title nor a different window proves a write.
         assertTrue(surface.matchesMessageTarget("目标", 1))
-        val original = checkNotNull(chatSurface(chat(false)))
+        val originalPage = chat(false)
+        class CountedChatChildren(private val original: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+            var traversals = 0
+                private set
+            override val size get() = original.size
+            override fun get(index: Int) = original[index]
+            override fun iterator(): Iterator<NodeSnapshot> {
+                traversals++
+                return original.iterator()
+            }
+        }
+        val countedChat = CountedChatChildren(originalPage.nodes.children)
+        NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }
+            .set(originalPage.nodes, countedChat)
+        val beforeChat = countedChat.traversals
+        val original = checkNotNull(chatSurface(originalPage))
+        assertEquals(beforeChat + 1, countedChat.traversals)
+        assertTrue(original.anchors.isNotEmpty())
+        assertEquals(beforeChat + 1, countedChat.traversals)
         assertEquals(ScreenBounds(12, 112, 68, 168), original.peerAvatar())
         fun partialChat(omitBody: Boolean): PageSnapshot {
             val full = chat(false)

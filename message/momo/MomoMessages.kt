@@ -151,10 +151,12 @@ internal object MomoMessages {
         }?.let {
             it.text?.trim()?.takeIf { text -> text.isNotBlank() } ?: it.contentDescription?.trim().orEmpty()
         }
-        return ChatPageStructure(label, atLatest)
+        return ChatPageStructure(label, atLatest, page) { parse(page, all) }
     }
 
-    fun parse(page: PageSnapshot): MessageObservation {
+    fun parse(page: PageSnapshot): MessageObservation = parse(page, null)
+
+    private fun parse(page: PageSnapshot, scanned: Scan?): MessageObservation {
         val observation = MessageObservationId(
             page.generation.value, page.version, page.connectionGeneration,
             page.configurationGeneration, page.window.windowId, page.windowRevision, page.capturedAtMillis
@@ -168,7 +170,7 @@ internal object MomoMessages {
         ) = MessageObservation(observation, candidate, status, bounds, frozen(rows))
         if (page.window.packageName != "com.immomo.momo" || !page.window.isActive || !good(page.window.bounds))
             return result(false, ObservationStatus.NOT_CHAT)
-        val all = scan(page)
+        val all = scanned ?: scan(page)
         if (!all.complete) return result(false, ObservationStatus.TRUNCATED)
         val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
 

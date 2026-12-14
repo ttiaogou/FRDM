@@ -593,7 +593,9 @@ class MessageTransactionTest {
             val target = object : MessageTarget {
                 override val scope = proof.scope
                 override fun matches(page: PageSnapshot) = page.window.windowId == initial.window.windowId
-                override fun prove(page: PageSnapshot) = proof.takeIf { matches(page) }
+                override fun prove(page: PageSnapshot) = proof.takeIf { matches(page) }?.let {
+                    ConversationProof(it.scope, it.directChat, it.atLatest, MessageParser.chatPageStructure(page))
+                }
             }
             val ocr = java.lang.reflect.Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
                 arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("native rows must not invoke OCR") } as OcrRecognition

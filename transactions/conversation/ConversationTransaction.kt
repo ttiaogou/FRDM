@@ -90,10 +90,11 @@ internal fun normalizedName(text: String) = Normalizer.normalize(text.trim(), No
 internal class ChatSurface(
     private val page: PageSnapshot,
     val title: String?,
-    val atLatest: Boolean
+    val structure: ChatPageStructure
 ) {
+    val atLatest get() = structure.atLatest
     val windowId get() = page.window.windowId
-    private val messages by lazy { MessageParser.parse(page) }
+    private val messages by lazy { MessageParser.parse(page, structure) }
 
     fun peerAvatar(): ScreenBounds? {
         // Use the parser's exact same-root incoming ownership. Never choose the other side
@@ -158,7 +159,7 @@ internal fun chatSurface(page: PageSnapshot): ChatSurface? {
     val name = structure.title?.let(::normalizedName)?.let {
         if (it.startsWith("与") && it.endsWith("对话")) it.removePrefix("与").removeSuffix("对话").trim() else it
     }?.takeIf { it.isNotBlank() }
-    return ChatSurface(page, name, structure.atLatest)
+    return ChatSurface(page, name, structure)
 }
 
 enum class ConversationOutcome { SENT, ALREADY_COMPLETED, NO_REPLY, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }
@@ -474,7 +475,7 @@ internal class ConversationTransactionImpl(
                             override fun matches(page: PageSnapshot) = current(page) != null
 
                             override fun prove(page: PageSnapshot) =
-                                current(page)?.let { ConversationProof(scope, true, it.atLatest) }
+                                current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
                         }
                         val child = createMessage(target)
                         val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->

@@ -167,11 +167,17 @@ class MessageObservation internal constructor(
         rows.drop(rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed } + 1)
 }
 
-/** Structural facts from one detached chat-page scan; not contact identity or write permission. */
+/** Structural facts from one detached chat-page scan; not contact identity or write permission.
+ * Native rows are computed only on demand, from the exact same sample. */
 class ChatPageStructure internal constructor(
     val title: String?,
-    val atLatest: Boolean
-)
+    val atLatest: Boolean,
+    private val sample: PageSnapshot,
+    private val parseNative: () -> MessageObservation
+) {
+    internal fun nativeFor(page: PageSnapshot): MessageObservation? =
+        if (page === sample) parseNative() else null
+}
 
 /** Read-only shared entry for the current Momo implementation.
  * Caller supplies the actual authorized runtime observation, with page text opted in when needed.
@@ -181,7 +187,8 @@ object MessageParser {
     /** Page structure only: no message-row parsing, OCR or input readiness. */
     fun chatPageStructure(page: PageSnapshot): ChatPageStructure? = MomoMessages.chatPageStructure(page)
 
-    fun parse(page: PageSnapshot): MessageObservation = MomoMessages.parse(page)
+    fun parse(page: PageSnapshot, structure: ChatPageStructure? = null): MessageObservation =
+        structure?.nativeFor(page) ?: MomoMessages.parse(page)
 
     /** Worker-thread read using the existing process OcrRecognition. Caller confirms the conversation;
      * capture is requested only for OCR-needed rows in the structurally proven suffix. */
@@ -194,8 +201,9 @@ object MessageParser {
         onRecognition: ((Int, String) -> Unit)? = null,
         reuseIncomingOnly: Boolean = false,
         receiptBoundary: MessageObservation? = null,
+        structure: ChatPageStructure? = null,
         callerCurrent: () -> Boolean
-    ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, previous,
+    ): MessageObservation = MessageVisualOcr.complete(parse(page, structure), page, runtime, authorization, ocr, previous,
         callerCurrent, onRecognition, reuseIncomingOnly, receiptBoundary)
 
     /** Read the already-proven outgoing image's status icon through the existing capture capability. */
