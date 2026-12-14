@@ -438,9 +438,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                     AccessibilityReadResult.Success(null)
                 } else {
                     var selected: WindowSnapshot? = null
-                    val sampled = query.nodeSnapshot(expected.windowId, includeText, CapturePurpose.BUSINESS) {
-                        selected = it
-                    }
+                    val sampled = query.nodeSnapshot(expected.windowId, includeText, CapturePurpose.BUSINESS,
+                        onWindowSelected = { selected = it })
                     if (sampled is AccessibilityReadResult.Rejected) return@read sampled
                     if (selected != expected) return@read AccessibilityReadResult.Rejected(
                         ReadRejection.STALE, queryStage = QueryStage.WINDOW_SELECTION.name
