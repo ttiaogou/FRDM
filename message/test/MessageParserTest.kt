@@ -11,8 +11,13 @@ import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.message.separation.ContentSeparation
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.ContentSemantics
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.RuntimeGeneration
+import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.accessibility.api.AccessibilityAuthorization
+import com.freedom.accessibility.api.AccessibilityStatus
+import com.freedom.accessibility.api.AccessibilityTarget
+import com.freedom.accessibility.api.CapturePurpose
+import com.freedom.accessibility.api.PageSnapshot
+import java.lang.reflect.Proxy
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -31,8 +36,10 @@ class MessageParserTest {
         val list = node("message_chat_recycler_view", listBounds, listClass, children = rows)
         val avatar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
         val root = node("", full, children = listOf(avatar, list) + extra)
-        return PageSnapshot(version, RuntimeGeneration(1), 1, 1,
-            WindowSnapshot(1, packageName, 1, full, true, true), version * 100L, root, version, partial)
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget(packageName), 1, 1, true, windowRevision = version)
+        return PageSnapshot(WindowSnapshot(1, packageName, 1, full, true, true), root,
+            version, version * 100L, status, status, partial)
     }
     private fun row(y: Int = 120, text: String? = "你好", hint: String = "",
                     marks: List<String> = listOf("message_iv_avatar_container"), x: Int = 100,
@@ -68,6 +75,43 @@ class MessageParserTest {
         assertTrue(stale.rows.isEmpty())
         assertFalse(stale.structureComplete)
         assertNull(native.captureFailure)
+
+        // Exercise the actual direct screenshot entry without constructing a fake successful image.
+        val sample = page(listOf(row(text = null)))
+        val region = ScreenBounds(10, 120, 30, 140)
+        var captures = 0
+        var stopped = false
+        var status = sample.finishedStatus
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
+            when (method.name) {
+                "status" -> status
+                "captureWindow" -> {
+                    captures++
+                    assertEquals(sample.window, args[0])
+                    assertEquals(sample.finishedStatus, args[1])
+                    assertEquals(region, args[2])
+                    assertEquals(CapturePurpose.BUSINESS, args[3])
+                    @Suppress("UNCHECKED_CAST")
+                    val current = args[5] as () -> Boolean
+                    assertTrue(current())
+                    stopped = true
+                    assertFalse(current())
+                    rejection
+                }
+                else -> throw AssertionError(method.name)
+            }
+        } as AccessibilityClient
+        assertEquals(MessageParser.ImageStatus.UNKNOWN,
+            MessageParser.imageStatus(sample, platform, region, true) { !stopped })
+        assertEquals(1, captures)
+        assertEquals(MessageParser.ImageStatus.UNKNOWN,
+            MessageParser.imageStatus(sample, platform, region, true) { !stopped })
+        stopped = false
+        status = status.copy(windowRevision = status.windowRevision + 1)
+        assertEquals(MessageParser.ImageStatus.UNKNOWN,
+            MessageParser.imageStatus(sample, platform, region, true) { !stopped })
+        assertEquals(1, captures)
     }
 
     @Test fun rejectsWrongApplicationDuplicateListAndPartialObservation() {
@@ -97,7 +141,7 @@ class MessageParserTest {
                     contentDescriptionRead = field)
             }
             return original.copy(nodes = copy(original.nodes, -1), partialReason = ReadRejection.BUDGET_FIELD,
-                windowRevisionAfterCapture = original.windowRevision, windowRevisionAtDeliveryCheck = original.windowRevision)
+                finishedStatus = original.sampledStatus)
         }
         val good = sample("decoration")
         class CountedChildren(private val backingNodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
@@ -147,7 +191,7 @@ class MessageParserTest {
         assertNull(MessageParser.chatPageStructure(sample("chat_user_name"))?.title)
         assertNull(MessageParser.chatPageStructure(sample("decoration", unknownId = true)))
         assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(
-            good.copy(windowRevisionAtDeliveryCheck = good.windowRevision + 1)).status)
+            good.copy(finishedStatus = good.finishedStatus.copy(windowRevision = good.sampledStatus.windowRevision + 1))).status)
     }
 
     @Test fun completeLargeChatPageIsNotTruncatedAgainByTheParser() {
@@ -402,12 +446,14 @@ class MessageParserTest {
     }
 
     @Test fun completeOcrReuseRequiresExactFreshPixelsAndScope() {
+        val scope = Any()
+        fun scoped(page: PageSnapshot) = MessageParser.parse(page).inRecognitionScope(scope)
         // Synthetic non-message decoration removal: the node tree and revision change,
         // while the message row remains the same. Pixels still require their own proof.
         val decoration = node("easteregg_view", ScreenBounds(900, 10, 980, 70),
             "android.widget.ImageView")
-        val first = MessageParser.parse(page(listOf(row(text = null)), extra = listOf(decoration)))
-        val fresh = MessageParser.parse(page(listOf(row(text = null)), version = 2))
+        val first = scoped(page(listOf(row(text = null)), extra = listOf(decoration)))
+        val fresh = scoped(page(listOf(row(text = null)), version = 2))
         assertNotEquals(first.id.revision, fresh.id.revision)
         assertEquals(first.id.windowId, fresh.id.windowId)
         assertEquals(first.rows.single().visualIdentity, fresh.rows.single().visualIdentity)
@@ -416,9 +462,10 @@ class MessageParserTest {
         val fingerprint = MessageVisualOcr.cropDigest(image, true)
         val result = ContentSeparation.project(image, listOf(line("你好", ScreenBounds(4, 4, 70, 20))))
         val recognized = MessageVisualOcr.update(first.rows.single(), result, fingerprint)
-        fun previous(candidate: MessageRow = recognized, id: MessageObservationId = first.id) =
+        fun previous(candidate: MessageRow = recognized, id: MessageObservationId = first.id,
+                     recognitionScope: Any? = scope) =
             MessageObservation(id, true, ObservationStatus.COMPLETE, first.listBounds,
-                listOf(candidate), OcrBatchStatus.COMPLETE)
+                listOf(candidate), OcrBatchStatus.COMPLETE, recognitionScope = recognitionScope)
         val reasons = mutableListOf<String>()
         fun reuse(old: MessageObservation? = previous(), hash: String = fingerprint,
                   current: MessageObservation = fresh) =
@@ -441,16 +488,22 @@ class MessageParserTest {
         assertNull(reuse(hash = MessageVisualOcr.cropDigest(image, false)))
         assertEquals("OCR_REUSE_PIXELS_CHANGED", reasons.last())
         assertNull(reuse(hash = MessageVisualOcr.cropDigest(pixels(w = 40, h = 80), true)))
-        for (id in listOf(first.id.copy(generation = 9), first.id.copy(connection = 9),
+        assertNull(reuse(previous(recognitionScope = Any())))
+        assertEquals("OCR_REUSE_SCOPE_CHANGED", reasons.last())
+        assertNull(reuse(previous(recognitionScope = null)))
+        assertEquals("OCR_REUSE_SCOPE_CHANGED", reasons.last())
+        assertNull(reuse(current = MessageParser.parse(page(listOf(row(text = null)), version = 2))))
+        assertEquals("OCR_REUSE_SCOPE_CHANGED", reasons.last())
+        for (id in listOf(first.id.copy(connection = 9),
             first.id.copy(configuration = 9), first.id.copy(windowId = 9))) {
             assertNull(reuse(previous(id = id)))
             assertEquals("OCR_REUSE_SCOPE_CHANGED", reasons.last())
         }
-        val moved = MessageParser.parse(page(listOf(row(y = 220, text = null)), version = 2))
+        val moved = scoped(page(listOf(row(y = 220, text = null)), version = 2))
         assertNotEquals(first.rows.single().visualIdentity, moved.rows.single().visualIdentity)
         assertNotEquals(first.rows.single().ocrRegion, moved.rows.single().ocrRegion)
         assertSame(result.evidence, checkNotNull(reuse(current = moved)).evidence)
-        val shifted = MessageParser.parse(page(listOf(row(text = "新行"), row(y = 320, text = null)), version = 2))
+        val shifted = scoped(page(listOf(row(text = "新行"), row(y = 320, text = null)), version = 2))
         val shiftedRow = shifted.rows.last()
         assertNotEquals(recognized.rowIndex, shiftedRow.rowIndex)
         assertNotEquals(recognized.visualIdentity, shiftedRow.visualIdentity)
@@ -474,15 +527,16 @@ class MessageParserTest {
             result
         })
         assertEquals(1, shiftedCalls)
-        val twoRows = MessageParser.parse(page(listOf(row(text = null), row(y = 220, text = null))))
+        val twoRows = scoped(page(listOf(row(text = null), row(y = 220, text = null))))
         val ambiguous = MessageObservation(twoRows.id, true, ObservationStatus.COMPLETE, twoRows.listBounds,
-            twoRows.rows.map { MessageVisualOcr.update(it, result, fingerprint) }, OcrBatchStatus.COMPLETE)
+            twoRows.rows.map { MessageVisualOcr.update(it, result, fingerprint) }, OcrBatchStatus.COMPLETE,
+            recognitionScope = scope)
         assertNull(reuse(ambiguous, current = shifted))
         assertEquals("OCR_REUSE_AMBIGUOUS_ROW", reasons.last())
-        val unproven = MessageParser.parse(page(listOf(row(text = null, marks = emptyList())), version = 2))
+        val unproven = scoped(page(listOf(row(text = null, marks = emptyList())), version = 2))
         assertNull(reuse(current = unproven))
         assertEquals("OCR_REUSE_STRUCTURE_UNPROVEN", reasons.last())
-        val outgoing = MessageParser.parse(page(listOf(row(text = null,
+        val outgoing = scoped(page(listOf(row(text = null,
             marks = listOf("message_layout_avatarcontainer"))), version = 2))
         assertNull(reuse(current = outgoing))
         assertEquals("OCR_REUSE_LOCAL_EVIDENCE_UNPROVEN", reasons.last())
@@ -500,14 +554,15 @@ class MessageParserTest {
         // before a uniquely identified native text anchor.
         val oldOutgoing = row(text = null, marks = listOf("message_layout_avatarcontainer"))
         val nativeAnchor = row(y = 220, text = "唯一尾锚")
-        val oldNative = MessageParser.parse(page(listOf(oldOutgoing, nativeAnchor)))
-        val currentNative = MessageParser.parse(page(listOf(oldOutgoing, nativeAnchor,
+        val oldNative = scoped(page(listOf(oldOutgoing, nativeAnchor)))
+        val currentNative = scoped(page(listOf(oldOutgoing, nativeAnchor,
             row(y = 320, text = null, marks = listOf("message_layout_avatarcontainer"))), version = 2))
         val prefix = MessageVisualOcr.oldReceiptPrefix(currentNative, oldNative)
         assertEquals(setOf(currentNative.rows.first().rowIndex), prefix)
+        assertTrue(MessageVisualOcr.oldReceiptPrefix(currentNative, oldNative.inRecognitionScope(Any())).isEmpty())
         val recognizedOld = MessageObservation(oldNative.id, true, ObservationStatus.COMPLETE,
             oldNative.listBounds, listOf(MessageVisualOcr.update(oldNative.rows.first(), result, fingerprint),
-                oldNative.rows.last()), OcrBatchStatus.COMPLETE)
+                oldNative.rows.last()), OcrBatchStatus.COMPLETE, recognitionScope = scope)
         var reusedReceipt = false
         val oldRow = currentNative.rows.first()
         MessageVisualOcr.projectCurrent(currentNative, oldRow, recognizedOld, fingerprint,
@@ -526,7 +581,7 @@ class MessageParserTest {
         assertEquals(2, receiptOcrCalls)
         assertTrue(MessageVisualOcr.update(oldRow, result, fingerprint, recognitionReused = true).recognitionReused)
         assertFalse(MessageVisualOcr.update(newRow, result, fingerprint).recognitionReused)
-        val repeatedAnchor = MessageParser.parse(page(listOf(oldOutgoing, nativeAnchor,
+        val repeatedAnchor = scoped(page(listOf(oldOutgoing, nativeAnchor,
             row(y = 320, text = "唯一尾锚")), version = 2))
         assertTrue(MessageVisualOcr.oldReceiptPrefix(repeatedAnchor, oldNative).isEmpty())
         assertTrue(MessageVisualOcr.oldReceiptPrefix(currentNative, null).isEmpty())
@@ -581,8 +636,8 @@ class MessageParserTest {
         // independently prove identical pixels, direction and scope.
         val roundTwo = MessageObservation(fresh.id, true, ObservationStatus.COMPLETE,
             fresh.listBounds, listOf(MessageVisualOcr.update(fresh.rows.single(), result, fingerprint)),
-            OcrBatchStatus.COMPLETE)
-        val roundThree = MessageParser.parse(page(listOf(row(text = null)), version = 3))
+            OcrBatchStatus.COMPLETE, recognitionScope = scope)
+        val roundThree = scoped(page(listOf(row(text = null)), version = 3))
         var retryCalls = 0
         val continued = MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
             roundTwo, fingerprint, onFact = { reasons += it }) {
@@ -608,7 +663,7 @@ class MessageParserTest {
         })
         assertEquals(1, retryCalls)
         val stale = MessageObservation(fresh.id, true, ObservationStatus.STALE,
-            fresh.listBounds, emptyList(), OcrBatchStatus.STALE)
+            fresh.listBounds, emptyList(), OcrBatchStatus.STALE, recognitionScope = scope)
         assertNull(MessageVisualOcr.reusableProjection(roundThree, roundThree.rows.single(), stale, fingerprint))
     }
 
@@ -715,8 +770,9 @@ class MessageParserTest {
             node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView"),
             node("message_chat_recycler_view", list, "androidx.recyclerview.widget.RecyclerView", children = rows)
         ))
-        val sample = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
-            WindowSnapshot(1, "com.immomo.momo", 1, window, true, true), 100L, root, 1)
+        val sample = page(emptyList()).let {
+            it.copy(window = it.window.copy(bounds = window), nodes = root)
+        }
         val result = MessageParser.parse(sample)
         assertEquals(ObservationStatus.COMPLETE, result.status)
         assertTrue(result.structureComplete)

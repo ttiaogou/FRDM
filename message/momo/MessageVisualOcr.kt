@@ -2,6 +2,7 @@ package com.freedom.message.momo
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.*
@@ -11,16 +12,14 @@ import com.freedom.message.momo.MomoMessages.contains
 import com.freedom.message.momo.MomoMessages.digest
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrLineResult
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.CaptureRuntime
-import com.freedom.runtime.api.OperationAuthorization
+import com.freedom.accessibility.api.PageSnapshot
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Collections
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/** Authorized crop and recognition adapter; interpretation belongs to ContentSeparation. */
+/** Current platform crop and recognition adapter; interpretation belongs to ContentSeparation. */
 internal object MessageVisualOcr {
     private const val MAX_TARGETS = 20
     private const val BATCH_MS = 60_000L
@@ -35,9 +34,9 @@ internal object MessageVisualOcr {
     fun complete(
         native: MessageObservation,
         page: PageSnapshot,
-        runtime: CaptureRuntime,
-        authorization: OperationAuthorization,
+        accessibility: AccessibilityClient,
         ocr: OcrRecognition,
+        diagnosticScope: () -> String,
         previous: MessageObservation?,
         callerCurrent: () -> Boolean,
         onRecognition: ((Int, String) -> Unit)?,
@@ -51,7 +50,7 @@ internal object MessageVisualOcr {
         val oldPrefix = if (reuseIncomingOnly) oldReceiptPrefix(native, receiptBoundary) else emptySet()
         fun current() =
             try {
-                callerCurrent() && runtime.isPageCurrent(authorization, page)
+                callerCurrent() && page.isCurrent(accessibility.status())
             } catch (_: RuntimeException) {
                 false
             }
@@ -60,7 +59,8 @@ internal object MessageVisualOcr {
         if (candidates.isEmpty()) return native
         val deadline = SystemClock.elapsedRealtime() + BATCH_MS
         val list = native.listBounds ?: return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
-        val frame = when (val captured = runtime.capturePage(authorization, page, list)) {
+        val frame = when (val captured = accessibility.captureWindow(page.window, page.finishedStatus, list,
+            isCurrent = ::current)) {
             is AccessibilityReadResult.Success -> captured.value
             is AccessibilityReadResult.Rejected -> return captureFailed(native, candidates, captured, current())
             is AccessibilityReadResult.Partial -> {
@@ -110,15 +110,16 @@ internal object MessageVisualOcr {
                 val projection = try {
                     val full = ScreenBounds(0, 0, crop.width, crop.height)
                     fun recognize(rect: ScreenBounds): List<OcrLineResult> {
-                        check(SystemClock.elapsedRealtime() < deadline)
+                        check(current() && SystemClock.elapsedRealtime() < deadline)
                         val image = if (rect == full) crop else
                             Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
-                            val correlation = listOf("message", native.id.generation, native.id.version, row.rowIndex).joinToString("-")
+                            val correlation = listOf("message", native.id.connection, native.id.configuration,
+                                native.id.version, row.rowIndex).joinToString("-")
                             fact(row.rowIndex, if (rect == full) "OCR_REQUEST_FULL" else "OCR_REQUEST_REGION")
                             return ocr.recognize(
                                 image, correlationId = correlation,
-                                requestDeadlineElapsedMs = deadline, diagnosticScope = { authorization.diagnosticWaitScope }
+                                requestDeadlineElapsedMs = deadline, diagnosticScope = diagnosticScope
                             )
                         } finally {
                             if (image !== crop) image.recycle()
@@ -214,7 +215,8 @@ internal object MessageVisualOcr {
      * No anchor or a changed scope preserves the original outgoing recognition. */
     internal fun oldReceiptPrefix(current: MessageObservation, boundary: MessageObservation?): Set<Int> {
         val old = boundary?.nativeObservation ?: return emptySet()
-        if (old.id.generation != current.id.generation || old.id.connection != current.id.connection ||
+        if (current.recognitionScope == null || old.recognitionScope !== current.recognitionScope ||
+            old.id.connection != current.id.connection ||
             old.id.configuration != current.id.configuration || old.id.windowId != current.id.windowId ||
             old.id.version >= current.id.version || !old.structureComplete && old.structurallyProvenSuffix.isEmpty())
             return emptySet()
@@ -279,7 +281,7 @@ internal object MessageVisualOcr {
         }
         if (previous == null) return rejected("OCR_REUSE_NO_PREVIOUS")
         if (previous.ocrStatus == OcrBatchStatus.STALE) return rejected("OCR_REUSE_PREVIOUS_STALE")
-        if (previous.id.generation != native.id.generation ||
+        if (native.recognitionScope == null || previous.recognitionScope !== native.recognitionScope ||
             previous.id.connection != native.id.connection ||
             previous.id.configuration != native.id.configuration ||
             previous.id.windowId != native.id.windowId
@@ -358,18 +360,21 @@ internal object MessageVisualOcr {
 
 
     /** A bounded local status crop; no OCR request or separate capture owner. */
-    internal fun imageStatus(page: PageSnapshot, runtime: CaptureRuntime, authorization: OperationAuthorization,
-                             region: ScreenBounds, clickable: Boolean): MessageParser.ImageStatus {
+    internal fun imageStatus(page: PageSnapshot, accessibility: AccessibilityClient,
+                             region: ScreenBounds, clickable: Boolean, callerCurrent: () -> Boolean): MessageParser.ImageStatus {
         val unknown = MessageParser.ImageStatus.UNKNOWN
+        fun current() = callerCurrent() && page.isCurrent(accessibility.status())
+        if (!current()) return unknown
         if (!contains(page.window.bounds, region) || region.right - region.left > 160 ||
             region.bottom - region.top > 160) return unknown
-        val frame = when (val result = runtime.capturePage(authorization, page, region)) {
+        val frame = when (val result = accessibility.captureWindow(page.window, page.finishedStatus, region,
+            isCurrent = ::current)) {
             is AccessibilityReadResult.Success -> result.value
             is AccessibilityReadResult.Partial -> { result.value.close(); return unknown }
             is AccessibilityReadResult.Rejected -> return unknown
         }
         frame.use {
-            if (!contains(frame.bounds, region) || !runtime.isPageCurrent(authorization, page)) return unknown
+            if (!contains(frame.bounds, region) || !current()) return unknown
             val mapped = pixelRegion(frame.sourceBounds, frame.sourceWidth, frame.sourceHeight, region) ?: return unknown
             val box = ScreenBounds(mapped.left - frame.pixelLeft, mapped.top - frame.pixelTop,
                 mapped.right - frame.pixelLeft, mapped.bottom - frame.pixelTop)
@@ -379,7 +384,7 @@ internal object MessageVisualOcr {
             if (width > 160 || height > 160) return unknown
             val pixels = IntArray(width * height)
             frame.bitmap.getPixels(pixels, 0, width, box.left, box.top, width, height)
-            return if (runtime.isPageCurrent(authorization, page)) classifyImageStatus(pixels, clickable) else unknown
+            return if (current()) classifyImageStatus(pixels, clickable) else unknown
         }
     }
 

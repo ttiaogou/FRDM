@@ -1,5 +1,9 @@
 # Main 检查点
 
+## 独立去中心化｜03B 现有工具直接调用：消息截图与OCR（候选，未验收）
+
+- 03B 消息截图/OCR（候选）：MessageParser/MessageVisualOcr 直接用 AccessibilityClient.captureWindow(page.window, page.finishedStatus, region)，以真实平台新鲜度与调用事务取消条件贯穿捕获和识别。保持既有截图失败事实、原始像素/来源摘要、局部几何、OCR时限、接收/发送方向、唯一锚及独立回执保护。原生 MessageObservationId 仍仅持平台事实；仅本次识别结果携带调用事务提供的局部引用身份，用于证据复用隔离，不是授权、注册或共享状态。跨任务/未绑定、连接/配置/窗口变化均拒绝复用；诊断标识仅用于既有OCR事实。原消息测试原位迁移真实平台事实夹具、跨任务反例及截图拒绝/取消调用反例，测试名称与门禁不改。03A CI49420709459 证实 input 生产、测试编译及测试任务通过，全仓失败仅 message 编译及其反向依赖检查。03B 源码候选静态核验，远端 CI PENDING，真机 NOT_RUN；实际 MessageTransaction/图片事务调用者须提供每次实际任务的局部身份及取消条件，归04/05，App归07，不提前核销。
+
 ## 独立去中心化｜03A 现有工具直接调用：输入（候选，未验收）
 
 - 03A 输入工具（候选）：TextInput 直接持有现有 AccessibilityClient，readPage(includeText=true) 提供实际节点，accessEditor 返回真实 EditorOutcome；同次输入内仅复用刚读回且仍有效的页面用于紧接的写入，独立读回仍重新采样。调用者显式提供取消条件与诊断关联标识（后者不授予操作权）；保留局部会话选择、编辑器绑定、连接/配置变化隔离、平台最终检查、分段和真实结果。原读取失败用例改用实际平台接口夹具，新增直接读写/读回/取消和失效反例，登记同步；InputExecution、门禁、规范不改。上轮 CI49419914578 的 accessibility 编译及单元测试任务无失败，全仓失败在 input、message 旧引用。本批本地 Android 构建不可用，远端 CI PENDING。App TextInput 装配、MessageTransaction 调用者及消息截图/OCR 仍待接线，不宣称跨模块闭环或正式验收。

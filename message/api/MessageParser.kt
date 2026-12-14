@@ -1,12 +1,11 @@
 package com.freedom.message.api
 
+import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.momo.MomoMessages
 import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.ocr.OcrRecognition
-import com.freedom.runtime.api.CaptureRuntime
-import com.freedom.runtime.api.OperationAuthorization
 import com.freedom.accessibility.api.PageSnapshot
 
 enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
@@ -148,8 +147,14 @@ class MessageObservation internal constructor(
     val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
     /** Original screenshot rejection, if a capture was actually attempted. */
     val captureFailure: AccessibilityReadResult.Rejected? = null,
-    private val native: MessageObservation? = null
+    private val native: MessageObservation? = null,
+    /** Local caller identity for OCR evidence reuse only, never platform or task authority. */
+    internal val recognitionScope: Any? = native?.recognitionScope
 ) {
+    internal fun inRecognitionScope(scope: Any): MessageObservation =
+        MessageObservation(id, chatCandidate, status, listBounds, rows, ocrStatus, captureFailure,
+            recognitionScope = scope)
+
     /** Structural evidence from the same read, before any OCR projection. */
     val nativeObservation: MessageObservation get() = native ?: this
     /** Content uncertainty alone does not invalidate the structural observation.
@@ -191,26 +196,29 @@ object MessageParser {
         structure?.nativeFor(page) ?: MomoMessages.parse(page)
 
     /** Worker-thread read using the existing process OcrRecognition. Caller confirms the conversation;
-     * capture is requested only for OCR-needed rows in the structurally proven suffix. */
+     * capture is requested only for OCR-needed rows in the structurally proven suffix.
+     * The caller supplies the same local task identity only for observations within that task. */
     fun parse(
         page: PageSnapshot,
-        runtime: CaptureRuntime,
-        authorization: OperationAuthorization,
+        accessibility: AccessibilityClient,
         ocr: OcrRecognition,
+        recognitionScope: Any,
+        diagnosticScope: () -> String,
         previous: MessageObservation? = null,
         onRecognition: ((Int, String) -> Unit)? = null,
         reuseIncomingOnly: Boolean = false,
         receiptBoundary: MessageObservation? = null,
         structure: ChatPageStructure? = null,
         callerCurrent: () -> Boolean
-    ): MessageObservation = MessageVisualOcr.complete(parse(page, structure), page, runtime, authorization, ocr, previous,
-        callerCurrent, onRecognition, reuseIncomingOnly, receiptBoundary)
+    ): MessageObservation = MessageVisualOcr.complete(parse(page, structure).inRecognitionScope(recognitionScope),
+        page, accessibility, ocr, diagnosticScope, previous, callerCurrent, onRecognition,
+        reuseIncomingOnly, receiptBoundary)
 
     /** Read the already-proven outgoing image's status icon through the existing capture capability. */
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
 
-    fun imageStatus(page: PageSnapshot, runtime: CaptureRuntime, authorization: OperationAuthorization,
-                    region: ScreenBounds, clickable: Boolean): ImageStatus =
-        MessageVisualOcr.imageStatus(page, runtime, authorization, region, clickable)
+    fun imageStatus(page: PageSnapshot, accessibility: AccessibilityClient,
+                    region: ScreenBounds, clickable: Boolean, callerCurrent: () -> Boolean): ImageStatus =
+        MessageVisualOcr.imageStatus(page, accessibility, region, clickable, callerCurrent)
 
 }
