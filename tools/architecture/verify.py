@@ -126,7 +126,7 @@ def execution_public_symbols(path, source):
     """Only the current cross-module contracts may be exported; implementations stay internal."""
     allowed = {
         "accessibility/api/AccessibilityTypes.kt": {"AccessibilityTarget", "AccessibilityAuthorization", "AccessibilityStatus",
-            "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "PageSnapshot", "PageDemand", "pageOrNull", "EventDeliveryStats",
+            "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "PageSnapshot", "PageDemand", "pageOrNull", "PageSampleSource", "EventDeliveryStats",
             "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
             "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
             "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",

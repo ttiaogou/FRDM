@@ -7,6 +7,7 @@ import com.freedom.accessibility.service.FreedomAccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicLong
 
 data class AccessibilityTarget(
     val packageName: String
@@ -509,6 +510,123 @@ interface AccessibilityClient {
         isCurrent: () -> Boolean
     ): AccessibilityReadResult<WindowImage> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
 
+}
+
+/** The actual detached page-read chain. No business identity, lease, admission,
+ * scheduling, observation archive or action request is consulted here.
+ * All platform reads use the existing bounded AccessibilityClient entry. */
+class PageSampleSource(private val client: AccessibilityClient) {
+    private val version = AtomicLong()
+
+    data class Read(
+        val result: AccessibilityReadResult<PageSnapshot>,
+        val sampledStatus: AccessibilityStatus,
+        val finishedStatus: AccessibilityStatus? = null,
+        val boundary: String? = null
+    )
+
+    /** Assign identity to an actual sampled tree, including the existing independent
+     * action-window proof. This does not install a page or grant operation authority. */
+    fun detachedSample(
+        workSession: Long,
+        window: WindowSnapshot,
+        nodes: NodeSnapshot,
+        sampledStatus: AccessibilityStatus,
+        finishedStatus: AccessibilityStatus,
+        partialReason: ReadRejection?,
+        queryStage: String?
+    ): PageSnapshot = PageSnapshot(
+        version.incrementAndGet(), workSession, sampledStatus.connectionGeneration,
+        sampledStatus.configurationGeneration, window, System.nanoTime() / 1_000_000L,
+        nodes, sampledStatus.windowRevision, partialReason,
+        windowRevisionAfterCapture = finishedStatus.windowRevision, queryStage = queryStage
+    )
+
+    /** onWindowObserved reports a positive platform fact, never a decision.
+     * workCurrent represents only the user's actual global work session. */
+    fun read(
+        workSession: Long,
+        includeText: Boolean,
+        before: AccessibilityStatus,
+        workCurrent: () -> Boolean,
+        onWindowObserved: (WindowSnapshot) -> Unit
+    ): Read {
+        fun reject(
+            failure: AccessibilityReadResult.Rejected,
+            boundary: String?,
+            sampled: AccessibilityStatus = before,
+            finished: AccessibilityStatus? = null
+        ) = Read(failure, sampled, finished, boundary)
+
+        fun stale(sampled: AccessibilityStatus = before) =
+            reject(AccessibilityReadResult.Rejected(ReadRejection.STALE), null, sampled)
+
+        if (!workCurrent()) return stale()
+        before.rejection()?.let {
+            return reject(AccessibilityReadResult.Rejected(it), "CAPTURE_ADMISSION")
+        }
+        val window = when (val first = client.activeWindow()) {
+            is AccessibilityReadResult.Success -> first.value
+            is AccessibilityReadResult.Partial -> return reject(
+                AccessibilityReadResult.Rejected(first.reason, queryStage = first.queryStage), "INITIAL_WINDOW")
+            is AccessibilityReadResult.Rejected -> return reject(first, "INITIAL_WINDOW")
+        }
+        if (window.packageName != before.target?.packageName || !window.isActive)
+            return reject(AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET), "INITIAL_WINDOW")
+        if (!workCurrent()) return stale()
+        val sampled = client.status()
+        if (sampled.copy(windowRevision = before.windowRevision) != before) return stale(sampled)
+        onWindowObserved(window)
+        if (!workCurrent()) return stale(sampled)
+
+        val nodeRead = client.nodeSnapshot(window.windowId, includeText)
+        val nodes = when (nodeRead) {
+            is AccessibilityReadResult.Success -> nodeRead.value
+            is AccessibilityReadResult.Partial -> nodeRead.value
+            is AccessibilityReadResult.Rejected -> return reject(nodeRead, "NODE_SNAPSHOT", sampled)
+        }
+        val nodePartial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
+            ?: ReadRejection.EVIDENCE_UNKNOWN.takeIf { nodes.truncated }
+        val nodeStage = (nodeRead as? AccessibilityReadResult.Partial)?.queryStage
+            ?: "NODE_TRUNCATION_REASON_UNKNOWN".takeIf {
+                nodeRead is AccessibilityReadResult.Success && nodes.truncated
+            }
+        if (!workCurrent()) return stale(sampled)
+        val last = client.activeWindow()
+        if (!workCurrent()) return stale(sampled)
+        val finished = client.status()
+        if (finished.copy(windowRevision = sampled.windowRevision) != sampled)
+            return reject(AccessibilityReadResult.Rejected(ReadRejection.STALE), "FINAL_PAGE_CHECK", sampled, finished)
+
+        // A failed recheck alone proves no different window. Only positive
+        // disagreement withdraws prior-window evidence at its consumer.
+        when (last) {
+            is AccessibilityReadResult.Rejected -> return reject(last, "FINAL_PAGE_CHECK", sampled, finished)
+            is AccessibilityReadResult.Partial -> {
+                if (last.value != window) {
+                    onWindowObserved(last.value)
+                    return reject(AccessibilityReadResult.Rejected(ReadRejection.STALE), "FINAL_PAGE_CHECK", sampled, finished)
+                }
+                return reject(AccessibilityReadResult.Rejected(last.reason, queryStage = last.queryStage),
+                    "FINAL_PAGE_CHECK", sampled, finished)
+            }
+            is AccessibilityReadResult.Success -> if (last.value != window) {
+                onWindowObserved(last.value)
+                return reject(AccessibilityReadResult.Rejected(ReadRejection.STALE), "FINAL_PAGE_CHECK", sampled, finished)
+            }
+        }
+        val partial = nodePartial ?: ReadRejection.STALE.takeIf {
+            finished.windowRevision != sampled.windowRevision
+        }
+        val stage = if (nodePartial != null) nodeStage
+            else "PAGE_CAPTURE_CONTENT_CHANGED".takeIf { partial != null }
+        val boundary = if (nodePartial != null) "NODE_SNAPSHOT"
+            else "FINAL_PAGE_CHECK".takeIf { partial != null }
+        val evidence = detachedSample(workSession, window, nodes, sampled, finished, partial, stage)
+        val result = if (partial == null) AccessibilityReadResult.Success(evidence)
+            else AccessibilityReadResult.Partial(evidence, partial, queryStage = stage)
+        return Read(result, sampled, finished, boundary)
+    }
 }
 
 /** Platform-only diagnostic metadata. No package names, node data, or business state. */

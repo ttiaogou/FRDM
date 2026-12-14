@@ -249,6 +249,8 @@
         "snapshotChildrenAreDetachedAndCannotBeMutated",
         "pageFactRetainsActualPlatformScopeAndReadLimitation",
         "pageDemandPreservesIndependentVersionAndTimeBoundaries",
+        "actualPageSamplerOwnsSequenceAndPreservesSourceEvidence",
+        "actualPageSamplerRejectsScopeLossAndDistinguishesWindowMismatchFromReadFailure",
         "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
         "screenshotPhysicalAdmissionIsSharedAndRateLimitedWithoutWaiting",
         "screenshotAbandonmentReleasesLocalRequestWithoutWaitingForCallback",

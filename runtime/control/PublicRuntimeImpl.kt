@@ -53,7 +53,7 @@ class PublicRuntimeImpl(
     private var closed = false
     // Last accepted immutable observation. Current-use proof is evaluated separately.
     private var page: PageSnapshot? = null
-    private var version = 0L
+    private val pageSamples = PageSampleSource(accessibility)
     private var evidenceEpoch = 0L
     private var platform: AccessibilityStatus? = null
 
@@ -1084,109 +1084,52 @@ class PublicRuntimeImpl(
                 status to Triple(evidenceEpoch, needsPageTextLocked(), subscription != null)
             }
 
-            fun reject(failure: AccessibilityReadResult.Rejected, boundary: String): AccessibilityReadResult.Rejected {
-                reportUnavailable(expected, failure.reason, capture.first,
+            fun reject(failure: AccessibilityReadResult.Rejected, boundary: String?): AccessibilityReadResult.Rejected {
+                if (boundary != null) reportUnavailable(expected, failure.reason, capture.first,
                     failure.queryBlockedScope?.takeIf { queryBlockedInScope(it, before) },
                     queryStage = failure.queryStage, pageReadBoundary = boundary)
                 return failure
             }
-            fun reject(reason: ReadRejection, boundary: String) =
-                reject(AccessibilityReadResult.Rejected(reason), boundary)
-            before.rejection()?.let { return reject(it, "CAPTURE_ADMISSION") }
-            if (!capture.third) return reject(ReadRejection.BUSY, "CAPTURE_ADMISSION")
-            val windowRead = accessibility.activeWindow()
-            val window = when (val read = windowRead) {
-                is AccessibilityReadResult.Success -> read.value
-                is AccessibilityReadResult.Partial -> return reject(
-                    AccessibilityReadResult.Rejected(read.reason, queryStage = read.queryStage), "INITIAL_WINDOW")
-                is AccessibilityReadResult.Rejected -> return reject(read, "INITIAL_WINDOW")
+            before.rejection()?.let {
+                return reject(AccessibilityReadResult.Rejected(it), "CAPTURE_ADMISSION")
             }
-            if (window.packageName != before.target?.packageName || !window.isActive)
-                return reject(ReadRejection.NOT_TARGET, "INITIAL_WINDOW")
-            // An actual different window is positive invalidation evidence, even if its
-            // notification has not arrived. A local read failure must not preserve that old page.
-            val nodeScope = synchronized(lock) {
-                if (!currentRun(expected))
-                    return AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                val status = accessibility.status()
-                reconcileLocked(status)
-                if (evidenceEpoch != capture.first ||
-                    status.copy(windowRevision = before.windowRevision) != before)
-                    return AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                if (page?.let { it.window != window } == true) page = null
-                // Content changes before the node query do not invalidate nodes not yet read.
-                status
-            }
-            val nodeRead = accessibility.nodeSnapshot(window.windowId, capture.second)
-            val nodes = when (nodeRead) {
-                is AccessibilityReadResult.Success -> nodeRead.value
-                is AccessibilityReadResult.Partial -> nodeRead.value
-                is AccessibilityReadResult.Rejected -> return reject(nodeRead, "NODE_SNAPSHOT")
-            }
-            // A truncated tree delivered as Success violates the source result
-            // contract. Its aggregate cause is unknown, not a proved budget limit.
-            val nodePartial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
-                ?: ReadRejection.EVIDENCE_UNKNOWN.takeIf { nodes.truncated }
-            val nodeStage = (nodeRead as? AccessibilityReadResult.Partial)?.queryStage
-                ?: "NODE_TRUNCATION_REASON_UNKNOWN".takeIf { nodeRead is AccessibilityReadResult.Success && nodes.truncated }
-            val afterWindow = accessibility.activeWindow()
-            val result: AccessibilityReadResult<PageSnapshot> = synchronized(lock) {
+            if (!capture.third) return reject(AccessibilityReadResult.Rejected(ReadRejection.BUSY), "CAPTURE_ADMISSION")
+
+            // The accessibility owner samples the actual platform. The remaining
+            // legacy operation/eligibility checks stay here until their retirement;
+            // no business decision is returned to or interpreted by the sampler.
+            val read = pageSamples.read(expected.value, capture.second, before,
+                workCurrent = { synchronized(lock) { currentRun(expected) } },
+                onWindowObserved = { window ->
+                    synchronized(lock) {
+                        if (currentRun(expected) && evidenceEpoch == capture.first &&
+                            page?.let { it.window != window } == true
+                        ) page = null
+                    }
+                }
+            )
+            val nodeScope = read.sampledStatus
+            val result = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                val after = accessibility.status()
-                reconcileLocked(after)
-                if (after.copy(windowRevision = nodeScope.windowRevision) != nodeScope ||
-                    evidenceEpoch != capture.first || platform != after
-                ) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                // A failed final query is not itself evidence that the window changed.
-                // Preserve the source failure; only positive mismatch or scope loss is stale.
-                when (afterWindow) {
-                    is AccessibilityReadResult.Rejected -> return@synchronized afterWindow
-                    is AccessibilityReadResult.Partial -> {
-                        if (afterWindow.value != window) {
-                            page = null
-                            return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                        }
-                        return@synchronized AccessibilityReadResult.Rejected(afterWindow.reason,
-                            queryStage = afterWindow.queryStage)
-                    }
-                    is AccessibilityReadResult.Success -> if (afterWindow.value != window) {
-                        page = null
-                        return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    }
-                }
-                // A content signal during or after node sampling changes the current-use
-                // proof, not the existence of the detached read. Preserve its original
-                // partial reason, or report the completed but no longer current tree.
-                val partial = nodePartial ?: ReadRejection.STALE.takeIf {
-                    after.windowRevision != nodeScope.windowRevision
-                }
-                val partialStage = if (nodePartial != null)
-                    nodeStage
-                else "PAGE_CAPTURE_CONTENT_CHANGED".takeIf { partial != null }
-                val partialBoundary = if (nodePartial != null) "NODE_SNAPSHOT"
-                    else "FINAL_PAGE_CHECK".takeIf { partial != null }
-                // An operation may have acquired the existing evidence while this read was in flight.
-                // Do not publish a page sampled across an unresolved physical write interval.
+                val now = accessibility.status()
+                reconcileLocked(now)
+                if (evidenceEpoch != capture.first)
+                    return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (read.result is AccessibilityReadResult.Rejected) return@synchronized read.result
+                val finished = checkNotNull(read.finishedStatus)
+                if (now.copy(windowRevision = finished.windowRevision) != finished)
+                    return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 if (editorInFlight || pendingAction?.reported == false)
                     return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
-                val next = PageSnapshot(
-                    ++version, expected.value, before.connectionGeneration, before.configurationGeneration,
-                    window, System.nanoTime() / 1_000_000L, nodes, nodeScope.windowRevision, partial,
-                    windowRevisionAfterCapture = after.windowRevision,
-                    queryStage = partialStage
-                ).also {
-                    // Every accepted normal read, including a partial tree, is observed once.
-                    // This uses the same immutable evidence returned to the caller.
-                    factLocked(RuntimeFactKind.PAGE_SNAPSHOT,
-                        if (partial == null) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
-                        reason = partial?.name, evidence = it,
-                        queryStage = partialStage, pageReadBoundary = partialBoundary)
-                }
-                if (partial == null) AccessibilityReadResult.Success(next)
-                else AccessibilityReadResult.Partial(next, partial, queryStage = partialStage)
+                val evidence = checkNotNull(pageOrNull(read.result))
+                factLocked(RuntimeFactKind.PAGE_SNAPSHOT,
+                    if (evidence.partialReason == null) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
+                    reason = evidence.partialReason?.name, evidence = evidence,
+                    queryStage = evidence.queryStage, pageReadBoundary = read.boundary)
+                read.result
             }
             return when (result) {
-                is AccessibilityReadResult.Rejected -> reject(result, "FINAL_PAGE_CHECK")
+                is AccessibilityReadResult.Rejected -> reject(result, read.boundary)
                 is AccessibilityReadResult.Partial -> {
                     if (result.value.sampledRevisionsUnchanged == true &&
                         (result.reason.isReadBudgetLimit() || result.reason == ReadRejection.NODE_UNAVAILABLE ||
@@ -1200,7 +1143,7 @@ class PublicRuntimeImpl(
                     }
                     reportUnavailable(expected, result.reason, capture.first,
                         queryStage = result.queryStage,
-                        pageReadBoundary = if (nodePartial != null) "NODE_SNAPSHOT" else "FINAL_PAGE_CHECK",
+                        pageReadBoundary = read.boundary,
                         partialEvidence = result.value)
                     synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
                 }
@@ -1758,11 +1701,9 @@ class PublicRuntimeImpl(
                         denied(reservation, rejection)
                         null
                     } else Triple(
-                        PageSnapshot(
-                            ++version, reservation.page.generation, now.connectionGeneration,
-                            now.configurationGeneration, reservation.page.window,
-                            System.nanoTime() / 1_000_000L, nodes, checkedStatus.windowRevision, partial,
-                            windowRevisionAfterCapture = now.windowRevision,
+                        pageSamples.detachedSample(
+                            reservation.page.generation, reservation.page.window, nodes,
+                            checkedStatus, now, partial,
                             queryStage = (validation as? AccessibilityReadResult.Partial)?.queryStage
                                 ?: "NODE_TRUNCATION_REASON_UNKNOWN".takeIf {
                                     validation is AccessibilityReadResult.Success && nodes.truncated

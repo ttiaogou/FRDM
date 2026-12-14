@@ -239,6 +239,110 @@ class AccessibilityQueryTest {
         assertFalse(PageDemand.Independent(6, 1001).acceptsSample(page, existing = true))
     }
 
+    private class SampleClient : AccessibilityClient {
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val target = AccessibilityTarget("example.target")
+        val window = WindowSnapshot(4, target.packageName, 1, bounds, true, true)
+        val nodes = NodeSnapshot("root", null, null, null, bounds, true, false, emptyList(), false)
+        var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            target, 2, 3, true, windowRevision = 5)
+        var windowReads = 0
+        var nodeReads = 0
+        var finalWindow: AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(window)
+        var nodeResult: AccessibilityReadResult<NodeSnapshot> = AccessibilityReadResult.Success(nodes)
+        var afterFirstWindow: () -> Unit = {}
+        var afterNodes: () -> Unit = {}
+        override fun status() = state
+        override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+            error("sampling must not subscribe")
+        override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
+        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+            windowReads++
+            return if (windowReads == 1) {
+                afterFirstWindow()
+                AccessibilityReadResult.Success(window)
+            } else finalWindow
+        }
+        override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                  onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
+            assertEquals(window.windowId, windowId)
+            assertTrue(includeText)
+            assertEquals(CapturePurpose.BUSINESS, purpose)
+            nodeReads++
+            afterNodes()
+            return nodeResult
+        }
+    }
+
+    @Test fun actualPageSamplerOwnsSequenceAndPreservesSourceEvidence() {
+        val client = SampleClient()
+        val source = PageSampleSource(client)
+        val observed = mutableListOf<WindowSnapshot>()
+        client.afterFirstWindow = { client.state = client.state.copy(windowRevision = 6) }
+        val read = source.read(1, true, client.state, { true }, { observed += it })
+        val page = checkNotNull(pageOrNull(read.result))
+        assertTrue(read.result is AccessibilityReadResult.Success)
+        assertEquals(2, client.windowReads)
+        assertEquals(1, client.nodeReads)
+        assertEquals(listOf(client.window), observed)
+        assertSame(client.nodes, page.nodes)
+        assertEquals(6L, page.windowRevision)
+        assertEquals(6L, page.windowRevisionAfterCapture)
+        assertEquals(1L, page.version)
+        val action = source.detachedSample(1, client.window, client.nodes, client.state,
+            client.state, null, null)
+        assertEquals(2L, action.version)
+        client.windowReads = 0
+        client.afterFirstWindow = {}
+        client.afterNodes = { client.state = client.state.copy(windowRevision = 7) }
+        client.nodeResult = AccessibilityReadResult.Partial(client.nodes, ReadRejection.BUDGET_FIELD,
+            queryStage = "TREE_TRAVERSAL")
+        val partial = source.read(1, true, client.state, { true }, {}).result
+        assertTrue(partial is AccessibilityReadResult.Partial)
+        val later = checkNotNull(pageOrNull(partial))
+        assertEquals(3L, later.version)
+        assertEquals(ReadRejection.BUDGET_FIELD, later.partialReason)
+        assertEquals("TREE_TRAVERSAL", later.queryStage)
+        assertEquals(6L, later.windowRevision)
+        assertEquals(7L, later.windowRevisionAfterCapture)
+        assertEquals(false, later.sampledRevisionsUnchanged)
+    }
+
+    @Test fun actualPageSamplerRejectsScopeLossAndDistinguishesWindowMismatchFromReadFailure() {
+        val client = SampleClient()
+        val source = PageSampleSource(client)
+        val observed = mutableListOf<WindowSnapshot>()
+        client.finalWindow = AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
+            queryStage = "WAIT_DEADLINE")
+        val rejected = source.read(1, true, client.state, { true }, { observed += it })
+        val failure = rejected.result as AccessibilityReadResult.Rejected
+        assertEquals(ReadRejection.BUDGET_TIME, failure.reason)
+        assertEquals("WAIT_DEADLINE", failure.queryStage)
+        assertEquals("FINAL_PAGE_CHECK", rejected.boundary)
+        assertEquals(listOf(client.window), observed)
+        client.windowReads = 0
+        observed.clear()
+        val other = client.window.copy(windowId = 8)
+        client.finalWindow = AccessibilityReadResult.Success(other)
+        val mismatch = source.read(1, true, client.state, { true }, { observed += it })
+        assertEquals(ReadRejection.STALE, (mismatch.result as AccessibilityReadResult.Rejected).reason)
+        assertEquals(listOf(client.window, other), observed)
+        client.windowReads = 0
+        client.nodeReads = 0
+        client.afterFirstWindow = { client.state = client.state.copy(connectionGeneration = 3) }
+        val lost = source.read(1, true, client.state, { true }, {})
+        assertEquals(ReadRejection.STALE, (lost.result as AccessibilityReadResult.Rejected).reason)
+        assertEquals(0, client.nodeReads)
+        client.windowReads = 0
+        client.afterFirstWindow = {}
+        client.finalWindow = AccessibilityReadResult.Success(client.window)
+        var active = true
+        client.afterNodes = { active = false }
+        val stopped = source.read(1, true, client.state, { active }, {})
+        assertEquals(ReadRejection.STALE, (stopped.result as AccessibilityReadResult.Rejected).reason)
+        assertEquals(1, client.windowReads)
+    }
+
     @Test fun directChildCoverageIsIndependentOfDescendantAndFieldLimits() {
         val bounds = ScreenBounds(0, 0, 10, 10)
         fun node(
