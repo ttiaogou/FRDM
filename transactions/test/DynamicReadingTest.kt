@@ -984,7 +984,33 @@ class DynamicReadingTest {
         check(com.freedom.transactions.profile.profileTabSelection(unknownCountShell) == true)
         check(PersonalFeed.matches(unknownCount))
         check(PersonalFeed.read(unknownCount)?.regions?.isNotEmpty() == true)
-        val list = checkNotNull(PersonalFeed.read(profileSnapshot("动态18", true)))
+        val sample = profileSnapshot("动态18", true)
+        class CountedChildren(private val original: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+            var traversals = 0
+                private set
+            override val size get() = original.size
+            override fun get(index: Int) = original[index]
+            override fun iterator(): Iterator<NodeSnapshot> {
+                traversals++
+                return original.iterator()
+            }
+        }
+        val counted = CountedChildren(sample.nodes.children)
+        NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }.set(sample.nodes, counted)
+        val before = counted.traversals
+        val list = checkNotNull(PersonalFeed.read(sample))
+        val singleRead = counted.traversals - before
+        check(singleRead > 0)
+        val prepared = checkNotNull(com.freedom.transactions.profile.profileShell(sample, requireText = false))
+        check(com.freedom.transactions.profile.profileTabSelection(prepared) == true)
+        val reused = checkNotNull(PersonalFeed.readConfirmed(prepared))
+        check(reused.regions == list.regions && reused.scroll == list.scroll &&
+            reused.end == list.end && reused.loading == list.loading)
+        check(counted.traversals - before == 2 * singleRead)
+        val extra = counted.traversals
+        check(PersonalFeed.matches(sample))
+        check(PersonalFeed.read(sample) != null)
+        check(counted.traversals - extra > singleRead)
         check(list.regions.isNotEmpty() && list.scroll != null && !list.end)
         check(list.regions.contains(ScreenBounds(30, 302, 690, 343)))
         val selectedButNotClickable = profileSnapshot("动态18", true, tabClickable = false)

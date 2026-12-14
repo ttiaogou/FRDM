@@ -35,15 +35,8 @@ internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): Prof
 
 /** Consume the already proved structure of this exact detached sample. */
 internal fun profileShell(tree: PageTree, requireText: Boolean): ProfileSurface? {
-    val page = tree.page
     val v = tree.visible
-    // Identity, labels and scrolling consume visible, non-protected text.
-    // Off-screen text does not participate in these original searches.
-    if (requireText && page.partialReason != null && v.any {
-            tree.window.contains(it.node.bounds) && !it.node.editable && !it.node.password &&
-                (it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE)
-        }
-    ) return null
+    if (requireText && !profileTextAvailable(tree)) return null
     if (v.any { it.id in setOf("home_page_layout", "bg_click_intercept_view", "knock_web_mk_container") }) return null
     val bar = v.any { it.id == "appbar_layout" && it.kind == "LinearLayout" }
     val pager = v.singleOrNull { it.id == "pagertabcontent" && it.kind == "ViewPager" }
@@ -56,8 +49,21 @@ internal fun profileShell(tree: PageTree, requireText: Boolean): ProfileSurface?
     return ProfileSurface(tree, pager)
 }
 
-internal fun profileSurface(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? {
-    val surface = profileShell(page, requireText) ?: return null
+// Identity, labels and scrolling consume visible, non-protected text.
+// Off-screen text does not participate in these original searches.
+private fun profileTextAvailable(tree: PageTree): Boolean =
+    tree.page.partialReason == null || tree.visible.none {
+        tree.window.contains(it.node.bounds) && !it.node.editable && !it.node.password &&
+            (it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE)
+    }
+
+internal fun profileSurface(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? =
+    profileShell(page, requireText = false)?.let { profileSurface(it, requireText) }
+
+/** Refine the same structural sample without repeating the shell search. */
+internal fun profileSurface(surface: ProfileSurface, requireText: Boolean = true): ProfileSurface? {
+    val page = surface.tree.page
+    if (requireText && !profileTextAvailable(surface.tree)) return null
     val selectedTitles = surface.tree.visible.filter { e ->
         e.id == "tv_tab_title" && (e.node.selected || e.parents.any {
             it.className?.substringAfterLast('.')?.endsWith("Tab") == true && it.selected
@@ -388,15 +394,19 @@ internal class ProfileTransaction(
                 }
             }
             if (browseDynamics && !dynamicDone && readout?.outcome == ProfileOutcome.CAPTURED) {
-                fun sameProfile(page: PageSnapshot): Boolean {
-                    if (page.window.windowId != profileWindow) return false
-                    val surface = profileSurface(page) ?: return false
-                    val identity = profileId(surface)
+                fun sameProfile(surface: ProfileSurface): Boolean {
+                    if (surface.tree.page.window.windowId != profileWindow) return false
+                    val confirmed = profileSurface(surface) ?: return false
+                    val identity = profileId(confirmed)
                     return !identity.conflict && (identity.value == null || identity.value == readout?.contactId)
                 }
                 if (dynamicAuth == null) {
-                    val page = nav.readExistingOrFresh(auth, ::sameProfile) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    val tab = personalDynamicTab(checkNotNull(profileSurface(page)))
+                    var accepted: ProfileSurface? = null
+                    val page = nav.readExistingOrFresh(auth) { sample ->
+                        accepted = profileShell(sample, requireText = false)?.takeIf(::sameProfile)
+                        accepted != null
+                    } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val tab = personalDynamicTab(checkNotNull(accepted))
                     if (tab == null || tab.count <= 10) {
                         dynamicDone = true
                     } else {
@@ -415,8 +425,10 @@ internal class ProfileTransaction(
                     checkNotNull(dynamic).execute(childAuth)
                     if (dynamicResult?.returnedToParent != true || !nav.active(auth))
                         return ProfileResult(ProfileOutcome.RETRYABLE)
-                    if (nav.readExistingOrFresh(auth, ::sameProfile) == null)
-                        return ProfileResult(ProfileOutcome.RETRYABLE)
+                    if (nav.readExistingOrFresh(auth) {
+                            profileShell(it, requireText = false)?.let(::sameProfile) == true
+                        } == null
+                    ) return ProfileResult(ProfileOutcome.RETRYABLE)
                     dynamicAuth = null
                     dynamicDone = true
                 }

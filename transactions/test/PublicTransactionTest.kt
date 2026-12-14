@@ -269,6 +269,12 @@ class PublicTransactionTest {
             bounds = ScreenBounds(10, 20, 50, 60), textRead = NodeSnapshot.FieldRead.TRUNCATED)
         assertNull(profileSurface(partial(editor, listOf(relevant))))
         assertNotNull(profileSurface(partial(editor, listOf(relevant)), requireText = false))
+        val geometryOnly = checkNotNull(profileShell(partial(editor, listOf(relevant)), requireText = false))
+        assertSame(geometryOnly, profileSurface(geometryOnly, requireText = false))
+        assertNull(profileSurface(geometryOnly))
+        val originalShell = checkNotNull(profileShell(snapshot, requireText = false))
+        assertSame(originalShell, profileSurface(originalShell))
+        assertEquals("12345678", profileId(originalShell).value)
         val editorEntry = surface.tree.entries.single { it.node === editor }
         assertFalse(surface.tree.usable(editorEntry))
         val protected = sampled("password", "EditText", 4, count = 1, truncated = true, password = true, gaps = gap)
