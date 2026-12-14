@@ -64,7 +64,7 @@ class DynamicFeedTest {
         bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
         forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable,
         editable: Boolean = this.editable, visible: Boolean = this.visibleToUser,
-        enabled: Boolean = this.enabled
+        enabled: Boolean = this.enabled, clickable: Boolean = this.clickable
     ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visible, clickable, children,
         truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
         focusable, hasClickAction)
@@ -565,6 +565,11 @@ class DynamicFeedTest {
         val source = snapshot(root)
         check(DynamicFeed.nearbyControl(source) == ScreenBounds(126, 56, 242, 156))
         check(!DynamicFeed.nearbySelected(source))
+        val nonClickable = root.transform { node ->
+            if (node.className?.endsWith("ActionBar\$Tab") == true && !node.selected)
+                node.copyNode(clickable = false) else node
+        }
+        check(DynamicFeed.nearbyControl(snapshot(nonClickable)) == DynamicFeed.nearbyControl(source))
         val destination = snapshot(nearbyPage(root))
         check(DynamicFeed.nearbySelected(destination) && !DynamicFeed.matches(destination))
         check(DynamicFeed.nearbyControl(destination) == null)
