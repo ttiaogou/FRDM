@@ -10,7 +10,7 @@ import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
 import com.freedom.core.accessibility.gesture.*
 import java.util.WeakHashMap
 
-/** Bind once to a connected service. The owner supplies current execution authorization. */
+/** Bind once to a connected service. Each actual request supplies its own dispatch validation. */
 object AndroidGestureSystem {
     private val bound = WeakHashMap<AccessibilityService, Boolean>()
 
@@ -35,10 +35,7 @@ object AndroidGestureSystem {
 
     /** No autonomous operation; only submit() can initiate a gesture. */
     @Synchronized
-    fun create(
-        service: AccessibilityService,
-        guard: GestureRequestGuard
-    ): GestureApi {
+    fun create(service: AccessibilityService): GestureApi {
         check(!bound.containsKey(service)) { "one gesture engine per service lifetime" }
         val settings = GestureDynamicsSettings()
         val curveSettings = CurvedSwipePolicySettings(
@@ -57,7 +54,6 @@ object AndroidGestureSystem {
             },
             platform = AndroidGestureDispatcher(service),
             visualizer = AndroidGestureVisualizer(service),
-            authorization = guard,
             settings = provider
         )
         bound[service] = true

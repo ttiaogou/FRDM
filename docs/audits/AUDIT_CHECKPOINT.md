@@ -1,5 +1,9 @@
 # Main 检查点
 
+## 独立去中心化｜03C 手势实际请求及结果接线（候选，未验收）
+
+- 03C 手势请求直接接线（候选）：原 GestureApi.submit 的最终派发检查由宿主全局 guard 改为每条实际请求显式提供原 GestureRequestGuard，现有物理队列 Entry 直接持请求、guard、监听器；GestureEngine 在原实际派发/连续段边界调用该请求的 guard，保留锁外事实复核、锁内精确请求/坐标/取消复核、实际派发标记、真实回执、超时UNKNOWN、取消和物理排空。AndroidGestureSystem.create 不再接收中央 guard。App 原 installGestureHost 直接装配唯一服务手势引擎，生命周期关闭并解除同一实例引用，不再经 runtimeImpl.gestureGuard/bindGestureHost。此处不建立跨业务权限或任务映射；实际事务调用者必须在04接入真实当前目标、平台状态、局部任务取消和发送安全，App全局启停归07，不能将本批视为真实设备派发已闭合。9处 GestureStandaloneTest 夹具迁移显式请求 guard，原断言保留，串行测试增加不同请求拒绝/成功反例；门禁、算法、时限、测试登记均不改。上轮 CI49421441815 Message编译及测试通过，Gesture原测试通过，全仓阻塞迁移至transactions。03C 远端 CI PENDING，设备 NOT_RUN，不核销。
+
 ## 独立去中心化｜03B 现有工具直接调用：消息截图与OCR（候选，未验收）
 
 - 03B 消息截图/OCR（候选）：MessageParser/MessageVisualOcr 直接用 AccessibilityClient.captureWindow(page.window, page.finishedStatus, region)，以真实平台新鲜度与调用事务取消条件贯穿捕获和识别。保持既有截图失败事实、原始像素/来源摘要、局部几何、OCR时限、接收/发送方向、唯一锚及独立回执保护。原生 MessageObservationId 仍仅持平台事实；仅本次识别结果携带调用事务提供的局部引用身份，用于证据复用隔离，不是授权、注册或共享状态。跨任务/未绑定、连接/配置/窗口变化均拒绝复用；诊断标识仅用于既有OCR事实。原消息测试原位迁移真实平台事实夹具、跨任务反例及截图拒绝/取消调用反例，测试名称与门禁不改。03A CI49420709459 证实 input 生产、测试编译及测试任务通过，全仓失败仅 message 编译及其反向依赖检查。03B 源码候选静态核验，远端 CI PENDING，真机 NOT_RUN；实际 MessageTransaction/图片事务调用者须提供每次实际任务的局部身份及取消条件，归04/05，App归07，不提前核销。

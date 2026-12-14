@@ -14,12 +14,12 @@ internal class GestureEngine(
     private val metrics: () -> DisplayMetricsSnapshot,
     private val platform: GestureExecutionPort,
     private val visualizer: GestureVisualizationPort,
-    private val authorization: GestureRequestGuard,
     settings: GesturePolicySettingsProvider,
     random: Random = Random.Default
 ) : GestureApi {
     private class Entry(
         val request: GestureIntentRequest,
+        val guard: GestureRequestGuard,
         val listener: GestureListener
     ) {
         var command: GestureCommand? = null
@@ -44,6 +44,7 @@ internal class GestureEngine(
 
     override fun submit(
         request: GestureIntentRequest,
+        guard: GestureRequestGuard,
         listener: GestureListener
     ): Boolean =
         synchronized(lock) {
@@ -53,7 +54,7 @@ internal class GestureEngine(
                 pending.any { it.request.id == request.id } ||
                 pending.size >= 32
             ) return false
-            pending.addLast(Entry(request, listener))
+            pending.addLast(Entry(request, guard, listener))
             worker.execute(::pump)
             true
         }
@@ -131,10 +132,10 @@ internal class GestureEngine(
                 var invoked = false
                 var accepted = false
                 // Platform evidence may take time. Do not hold the engine lock
-                // while the host reads it; cancellation and disposal remain possible.
-                authorization.dispatchIfAllowed(entry.request, trajectoryBounds, segmentIndex) { markAttempted ->
+                // while the caller reads it; cancellation and disposal remain possible.
+                entry.guard.dispatchIfAllowed(entry.request, trajectoryBounds, segmentIndex) { markAttempted ->
                     synchronized(lock) {
-                        // The host holds its final authorization boundary here.
+                        // The request's caller holds its final dispatch validation boundary here.
                         // Recheck the exact entry, sequence and display after the read,
                         // then keep both boundaries through the actual platform call.
                         if (invoked || segmentIndex != nextSegment || !current(entry) ||

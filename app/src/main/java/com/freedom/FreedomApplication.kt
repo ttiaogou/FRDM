@@ -60,6 +60,7 @@ import com.freedom.runtime.api.RuntimeControl
 import com.freedom.runtime.api.RuntimeFactOutcome
 import com.freedom.runtime.control.PublicRuntimeImpl
 import com.freedom.gesture.api.AndroidGestureSystem
+import com.freedom.gesture.api.GestureApi
 import java.io.File
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
@@ -84,6 +85,8 @@ class FreedomApplication : Application() {
             )
         }
     }
+
+    @Volatile private var gestureHost: GestureApi? = null
 
     private lateinit var runtimeImpl: PublicRuntimeImpl
     internal val runtime: RuntimeControl get() = runtimeImpl
@@ -333,9 +336,13 @@ class FreedomApplication : Application() {
                 createDynamicDetailTransaction(runtimeImpl, runtimeImpl, ocrOwner, from, regions)
             }
         }))
-        AccessibilityAccess.installGestureHost { service, connectionGeneration ->
-            val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
-            runtimeImpl.bindGestureHost(connectionGeneration, engine)
+        AccessibilityAccess.installGestureHost { service, _ ->
+            val engine = AndroidGestureSystem.create(service)
+            gestureHost = engine
+            AutoCloseable {
+                if (gestureHost === engine) gestureHost = null
+                engine.close()
+            }
         }
         val observation = observationOwner
         // Only the process host knows observation. The runtime remains removable/portable.

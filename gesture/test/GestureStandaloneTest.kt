@@ -54,18 +54,18 @@ class GestureStandaloneTest {
         }
         val result = arrayOfNulls<GestureResult>(1)
         val done = CountDownLatch(1)
+        val requestGuard = GestureRequestGuard { _, bounds, _, action ->
+            val command = requireNotNull(visual.shown)
+            assertEquals(command.gesture.trajectoryBounds(), bounds)
+            assertTrue(bounds.left >= 300 && bounds.right <= 600)
+            assertTrue(bounds.top >= 400 && bounds.bottom <= 650)
+            authorized && action {}
+        }
         val engine: GestureApi = GestureEngine(
             { if (stale) metrics.copy(rotationDegrees = 90) else metrics },
-            port, visual, GestureRequestGuard { _, bounds, _, action ->
-                val command = requireNotNull(visual.shown)
-                assertEquals(command.gesture.trajectoryBounds(), bounds)
-                assertTrue(bounds.left >= 300 && bounds.right <= 600)
-                assertTrue(bounds.top >= 400 && bounds.bottom <= 650)
-                authorized && action {}
-            },
-            DefaultGesturePolicySettingsProvider, Random(3))
+            port, visual, DefaultGesturePolicySettingsProvider, Random(3))
         try {
-            assertTrue(engine.submit(request()) { result[0] = it; done.countDown() })
+            assertTrue(engine.submit(request(), requestGuard) { result[0] = it; done.countDown() })
             assertTrue("terminal receipt missing", done.await(5, TimeUnit.SECONDS))
             val receipt = requireNotNull(result[0])
             val spec = visual.shown?.gesture
@@ -134,11 +134,11 @@ class GestureStandaloneTest {
                 return GestureSubmission.DEFERRED_NOT_READY
             }
         }
+        val requestGuard = GestureRequestGuard { _, _, _, action -> action {} }
         val engine = GestureEngine({ metrics }, port, visual,
-            GestureRequestGuard { _, _, _, action -> action {} },
             DefaultGesturePolicySettingsProvider, Random(3))
         try {
-            assertTrue(engine.submit(request(), object : GestureListener {
+            assertTrue(engine.submit(request(), requestGuard, object : GestureListener {
                 override fun onResult(result: GestureResult) { results.add(result) }
                 override fun onDrained(id: String) { drains.add(id) }
             }))
@@ -180,14 +180,15 @@ class GestureStandaloneTest {
                     return if (accepted) GestureSubmission.ACCEPTED else GestureSubmission.DEFERRED_NOT_READY
                 }
             }
+            val requestGuard = GestureRequestGuard { request, _, _, action ->
+                if (request.id == "tap") {
+                    entered.countDown()
+                    check(release.await(8, TimeUnit.SECONDS))
+                }
+                action { attempts.incrementAndGet() }
+            }
             val engine = GestureEngine(
-                { metrics }, port, Visual(true), GestureRequestGuard { request, _, _, action ->
-                    if (request.id == "tap") {
-                        entered.countDown()
-                        check(release.await(8, TimeUnit.SECONDS))
-                    }
-                    action { attempts.incrementAndGet() }
-                }, DefaultGesturePolicySettingsProvider, Random(3)
+                { metrics }, port, Visual(true), DefaultGesturePolicySettingsProvider, Random(3)
             )
             fun listener() = object : GestureListener {
                 override fun onResult(result: GestureResult) { results.add(result) }
@@ -200,7 +201,7 @@ class GestureStandaloneTest {
                 } else engine.cancel("tap")
             }
             try {
-                assertTrue(engine.submit(request(), listener()))
+                assertTrue(engine.submit(request(), requestGuard, listener()))
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 Thread(stopping).start()
                 // Old implementation holds the engine lock until the external read returns.
@@ -218,7 +219,7 @@ class GestureStandaloneTest {
                 assertEquals(0, calls.get())
                 assertEquals(0, attempts.get())
                 if (!dispose) {
-                    assertTrue(engine.submit(request("next"), listener()))
+                    assertTrue(engine.submit(request("next"), requestGuard, listener()))
                     val next = checkNotNull(results.poll(5, TimeUnit.SECONDS))
                     assertEquals("next", next.id)
                     assertEquals(GestureStatus.COMPLETED, next.status)
@@ -226,7 +227,7 @@ class GestureStandaloneTest {
                     assertEquals(1, calls.get())
                     assertEquals(1, attempts.get())
                 } else {
-                    assertFalse(engine.submit(request("next"), listener()))
+                    assertFalse(engine.submit(request("next"), requestGuard, listener()))
                 }
                 assertTrue(results.isEmpty())
                 assertTrue(drains.isEmpty())
@@ -258,15 +259,16 @@ class GestureStandaloneTest {
                 return if (accepted) GestureSubmission.ACCEPTED else GestureSubmission.DEFERRED_NOT_READY
             }
         }
+        val requestGuard = GestureRequestGuard { _, _, _, action ->
+            entered.countDown()
+            check(release.await(8, TimeUnit.SECONDS))
+            action { attempts.incrementAndGet() }
+        }
         val engine = GestureEngine(
-            display::get, port, Visual(true), GestureRequestGuard { _, _, _, action ->
-                entered.countDown()
-                check(release.await(8, TimeUnit.SECONDS))
-                action { attempts.incrementAndGet() }
-            }, DefaultGesturePolicySettingsProvider, Random(3)
+            display::get, port, Visual(true), DefaultGesturePolicySettingsProvider, Random(3)
         )
         try {
-            assertTrue(engine.submit(request()) { results.add(it) })
+            assertTrue(engine.submit(request(), requestGuard) { results.add(it) })
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             display.set(metrics.copy(rotationDegrees = 90))
             release.countDown()
@@ -522,17 +524,18 @@ class GestureStandaloneTest {
             }
         }
         val visual = Visual(true)
+        val requestGuard = GestureRequestGuard { _, _, index, action ->
+            stages += index
+            action {}
+        }
         val engine = GestureEngine(
-            { metrics }, port, visual, GestureRequestGuard { _, _, index, action ->
-                stages += index
-                action {}
-            }, DefaultGesturePolicySettingsProvider, Random(7)
+            { metrics }, port, visual, DefaultGesturePolicySettingsProvider, Random(7)
         )
         try {
             val swipe = request("continued").copy(intent = GestureIntent.VerticalSwipe(
                 ScreenRect(100, 100, 980, 1820), VerticalSwipeDirection.UP, 520
             ))
-            assertTrue(engine.submit(swipe, object : GestureListener {
+            assertTrue(engine.submit(swipe, requestGuard, object : GestureListener {
                 override fun onResult(result: GestureResult) { results.add(result); done.countDown() }
                 override val onSegmentFact: (String, GestureSegmentFact) -> Unit = { id, fact ->
                     assertEquals(swipe.id, id)
@@ -597,8 +600,8 @@ class GestureStandaloneTest {
                 return GestureSubmission.ACCEPTED
             }
         }
+        val requestGuard = GestureRequestGuard { _, _, index, action -> index == 0 && action {} }
         val engine = GestureEngine({ metrics }, port, Visual(true),
-            GestureRequestGuard { _, _, index, action -> index == 0 && action {} },
             DefaultGesturePolicySettingsProvider, Random(7))
         try {
             val swipe = request("release-evidence").copy(intent = GestureIntent.VerticalSwipe(
@@ -613,7 +616,7 @@ class GestureStandaloneTest {
                 }
             }
             for (terminal in listOf(GestureStatus.COMPLETED, GestureStatus.CANCELLED)) {
-                assertTrue(engine.submit(swipe, listener))
+                assertTrue(engine.submit(swipe, requestGuard, listener))
                 val physical = listeners.poll(8, TimeUnit.SECONDS) ?: error("Missing physical listener")
                 val accepted = evidence.poll(8, TimeUnit.SECONDS) ?: error("Missing accepted segment")
                 assertEquals(GestureStatus.COMPLETED, evidence.poll(8, TimeUnit.SECONDS)?.status)
@@ -639,7 +642,7 @@ class GestureStandaloneTest {
                 assertEquals(GestureStatus.CANCELLED, results.poll(8, TimeUnit.SECONDS)?.status)
                 assertEquals(swipe.id, drained.poll(8, TimeUnit.SECONDS))
             }
-            assertTrue(engine.submit(swipe, listener))
+            assertTrue(engine.submit(swipe, requestGuard, listener))
             val physical = listeners.poll(8, TimeUnit.SECONDS) ?: error("Missing physical listener")
             val accepted = evidence.poll(8, TimeUnit.SECONDS) ?: error("Missing accepted segment")
             val completed = evidence.poll(8, TimeUnit.SECONDS) ?: error("Missing segment receipt")
@@ -693,8 +696,8 @@ class GestureStandaloneTest {
                 return GestureSubmission.ACCEPTED
             }
         }
+        val requestGuard = GestureRequestGuard { _, _, index, action -> index == 0 && action {} }
         val engine = GestureEngine({ metrics }, port, Visual(true),
-            GestureRequestGuard { _, _, index, action -> index == 0 && action {} },
             DefaultGesturePolicySettingsProvider, Random(7))
         fun listener() = object : GestureListener {
             override fun onResult(result: GestureResult) { results.add(result) }
@@ -704,7 +707,7 @@ class GestureStandaloneTest {
         fun swipe(id: String) = request(id).copy(intent = GestureIntent.VerticalSwipe(
             ScreenRect(100, 100, 980, 1820), VerticalSwipeDirection.UP, 520))
         try {
-            assertTrue(engine.submit(swipe("interrupted"), listener()))
+            assertTrue(engine.submit(swipe("interrupted"), requestGuard, listener()))
             val interrupted = requireNotNull(calls.poll(8, TimeUnit.SECONDS))
             assertEquals("interrupted", interrupted.first)
             assertTrue(requireNotNull(limits.poll(8, TimeUnit.SECONDS)) > 3000L)
@@ -714,11 +717,11 @@ class GestureStandaloneTest {
             assertEquals(GestureStatus.CANCELLED, results.poll(8, TimeUnit.SECONDS)?.status)
             assertEquals("interrupted", drained.poll(8, TimeUnit.SECONDS))
 
-            assertTrue(engine.submit(swipe("release-unconfirmed"), listener()))
+            assertTrue(engine.submit(swipe("release-unconfirmed"), requestGuard, listener()))
             val unconfirmed = requireNotNull(calls.poll(8, TimeUnit.SECONDS))
             assertEquals("release-unconfirmed", unconfirmed.first)
             assertTrue(requireNotNull(limits.poll(8, TimeUnit.SECONDS)) > 3000L)
-            assertTrue(engine.submit(request("successor"), listener()))
+            assertTrue(engine.submit(request("successor"), requestGuard, listener()))
             // An absent terminal callback cannot release the physical slot.
             val unknown = requireNotNull(results.poll(8, TimeUnit.SECONDS))
             assertEquals("release-unconfirmed", unknown.id)
@@ -767,19 +770,19 @@ class GestureStandaloneTest {
                 return if (accepted) GestureSubmission.ACCEPTED else GestureSubmission.DEFERRED_NOT_READY
             }
         }
+        val requestGuard = GestureRequestGuard { _, _, _, action -> action {} }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, _, _, action -> action {} },
-            DefaultGesturePolicySettingsProvider, Random(3))
+            { metrics }, port, Visual(true), DefaultGesturePolicySettingsProvider, Random(3))
         fun nextResult() = results.poll(8, TimeUnit.SECONDS) ?: error("Missing terminal receipt")
         fun nextCall() = calls.poll(8, TimeUnit.SECONDS) ?: error("Missing platform submission")
         try {
-            assertTrue(engine.submit(request("first"), listener()))
+            assertTrue(engine.submit(request("first"), requestGuard, listener()))
             val first = nextCall()
             assertEquals("first", first.first)
             assertEquals("first" to expected.getValue("first"), limits.poll(8, TimeUnit.SECONDS))
-            assertFalse(engine.submit(request("first")) { results.add(it) })
-            assertTrue(engine.submit(request("discard"), listener()))
-            assertTrue(engine.submit(request("second"), listener()))
+            assertFalse(engine.submit(request("first"), requestGuard) { results.add(it) })
+            assertTrue(engine.submit(request("discard"), requestGuard, listener()))
+            assertTrue(engine.submit(request("second"), requestGuard, listener()))
             assertTrue(engine.cancel("discard"))
             val discarded = nextResult()
             assertEquals("discard", discarded.id)
@@ -802,6 +805,18 @@ class GestureStandaloneTest {
             assertEquals(listOf("discard", "first", "second"),
                 List(3) { drained.poll(8, TimeUnit.SECONDS) })
             assertTrue(drained.isEmpty())
+            // The same physical engine must consult only the guard supplied with each request.
+            val deniedGuard = GestureRequestGuard { actual, _, _, _ ->
+                assertEquals("denied", actual.id)
+                false
+            }
+            assertTrue(engine.submit(request("denied"), deniedGuard, listener()))
+            val denied = nextResult()
+            assertEquals("denied", denied.id)
+            assertEquals(GestureStatus.NOT_DISPATCHED, denied.status)
+            assertEquals("denied", drained.poll(8, TimeUnit.SECONDS))
+            assertTrue(calls.isEmpty())
+            assertTrue(limits.isEmpty())
         } finally { engine.close() }
     }
     
@@ -820,11 +835,11 @@ class GestureStandaloneTest {
                 return if (attempted) GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
             }
         }
+        val requestGuard = GestureRequestGuard { _, _, _, action -> action {} }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, _, _, action -> action {} },
-            DefaultGesturePolicySettingsProvider, Random(3))
+            { metrics }, port, Visual(true), DefaultGesturePolicySettingsProvider, Random(3))
         try {
-            assertTrue(engine.submit(request("unknown"), object : GestureListener {
+            assertTrue(engine.submit(request("unknown"), requestGuard, object : GestureListener {
                 override fun onResult(result: GestureResult) { results.add(result) }
                 override fun onDrained(id: String) { drained.add(id) }
             }))
