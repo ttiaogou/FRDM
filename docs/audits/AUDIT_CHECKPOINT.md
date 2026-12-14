@@ -1,5 +1,38 @@
 # Main 检查点
 
+## 独立去中心化｜删除后连接缺口首次源码检查
+
+固定基线 `5b643d98bf4b46de3565e074dc94d222ea5f40a1`；远端递归树未截断，runtime 目录为零，17模块128个生产 Kotlin/Java 源码逐文件读取并筛查旧中央包引用，再复核真实接口、调用、接线及易误判的名称。**28个生产文件直接引用 com.freedom.runtime，集中在8个模块；另外 HomePage 与 FloatingWindowService 经 App 消费启停。其余9模块无中央包直接引用，不等于接线、安全或测试均已闭环。** 这是源码静态检查，不是实际编译错误清单或最终逐断言验收。
+
+| 模块 | 直接引用文件 | 实际缺口 / 可直接使用的现有事实 |
+|---|---:|---|
+| app | 1 | FreedomApplication 原中央实例、注册、启停、事务工厂、手势绑定及 RuntimeFact 投影断开；HomePage 与 FloatingWindowService 启停间接断开。保留用户意图及装配，直接连接现有能力；不重建注册调度。 |
+| private-messages | 2 | PrivateMessagesBusiness、Inbox；本身列表/遍历/历史访问/会话目标保留，旧执行身份、节点/动作/父子结果连接断开。 |
+| received-greetings | 2 | ReceivedGreetingsBusiness、GreetingList；列表、选择、轮次计数保留。GreetingRound 的 closing 持久 payload 写读依赖旧枚举名字，必须保护既有实际数据读写语义，不保留中央类型。 |
+| dynamic-browsing | 2 | DynamicBrowsingBusiness、DynamicFeed；现有阅读计划/列表判定/详情调用，旧执行、节点、动作、子结果断开。 |
+| nearby-browse | 2 | NearbyBrowseBusiness、NearbyPage；自身列表、滑动、资料、广告及结束动作依旧合同调用；不恢复跨业务关闭交接。 |
+| transactions | 15 | action/TransactionAction；conversation/ConversationTransaction、ImageSendTransaction、InterceptionTransaction；dynamic/DynamicReadingPage、DynamicReadingTransaction、DynamicText、PersonalDynamicTransaction；message/ImageSendEvidence、MessageTransaction、MomoComposer；navigation/Navigation；page/MessageInbox、PageTree；profile/ProfileTransaction。纯解析只需真实节点输入；其余按直接父子、节点、工具结果及局部状态连接，保留现有业务算法。 |
+| input | 1 | TextInput 的 EditorRuntime、操作授权、页面获取、实际编辑连接断开；已有 InputExecution、EditorTarget/EditorOperation/EditorOutcome、AccessibilityClient.accessEditor。真实会话绑定、分段、取消、读回保留。 |
+| message | 3 | MessageParser、MessageVisualOcr、MomoMessages；真实节点输入及现有 AccessibilityClient.captureWindow 的截图结果连接；现有解析/OCR能力不迁移。 |
+| accessibility | 0 | AccessibilityClient.status/subscribe/activeWindow/nodeSnapshot/validateActionWindow/accessEditor/captureWindow 均存在；NodeSnapshot、WindowSnapshot、读取结果存在；现有事实入口欠首样本、事件更新、必要新鲜读取及供消费者使用的完整事实连接。先用既有查询和事件机制，不假定必须新增类。 |
+| gesture | 0 | GestureApi.coordinates/submit/cancel、GestureListener.onResult/onDrained、AndroidGestureSystem.create 具备；宿主 guard 接线断开，真实当前目标、安全及物理互斥需闭合，不以无条件放行替代。 |
+| observation | 0 | Observation.submit、ObservationRecord、现有来源/证据/存储接口可用；原 runtime.foundation 触发规则和 validateRuntimeHandoff 对实际新责任源及历史记录须核对；非中央来源仍使用 runtimeHandoff 参数，禁止按名称整体删除。 |
+| ai | 0 | 未发现中央包直接引用；复用现有生成。 |
+| conversation | 0 | 未发现中央包直接引用；复用持久数据和检查点，保留历史兼容与发送未知保护。 |
+| reading | 0 | 未发现中央包直接引用；复用原计划。 |
+| ocr | 0 | 未发现中央包直接引用；复用现有宿主与识别。 |
+| ocr-plugin | 0 | 自身 runtime 子包属于独立 OCR 推理/故障隔离，不是被删除中央模块。 |
+| ocr-plugin-api | 0 | 未发现中央包直接引用，保持 IPC。 |
+
+10个仅依赖旧 PageSnapshot 数据契约的文件：DynamicFeed、NearbyPage、Inbox、GreetingList、MomoMessages、DynamicReadingPage、ImageSendEvidence、MomoComposer、MessageInbox、PageTree。优先按真实消费字段连接现有节点事实，不能据缺失类型名字推定必须原样恢复。余18个直接引用文件涉及实际调用、状态、结果或接线，尚未逐调用完成新实现。
+
+关键事实入口：AccessibilityTypes.kt:372–426（平台已有调用）；GestureApi.kt:35–76（真实回执与排空）；AndroidGestureSystem.kt:38–67（宿主 guard）；TextInput.kt:48–152（实际输入绑定及读回）；Observation.kt:260–297、ObservationCodec.kt:241–288（真实来源及既有非中央延迟提交）；FreedomApplication.kt:276–358、404–471（原断开工厂、启停/绑定/观测投影）；HomePage.kt:79、499–532；FloatingWindowService.kt:212–217；ReceivedGreetingsBusiness.kt:31–130（持久轮次 payload）。
+
+工程/测试缺口：settings 与原8条直接 runtime 依赖已删除；tools/architecture/verify.py 仍硬编码 runtime 文件、宿主和原调用许可；TEST-OWNERSHIP-LEDGER.json 两条已删除测试登记共83个具名用例（42页面、41授权），须区别真实保护及已退役机制，不恢复原机制，不降低有效保护。剩余测试源码、反射/字符串、资源及构建边界尚待独立核对。工作流仅 main push 自动触发，本基线无 push CI run，未执行实际编译或设备。**不得将当前检查标为完整验收或已接通。**
+
+下一步按批准的去中心化四项自洽，从当前17模块现有真实能力与输入输出确定最小连接；不复用旧方案、不增加替代中心。本轮未修改生产源码或工程门禁。
+
+
 ## 独立去中心化施工｜规范与职责修订（未验收）
 
 - 删除基线 `207db80d9c15feae01035a01faccbf6c7bdfd55f`；按用户明确授权同步 AGENTS.md、相关分片和职责表，确立组件内部自洽、自身闭环、协作自洽、全局架构自洽；禁止调度器、统一运行层和等价中央机制。
