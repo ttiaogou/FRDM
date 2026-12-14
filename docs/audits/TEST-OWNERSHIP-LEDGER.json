@@ -747,6 +747,7 @@
         "transactionActionKeepsExactLateReceiptAndRetiresOnlyLocalCheckpoint",
         "builtInReturnParsesPreparationOnceAndRechecksFreshControlIndependently",
         "navigationSettlesChangingSideWithinOriginalBudget",
+        "unsubmittedReturnReusesCurrentDestinationOnlyAsFirstSample",
         "reservedReturnAcceptsStableDestinationWithoutAnotherDispatch",
         "unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl",
         "chatIdentityIsIndependentOfComposerAndActualLatestEvidence",
