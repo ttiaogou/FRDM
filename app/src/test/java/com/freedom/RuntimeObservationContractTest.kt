@@ -1155,6 +1155,10 @@ class RuntimeObservationContractTest {
             val detached = checkNotNull(sampledWhileUnknown.get())
             assertFalse(runtime.isPageCurrent(second, detached))
             assertFalse(runtime.completeChild(second, detached.version, success))
+            // Without a returned-page requirement, the unresolved physical slot must still block completion.
+            assertTrue(runtime.isCurrent(second))
+            assertFalse(runtime.completeChild(second, 0L,
+                ChildResult(ChildResult.Status.UNKNOWN, false, "LOCAL_TERMINAL_UNRETURNED")))
             assertFalse(runtime.release(parent))
             assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Unknown action dispatched twice") })
             callback.onDrained(request.id)
