@@ -43,7 +43,7 @@ class PublicTransactionTest {
         className, if (id.isBlank()) null else "$MOMO:id/$id", text, null, bounds, true,
         click, children, false, editable = editable, enabled = true, longClickable = long, scrollable = scroll,
         selected = selected, canScrollForward = forward, canScrollBackward = backward)
-    private fun page(root: NodeSnapshot) = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
+    private fun page(root: NodeSnapshot) = PageSnapshot(1, 1L, 1, 1,
         WindowSnapshot(1, MOMO, 1, screen, true, true), 1, root, 1)
     private fun profile(vararg fields: NodeSnapshot, scroll: Boolean = true): PageSnapshot {
         val back = node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
@@ -339,10 +339,10 @@ class PublicTransactionTest {
         val evidence = profile()
         val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java)
-            .newInstance("test-action", evidence.generation, "action-test")
+            .newInstance("test-action", RuntimeGeneration(evidence.generation), "action-test")
         val foreign = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java)
-            .newInstance("test-action", evidence.generation, "action-test")
+            .newInstance("test-action", RuntimeGeneration(evidence.generation), "action-test")
         val waits = mutableListOf<Pair<RuntimeFactKind, String>>()
         val pageFaults = mutableListOf<String>()
         val submitted = mutableListOf<String>()
@@ -478,7 +478,7 @@ class PublicTransactionTest {
                 val (fresh, freshReads) = sample(freshBounds, 2)
                 val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
                     RuntimeGeneration::class.java, String::class.java)
-                    .newInstance("return-test", initial.generation, "return-test")
+                    .newInstance("return-test", RuntimeGeneration(initial.generation), "return-test")
                 var submissions = 0
                 val facts = mutableListOf<String>()
                 val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
@@ -682,7 +682,7 @@ class PublicTransactionTest {
     ): Pair<PageSnapshot?, Int> {
         val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java)
-            .newInstance("navigation-samples", samples.first().generation, "navigation-samples")
+            .newInstance("navigation-samples", RuntimeGeneration(samples.first().generation), "navigation-samples")
         var reads = 0
         var current: PageSnapshot? = null
         fun owns(value: Any?) = value === auth && (revokeAfter == null || reads < revokeAfter)
@@ -1151,7 +1151,7 @@ class PublicTransactionTest {
             val auth = ChildAuthorization::class.java.getDeclaredConstructor(
                 String::class.java, String::class.java, RuntimeGeneration::class.java,
                 String::class.java, String::class.java, String::class.java)
-                .newInstance("parent", "conversation", evidence.generation, "test", "child", "root")
+                .newInstance("parent", "conversation", RuntimeGeneration(evidence.generation), "test", "child", "root")
             var progress = PrivateReplyFollowUps.Progress(count = 3)
             var arms = 0
             val data = java.lang.reflect.Proxy.newProxyInstance(PrivateReplyFollowUps::class.java.classLoader,

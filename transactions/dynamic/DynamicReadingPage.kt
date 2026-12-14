@@ -5,7 +5,7 @@ import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.reading.ImagePosition
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 
 internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO }
 internal data class ReadingTextSample(val bounds: ScreenBounds, val text: String?)

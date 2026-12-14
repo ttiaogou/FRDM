@@ -10,6 +10,9 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.accessibility.api.PageDemand
+import com.freedom.accessibility.api.pageOrNull
 import com.freedom.runtime.api.*
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationOutcome

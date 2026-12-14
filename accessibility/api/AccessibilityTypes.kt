@@ -251,6 +251,74 @@ class NodeSnapshot(
     }
 }
 
+data class PageSnapshot(
+    val version: Long,
+    /** Correlation with the user's work session, not a business authorization. */
+    val generation: Long,
+    val connectionGeneration: Long,
+    val configurationGeneration: Long,
+    val window: WindowSnapshot,
+    val capturedAtMillis: Long,
+    val nodes: NodeSnapshot,
+    /** Global content revision observed before the node query, not a local node identity. */
+    val windowRevision: Long,
+    /** Primary read limitation; temporal and structural limitations may coexist. */
+    val partialReason: ReadRejection? = null,
+    /** Revision observed at the final capture check, after the window recheck.
+     * Equality with windowRevision does not prove atomic sampling or local completeness. */
+    val windowRevisionAfterCapture: Long? = null,
+    /** Revision at the most recent delivery check for this returned observation.
+     * Null means unrecorded; neither equality nor topology alone grants current-use authority. */
+    val windowRevisionAtDeliveryCheck: Long? = windowRevisionAfterCapture,
+    /** Original read limitation stage, not a new currentness or authorization condition. */
+    val queryStage: String? = null
+) {
+    init { require(generation > 0) }
+
+    /** Exact sampled platform scope only. The source must separately prove
+     * that this is its retained sample; this predicate never grants write access. */
+    fun matchesPlatform(status: AccessibilityStatus): Boolean =
+        status.rejection() == null &&
+            status.connectionGeneration == connectionGeneration &&
+            status.configurationGeneration == configurationGeneration &&
+            status.windowRevision == windowRevision &&
+            status.target?.packageName == window.packageName
+
+    /** Only the observed content-revision interval of this detached sample.
+     * False means a recorded revision differs; null means insufficient revision
+     * evidence. True is not atomic sampling, local coverage, current page identity,
+     * transaction ownership, or permission to write. */
+    val sampledRevisionsUnchanged: Boolean?
+        get() = when {
+            windowRevisionAfterCapture?.let { it != windowRevision } == true ||
+                windowRevisionAtDeliveryCheck?.let { it != windowRevision } == true -> false
+            windowRevisionAfterCapture == null || windowRevisionAtDeliveryCheck == null -> null
+            else -> true
+        }
+}
+
+/** A request for actual sample age/version, never a business admission condition. */
+sealed interface PageDemand {
+    object Existing : PageDemand
+    object Current : PageDemand
+    data class Independent(val afterVersion: Long? = null, val notBeforeMillis: Long? = null) : PageDemand
+
+    fun acceptsSample(evidence: PageSnapshot, existing: Boolean): Boolean = when (this) {
+        Existing, Current -> true
+        is Independent ->
+            (!existing || afterVersion != null || notBeforeMillis != null) &&
+                (afterVersion == null || evidence.version > afterVersion) &&
+                (notBeforeMillis == null || evidence.capturedAtMillis >= notBeforeMillis)
+    }
+}
+
+/** Preserve the original result where the caller needs its rejection or partial reason. */
+fun pageOrNull(result: AccessibilityReadResult<PageSnapshot>): PageSnapshot? = when (result) {
+    is AccessibilityReadResult.Success -> result.value
+    is AccessibilityReadResult.Partial -> result.value
+    is AccessibilityReadResult.Rejected -> null
+}
+
 /** Counters belong to the current process; overflow is never reported as delivery. */
 data class EventDeliveryStats(
     val subscribers: Int,

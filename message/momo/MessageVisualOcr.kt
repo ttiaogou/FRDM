@@ -11,7 +11,7 @@ import com.freedom.message.momo.MomoMessages.contains
 import com.freedom.message.momo.MomoMessages.digest
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrLineResult
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.OperationAuthorization
 import java.nio.ByteBuffer

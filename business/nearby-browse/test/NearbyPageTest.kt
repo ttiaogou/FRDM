@@ -1,11 +1,11 @@
 package com.freedom.business.nearbybrowse
 
-import com.freedom.runtime.api.PageDemand
+import com.freedom.accessibility.api.PageDemand
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.api.WindowSnapshot
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
 import com.freedom.runtime.api.RuntimeFactNature
 import com.freedom.runtime.api.PublicRuntime
@@ -271,7 +271,7 @@ class NearbyPageTest {
         val root = nearby(rows = listOf(person(347,523)), popup = true, forward = false, listEnabled = false)
         var snapshot = page(root)
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-test")
+            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", RuntimeGeneration(snapshot.generation), "popup-test")
         var auth: ChildAuthorization? = null
         var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
         var target: ((PageSnapshot) -> ScreenBounds?)? = null
@@ -364,7 +364,7 @@ class NearbyPageTest {
         for (closeEnabled in listOf(false, true)) {
             var snapshot = page(nearby(popup = true, popupCloseEnabled = closeEnabled))
             val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-                RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-scroll")
+                RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", RuntimeGeneration(snapshot.generation), "popup-scroll")
             val requests = mutableListOf<GestureIntentRequest>()
             val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
                 arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -413,7 +413,7 @@ class NearbyPageTest {
         for (status in listOf(GestureStatus.COMPLETED, GestureStatus.NOT_DISPATCHED, GestureStatus.UNKNOWN)) {
             var snapshot = page(nearby(popup = true))
             val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-                RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-deadline")
+                RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", RuntimeGeneration(snapshot.generation), "popup-deadline")
             var now = 0L
             val requests = mutableListOf<GestureIntentRequest>()
             val facts = mutableListOf<String>()
@@ -492,7 +492,7 @@ class NearbyPageTest {
         val root = nearby(rows = listOf(person(347,523)), forward = forward, listEnabled = listEnabled)
         val initial = page(root)
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", initial.generation, "root-test")
+            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", RuntimeGeneration(initial.generation), "root-test")
         var snapshot = initial
         var sequence = initial.version
         var auth: ChildAuthorization? = null
@@ -626,7 +626,7 @@ class NearbyPageTest {
     @Test fun noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline() {
         var snapshot = page(nearby(forward = true))
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "no-target-test")
+            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", RuntimeGeneration(snapshot.generation), "no-target-test")
         var now = 0L
         val requests = mutableListOf<GestureIntentRequest>()
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
@@ -678,7 +678,7 @@ class NearbyPageTest {
     @Test fun expiryWhileSwipePendingPreventsNewProfileAuthorization() {
         val initial = page(nearby(rows = listOf(person(347,523))))
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", initial.generation, "time-test")
+            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", RuntimeGeneration(initial.generation), "time-test")
         var snapshot = initial
         var now = 0L
         var facts = 0
@@ -756,7 +756,7 @@ class NearbyPageTest {
 
     private fun page(root: NodeSnapshot, pkg: String = "com.immomo.momo",
                      active: Boolean = true, partial: ReadRejection? = null) =
-        PageSnapshot(1, RuntimeGeneration(1), 1, 1,
+        PageSnapshot(1, 1L, 1, 1,
             WindowSnapshot(1, pkg, 1, screen, active, active), 1000, root, 1, partial)
 
     @Test fun nearbyEntryIgnoresRowsAndAdvertisement() {

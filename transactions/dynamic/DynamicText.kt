@@ -7,7 +7,7 @@ import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrPluginException
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.ChildAuthorization
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import java.util.concurrent.Executor
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
@@ -115,7 +115,7 @@ internal class DynamicText(
                         if (!eligible()) return@use
                         val lines = recognizer.recognize(
                             it.bitmap, requestDeadlineElapsedMs = deadline,
-                            correlationId = "dynamic-${page.generation.value}-${page.version}",
+                            correlationId = "dynamic-${page.generation}-${page.version}",
                             diagnosticScope = { auth.diagnosticWaitScope }
                         )
                         if (eligible() && lines.isNotEmpty())

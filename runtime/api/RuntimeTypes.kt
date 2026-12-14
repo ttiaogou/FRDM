@@ -1,6 +1,8 @@
 package com.freedom.runtime.api
 
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.accessibility.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityFaultContext
 import com.freedom.accessibility.api.NormalizedAccessibilityEvent
 import com.freedom.accessibility.api.WindowSnapshot
@@ -23,40 +25,6 @@ data class RuntimeGeneration(
     init {
         require(value > 0)
     }
-}
-
-data class PageSnapshot(
-    val version: Long,
-    val generation: RuntimeGeneration,
-    val connectionGeneration: Long,
-    val configurationGeneration: Long,
-    val window: WindowSnapshot,
-    val capturedAtMillis: Long,
-    val nodes: NodeSnapshot,
-    /** Global content revision observed before the node query, not a local node identity. */
-    val windowRevision: Long,
-    /** Primary read limitation; temporal and structural limitations may coexist. */
-    val partialReason: ReadRejection? = null,
-    /** Revision observed at the runtime's final capture check, after the window recheck.
-     * Equality with windowRevision does not prove atomic sampling or local completeness. */
-    val windowRevisionAfterCapture: Long? = null,
-    /** Revision at the most recent delivery check for this returned observation.
-     * Null means unrecorded; neither equality nor topology alone grants current-use authority. */
-    val windowRevisionAtDeliveryCheck: Long? = windowRevisionAfterCapture,
-    /** Original read limitation stage, not a new currentness or authorization condition. */
-    val queryStage: String? = null
-) {
-    /** Only the observed content-revision interval of this detached sample.
-     * False means a recorded revision differs; null means insufficient revision
-     * evidence. True is not atomic sampling, local coverage, current page identity,
-     * transaction ownership, or permission to write. */
-    val sampledRevisionsUnchanged: Boolean?
-        get() = when {
-            windowRevisionAfterCapture?.let { it != windowRevision } == true ||
-                windowRevisionAtDeliveryCheck?.let { it != windowRevision } == true -> false
-            windowRevisionAfterCapture == null || windowRevisionAtDeliveryCheck == null -> null
-            else -> true
-        }
 }
 
 /** A transaction owns its page interpretation, not the runtime's operation slot. */
@@ -303,20 +271,6 @@ interface RuntimeControl {
  * still prevents a claim of current evidence. Actual operations check their own channel. */
 interface PageEvidence {
     fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean
-}
-
-/** Evidence demand, not permission to bypass the runtime's observation slot. */
-sealed interface PageDemand {
-    object Existing : PageDemand
-    object Current : PageDemand
-    data class Independent(val afterVersion: Long? = null, val notBeforeMillis: Long? = null) : PageDemand
-}
-
-/** Preserve the original result where the caller needs its rejection or partial reason. */
-fun pageOrNull(result: AccessibilityReadResult<PageSnapshot>): PageSnapshot? = when (result) {
-    is AccessibilityReadResult.Success -> result.value
-    is AccessibilityReadResult.Partial -> result.value
-    is AccessibilityReadResult.Rejected -> null
 }
 
 /** One authorized evidence supply. Physical observation remains owned by runtime. */

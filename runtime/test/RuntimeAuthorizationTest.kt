@@ -1,5 +1,8 @@
 package com.freedom.runtime
 
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.accessibility.api.PageDemand
+import com.freedom.accessibility.api.pageOrNull
 import com.freedom.runtime.api.*
 import com.freedom.accessibility.api.EditorTarget
 import com.freedom.accessibility.api.readFaultScreenshot
@@ -2781,7 +2784,7 @@ class RuntimeAuthorizationTest {
             }
             assertTrue(finished.await(1, java.util.concurrent.TimeUnit.SECONDS))
             assertEquals(EditorOutcome.Accepted, result.get())
-            await { installedPage(runtime)?.let { it.generation != lease.generation } == true }
+            await { installedPage(runtime)?.let { it.generation != lease.generation.value } == true }
             val nextLease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             assertTrue(runtime.isCurrent(nextLease))
             assertFalse(runtime.isCurrent(lease))

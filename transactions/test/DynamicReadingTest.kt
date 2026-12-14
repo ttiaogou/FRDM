@@ -1,7 +1,7 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.runtime.api.pageOrNull
-import com.freedom.runtime.api.PageDemand
+import com.freedom.accessibility.api.pageOrNull
+import com.freedom.accessibility.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
@@ -18,7 +18,7 @@ import com.freedom.runtime.api.ActionResult
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.ocr.OcrRecognition
@@ -40,7 +40,7 @@ class DynamicReadingTest {
 
     private fun snapshot(root: NodeSnapshot, version: Long = 1, at: Long = 1_000,
                          bounds: ScreenBounds = window, partial: ReadRejection? = null) = PageSnapshot(
-        version, RuntimeGeneration(1), 1, 1,
+        version, 1L, 1, 1,
         WindowSnapshot(1, "com.immomo.momo", 1, bounds, true, true), at, root, version, partial
     )
 

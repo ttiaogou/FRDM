@@ -5,7 +5,7 @@ import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 
 /** Only composer control selection; chat/message recognition remains in MessageParser. */
 internal object MomoComposer {

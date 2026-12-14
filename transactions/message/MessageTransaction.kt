@@ -11,6 +11,9 @@ import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
 import com.freedom.message.api.*
 import com.freedom.ocr.OcrRecognition
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.accessibility.api.PageDemand
+import com.freedom.accessibility.api.pageOrNull
 import com.freedom.runtime.api.*
 import java.security.MessageDigest
 import java.util.UUID

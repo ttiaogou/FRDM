@@ -191,6 +191,54 @@ class AccessibilityQueryTest {
         assertEquals(ScreenBounds(1, 2, 3, 4), root.bounds)
     }
 
+    @Test fun pageFactRetainsActualPlatformScopeAndReadLimitation() {
+        val target = AccessibilityTarget("example.target")
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val nodes = NodeSnapshot("root", null, null, null, bounds, true, false, emptyList(), false)
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            target, 2, 3, true, windowRevision = 5)
+        val page = PageSnapshot(7, 1, 2, 3,
+            WindowSnapshot(4, target.packageName, 1, bounds, true, true),
+            1000, nodes, 5, windowRevisionAfterCapture = 5)
+        assertTrue(page.matchesPlatform(status))
+        assertEquals(true, page.sampledRevisionsUnchanged)
+        assertFalse(page.matchesPlatform(status.copy(connectionGeneration = 3)))
+        assertFalse(page.matchesPlatform(status.copy(configurationGeneration = 4)))
+        assertFalse(page.matchesPlatform(status.copy(windowRevision = 6)))
+        assertFalse(page.matchesPlatform(status.copy(target = AccessibilityTarget("other.target"))))
+        assertFalse(page.matchesPlatform(status.copy(authorization = AccessibilityAuthorization.NOT_GRANTED)))
+        assertFalse(page.matchesPlatform(status.copy(bound = false)))
+        assertFalse(page.matchesPlatform(status.copy(initialized = false)))
+        assertFalse(page.matchesPlatform(status.copy(configurationApplied = false)))
+        val partial = page.copy(partialReason = ReadRejection.BUDGET_FIELD, queryStage = "TREE_TRAVERSAL")
+        assertSame(nodes, partial.nodes)
+        assertSame(partial, pageOrNull(AccessibilityReadResult.Partial(partial, ReadRejection.BUDGET_FIELD)))
+        assertSame(page, pageOrNull(AccessibilityReadResult.Success(page)))
+        assertNull(pageOrNull(AccessibilityReadResult.Rejected(ReadRejection.STALE)))
+        assertEquals(false, partial.copy(windowRevisionAtDeliveryCheck = 6).sampledRevisionsUnchanged)
+        assertNull(partial.copy(windowRevisionAfterCapture = null, windowRevisionAtDeliveryCheck = null)
+            .sampledRevisionsUnchanged)
+        assertTrue(runCatching { page.copy(generation = 0) }.isFailure)
+    }
+
+    @Test fun pageDemandPreservesIndependentVersionAndTimeBoundaries() {
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val page = PageSnapshot(7, 1, 2, 3,
+            WindowSnapshot(4, "example.target", 1, bounds, true, true), 1000,
+            NodeSnapshot("root", null, null, null, bounds, true, false, emptyList(), false), 5)
+        assertTrue(PageDemand.Existing.acceptsSample(page, existing = true))
+        assertTrue(PageDemand.Current.acceptsSample(page, existing = true))
+        assertFalse(PageDemand.Independent().acceptsSample(page, existing = true))
+        assertTrue(PageDemand.Independent().acceptsSample(page, existing = false))
+        assertTrue(PageDemand.Independent(afterVersion = 6).acceptsSample(page, existing = true))
+        assertFalse(PageDemand.Independent(afterVersion = 7).acceptsSample(page, existing = false))
+        assertTrue(PageDemand.Independent(notBeforeMillis = 1000).acceptsSample(page, existing = true))
+        assertFalse(PageDemand.Independent(notBeforeMillis = 1001).acceptsSample(page, existing = false))
+        assertTrue(PageDemand.Independent(6, 1000).acceptsSample(page, existing = true))
+        assertFalse(PageDemand.Independent(7, 1000).acceptsSample(page, existing = true))
+        assertFalse(PageDemand.Independent(6, 1001).acceptsSample(page, existing = true))
+    }
+
     @Test fun directChildCoverageIsIndependentOfDescendantAndFieldLimits() {
         val bounds = ScreenBounds(0, 0, 10, 10)
         fun node(

@@ -71,7 +71,7 @@ class PrivateMessagesBusinessTest {
         val bottomTab = if (bottom) node("maintab_layout_chat", "FrameLayout",
             ScreenBounds(160, 750, 240, 800), click = true, selected = true) else null
         val header = if (flat) actions else listOf(bar)
-        return PageSnapshot(version, RuntimeGeneration(1), 1, 1,
+        return PageSnapshot(version, 1L, 1, 1,
             WindowSnapshot(1, "com.immomo.momo", 1, screen, true, true), time,
             node("", "FrameLayout", children = header + listOfNotNull(tabs, pager, bottomTab, overlay)), version,
             if (partial) ReadRejection.BUDGET_EXCEEDED else null)
@@ -322,7 +322,7 @@ class PrivateMessagesBusinessTest {
         assertFalse(completed.shouldRescan(inbox(read, version = 3, time = 30_999)))
         assertTrue(completed.shouldRescan(inbox(read, version = 4, time = 31_000)))
         assertTrue(completed.shouldRescan(inbox(row(200, count = "1"), version = 2, time = 1600)))
-        val newRun = page(read, time = 1600).copy(generation = RuntimeGeneration(2))
+        val newRun = page(read, time = 1600).copy(generation = 2L)
         assertTrue(completed.shouldRescan(checkNotNull(Inbox.read(newRun))))
     }
 

@@ -6,6 +6,9 @@ import com.freedom.gesture.api.GestureStatus
 import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ListReadingPlan
 import com.freedom.reading.ReadingPolicy
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.accessibility.api.PageDemand
+import com.freedom.accessibility.api.pageOrNull
 import com.freedom.runtime.api.*
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction

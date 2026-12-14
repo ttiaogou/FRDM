@@ -182,7 +182,7 @@ class PublicRuntimeImpl(
         owner: OperationAuthorization? = currentAuthorizationLocked(),
         taskId: String? = owner?.rootTaskId ?: lease?.rootTaskId,
         actionId: String? = null,
-        run: Long = owner?.generation?.value ?: evidence?.generation?.value ?: generation,
+        run: Long = owner?.generation?.value ?: evidence?.generation ?: generation,
         roundOutcome: RuntimeRoundOutcome? = null,
         obstruction: WindowObstruction? = null,
         childResultStatus: ChildResult.Status? = null,
@@ -244,7 +244,7 @@ class PublicRuntimeImpl(
             if (archiveSink == null) return@runCatching
 
             val exactPage = evidence?.takeIf { value ->
-                scope != null && value.generation.value == run &&
+                scope != null && value.generation == run &&
                     value.connectionGeneration == scope.connectionGeneration &&
                     value.configurationGeneration == scope.configurationGeneration &&
                     value.windowRevision == scope.windowRevision
@@ -416,7 +416,7 @@ class PublicRuntimeImpl(
         synchronized(lock) {
             factLocked(
                 RuntimeFactKind.ACTION_SUBMISSION, RuntimeFactOutcome.FAILURE, reason.name,
-                evidence = currentEvidenceLocked()?.takeIf { it.generation == authorization.generation && it.version == pageVersion },
+                evidence = currentEvidenceLocked()?.takeIf { it.generation == authorization.generation.value && it.version == pageVersion },
                 owner = authorization,
                 taskId = lease?.takeIf {
                     it === authorization || children.any { frame -> frame.authorization === authorization }
@@ -524,11 +524,7 @@ class PublicRuntimeImpl(
     // Currentness checks the exact accepted observation and its live scope.
     // Installation is the separate ownership/eligibility boundary.
     private fun freshEvidenceLocked(evidence: PageSnapshot, now: AccessibilityStatus): Boolean =
-        page === evidence && now.rejection() == null &&
-            now.connectionGeneration == evidence.connectionGeneration &&
-            now.configurationGeneration == evidence.configurationGeneration &&
-            now.windowRevision == evidence.windowRevision &&
-            now.target?.packageName == evidence.window.packageName
+        page === evidence && evidence.matchesPlatform(now)
 
     private fun currentEvidenceLocked(): PageSnapshot? =
         platform?.let { now -> page?.takeIf { freshEvidenceLocked(it, now) } }
@@ -911,15 +907,6 @@ class PublicRuntimeImpl(
         return supplyPage(run, scheduled)
     }
 
-    private fun PageDemand.acceptsSample(evidence: PageSnapshot, existing: Boolean): Boolean =
-        when (this) {
-            PageDemand.Existing, PageDemand.Current -> true
-            is PageDemand.Independent ->
-                (!existing || afterVersion != null || notBeforeMillis != null) &&
-                    (afterVersion == null || evidence.version > afterVersion) &&
-                    (notBeforeMillis == null || evidence.capturedAtMillis >= notBeforeMillis)
-        }
-
     private fun supplyPage(
         expected: RuntimeGeneration,
         scheduled: Boolean = false,
@@ -1183,7 +1170,7 @@ class PublicRuntimeImpl(
                 if (editorInFlight || pendingAction?.reported == false)
                     return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 val next = PageSnapshot(
-                    ++version, expected, before.connectionGeneration, before.configurationGeneration,
+                    ++version, expected.value, before.connectionGeneration, before.configurationGeneration,
                     window, System.nanoTime() / 1_000_000L, nodes, nodeScope.windowRevision, partial,
                     windowRevisionAfterCapture = after.windowRevision,
                     queryStage = partialStage
@@ -1265,7 +1252,7 @@ class PublicRuntimeImpl(
         partial: AccessibilityReadResult.Partial<PageSnapshot>? = null
     ): AccessibilityReadResult<PageSnapshot>? {
         fun candidateFailureLocked(preserveContent: Boolean = false): AccessibilityReadResult<PageSnapshot>? {
-            if (!currentRun(evidence.generation)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            if (!currentRun(RuntimeGeneration(evidence.generation))) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val now = accessibility.status()
             reconcileLocked(now)
             if (evidenceEpoch != epoch || now.rejection() != null ||
@@ -1518,7 +1505,7 @@ class PublicRuntimeImpl(
             val matching = evaluated.filter { it.second == null }.map { it.first }
             val matchingPages = evaluated.count { it.second == null || it.second == "ADMISSION_IDLE" }
             return synchronized(lock) {
-                if (!currentRun(currentPage.generation)) return rejectAdmission(Admission.Reason.STALE, currentPage)
+                if (!currentRun(RuntimeGeneration(currentPage.generation))) return rejectAdmission(Admission.Reason.STALE, currentPage)
                 reconcileLocked(accessibility.status())
                 if (currentEvidenceLocked() !== currentPage ||
                     candidates.size != businesses.size ||
@@ -1544,7 +1531,7 @@ class PublicRuntimeImpl(
                 }
                 if (selected == null || (id != null && selected.id != id))
                     return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
-                val next = OperationLease(selected.id, currentPage.generation, UUID.randomUUID().toString()).also {
+                val next = OperationLease(selected.id, RuntimeGeneration(currentPage.generation), UUID.randomUUID().toString()).also {
                     it.factIssuer = factIssuer
                 }
                 lease = next

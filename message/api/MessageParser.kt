@@ -7,7 +7,7 @@ import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.OperationAuthorization
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 
 enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
 

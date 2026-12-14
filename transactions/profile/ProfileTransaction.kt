@@ -4,6 +4,7 @@ import android.os.Looper
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.*
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.page.*

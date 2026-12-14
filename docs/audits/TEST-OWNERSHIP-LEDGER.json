@@ -247,6 +247,8 @@
         "depthAndMonotonicTimeLimitsRejectFurtherTraversal",
         "missingNodeAndNormalEmptyValueRemainDistinct",
         "snapshotChildrenAreDetachedAndCannotBeMutated",
+        "pageFactRetainsActualPlatformScopeAndReadLimitation",
+        "pageDemandPreservesIndependentVersionAndTimeBoundaries",
         "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
         "screenshotPhysicalAdmissionIsSharedAndRateLimitedWithoutWaiting",
         "screenshotAbandonmentReleasesLocalRequestWithoutWaitingForCallback",

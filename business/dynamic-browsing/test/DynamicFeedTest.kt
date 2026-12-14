@@ -1,6 +1,6 @@
 package com.freedom.business.dynamicbrowsing
 
-import com.freedom.runtime.api.PageDemand
+import com.freedom.accessibility.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
@@ -16,7 +16,7 @@ import com.freedom.runtime.api.ActionResult
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.ocr.OcrRecognition
@@ -36,7 +36,7 @@ class DynamicFeedTest {
 
     private fun snapshot(root: NodeSnapshot, version: Long = 1, at: Long = 1_000,
                          bounds: ScreenBounds = window, partial: ReadRejection? = null) = PageSnapshot(
-        version, RuntimeGeneration(1), 1, 1,
+        version, 1L, 1, 1,
         WindowSnapshot(1, "com.immomo.momo", 1, bounds, true, true), at, root, version, partial
     )
 
@@ -337,7 +337,7 @@ class DynamicFeedTest {
      * The process runtime's actual authorization and dispatch are verified at DB-04. */
     private class RuntimeHarness(var page: PageSnapshot) {
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", page.generation, "test-lease")
+            RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", RuntimeGeneration(page.generation), "test-lease")
         val requests = mutableListOf<GestureIntentRequest>()
         var now = 1_000L
         var released = 0
@@ -706,7 +706,7 @@ class DynamicFeedTest {
         check(counted.traversals - initialWalks == 2 * oneReadWalks)
         var selectionStart = 0
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", first.generation, "root-test")
+            RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", RuntimeGeneration(first.generation), "root-test")
         var sequence = 1L
         var now = 1_000L
         var page = first

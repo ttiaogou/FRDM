@@ -7,8 +7,8 @@ import com.freedom.accessibility.api.EditorTarget
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.input.execution.InputExecution
 import com.freedom.runtime.api.OperationAuthorization
-import com.freedom.runtime.api.PageDemand
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageDemand
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.EditorRuntime
 import java.util.UUID
 
@@ -134,7 +134,7 @@ class TextInput(
                 readReason = fresh.reason, queryStage = fresh.queryStage
             )
         }
-        if (page.generation != request.authorization.generation)
+        if (page.generation != request.authorization.generation.value)
             return reject(EditorOutcome.Reason.TARGET_LOST)
         val target = request.select(page) ?: return EditorOutcome.Rejected(
             if (page.partialReason != null) EditorOutcome.Reason.UNAVAILABLE

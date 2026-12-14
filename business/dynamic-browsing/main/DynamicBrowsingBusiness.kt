@@ -12,9 +12,9 @@ import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
-import com.freedom.runtime.api.PageDemand
-import com.freedom.runtime.api.pageOrNull
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageDemand
+import com.freedom.accessibility.api.pageOrNull
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeBusiness

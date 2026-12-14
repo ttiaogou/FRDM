@@ -8,6 +8,9 @@ import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.message.api.*
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.accessibility.api.PageDemand
+import com.freedom.accessibility.api.pageOrNull
 import com.freedom.runtime.api.*
 import com.freedom.transactions.message.*
 import com.freedom.transactions.navigation.Navigation

@@ -44,7 +44,7 @@ import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationCycle
 import com.freedom.observation.event.ObservationCyclePhase
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeFactKind
 import com.freedom.runtime.api.RuntimeFact
 import com.freedom.ui.floating.FloatingWindowService

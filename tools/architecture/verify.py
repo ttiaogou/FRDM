@@ -126,17 +126,17 @@ def execution_public_symbols(path, source):
     """Only the current cross-module contracts may be exported; implementations stay internal."""
     allowed = {
         "accessibility/api/AccessibilityTypes.kt": {"AccessibilityTarget", "AccessibilityAuthorization", "AccessibilityStatus",
-            "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "EventDeliveryStats",
+            "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "PageSnapshot", "PageDemand", "pageOrNull", "EventDeliveryStats",
             "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
             "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
             "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
             "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScreenshot", "AccessibilityFaultNodes"},
         "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
-        "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
+        "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
             "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
             "RuntimeRoundOutcome", "RuntimeFactNature", "RuntimeFact", "RuntimeControl", "PageEvidence",
-            "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime", "PageDemand", "pageOrNull"},
+            "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime"},
         "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
         "ai/api/AiModels.kt": {"AiProvider", "ModelPreset", "AiCatalog", "Personalization", "ModelSettings", "KeyChange",
@@ -1132,7 +1132,7 @@ def transaction_boundary(root):
         if ownership == "navigation":
             assert not re.search(r"\b(?:chatBackControl|profileBackControl)\b|\bfun\s+backControl\s*\(", source), "Navigation must not own dedicated return locators"
         if ownership == "page":
-            assert all(imp.startswith("com.freedom.accessibility.api.") or imp == "com.freedom.runtime.api.PageSnapshot"
+            assert all(imp.startswith("com.freedom.accessibility.api.")
                 for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Shared page dependency bypass"
             assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|submitAction|refreshPage|currentPage|requestPage|PageDemand|observePage|RuntimeTransaction|GestureIntentRequest)\b", source), "Shared page must remain detached evidence"
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):

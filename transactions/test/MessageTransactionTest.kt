@@ -150,7 +150,7 @@ class MessageTransactionTest {
             false, editable, enabled, password)
     private fun composer(children: List<NodeSnapshot>) = node("editor_layout", ScreenBounds(0, 900, 1000, 1000),
         "android.widget.LinearLayout", children)
-    private fun page(children: List<NodeSnapshot>) = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
+    private fun page(children: List<NodeSnapshot>) = PageSnapshot(1, 1L, 1, 1,
         WindowSnapshot(1, "com.immomo.momo", 1, window, true, true), 1000,
         node("root", window, "android.widget.FrameLayout", children), 1)
     private fun input(password: Boolean = false) = node("message_ed_msgeditor", editor,

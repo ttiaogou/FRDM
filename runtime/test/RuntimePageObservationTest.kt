@@ -336,8 +336,8 @@ class RuntimePageObservationTest {
             assertTrue(runtime.isCurrent(lease))
             assertTrue(executions.all { it.generation == replacement })
             assertTrue(admissionSamples.isNotEmpty())
-            assertTrue(admissionSamples.all { it.generation == replacement })
-            assertEquals(replacement, checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing))).generation)
+            assertTrue(admissionSamples.all { it.generation == replacement.value })
+            assertEquals(replacement.value, checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing))).generation)
             runtime.stop()
             assertFalse(runtime.isRunning())
             assertFalse(runtime.isCurrent(lease))
@@ -2283,7 +2283,7 @@ class RuntimePageObservationTest {
                 assertTrue(entered.await(3, TimeUnit.SECONDS))
                 assertTrue(validBefore.get())
                 val oldCandidate = candidate.get()
-                assertEquals(initial, oldCandidate.generation)
+                assertEquals(initial.value, oldCandidate.generation)
                 assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
                 assertFalse(runtime.isPageCurrent(lease, oldCandidate))
                 val readsWhileClosing = source.reads.get()
@@ -2311,7 +2311,7 @@ class RuntimePageObservationTest {
                 assertFalse(owner.isAlive)
                 assertFalse(validAfter.get())
                 assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
-                await { installedPage(runtime)?.generation == restarted }
+                await { installedPage(runtime)?.generation == restarted.value }
                 val fresh = checkNotNull(installedPage(runtime))
                 assertEquals("destination", fresh.nodes.viewId)
                 assertNotSame(oldCandidate, fresh)

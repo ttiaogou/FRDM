@@ -5,6 +5,7 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.*
 import java.util.UUID
 import java.util.concurrent.CompletableFuture

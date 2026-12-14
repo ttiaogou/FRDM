@@ -11,8 +11,7 @@ import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.message.separation.ContentSeparation
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.ContentSemantics
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.RuntimeGeneration
+import com.freedom.accessibility.api.PageSnapshot
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -31,7 +30,7 @@ class MessageParserTest {
         val list = node("message_chat_recycler_view", listBounds, listClass, children = rows)
         val avatar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
         val root = node("", full, children = listOf(avatar, list) + extra)
-        return PageSnapshot(version, RuntimeGeneration(1), 1, 1,
+        return PageSnapshot(version, 1L, 1, 1,
             WindowSnapshot(1, packageName, 1, full, true, true), version * 100L, root, version, partial)
     }
     private fun row(y: Int = 120, text: String? = "你好", hint: String = "",
@@ -715,7 +714,7 @@ class MessageParserTest {
             node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView"),
             node("message_chat_recycler_view", list, "androidx.recyclerview.widget.RecyclerView", children = rows)
         ))
-        val sample = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
+        val sample = PageSnapshot(1, 1L, 1, 1,
             WindowSnapshot(1, "com.immomo.momo", 1, window, true, true), 100L, root, 1)
         val result = MessageParser.parse(sample)
         assertEquals(ObservationStatus.COMPLETE, result.status)

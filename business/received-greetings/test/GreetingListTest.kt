@@ -6,7 +6,7 @@ import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Test
 import com.freedom.accessibility.api.AccessibilityReadResult
@@ -19,6 +19,7 @@ import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureResult
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.accessibility.api.PageDemand
 import com.freedom.runtime.api.*
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationOutcome
@@ -31,7 +32,7 @@ import java.lang.reflect.Proxy
 class GreetingListTest {
     private val window = ScreenBounds(0, 0, 720, 1600)
     private fun page(root: NodeSnapshot, partial: ReadRejection? = null) = PageSnapshot(
-        1, RuntimeGeneration(1), 1, 1, WindowSnapshot(1, "com.immomo.momo", 1, window, true, true),
+        1, 1L, 1, 1, WindowSnapshot(1, "com.immomo.momo", 1, window, true, true),
         1000, root, 1, partial
     )
 
@@ -332,7 +333,7 @@ class GreetingListTest {
         var released: RuntimeRoundOutcome? = null
         val saved get() = data.saved
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("received-greetings", evidence.generation, "root-test")
+            RuntimeGeneration::class.java, String::class.java).newInstance("received-greetings", RuntimeGeneration(evidence.generation), "root-test")
         private fun owns(value: Any?) = released == null && (childAuth?.let { value === it } ?: (value === lease))
         private val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
