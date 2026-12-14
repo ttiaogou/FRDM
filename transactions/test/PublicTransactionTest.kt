@@ -71,9 +71,9 @@ class PublicTransactionTest {
     }
 
     @Test fun profileEntryUsesOwnedListAvatarWithoutConversationMessages() {
-        val avatar = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 210, 60, 260), click = true)
+        val avatar = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 210, 60, 260))
         val other = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 310, 60, 360), click = true)
-        val row = node("item_layout", "FrameLayout", ScreenBounds(0, 200, 400, 280), click = true,
+        val row = node("item_layout", "FrameLayout", ScreenBounds(0, 200, 400, 280),
             children = listOf(avatar))
         val otherRow = node("item_layout", "FrameLayout", ScreenBounds(0, 300, 400, 380), click = true,
             children = listOf(other))
@@ -162,7 +162,7 @@ class PublicTransactionTest {
         assertEquals(ScreenBounds(10, 10, 50, 60), profileBackControl(checkNotNull(PageTree.read(flattened))))
         val wrong = node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
         assertNull(profileBackControl(checkNotNull(PageTree.read(page(node("", "FrameLayout", children = listOf(wrong)))))))
-        val button = node("", "ImageButton", ScreenBounds(10, 10, 50, 60), click = true)
+        val button = node("", "ImageButton", ScreenBounds(10, 10, 50, 60))
         val chat = page(node("appbar_id", "FrameLayout", children = listOf(
             node("toolbar_id", "ViewGroup", children = listOf(button)))))
         assertEquals(button.bounds, chatBackControl(checkNotNull(PageTree.read(chat))))
@@ -1421,14 +1421,14 @@ class PublicTransactionTest {
     }
 
     @Test fun interceptionFiveActionsReturnAndAlreadyOnNeverToggles() {
-        val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(330, 10, 390, 70), click = true)
+        val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(330, 10, 390, 70))
         val title = node("chat_user_name", "TextView", ScreenBounds(100, 10, 300, 70), "目标")
         val chat = page(node("", "FrameLayout", children = listOf(title, avatar)))
         val missingAvatar = page(node("", "FrameLayout", children = listOf(title)))
         val back = node("", "ImageButton", ScreenBounds(10, 15, 60, 65), click = true)
         fun settings(on: Boolean, hasBack: Boolean = true) = page(node("", "FrameLayout", children = listOf(
             node("", "LinearLayout", ScreenBounds(0, 0, 400, 80), children = if (hasBack) listOf(back) else emptyList()),
-            node("setting_layout_harass", "LinearLayout", ScreenBounds(0, 200, 400, 280), click = true,
+            node("setting_layout_harass", "LinearLayout", ScreenBounds(0, 200, 400, 280),
                 children = listOf(node("tv_harass_status", "TextView", ScreenBounds(280, 210, 380, 260),
                     if (on) "已开启" else "")))))).let { it.copy(window = it.window.copy(windowId = 2)) }
         val popupTitle = node("tv_title", "TextView", ScreenBounds(0, 400, 400, 450), "拦截消息")
@@ -1481,7 +1481,7 @@ class PublicTransactionTest {
     }
 
     @Test fun imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult() {
-        val entry = node("message_btn_selectpic", "ImageView", ScreenBounds(310, 720, 380, 780), click = true)
+        val entry = node("message_btn_selectpic", "ImageView", ScreenBounds(310, 720, 380, 780))
         val title = node("chat_user_name", "TextView", ScreenBounds(100, 10, 300, 70), "目标")
         fun raw(id: String, type: String, bounds: ScreenBounds, children: List<NodeSnapshot> = emptyList(),
                 click: Boolean = false, row: Int? = null, focus: Boolean? = null, action: Boolean? = null) =
