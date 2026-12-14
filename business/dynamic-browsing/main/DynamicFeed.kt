@@ -112,7 +112,7 @@ internal data class DynamicFeed(
                         it.id("tab_title") && it.kind("TextView") && it.textRead != FieldRead.COMPLETE
                 }) return null
             val tab = tabs.nodes().singleOrNull { candidate ->
-                candidate.kind("ActionBar\$Tab") && candidate.usable() && candidate.clickable &&
+                candidate.kind("ActionBar\$Tab") && candidate.usable() &&
                     !candidate.selected && candidate.nodes().singleOrNull {
                         it.id("tab_title") && it.kind("TextView") && it.text == "附近" &&
                             it.usable() && !it.selected && candidate.bounds.intersect(it.bounds) == it.bounds
