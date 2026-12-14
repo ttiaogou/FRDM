@@ -93,6 +93,17 @@ class GreetingListTest {
                 .copy(windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
         }
         val raw = fixture("greeting-list")
+        fun unmarked(n: NodeSnapshot): NodeSnapshot = copyNode(n, n.children.map(::unmarked),
+            clickable = n.clickable && n.className?.endsWith("ImageButton") != true &&
+                n.viewId?.endsWith("/userlist_item_iv_face") != true,
+            scrollable = n.scrollable && n.viewId?.endsWith("/listview") != true)
+        val reduced = checkNotNull(GreetingList.read(page(unmarked(raw))))
+        check(reduced.back?.bounds == list.back?.bounds && reduced.scrollRegion == list.scrollRegion)
+        check(reduced.rows.map { Triple(it.rowKey, it.badge, it.targetRegion) } ==
+            list.rows.map { Triple(it.rowKey, it.badge, it.targetRegion) })
+        fun duplicateBack(n: NodeSnapshot): NodeSnapshot = copyNode(n, n.children.map(::duplicateBack) +
+            n.children.filter { it.className?.endsWith("ImageButton") == true && it.bounds == list.back?.bounds })
+        check(GreetingList.backControl(page(duplicateBack(unmarked(raw)))) == null)
         fun disableTitle(node: NodeSnapshot): NodeSnapshot = NodeSnapshot(
             node.className, node.viewId, node.text, node.contentDescription, node.bounds,
             node.visibleToUser, node.clickable, node.children.map(::disableTitle), node.truncated,
@@ -188,11 +199,12 @@ class GreetingListTest {
     private fun copyNode(
         node: NodeSnapshot, children: List<NodeSnapshot> = node.children,
         text: String? = node.text, forward: Boolean? = node.canScrollForward,
-        backward: Boolean? = node.canScrollBackward
+        backward: Boolean? = node.canScrollBackward, clickable: Boolean = node.clickable,
+        scrollable: Boolean = node.scrollable
     ) = NodeSnapshot(node.className, node.viewId, text, node.contentDescription,
-        node.bounds, node.visibleToUser, node.clickable, children, node.truncated,
+        node.bounds, node.visibleToUser, clickable, children, node.truncated,
         enabled = node.enabled, editable = node.editable, password = node.password,
-        scrollable = node.scrollable, selected = node.selected, canScrollForward = forward,
+        scrollable = scrollable, selected = node.selected, canScrollForward = forward,
         canScrollBackward = backward)
 
     private fun NodeSnapshot.all(): Sequence<NodeSnapshot> = sequence {
@@ -201,7 +213,7 @@ class GreetingListTest {
     }
 
     private fun viewport(start: Int, count: Int, forward: Boolean, excluded: Set<Int> = emptySet(),
-                         read: Set<Int> = emptySet()): NodeSnapshot {
+                         read: Set<Int> = emptySet(), scrollable: Boolean = true): NodeSnapshot {
         val root = fixture("greeting-list")
         fun replace(node: NodeSnapshot): NodeSnapshot {
             if (node.viewId == "com.immomo.momo:id/listview") {
@@ -224,7 +236,7 @@ class GreetingListTest {
                     anonymize(row)
                 }
                 check(rows.size == count)
-                return copyNode(node, rows, forward = forward, backward = start > 1)
+                return copyNode(node, rows, forward = forward, backward = start > 1, scrollable = scrollable)
             }
             return copyNode(node, node.children.map(::replace))
         }
@@ -503,7 +515,7 @@ class GreetingListTest {
     }
 
     @Test fun normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit() {
-        val first = viewport(1, 3, true)
+        val first = viewport(1, 3, true, scrollable = false)
         val second = viewport(4, 3, false)
         val limited = RoundHarness(GreetingSettings(roundLimit = 5), listOf(first, second),
             asynchronousReturn = true)
