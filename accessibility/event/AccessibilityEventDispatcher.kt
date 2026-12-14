@@ -45,8 +45,6 @@ internal class AccessibilityEventDispatcher(
     private val lock = java.lang.Object()
     private val slots = ArrayList<Slot>()
     private var accepting = false
-    private var lastKey: EventKey? = null
-    private var lastTime = Long.MIN_VALUE
     private var coalesced = 0L
     private var overflowContent = 0L
     private var overflowWindow = 0L
@@ -56,7 +54,6 @@ internal class AccessibilityEventDispatcher(
     fun open() =
         synchronized(lock) {
             accepting = true
-            lastKey = null
         }
 
     fun subscribe(observer: AccessibilityObserver): AutoCloseable? =
@@ -88,13 +85,11 @@ internal class AccessibilityEventDispatcher(
     fun close() =
         synchronized(lock) {
             accepting = false
-            lastKey = null
             slots.toList().forEach { cancel(it) }
         }
 
     fun discardPending() =
         synchronized(lock) {
-            lastKey = null
             for (slot in slots) {
                 staleDiscarded += slot.queue.size.toLong()
                 slot.queue.clear()
@@ -104,7 +99,13 @@ internal class AccessibilityEventDispatcher(
     private fun isContent(event: NormalizedAccessibilityEvent) =
         event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && !event.invalidationOnly
 
-    /** Nonblocking bounded offer; window events displace content noise before critical overflow. */
+    private fun key(event: NormalizedAccessibilityEvent) = EventKey(
+        event.eventType, event.sourcePackage, event.windowId, event.contentChangeTypes,
+        event.connectionGeneration, event.configurationGeneration
+    )
+
+    /** Nonblocking bounded offer. Only a not-yet-delivered content notification
+     * may be replaced by the newer one; the latest revision is not discarded by a time gate. */
     fun dispatch(
         event: NormalizedAccessibilityEvent,
         reportOverflow: Boolean = true,
@@ -112,25 +113,21 @@ internal class AccessibilityEventDispatcher(
     ): EventDeliveryStats? {
         synchronized(lock) {
             if (!accepting || slots.none { !it.closed }) return null
-            val key = EventKey(
-                event.eventType, event.sourcePackage, event.windowId, event.contentChangeTypes,
-                event.connectionGeneration, event.configurationGeneration
-            )
             val content = isContent(event)
-            if (content && key == lastKey && event.eventTimeMillis - lastTime in 0..duplicateWindowMillis) {
-                coalesced++
-                return null
-            }
-            lastKey = if (content) key else null
-            lastTime = event.eventTimeMillis
             val previousDrops = overflowContent + overflowWindow
             for (slot in slots) {
                 if (slot.closed) continue
+                val pending = slot.queue.peekLast()?.event
+                if (content && pending != null && isContent(pending) &&
+                    key(pending) == key(event) &&
+                    event.eventTimeMillis - pending.eventTimeMillis in 0..duplicateWindowMillis
+                ) {
+                    slot.queue.removeLast()
+                    slot.queue.addLast(Pending(event, isCurrent))
+                    coalesced++
+                    continue
+                }
                 if (slot.queue.size == capacity) {
-                    if (content) {
-                        overflowContent++;
-                        continue
-                    }
                     val iterator = slot.queue.iterator()
                     var evicted = false
                     while (iterator.hasNext()) {
@@ -144,7 +141,7 @@ internal class AccessibilityEventDispatcher(
                     // A finite mailbox cannot retain unlimited critical events. Count the gap
                     // explicitly; surviving events keep FIFO order and sequence numbers.
                     if (!evicted) {
-                        overflowWindow++;
+                        if (content) overflowContent++ else overflowWindow++
                         continue
                     }
                 }

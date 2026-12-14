@@ -601,6 +601,31 @@ class AccessibilityQueryTest {
         }
     }
 
+    @Test fun detachedPageFreshnessDependsOnlyOnActualPlatformFacts() {
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("target.app"), 1, 1, true, 7, 4)
+        val window = WindowSnapshot(4, "target.app", AccessibilityWindowInfo.TYPE_APPLICATION,
+            ScreenBounds(0, 0, 720, 1600), true, true)
+        val nodes = NodeSnapshot(null, null, null, null, window.bounds, true, false, emptyList(), false)
+        val page = PageSnapshot(window, nodes, 1, 100, status, status)
+        assertTrue(page.isCurrent(status))
+        assertTrue(page.sampledRevisionsUnchanged)
+        assertFalse(page.isCurrent(status.copy(windowRevision = 8)))
+        assertFalse(page.isCurrent(status.copy(windowTopologyRevision = 5)))
+        assertFalse(page.isCurrent(status.copy(connectionGeneration = 2)))
+        assertFalse(page.isCurrent(status.copy(configurationGeneration = 2)))
+        assertFalse(page.isCurrent(status.copy(interruptCount = 1)))
+        assertFalse(page.isCurrent(status.copy(authorization = AccessibilityAuthorization.NOT_GRANTED)))
+        val changed = page.copy(finishedStatus = status.copy(windowRevision = 8), partialReason = ReadRejection.STALE)
+        assertFalse(changed.sampledRevisionsUnchanged)
+        assertFalse(changed.isCurrent(changed.finishedStatus))
+        assertFalse(page.copy(partialReason = ReadRejection.STALE).isCurrent(status))
+        assertFalse(page.copy(window = window.copy(isActive = false)).isCurrent(status))
+        val limited = page.copy(partialReason = ReadRejection.BUDGET_FIELD)
+        assertTrue(limited.isCurrent(status))
+        assertEquals(ReadRejection.BUDGET_FIELD, limited.partialReason)
+    }
+
     @Test fun singleWindowReadRequiresUnchangedTargetAndActualRoot() {
         val target = WindowSnapshot(4, "target.app", AccessibilityWindowInfo.TYPE_APPLICATION,
             ScreenBounds(0, 0, 720, 1600), true, true)

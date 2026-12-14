@@ -231,12 +231,37 @@ class NodeSnapshot(
 data class EventDeliveryStats(
     val subscribers: Int,
     val pending: Int,
+    /** Number of pending subscriber deliveries replaced by a newer notification. */
     val coalesced: Long,
     val overflowContent: Long,
     val overflowWindow: Long,
     val staleDiscarded: Long,
     val observerFailures: Long
 )
+
+/** Detached facts from one actual active-window tree read. No task or operation authority. */
+data class PageSnapshot(
+    val window: WindowSnapshot,
+    val nodes: NodeSnapshot,
+    val version: Long,
+    val capturedAtMillis: Long,
+    /** Observed request-start scope, before selecting the live tree. */
+    val sampledStatus: AccessibilityStatus,
+    /** Observed delivery scope after the bounded read returns. */
+    val finishedStatus: AccessibilityStatus,
+    val partialReason: ReadRejection? = null
+) {
+    /** Revision evidence is not proof of atomic sampling or complete node fields. */
+    val sampledRevisionsUnchanged: Boolean get() = sampledStatus.windowRevision == finishedStatus.windowRevision
+
+    /** Observed platform freshness only. A partial tree may still lack a required field. */
+    fun isCurrent(now: AccessibilityStatus): Boolean =
+        partialReason != ReadRejection.STALE && window.isActive &&
+            sampledStatus == finishedStatus && finishedStatus == now &&
+            now.authorization == AccessibilityAuthorization.GRANTED &&
+            now.bound && now.initialized && now.configurationApplied &&
+            now.target?.packageName == window.packageName
+}
 
 sealed interface AccessibilityReadResult<out T> {
     data class Success<T>(
@@ -257,7 +282,7 @@ sealed interface AccessibilityReadResult<out T> {
         val screenshotErrorCode: Int? = null,
         val queryStage: String? = null,
         /** Structural scope of a request refused by a still-held timed-out business slot.
-         * Authorization is UNKNOWN here; runtime must match its already checked authority. */
+         * Authorization is UNKNOWN here; callers must not treat this as a valid read or write permission. */
         val queryBlockedScope: AccessibilityStatus? = null
     ) : AccessibilityReadResult<Nothing>
 }
@@ -380,6 +405,10 @@ interface AccessibilityClient {
      * the shared platform screenshot channel have separate bounded slots. */
     fun activeWindow(): AccessibilityReadResult<WindowSnapshot>
 
+    /** One fresh active target tree, off-main, using the existing bounded query lane.
+     * Consumers may share this detached result; no business admission or event is required. */
+    fun readPage(includeText: Boolean = false): AccessibilityReadResult<PageSnapshot>
+
     /** Business reads specify a window. Fault reads select the live authorized target
      * inside the same bounded traversal, without a preceding business query. */
     fun nodeSnapshot(
@@ -397,7 +426,7 @@ interface AccessibilityClient {
         includeText: Boolean?
     ): AccessibilityReadResult<NodeSnapshot?> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
 
-    /** Internal platform access for the runtime's authorized editor operation only. */
+    /** Platform editor operation; the caller supplies the actual target and dispatch guard. */
     fun accessEditor(
         window: WindowSnapshot,
         target: EditorTarget,

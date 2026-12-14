@@ -1,5 +1,16 @@
 # Main 检查点
 
+## 独立去中心化｜01 无障碍事实读取与事件更新（候选，未验收）
+
+- 起点 `f67557b886194b8bf445bb43776bea4ddd75595d`，新分支 audit/runtime-direct-decoupling-20261214。施工三个最已写入 AGENTS.md 及00分片：最短调用链、最短完整闭环、最小必要前置。
+- `AccessibilityClient.readPage(includeText)` 直接复用既有 observation 查询 lane/1500ms上限、WindowQuery.nodeSnapshot、captureNodeTree、实际窗口/root复核及平台连接/配置/拓扑/内容证据。主动读取无需先有事件，不再先单独 activeWindow 再采集整树；真实选窗时分配样本版本和采样时间。PageSnapshot 只持窗口、节点、版本、时间、实际请求起止平台状态及部分原因；不含业务身份、租约、工作代次、授权或业务决策。成功、部分、拒绝沿用 AccessibilityReadResult；isCurrent 仅表达已观察事实新鲜性，不授予写权或证明字段完整。
+- 原事件100ms全局首条保留/后条抑制会丢失最终修订通知；原位改为每个现有订阅邮箱仅合并同键、相邻且尚未取出的内容通知，保留最新修订；已取出则后续变化照常传递。队列满优先淘汰较旧内容通知，保留拓扑；全拓扑满仍显式统计溢出。coalesced 统计被替换的待交付订阅记录，不代表真实页面变化次数。原有过滤、线程、容量、连接/隐私及物理查询资源保护保留。
+- 仅改4个无障碍生产文件；无新文件、线程、定时器、采集规划、缓存、共享等待、业务注册或中央运行机制。截图、输入和手势实际能力未改。现有只读事实可直接共享同一个返回对象；当前没有额外缓存或自动事实广播，首样本实际 App 调用及事件后的业务消费尚待接线。事件过滤、队列极端溢出及真实设备事件缺失的端到端影响仍待验证；不得宣称所有实际变化必然已被采集。
+- 现有 A04/A05 测试文件新增3具名用例：detachedPageFreshnessDependsOnlyOnActualPlatformFacts、deliveredContentDoesNotSuppressTheLastNewRevision、fullContentQueueRetainsLatestRevisionWithoutEvictingTopology；原 duplicateContentEventsAreCoalescedPerWindowAndGeneration 改为受控队列夹具，保留按窗口/配置区别、合并计数，并断言最新通知替换旧通知；登记同步。原测试保护仍需实际运行。新抽象方法在后续业务/事务接线时更新相关旧模拟 AccessibilityClient 夹具，不建立兼容缺省。旧runtime 83个登记未核销。
+- 自动 CI：仅把本独立分支加入 push triggers，同时清除物理删除的 :runtime 测试/构建/CodeQL任务及对应空报告路径，其他现有验证门禁保持。整体尚不具备可构建前提（28文件仍引用中央合同，旧 verify.py 和测试登记仍指向已删除模块）。实际CI待核实，设备 NOT_RUN；临时分支触发范围不得带入 main。
+- 后续：实际验证无障碍独立能力，按真实消费字段接通10个纯解析文件及实际首样本、事件更新消费；不恢复旧类型契约/中央机制，不以当前候选声明01验收完成。
+
+
 ## 独立去中心化｜删除后连接缺口首次源码检查
 
 固定基线 `5b643d98bf4b46de3565e074dc94d222ea5f40a1`；远端递归树未截断，runtime 目录为零，17模块128个生产 Kotlin/Java 源码逐文件读取并筛查旧中央包引用，再复核真实接口、调用、接线及易误判的名称。**28个生产文件直接引用 com.freedom.runtime，集中在8个模块；另外 HomePage 与 FloatingWindowService 经 App 消费启停。其余9模块无中央包直接引用，不等于接线、安全或测试均已闭环。** 这是源码静态检查，不是实际编译错误清单或最终逐断言验收。

@@ -26,7 +26,14 @@ class AccessibilityEventDispatcherTest {
         val dispatcher = AccessibilityEventDispatcher()
         dispatcher.open()
         try {
-            checkNotNull(dispatcher.subscribe(observer { received.add(it.sequence) }))
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            checkNotNull(dispatcher.subscribe(observer {
+                if (it.sequence == 0L) { entered.countDown(); await(release) }
+                else received.add(it.sequence)
+            }))
+            dispatcher.dispatch(event(0))
+            await(entered)
             val first = event(1, 2048)
             dispatcher.dispatch(first)
             dispatcher.dispatch(first.copy(sequence = 2, eventTimeMillis = 1050))
@@ -34,9 +41,47 @@ class AccessibilityEventDispatcherTest {
             dispatcher.dispatch(first.copy(sequence = 4, eventTimeMillis = 1052, windowId = 5,
                 configurationGeneration = 2))
             dispatcher.dispatch(event(5))
-            assertEquals(listOf(1L, 3L, 4L, 5L), List(4) { next(received) })
+            release.countDown()
+            assertEquals(listOf(2L, 3L, 4L, 5L), List(4) { next(received) })
             assertEquals(1L, dispatcher.stats().coalesced)
         } finally { dispatcher.close() }
+    }
+
+    @Test fun deliveredContentDoesNotSuppressTheLastNewRevision() {
+        val received = LinkedBlockingQueue<NormalizedAccessibilityEvent>()
+        val dispatcher = AccessibilityEventDispatcher()
+        dispatcher.open()
+        try {
+            checkNotNull(dispatcher.subscribe(observer { received.add(it) }))
+            val first = event(1, 2048).copy(windowRevision = 1)
+            dispatcher.dispatch(first)
+            assertEquals(1L, checkNotNull(received.poll(3, TimeUnit.SECONDS)).windowRevision)
+            dispatcher.dispatch(first.copy(sequence = 2, eventTimeMillis = 1050, windowRevision = 2))
+            assertEquals(2L, checkNotNull(received.poll(3, TimeUnit.SECONDS)).windowRevision)
+            assertEquals(0L, dispatcher.stats().coalesced)
+        } finally { dispatcher.close() }
+    }
+
+    @Test fun fullContentQueueRetainsLatestRevisionWithoutEvictingTopology() {
+        val dispatcher = AccessibilityEventDispatcher(capacity = 2)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val received = LinkedBlockingQueue<Long>()
+        dispatcher.open()
+        try {
+            checkNotNull(dispatcher.subscribe(observer {
+                if (it.sequence == 0L) { entered.countDown(); await(release) }
+                else received.add(it.sequence)
+            }))
+            dispatcher.dispatch(event(0))
+            await(entered)
+            dispatcher.dispatch(event(1))
+            dispatcher.dispatch(event(2, 2048, 4).copy(windowRevision = 2))
+            dispatcher.dispatch(event(3, 2048, 5).copy(windowRevision = 3))
+            assertEquals(1L, dispatcher.stats().overflowContent)
+            release.countDown()
+            assertEquals(listOf(1L, 3L), List(2) { next(received) })
+        } finally { release.countDown(); dispatcher.close() }
     }
 
     @Test fun windowEventsAreNeverCoalescedAsContentNoise() {

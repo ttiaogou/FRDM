@@ -20,6 +20,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         private val connection = AccessibilityConnection<FreedomAccessibilityService>()
         private val queryAdmission = QueryAdmission()
+        private val pageVersion = AtomicLong()
 
         // Process-wide capacity also covers retiring callbacks from a replaced service.
         private val dispatcher = AccessibilityEventDispatcher()
@@ -378,7 +379,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     queryStage = QueryStage.POST_READ_SCOPE.name.takeIf { queryOperation != null })
             }
             // Busy callers never entered the platform block. Preserve structural
-            // scope only; runtime must match its own already checked authorization.
+            // scope only; the caller must not infer a successful query or permission.
             if (result is AccessibilityReadResult.Rejected &&
                 result.queryStage == QueryStage.TIMED_OUT_SLOT_OCCUPIED.name &&
                 connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
@@ -389,6 +390,43 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
             read(topologyOnly = true, queryOperation = QueryOperation.ACTIVE_WINDOW) { it.activeWindow() }
+
+        override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
+            val before = status()
+            var window: WindowSnapshot? = null
+            var version = 0L
+            var capturedAt = 0L
+            val result = read(topologyOnly = true, queryOperation = QueryOperation.NODE_SNAPSHOT) { query ->
+                query.nodeSnapshot(null, includeText, CapturePurpose.BUSINESS,
+                    onWindowSelected = {
+                        window = it
+                        version = pageVersion.incrementAndGet()
+                        capturedAt = System.nanoTime() / 1_000_000L
+                    }, activeOnly = true)
+            }
+            if (result is AccessibilityReadResult.Rejected) return result
+            val after = status()
+            // The existing reader has checked the live window/root and bounded query.
+            // A scope transition between request and result cannot produce a current fact.
+            if (before.copy(windowRevision = after.windowRevision) != after ||
+                after.authorization != AccessibilityAuthorization.GRANTED
+            ) return AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                queryStage = QueryStage.POST_READ_SCOPE.name)
+            val selected = checkNotNull(window)
+            val nodes = when (result) {
+                is AccessibilityReadResult.Success -> result.value
+                is AccessibilityReadResult.Partial -> result.value
+                is AccessibilityReadResult.Rejected -> return result
+            }
+            val reason = (result as? AccessibilityReadResult.Partial)?.reason
+                ?: ReadRejection.STALE.takeIf { before.windowRevision != after.windowRevision }
+            val page = PageSnapshot(selected, nodes, version, capturedAt,
+                before, after, reason)
+            return if (reason == null) AccessibilityReadResult.Success(page)
+            else AccessibilityReadResult.Partial(page, reason,
+                queryStage = (result as? AccessibilityReadResult.Partial)?.queryStage
+                    ?: QueryStage.POST_READ_CONTENT.name.takeIf { reason == ReadRejection.STALE })
+        }
 
         override fun validateActionWindow(
             expected: WindowSnapshot,

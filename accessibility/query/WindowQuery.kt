@@ -411,10 +411,11 @@ internal class WindowQuery(
         windowId: Int?,
         includeText: Boolean,
         purpose: CapturePurpose,
-        onWindowSelected: ((WindowSnapshot) -> Unit)?
+        onWindowSelected: ((WindowSnapshot) -> Unit)?,
+        activeOnly: Boolean = false
     ): AccessibilityReadResult<NodeSnapshot> {
         val faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE
-        if (faultEvidence != (windowId == null))
+        if (if (activeOnly) faultEvidence || windowId != null else faultEvidence != (windowId == null))
             return AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ADMISSION.name)
         val budget = if (faultEvidence) ReadBudget.fullTree() else ReadBudget.fullTree(maxNanos = null)
         return withWindows { list ->
@@ -431,7 +432,7 @@ internal class WindowQuery(
                 }
             } else {
                 val prefix = list.take(MAX_WINDOWS)
-                val window = prefix.firstOrNull { it.id == windowId }
+                val window = prefix.firstOrNull { if (activeOnly) it.isActive else it.id == windowId }
                     ?: return@withWindows AccessibilityReadResult.Rejected(
                         if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW,
                         queryStage = QueryStage.WINDOW_SELECTION.name
