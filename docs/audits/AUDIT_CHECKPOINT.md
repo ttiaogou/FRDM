@@ -1,5 +1,9 @@
 # Main 检查点
 
+## 独立去中心化｜04A 公共事务动作直连（候选，未验收）
+
+- 04A 公共事务动作直连候选：现有 TransactionAction 直接消费 AccessibilityClient、GestureApi。原 ActionStep 局部检查点保留，真实请求监听器绑定精确 Pending 与请求ID；拒绝提交和实际 NOT_DISPATCHED 才解除保留，UNKNOWN/局部超时不作未派发，retire 仅取消本请求，不宣称物理排空。首次派发使用真实新节点事实及实际目标定位，发送文本确认由调用者提供已有输入比对；复用 validateActionWindow 的拓扑/遮挡检查，不重复采集节点；连续段只检查同平台及拓扑，原手势引擎负责物理串行。原8秒回执等待、开始/结束/超时事实以局部可选观察回调返回，09装配源事实。现有 PublicTransactionTest 两项检查点用例原位迁移，旧混合组合测试及实际事务调用者仍待04B/05，不能宣称 transactions 编译通过。上轮 CI49422236810 Gesture 生产、测试编译及测试通过，全仓阻塞 transactions。04A 静态差异核验，CI PENDING、真机 NOT_RUN，不核销、不交付。
+
 ## 独立去中心化｜03C 手势实际请求及结果接线（候选，未验收）
 
 - 03C 手势请求直接接线（候选）：原 GestureApi.submit 的最终派发检查由宿主全局 guard 改为每条实际请求显式提供原 GestureRequestGuard，现有物理队列 Entry 直接持请求、guard、监听器；GestureEngine 在原实际派发/连续段边界调用该请求的 guard，保留锁外事实复核、锁内精确请求/坐标/取消复核、实际派发标记、真实回执、超时UNKNOWN、取消和物理排空。AndroidGestureSystem.create 不再接收中央 guard。App 原 installGestureHost 直接装配唯一服务手势引擎，生命周期关闭并解除同一实例引用，不再经 runtimeImpl.gestureGuard/bindGestureHost。此处不建立跨业务权限或任务映射；实际事务调用者必须在04接入真实当前目标、平台状态、局部任务取消和发送安全，App全局启停归07，不能将本批视为真实设备派发已闭合。9处 GestureStandaloneTest 夹具迁移显式请求 guard，原断言保留，串行测试增加不同请求拒绝/成功反例；门禁、算法、时限、测试登记均不改。上轮 CI49421441815 Message编译及测试通过，Gesture原测试通过，全仓阻塞迁移至transactions。03C 远端 CI PENDING，设备 NOT_RUN，不核销。

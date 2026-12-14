@@ -323,7 +323,7 @@ class PublicTransactionTest {
     @Test fun ambiguousSubmissionKeepsActionReservedUntilVerifiedReturnRecovery() {
         val step = ActionStep()
         step.reserve()
-        assertEquals(GestureStatus.NOT_DISPATCHED, step.reject(ActionResult.Reason.ACTION_CHANNEL_BUSY))
+        assertEquals(GestureStatus.NOT_DISPATCHED, step.reject(ActionStep.Reason.ACTION_CHANNEL_BUSY))
         assertFalse(step.submitted)
         step.reserve()
         step.settle(GestureStatus.UNKNOWN)
@@ -331,91 +331,100 @@ class PublicTransactionTest {
         step.reset()
         assertFalse(step.submitted)
         step.reserve()
-        assertEquals(GestureStatus.NOT_DISPATCHED, step.reject(ActionResult.Reason.STALE_PAGE))
+        assertEquals(GestureStatus.NOT_DISPATCHED, step.reject(ActionStep.Reason.STALE_PAGE))
         assertFalse(step.submitted)
     }
 
     @Test fun transactionActionKeepsExactLateReceiptAndRetiresOnlyLocalCheckpoint() {
-        val evidence = profile()
-        val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java)
-            .newInstance("test-action", evidence.generation, "action-test")
-        val foreign = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java)
-            .newInstance("test-action", evidence.generation, "action-test")
-        val waits = mutableListOf<Pair<RuntimeFactKind, String>>()
-        val pageFaults = mutableListOf<String>()
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget(MOMO), 1, 1, true, windowRevision = 1)
+        val evidence = com.freedom.accessibility.api.PageSnapshot(
+            WindowSnapshot(1, MOMO, 1, screen, true, true), node("", "FrameLayout"),
+            1, 1, status, status)
+        val fresh = evidence.copy(version = 2)
+        var actualStatus = status
+        var actualPage = fresh
+        var windowAllowed = true
+        var taskCurrent = true
+        val waits = mutableListOf<TransactionAction.WaitFact>()
         val submitted = mutableListOf<String>()
-        lateinit var consumer: TransactionAction
-        val late = ActionStep()
-        val current = ActionStep()
-        fun receipt(owner: OperationAuthorization, version: Long, id: String, status: GestureStatus) =
-            RuntimeActionReceipt(owner, version, GestureResult(id, status))
-        val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+        val cancelled = mutableListOf<String>()
+        val listeners = mutableMapOf<String, GestureListener>()
+        val guards = mutableMapOf<String, GestureRequestGuard>()
+        val platform = java.lang.reflect.Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
             when (method.name) {
-                "isCurrent" -> args[0] === auth
-                "submitAction" -> {
-                    val request = args[2] as GestureIntentRequest
-                    submitted += request.id
-                    if (request.id == "retired") Thread.currentThread().interrupt()
-                    if (request.id == "next") {
-                        consumer.receipt(receipt(auth, evidence.version, "late", GestureStatus.CANCELLED))
-                        assertEquals(GestureStatus.COMPLETED, late.status)
-                        consumer.receipt(receipt(foreign, evidence.version, request.id, GestureStatus.COMPLETED))
-                        consumer.receipt(receipt(auth, evidence.version + 1, request.id, GestureStatus.COMPLETED))
-                        consumer.receipt(receipt(auth, evidence.version, "wrong", GestureStatus.COMPLETED))
-                        assertNull(current.status)
-                        consumer.receipt(receipt(auth, evidence.version, request.id, GestureStatus.COMPLETED))
-                        consumer.receipt(receipt(auth, evidence.version, request.id, GestureStatus.CANCELLED))
-                    }
-                    ActionResult.Submitted(request.id)
+                "status" -> actualStatus
+                "readPage" -> AccessibilityReadResult.Success(actualPage)
+                "validateActionWindow" -> {
+                    assertEquals(evidence.window, args[0])
+                    assertNull(args[2])
+                    if (windowAllowed) AccessibilityReadResult.Success(null)
+                    else AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 }
-                "reportWaitFact" -> {
-                    @Suppress("UNCHECKED_CAST")
-                    val result = (args[3] as () -> Pair<String, RuntimeFactOutcome>).invoke()
-                    waits += (args[2] as RuntimeFactKind) to result.first
-                    if (args[2] == RuntimeFactKind.WAIT_STARTED) {
-                        assertEquals("TRANSACTION_ACTION_RECEIPT", args[4])
-                        assertEquals(8000L, args[5])
-                    }
-                    Unit
-                }
-                "reportPageFact" -> { pageFaults += args[1] as String; Unit }
-                else -> error("Unexpected action consumer call: " + method.name)
+                else -> error("Unexpected platform call: " + method.name)
             }
-        } as PublicRuntime
-        consumer = TransactionAction(gateway)
+        } as AccessibilityClient
         val rect = com.freedom.core.accessibility.api.ScreenRect(10, 10, 50, 60)
         fun request(id: String) = GestureIntentRequest(id, GestureIntent.Tap(rect, rect, 90L),
             com.freedom.core.accessibility.gesture.GestureExecutionContext(GestureCoordinateContext(0, 400, 800, 1f, 0)))
-        assertEquals(GestureStatus.UNKNOWN, consumer.submit(auth, evidence, request("late"), late) { screen })
+        val late = ActionStep()
+        val current = ActionStep()
+        val tool = object : GestureApi {
+            override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard,
+                                listener: GestureListener): Boolean {
+                submitted += request.id
+                listeners[request.id] = listener
+                guards[request.id] = guard
+                if (request.id == "retired") Thread.currentThread().interrupt()
+                if (request.id == "next") {
+                    listeners.getValue("late").onResult(GestureResult(request.id, GestureStatus.CANCELLED))
+                    assertEquals(GestureStatus.COMPLETED, late.status)
+                    listener.onResult(GestureResult("wrong", GestureStatus.COMPLETED))
+                    assertNull(current.status)
+                    assertTrue(guard.dispatchIfAllowed(request, rect, 0) { true })
+                    listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                    listener.onResult(GestureResult(request.id, GestureStatus.CANCELLED))
+                }
+                if (request.id.startsWith("denied")) {
+                    assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Unsafe dispatch") })
+                    listener.onResult(GestureResult(request.id, GestureStatus.NOT_DISPATCHED, "platform_guard_denied"))
+                }
+                return true
+            }
+            override fun cancel(id: String): Boolean { cancelled += id; return true }
+            override fun close() = Unit
+        }
+        val consumer = TransactionAction(platform, tool) { waits += it }
+        val live = { taskCurrent }
+        assertEquals(GestureStatus.UNKNOWN, consumer.submit(live, evidence, request("late"), late) { screen })
         assertTrue(late.submitted)
         assertNull("A local timeout is not a physical receipt", late.status)
-        assertEquals(listOf(RuntimeFactKind.WAIT_STARTED to "AWAIT_ACTION_RECEIPT",
-            RuntimeFactKind.WAIT_ENDED to "ACTION_RECEIPT_TIMEOUT"), waits)
-        assertEquals(listOf("ACTION_RECEIPT_TIMEOUT"), pageFaults)
-        consumer.receipt(receipt(foreign, evidence.version, "late", GestureStatus.COMPLETED))
-        consumer.receipt(receipt(auth, evidence.version + 1, "late", GestureStatus.COMPLETED))
-        consumer.receipt(receipt(auth, evidence.version, "wrong", GestureStatus.COMPLETED))
+        assertEquals(listOf(true to "AWAIT_ACTION_RECEIPT", false to "ACTION_RECEIPT_TIMEOUT"),
+            waits.map { it.started to it.reason })
+        assertTrue(waits.all { it.limitMs == 8000L && it.actionId == "late" })
+        assertTrue(waits.last().faultConfirmed)
+        listeners.getValue("late").onResult(GestureResult("wrong", GestureStatus.COMPLETED))
         assertNull(late.status)
-        consumer.retire(current) // Retiring an unrelated local step must preserve the exact late receipt.
-        consumer.receipt(receipt(auth, evidence.version, "late", GestureStatus.COMPLETED))
+        consumer.retire(current)
+        listeners.getValue("late").onResult(GestureResult("late", GestureStatus.COMPLETED))
         assertEquals(GestureStatus.COMPLETED, late.status)
         consumer.retire(late)
-        assertEquals(GestureStatus.COMPLETED, consumer.submit(auth, evidence, request("next"), current) { screen })
+        assertEquals(GestureStatus.COMPLETED, consumer.submit(live, evidence, request("next"), current) {
+            assertSame(fresh, it)
+            screen
+        })
         assertEquals(listOf("late", "next"), submitted)
         assertEquals(GestureStatus.COMPLETED, current.status)
         assertEquals(2, waits.size)
         assertTrue(current.submitted)
         consumer.clearReturnCheckpoint(current)
         assertFalse(current.submitted)
-        consumer.receipt(receipt(auth, evidence.version, "next", GestureStatus.COMPLETED))
+        listeners.getValue("next").onResult(GestureResult("next", GestureStatus.COMPLETED))
         assertNull(current.status)
-
         val retired = ActionStep()
         try {
-            consumer.submit(auth, evidence, request("retired"), retired) { screen }
+            consumer.submit(live, evidence, request("retired"), retired) { screen }
             fail("Expected interrupted receipt wait")
         } catch (_: InterruptedException) {
             assertTrue(retired.submitted)
@@ -424,9 +433,35 @@ class PublicTransactionTest {
             Thread.interrupted()
         }
         consumer.retire(retired)
-        consumer.receipt(receipt(auth, evidence.version, "retired", GestureStatus.NOT_DISPATCHED))
+        listeners.getValue("retired").onResult(GestureResult("retired", GestureStatus.NOT_DISPATCHED))
         assertTrue("Retirement is local, not proof of non-dispatch", retired.submitted)
         assertNull(retired.status)
+        assertTrue(cancelled.contains("retired"))
+
+        // Real new page, changed target, draft and window-obstruction boundaries.
+        fun denied(id: String, reason: ActionStep.Reason, draft: ((com.freedom.accessibility.api.PageSnapshot) -> Boolean)? = null,
+                   locator: (com.freedom.accessibility.api.PageSnapshot) -> ScreenBounds?) {
+            val step = ActionStep()
+            assertEquals(GestureStatus.NOT_DISPATCHED, consumer.submit(live, evidence, request(id),
+                step, draft, locator))
+            assertEquals(reason, step.rejection)
+            assertFalse(step.submitted)
+            assertEquals("platform_guard_denied", step.receipt?.reason)
+        }
+        denied("denied-target", ActionStep.Reason.TARGET_CHANGED) { ScreenBounds(100, 100, 200, 200) }
+        denied("denied-draft", ActionStep.Reason.DRAFT_CHANGED, { false }) { screen }
+        windowAllowed = false
+        denied("denied-window", ActionStep.Reason.WINDOW_REJECTED) { screen }
+        windowAllowed = true
+        actualPage = fresh.copy(finishedStatus = status.copy(windowRevision = 2))
+        denied("denied-stale", ActionStep.Reason.STALE_PAGE) { screen }
+        actualPage = fresh
+        taskCurrent = false
+        val stopped = ActionStep()
+        assertEquals(GestureStatus.NOT_DISPATCHED, consumer.submit(live, evidence, request("stopped"), stopped) { screen })
+        assertFalse(stopped.submitted)
+        assertFalse(submitted.contains("stopped"))
+        assertFalse(guards.getValue("retired").dispatchIfAllowed(request("retired"), rect, 0) { error("Retired dispatch") })
     }
 
     @Test fun builtInReturnParsesPreparationOnceAndRechecksFreshControlIndependently() {

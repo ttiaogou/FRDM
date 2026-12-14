@@ -26,7 +26,7 @@
 | transactions/profile | 资料身份、直接个人动态调用、真实返回 | 主业务入口、数据所有权 |
 | transactions/dynamic | 个人动态与公共详情阅读、局部计划、直接子调用、真实返回 | OCR引擎、全局控制 |
 | transactions/message | 会话中组合解析、数据、AI、输入、发送及真实回读、确定实际回复范围 | 根准入、独立数据/AI、物理派发 |
-| transactions/action | 事务局部动作检查点、直接工具调用、精确回执与有限等待 | 物理资源所有权、全局状态、业务编排 |
+| transactions/action | 事务局部动作检查点、直接工具调用、精确回执与有限等待；04A 直接消费无障碍及手势工具，真实结果由本次监听器关联，实际调用者及组合验证待施工 | 物理资源所有权、全局状态、业务编排 |
 | transactions/page | 共享纯页面结构、局部字段与主页识别；PageTree、MessageInbox 直接消费无障碍 PageSnapshot | 节点采集、业务控制、写入 |
 | transactions/navigation | 复用公共返回流程、实际到达确认、消费调用者的专属定位 | 业务专属规则、系统 BACK 旁路、中央控制 |
 | reading | 阅读预算及计划纯计算 | 页面、任务生命周期、物理执行 |
