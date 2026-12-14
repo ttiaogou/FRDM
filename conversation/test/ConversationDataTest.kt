@@ -346,13 +346,72 @@ class ConversationDataTest {
         assertEquals("现在的正文", newText.replyRows.single().qualifiedText())
         assertNotNull(newText.replyRows.single().stableMessageId)
 
-        // An actual unclaimed obligation must retain its existing ordering protection.
+        // Clock order is not occurrence identity. Keep the original pending
+        // identity under rollback, and accept a genuinely appended occurrence.
         val pending = Fixture()
         val first = pending.observe(pending.row(null, "待处理"), replyRowIndices = setOf(0))
+        val firstId = checkNotNull(first.rows.single().stableMessageId)
         pending.time--
-        assertNull(pending.restart().reconcileLatest(pending.scope,
-            listOf(pending.row(null, "待处理", batch = "older")), setOf(0), true))
-        assertEquals(first.rows.single().stableMessageId, pending.saved().single().stableMessageId)
+        val restored = pending.restart()
+        val repeated = checkNotNull(restored.reconcileLatest(pending.scope,
+            listOf(pending.row(null, "待处理", batch = "rollback")), setOf(0), true))
+        assertEquals(firstId, repeated.replyRows.single().stableMessageId)
+        assertEquals(listOf(firstId), pending.disk.load().histories.single().pendingReplyIds)
+        val appended = checkNotNull(restored.reconcileLatest(pending.scope, listOf(
+            pending.row(null, "待处理", 0, "appended"),
+            pending.row(null, "新增", 1, "appended")
+        ), setOf(0, 1), true))
+        assertEquals(firstId, appended.replyRows.first().stableMessageId)
+        assertNotEquals(firstId, appended.replyRows.last().stableMessageId)
+        val ids = appended.replyRows.map { checkNotNull(it.stableMessageId) }
+        assertEquals(ids, pending.disk.load().histories.single().pendingReplyIds)
+        // The real pending identity still cannot be silently replaced by an
+        // unaligned observation, regardless of its wall-clock time.
+        assertNull(restored.reconcileLatest(pending.scope,
+            listOf(pending.row(null, "无独立锚点", batch = "unbound")), setOf(0), true))
+        assertEquals(ids, pending.disk.load().histories.single().pendingReplyIds)
+    }
+
+    @Test fun clockRollbackDoesNotReplaceUnknownSendIdentityOrReceipt() {
+        val f = Fixture()
+        val before = f.observe(
+            f.row(null, "回复", 0, direction = Direction.OUTGOING),
+            f.row(null, "当前来信", 1)
+        )
+        val baseline = SendBaseline(before.rows.map {
+            BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision)
+        })
+        val task = f.claim(trigger = before.rows.last())
+        val claim = checkNotNull(task.claimId)
+        val basis = checkNotNull(f.data.draftBasis(f.scope, task.request.taskId, baseline))
+        f.data.prepare(f.scope, task.request.taskId, claim, listOf("回复"), baseline,
+            basis, ReplyTask.Generation.REMOTE)
+        val ticket = f.data.reserveDispatch(f.scope, task.request.taskId, claim, 0,
+            "回复", "rollback-dispatch", baseline)
+        f.time--
+        val restored = f.restart()
+        val recovered = checkNotNull(restored.unresolvedDispatch(f.scope, task.request.taskId))
+        assertEquals(ticket.dispatchId, recovered.dispatchId)
+        assertEquals(baseline.rows, recovered.baseline!!.rows)
+        assertFalse(restored.claim(f.scope, task.request.taskId).acquired)
+        val after = checkNotNull(restored.reconcileLatest(f.scope, listOf(
+            f.row(null, "回复", 0, "rollback", direction = Direction.OUTGOING),
+            f.row(null, "当前来信", 1, "rollback"),
+            f.row(null, "回复", 2, "rollback", direction = Direction.OUTGOING)
+        )))
+        assertEquals(baseline.rows.map { it.messageId }, after.rows.take(2).map { it.stableMessageId })
+        val sent = after.rows.last()
+        val sentId = checkNotNull(sent.stableMessageId)
+        assertFalse(baseline.rows.any { it.messageId == sentId })
+        fails(DataError.INVALID_EVIDENCE) {
+            restored.confirm(recovered, f.receipt(observed = baseline.rows.first().messageId))
+        }
+        assertEquals(TaskState.SEND_UNKNOWN, restored.task(f.scope, task.request.taskId)!!.state)
+        val receipt = SendReceipt("new-receipt", sentId, sent.contentRevision, "回复")
+        val done = restored.confirm(recovered, receipt)
+        assertEquals(TaskState.COMPLETED, done.state)
+        assertEquals(sentId, done.segments.single().confirmedMessageId)
+        assertEquals(TaskState.COMPLETED, f.restart().confirm(recovered, receipt).state)
     }
 
     @Test fun ambiguousReservedRevisionAcceptsCurrentFactsWithoutInventingIdentity() {

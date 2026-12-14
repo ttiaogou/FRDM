@@ -684,6 +684,7 @@
         "currentSnapshotRangeWinsOverMissingHistoricalInsertion",
         "emptyAndNontextCurrentRangesDoNotRequireHistoricalAlignment",
         "clockRollbackDoesNotGiveChatMemoryAVetoOverCurrentFacts",
+        "clockRollbackDoesNotReplaceUnknownSendIdentityOrReceipt",
         "ambiguousReservedRevisionAcceptsCurrentFactsWithoutInventingIdentity",
         "roundCheckpointAndCompletedVisitCommitAtomicallyAcrossRestartAndLostAcknowledgement",
         "roundCodecReadsLegacyV7AndProtectsReferencedCompletedTaskUntilVisitRetired",

@@ -470,13 +470,6 @@ class ConversationData internal constructor(
                 .filter { it.observationId == batch && it.stableMessageId != null }
                 .sortedBy { it.rowIndex }
             val orderedHistory = chain.ifEmpty { previous }
-            // A wall-clock change cannot veto an authorized current observation solely
-            // because chat memory is newer. Preserve the ordering guard only while
-            // an actual pending identity or live task depends on the saved sequence.
-            val previousAt = previous.maxOfOrNull { it.observedAtMillis } ?: 0L
-            if ((pending.isNotEmpty() || liveTask) &&
-                current.any { it.observedAtMillis < previousAt }
-            ) return@synchronized null
 
             fun exact(
                 a: MessageEvidence,
