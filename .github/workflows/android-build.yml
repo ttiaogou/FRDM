@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, audit/integrate-second-conversation-runtime-20261214]
   workflow_dispatch:
 
 permissions:
