@@ -156,13 +156,11 @@ internal data class DynamicFeed(
             }
             val rows = list.children.filter { it.visibleRegion() && it.bounds.intersect(viewport) != null }
                 .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
-            // Only the original projected rows consume clickable text.
-            if (page.partialReason != null && rows.any { row ->
-                    row.nodes().any { it.clickable && it.kind("TextView") && it.textRead != FieldRead.COMPLETE }
-                }) return null
             val cards = rows.mapIndexedNotNull { index, row ->
                 val bounds = row.bounds.intersect(viewport) ?: return@mapIndexedNotNull null
-                if (!row.usable()) return@mapIndexedNotNull null
+                if (!row.usable() || page.partialReason != null && row.nodes().any {
+                        it.clickable && it.kind("TextView") && it.textRead != FieldRead.COMPLETE
+                    }) return@mapIndexedNotNull null
                 val areas = dynamicContentRegions(row).mapNotNull { it.intersect(bounds) }.flatMap(::uncovered)
                     .filter { it.right - it.left > 2 && it.bottom - it.top > 2 }
                 if (areas.isEmpty()) null else DynamicCard(index, bounds, areas.distinct())
