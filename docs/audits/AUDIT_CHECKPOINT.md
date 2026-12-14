@@ -1,5 +1,13 @@
 # Main 检查点
 
+## RUN-CHAIN-01｜运行链路完整闭环精简治理（候选软件验收通过，设备 NOT_RUN，main 未整合）
+
+- 授权累计分支 `audit/minimal-preconditions-s01-20261214`；本专项起点 `af8dcdc50f00d33840d961858930455c3405c5c9`，继承此前已授权的最小前置治理；软件验收固定HEAD `d4455d1a46b4635a6d6e8d520078aeb105daac2d` / [CI 49346806932](https://github.com/ttiaogou/FRDM/actions/runs/49346806932) SUCCESS，main `001b659b5e07593652d1b1f0fd4a8fe11eb2d195` 未改。架构、模块回归/登记、app/ocr构建及发布通过；CodeQL该次跳过。当前治理提交只同步四个文档，新提交验证另查，不冒充已通过。
+- 原L01–L06正向、反向及组合工程验收：四批准单元、17施工映射、5生产文件，生产+16/-55净-39；S01原接口onPage/onPageUnavailable、专属recipientsLocked/isRecipientLocked/deliverPage/publish与调用链退役，26旧测试覆写退出；B01仅Success路径重复owns退出（Partial仍核验，Success仍经currentPageUsableLocked）；S02仅activeWindow末端额外50ms退役；S08稳定前无消费定位及两重复谓词退出；S09未提交当前合法目的页可作首样本，原独立第二样本仍必须满足同窗口/运行/连接/配置代次、新版本及>=500ms。保留真实采集、授权、作用域、动作回执/物理排空及直接父消费，无新增替代生产机制。累计209工程文本反查为前轮固定生产树记录，非本轮重扫。
+- 固定施工证据：[S01 eaaab598](https://github.com/ttiaogou/FRDM/commit/eaaab598032abee7234802aa98363ba6cb98ed9f)、[S02 4d8fb913](https://github.com/ttiaogou/FRDM/commit/4d8fb91347ff11427381f83743504a491c156679)、[S08 cc210a12](https://github.com/ttiaogou/FRDM/commit/cc210a12574561becad3cda77cec25a3c91f61f3)、[S09 d97892c4](https://github.com/ttiaogou/FRDM/commit/d97892c45c0708cb0ece8ba217b4d79242c60f9c)；S09原有效父页读取5→4，失效仍5，登记修复及原业务断言保留；S01测试迁移148原用例保留、72变动区段源码核对，S09另1已登记；观测集成原用例补强returnedToParent=false、version=0独立物理槽拒绝，CI49346806932通过。反射/调用栈仅测试夹具，未执行独立变异测试。
+- 原20候选不重复统计17映射：7实施、9原保护合同保留、2现行短预算保留、2待证。保留动作窗口遮挡遍历与编辑器刷新/祖先50ms（不证明常量最优），一般Independent采样合同不整体换Current；E02与S06仍可另行补证，禁止机械恢复或删除旧机制。保留前后窗口、树结构、真实新鲜目标竞争、事件修订、实际等待、父Current/matches、PageTree、强类型审批、根交接。
+- 当前核销边界：仅RUN-CHAIN-01-SOFTWARE候选软件子项；RUN-CHAIN-01保留设备及整合、待证候选。真机需用既有观测证据验证启动/窗口时效/实际排空、动态两父入口与真实返回、有效/失效目的页采集量、跨根及停止重启；性能收益未证实，不添加补偿和统计。正式main整合需用户授权、核对分叉及独立CI；不关闭RUN-AUDIT-01、NAV等其他专项及历史故障。治理规范、生产、测试、工作流未改。
+
 ## 页面证据 S07｜消息原生同样本基础扫描（候选 CI_PENDING）
 
 - CI 49199061535 对应 `fbe2c06bce8adf67dd8d76e5896449d7339904d8`：架构、主程序及OCR APK构建通过，业务测试在 :message:compileDebugUnitTestKotlin 失败（MessageParserTest.kt:106–110，size/get/iterator 无法解析），产物发布跳过。根因是局部计数辅助类 original 与外层同名 PageSnapshot 冲突；两个本轮计数辅助类统一改为独立 backingNodes 属性，保留全部原断言及计数方式，生产代码、测试登记、CI门禁不改。修复提交待重新验证；设备 NOT_RUN。
