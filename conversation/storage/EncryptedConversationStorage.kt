@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(14);
+            d.writeInt(15);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -211,8 +211,6 @@ internal object ConversationCodec {
                 d.writeUTF(v.taskId)
                 d.writeUTF(v.nameKey);
                 d.writeUTF(v.rowKey);
-                d.writeBoolean(v.unreadCount != null)
-                v.unreadCount?.let(d::writeInt)
                 d.nullable(v.contactId);
                 d.nullable(v.replyTaskId)
                 d.writeBoolean(v.ownsContinuedReply)
@@ -247,7 +245,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version in 1..14)
+        check(version in 1..15)
         if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
         // Two independent historical candidates reused these numbers. Accept
         // only one complete authenticated, validated layout; never guess.
@@ -260,7 +258,7 @@ internal object ConversationCodec {
     private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
         DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..14)
+            check(version in 1..15)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -340,10 +338,15 @@ internal object ConversationCodec {
                     generation, rejected)
             }
             val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
+                val owner = d.readUTF()
+                val platform = d.readUTF()
+                val taskId = d.readUTF()
+                val nameKey = d.readUTF()
+                val rowKey = d.readUTF()
+                // Consume retired count only in historical layouts; it never enters the model.
+                if (version < 15 && (version < 7 || d.readBoolean())) check(d.readInt() > 0)
                 VisitCheckpoint(
-                    d.readUTF(), d.readUTF(), d.readUTF(),
-                    d.readUTF(), d.readUTF(),
-                    if (version < 7 || d.readBoolean()) d.readInt() else null,
+                    owner, platform, taskId, nameKey, rowKey,
                     d.nullable(), d.nullable(),
                     if (version >= 14) d.readBoolean() else false
                 )

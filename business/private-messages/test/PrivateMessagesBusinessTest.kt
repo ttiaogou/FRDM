@@ -524,7 +524,7 @@ class PrivateMessagesBusinessTest {
         val clipped = row(710, "下缘已读", count = "0")
         val missing = RowHint("未找到联系人", "旧消息", "11:00")
         val history = listOf(VisitCheckpoint("private-messages", "com.immomo.momo", "missing",
-            missing.nameKey, missing.rowKey, 1))
+            missing.nameKey, missing.rowKey))
         fun view(version: Long) = inbox(read, clipped, version = version, time = 1000 + (version - 1) * 600,
             forward = false, backward = false)
         assertTrue(view(1).readBoundary)
@@ -575,12 +575,13 @@ class PrivateMessagesBusinessTest {
         val historyRow = row(200, "待恢复")
         val hint = inbox(historyRow).rows.single().hint
         val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "failed-visit",
-            hint.nameKey, hint.rowKey, 2, "12345678")
+            hint.nameKey, hint.rowKey, contactId = "12345678")
         val records = listOf(visit)
         val ordinary = deferred.next(inbox(historyRow, forward = false, backward = false), records)
         val selected = if (ordinary is Decision.Select) ordinary else
             deferred.next(inbox(historyRow, forward = false, backward = false, version = 2, time = 1600), records) as Decision.Select
-        checkNotNull(deferred.selection).visit = visit
+        assertEquals(visit, selected.visit)
+        assertEquals(visit, checkNotNull(deferred.selection).visit)
         deferred.defer()
         assertTrue(deferred.returned(selected.row.hint))
         val readRow = row(200, "待恢复", count = null)
@@ -625,7 +626,7 @@ class PrivateMessagesBusinessTest {
         val r = row(200, "历史", count = null)
         val hint = inbox(r).rows.single().hint
         val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "history",
-            hint.nameKey, hint.rowKey, 2, "12345678", replyTaskId = "original-reply")
+            hint.nameKey, hint.rowKey, contactId = "12345678", replyTaskId = "original-reply")
         val records = listOf(visit)
         assertTrue(t.next(inbox(r, forward = false, backward = false), records) is Decision.Wait)
         val selected = t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records) as Decision.Select
@@ -634,7 +635,7 @@ class PrivateMessagesBusinessTest {
         assertEquals("original-reply", selected.visit?.replyTaskId)
         val session = checkNotNull(t.selection)
         assertEquals("original-reply", session.visit?.replyTaskId)
-        assertEquals(2, session.unreadCount)
+        assertEquals(Unread.READ, session.unread)
         assertEquals(Unread.READ, selected.row.badge.status)
         assertTrue(t.returned(hint))
         assertEquals(Decision.Done, t.next(inbox(r, version = 4, time = 2800), records))
@@ -644,7 +645,7 @@ class PrivateMessagesBusinessTest {
         val unread = row(200, "联系人", "来信", count = "1")
         val hint = inbox(unread).rows.single().hint
         val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "original",
-            hint.nameKey, hint.rowKey, 1, "12345678")
+            hint.nameKey, hint.rowKey, contactId = "12345678")
         val retained = visit.copy(replyTaskId = "next-batch")
         val read = row(200, "联系人", "已回复", count = null)
         val t = Traversal()
@@ -692,7 +693,7 @@ class PrivateMessagesBusinessTest {
         val hint = inbox(r).rows.single().hint
         val absent = RowHint("不在场", "旧消息", "11:00")
         val weak = VisitCheckpoint("private-messages", "com.immomo.momo", "weak",
-            absent.nameKey, absent.rowKey, 1)
+            absent.nameKey, absent.rowKey)
         val bound = weak.copy(taskId = "bound", contactId = "12345678")
         val possible = weak.copy(taskId = "possible", nameKey = hint.nameKey)
         val records = listOf(weak, bound, possible)
@@ -761,7 +762,7 @@ class PrivateMessagesBusinessTest {
         assertEquals(VerticalSwipeDirection.UP, (Traversal().next(unread) as Decision.Scroll).direction)
         val r = row(200, count = null)
         val h = inbox(r).rows.single().hint
-        val missing = VisitCheckpoint("private-messages", "com.immomo.momo", "missing", h.nameKey, h.rowKey, 1)
+        val missing = VisitCheckpoint("private-messages", "com.immomo.momo", "missing", h.nameKey, h.rowKey)
         val history = listOf(missing)
         assertTrue(t.next(inbox(forward = false, backward = false, version = 2, time = 1600), history) is Decision.Wait)
         assertTrue(t.next(inbox(forward = false, backward = false, version = 3, time = 2200), history) is Decision.Wait)
@@ -776,7 +777,7 @@ class PrivateMessagesBusinessTest {
         val base = inbox(read, forward = false, backward = false)
         val sample = base.rows.single()
         val history = listOf(VisitCheckpoint("private-messages", "com.immomo.momo", "missing",
-            RowHint("不存在", "旧", "11:00").nameKey, sample.hint.rowKey, 1))
+            RowHint("不存在", "旧", "11:00").nameKey, sample.hint.rowKey))
         val many = List(4097) { index ->
             InboxRow(RowHint("联系人$index", "消息", "12:00"), sample.bounds, sample.target, true, false, Badge(Unread.READ, 0), sample.avatar)
         }

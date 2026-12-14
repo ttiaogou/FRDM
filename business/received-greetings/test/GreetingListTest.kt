@@ -179,6 +179,9 @@ class GreetingListTest {
 
     @Test fun enabledConditionsAreInclusiveAndUnknownNeverBecomesZero() {
         val row = checkNotNull(GreetingList.read(page(fixture("greeting-list")))).rows.first()
+        check(row.copy(preview = "", badge = Badge(Unread.UNREAD)).rejection(GreetingSettings()) == null)
+        check(row.copy(preview = "", badge = Badge(Unread.READ)).rejection(GreetingSettings()) == "NOT_CONFIRMED_UNREAD")
+        check(row.copy(preview = "", badge = Badge(Unread.UNKNOWN)).rejection(GreetingSettings()) == "NOT_CONFIRMED_UNREAD")
         check(row.rejection(GreetingSettings(1, 3, 21, 21, 0)) == null)
         check(row.rejection(GreetingSettings(1, 2, 21, 21, 5)) == "DISTANCE_OUTSIDE")
         check(row.rejection(GreetingSettings(1, 3, 22, 0, 0)) == "AGE_BELOW")
@@ -446,9 +449,6 @@ class GreetingListTest {
             check(!mode.includeHistory && entry.expectedContactId == visit.contactId)
             check(!entry.captureListAvatar && entry.matchedContactId == null)
             check(entry.browsePersonalDynamics == (visit.contactId == null))
-            check(mode.unreadCount == visit.unreadCount)
-            if (!request.resumeOnly && mode.unreadCount == null)
-                check(mode.latestIncomingPreview == "招呼" + entry.peerName.removePrefix("用户"))
             return object : ConversationTransaction {
                 override val id = "conversation-" + request.taskId
                 private var final: ConversationResult? = null
@@ -721,7 +721,7 @@ class GreetingListTest {
         val row = list.rows.first()
         val work = GreetingRound.start("received-greetings", "com.immomo.momo", GreetingSettings())
         val old = VisitCheckpoint("received-greetings", "com.immomo.momo", "task-1",
-            row.nameKey, "a".repeat(64), null)
+            row.nameKey, "a".repeat(64))
         check(work.select(list, listOf(old))?.row?.name == "用户2")
         val bound = old.copy(contactId = "id-0001")
         val selected = checkNotNull(work.select(list, listOf(bound)))

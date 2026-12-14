@@ -419,7 +419,7 @@ internal class ReceivedGreetingsBusiness(
         val existing = selected.visit
         val visit = existing ?: runCatching {
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
-                row.nameKey, row.rowKey, row.badge.count))
+                row.nameKey, row.rowKey))
         }.getOrNull() ?: return null
         val binding = Binding()
         val changed = existing != null && existing.rowKey != row.rowKey
@@ -428,7 +428,7 @@ internal class ReceivedGreetingsBusiness(
             if (changed && current.rows.count { it.nameKey == row.nameKey } != 1) return null
             return current.rows.singleOrNull { it.rowKey == row.rowKey }
                 ?.takeIf { it.target != null && it.targetRegion != null && it.badge.status != Unread.UNKNOWN &&
-                    (existing != null || it.badge == row.badge && it.rejection(work.settings) == null) }
+                    (existing != null || it.badge.status == row.badge.status && it.rejection(work.settings) == null) }
         }
         val entry = ConversationEntry(row.name, visit.contactId, GreetingList::matches,
             { current -> locate(current)?.let { target ->
@@ -438,7 +438,7 @@ internal class ReceivedGreetingsBusiness(
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
             browsePersonalDynamics = visit.contactId == null)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
-            MessageMode.Generated(visit.unreadCount, false, row.preview.takeIf { visit.unreadCount == null && !changed }),
+            MessageMode.Generated(includeHistory = false),
             resumeOnly = changed)
         val child = createConversation(entry, request)
         var holder: Flight? = null

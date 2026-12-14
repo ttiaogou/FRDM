@@ -291,10 +291,10 @@ class MessageTransactionTest {
             // worker entry or inventing Android screenshot/OCR behavior in this JVM test.
             frameTesting = true
             val frame = MessageTransactionImpl::class.java.declaredMethods.single {
-                it.name == "frame" && it.parameterCount == 9
+                it.name == "frame" && it.parameterCount == 8
             }.apply { isAccessible = true }
             fun beforeInput() = frame.invoke(transaction, auth, "task", "BEFORE_INPUT",
-                null, null, false, null, null, null)
+                false, false, null, null, null)
             reads.add(AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET))
             reads.add(AccessibilityReadResult.Success(before.copy(version = 10001L)))
             reads.add(AccessibilityReadResult.Success(before.copy(version = 10002L)))
@@ -462,7 +462,7 @@ class MessageTransactionTest {
         if (!generateFirst) {
             val raw = checkNotNull(bindObservation(MessageParser.parse(chat(true)), proof, scope,
                 "original", System.currentTimeMillis()))
-            val admitted = checkNotNull(first.reconcileLatest(scope, raw, 1))
+            val admitted = checkNotNull(first.reconcileLatest(scope, raw, setOf(0), true))
             val incoming = admitted.rows.single()
             first.enqueue(ReplyRequest(scope, "original", listOf(BaselineRow(checkNotNull(incoming.stableMessageId), incoming.contentRevision))))
             val claimed = first.claim(scope, "original").task
@@ -472,7 +472,7 @@ class MessageTransactionTest {
         }
         val recoveryVisit = if (fixedMode) null else first.bindVisit(first.rememberVisit(VisitCheckpoint(if (absentUnknownRecovery) "private-messages" else "parent", scope.platform,
             if (generateFirst) "original" else "visit",
-            messageHash("peer"), messageHash("row"), 1)), scope.contactId)
+            messageHash("peer"), messageHash("row"))), scope.contactId)
 
         val initial = chat(generateFirst, decorated = generateFirst, partial = false)
         val source = object : AccessibilityClient {
@@ -632,14 +632,12 @@ class MessageTransactionTest {
                     override fun reconcileLatest(
                         scope: ConversationScope,
                         evidence: List<MessageEvidence>,
-                        unreadCount: Int?,
-                        latestIncomingRowIndex: Int?,
+                        replyRowIndices: Set<Int>?,
                         replyRequested: Boolean,
                         admitted: LatestObservation?,
                         replyTaskId: String?
                     ): LatestObservation? {
-                        val result = data.reconcileLatest(scope, evidence, unreadCount,
-                            latestIncomingRowIndex, replyRequested, admitted, replyTaskId)
+                        val result = data.reconcileLatest(scope, evidence, replyRowIndices, replyRequested, admitted, replyTaskId)
                         if (preparedThisInvocation && !revisionDuringReuse && result?.reused == true) {
                             assertNotNull(admitted)
                             revisionDuringReuse = true
@@ -692,7 +690,7 @@ class MessageTransactionTest {
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
                     consumed += result to checkNotNull(transaction.resultFor(owner))
                 })
-                val mode = if (fixedMode) MessageMode.Fixed("回") else MessageMode.Generated(1, includeHistory)
+                val mode = if (fixedMode) MessageMode.Fixed("回") else MessageMode.Generated(includeHistory)
                 return auth to (worker.invoke(transaction, auth,
                     MessageRequest(taskId, mode, resumeOnly, readOnlyRecovery)) as MessageResult)
             }
@@ -817,7 +815,7 @@ class MessageTransactionTest {
                     // An independently admitted greeting later opens the same
                     // contact. The real worker consumes the old unknown ticket.
                     val newcomer = saved.bindVisit(saved.rememberVisit(VisitCheckpoint("received-greetings",
-                        scope.platform, "later-visit", messageHash("peer"), messageHash("later"), 1)), scope.contactId)
+                        scope.platform, "later-visit", messageHash("peer"), messageHash("later"))), scope.contactId)
                     runtime.stop()
                     lease.set(null)
                     source.display(chat(true, sent = true))
@@ -1069,43 +1067,41 @@ class MessageTransactionTest {
             null, ProjectionCoverage.PARTIAL, null)
         assertEquals(listOf(latest, admittedWithoutScore), replyTargets(listOf(latest, failedOcr, admittedWithoutScore)))
         assertEquals("©™", admittedWithoutScore.qualifiedText())
-        assertFalse(allUnreadNonText(listOf(failedOcr), 1))
-        assertFalse(allUnreadNonText(listOf(media, failedOcr), 2))
-        assertFalse(allUnreadNonText(emptyList(), 1))
+        assertFalse(failedOcr.nonReplyMedia)
+        assertTrue(media.nonReplyMedia)
+        assertFalse(listOf(media, failedOcr).all { it.nonReplyMedia })
         assertTrue(replyTargets(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN))).isEmpty())
         val visual = row("visual", "图片", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
         assertEquals(listOf(latest), replyTargets(listOf(old, media, latest, visual)))
         assertTrue(replyTargets(listOf(visual)).isEmpty())
         val emoji = row("emoji", "😊", 4, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
-        assertTrue(allUnreadNonText(listOf(visual, emoji), 2))
-        assertFalse(allUnreadNonText(listOf(visual, emoji), 3))
-        assertFalse(allUnreadNonText(listOf(latest, emoji), 2))
+        assertTrue(listOf(visual, emoji).all { it.nonReplyMedia })
+        assertFalse(listOf(latest, emoji).all { it.nonReplyMedia })
         assertEquals(listOf(latest), replyTargets(listOf(latest, emoji)))
         val outgoing = row("other", "你好", 3, Direction.OUTGOING)
         assertTrue(replyTargets(listOf(old, media, latest, outgoing)).isEmpty())
     }
 
-    @Test fun numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview() {
-        val old = row("old", "旧消息", 0, Direction.INCOMING)
-        val reply = row("reply", "旧回复", 1)
-        val latest = row("latest", "你好", 2, Direction.INCOMING)
-        assertSame(latest, previewIncoming(listOf(old, reply, latest), "你好"))
-        assertNull(previewIncoming(listOf(old, reply, latest), "旧消息"))
-        assertNull(previewIncoming(listOf(old, reply, latest), null))
-        assertNull(previewIncoming(listOf(old, reply, latest), "你好…"))
-        assertNull(previewIncoming(listOf(old, reply, latest, row("out", "你好", 3)), "你好"))
-        assertNull(previewIncoming(listOf(old, partial("latest", "你好", 2)), "你好"))
-        val mixedPreview = partial("mixed-preview", "你好", 2, raw = "你好😊")
-        assertSame(mixedPreview, previewIncoming(listOf(old, mixedPreview), "你好😊"))
-        assertNull(previewIncoming(listOf(old, mixedPreview), "你好"))
-        assertNull(previewIncoming(listOf(old, row("unusable", "你好😊", 2,
-            Direction.INCOMING, Quality.PARTIAL)), "你好😊"))
-        assertNull(previewIncoming(listOf(row("other", "你好", 0, Direction.UNKNOWN)), "你好"))
-        val emoji = row("emoji", "😊", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
-        assertSame(emoji, previewIncoming(listOf(old, latest, emoji), "😊"))
-        assertNull(previewIncoming(listOf(old, latest, emoji), "偷笑"))
-        assertNull(MessageMode.Generated(null, false, "你好").unreadCount)
-        assertEquals(49, MessageMode.Generated(49, true).unreadCount)
+    @Test fun currentReplyRangeUsesOnlyActualOutgoingBoundaryOrCompleteConversation() {
+        val old = row(null, "旧消息", 0, Direction.INCOMING)
+        val reply = row(null, "旧回复", 1)
+        val latest = row(null, "你好", 2, Direction.INCOMING)
+        val emoji = row(null, "😊", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
+        assertEquals(listOf(latest, emoji), currentReplyRange(listOf(old, reply, latest, emoji), false))
+        assertEquals(listOf(emoji), currentReplyRange(listOf(old, reply, emoji), false))
+        assertTrue(emoji.nonReplyMedia) // no local history identity is needed to recognize nontext
+        assertEquals(emptyList<MessageEvidence>(), currentReplyRange(listOf(old, reply), false))
+        assertEquals(emptyList<MessageEvidence>(), currentReplyRange(emptyList(), true))
+        assertNull(currentReplyRange(emptyList(), false))
+        assertNull(currentReplyRange(listOf(old, latest), false))
+        assertEquals(listOf(old, latest), currentReplyRange(listOf(old, latest), true))
+        val unknown = row(null, "", 4, Direction.UNKNOWN, Quality.UNRESOLVED, Kind.UNKNOWN)
+        assertNull(currentReplyRange(listOf(reply, latest, unknown), true))
+        val unresolved = row(null, "", 4, Direction.INCOMING, Quality.UNRESOLVED, Kind.UNKNOWN)
+        val mixed = checkNotNull(currentReplyRange(listOf(reply, latest, unresolved), false))
+        assertEquals(listOf(latest, unresolved), mixed)
+        assertFalse(mixed.all { it.nonReplyMedia })
+        assertEquals("你好", mixed.first().qualifiedText())
     }
 
     @Test fun changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend() {
@@ -1235,7 +1231,7 @@ class MessageTransactionTest {
         val punctuationIncoming = this.row("punctuation-incoming", "？？？", 1, Direction.INCOMING)
         val tailEmoji = this.row("emoji-tail", "😊", 2, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
         assertEquals(listOf(punctuationIncoming), replyTargets(listOf(punctuationIncoming, tailEmoji)))
-        assertTrue(allUnreadNonText(listOf(tailEmoji), 1))
+        assertTrue(tailEmoji.nonReplyMedia)
     }
 
     @Test fun freedomAlbumRequiresSingleSelectionAndDoesNotRequireComposer() {

@@ -4,7 +4,6 @@ import android.os.Looper
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.VisitCheckpoint
-import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationOutcome
@@ -21,11 +20,10 @@ import java.util.UUID
 /** Selected row and its durable visit intent have one owner: this traversal. */
 internal class SessionSelection(
     val hint: RowHint,
-    val badge: Badge,
+    val unread: Unread,
     var visit: VisitCheckpoint?,
     val historical: Boolean
 ) {
-    val unreadCount get() = if (historical) visit?.unreadCount else badge.count
     val taskId = visit?.taskId ?: UUID.randomUUID().toString()
     val newVisit = visit == null
 }
@@ -129,7 +127,7 @@ internal class Traversal {
 
     private fun select(row: InboxRow, visit: VisitCheckpoint?, historical: Boolean = false): Decision.Select {
         mark = null
-        selection = SessionSelection(row.hint, row.badge, visit, historical)
+        selection = SessionSelection(row.hint, row.badge.status, visit, historical)
         return Decision.Select(row, visit, historical)
     }
 
@@ -193,8 +191,7 @@ internal class Traversal {
         if (candidate != null) {
             val old = history.filter {
                 it.rowKey == candidate.hint.rowKey &&
-                    it.nameKey == candidate.hint.nameKey &&
-                    it.unreadCount == candidate.badge.count
+                    it.nameKey == candidate.hint.nameKey
             }
             if (old.size > 1) {
                 attempted += candidate.hint
@@ -431,7 +428,7 @@ internal class PrivateMessagesBusiness(
         // Do not read the mutable traversal from the gesture dispatch thread.
         return inbox.rows.singleOrNull { it.hint == current.hint }
             ?.takeIf {
-                it.full && it.target != null && it.badge == current.badge &&
+                it.full && it.target != null && it.badge.status == current.unread &&
                     (current.historical || it.badge.status == Unread.UNREAD)
             }
     }
@@ -524,7 +521,6 @@ internal class PrivateMessagesBusiness(
                 }
             }
             val selected = checkNotNull(traversal.selection)
-            val count = selected.unreadCount
             if (locateSelectedRow(selected, inbox) == null) {
                 // Retract only a never-dispatched new intent; failure keeps the record.
                 if (selected.newVisit) {
@@ -539,7 +535,7 @@ internal class PrivateMessagesBusiness(
             }
             val visit = try {
                 selected.visit ?: data.rememberVisit(
-                    VisitCheckpoint(id, "com.immomo.momo", selected.taskId, selected.hint.nameKey, selected.hint.rowKey, count)
+                    VisitCheckpoint(id, "com.immomo.momo", selected.taskId, selected.hint.nameKey, selected.hint.rowKey)
                 ).also { selected.visit = it }
             } catch (_: RuntimeException) {
                 traversal.returned(selected.hint)
@@ -557,7 +553,7 @@ internal class PrivateMessagesBusiness(
                 if (matched != null) data.bindVisit(visit, matched)
                 val request = MessageRequest(
                     visit.replyTaskId ?: visit.taskId,
-                    MessageMode.Generated(count, true, selected.hint.preview.takeIf { count == null }),
+                    MessageMode.Generated(includeHistory = true),
                     resumeOnly
                 )
                 val entry = ConversationEntry(

@@ -75,7 +75,7 @@ internal data class GreetingRow(
     fun rejection(settings: GreetingSettings): String? = when {
         target == null || targetRegion == null -> "ROW_INCOMPLETE"
         badge.status != Unread.UNREAD -> "NOT_CONFIRMED_UNREAD"
-        name.length > 256 || (badge.count == null && preview.isBlank()) -> "ROW_EVIDENCE_UNAVAILABLE"
+        name.length > 256 -> "ROW_EVIDENCE_UNAVAILABLE"
         settings.activeMinutes > 0 && facts.activeMinutes == null -> "ACTIVE_UNKNOWN"
         settings.activeMinutes > 0 && facts.activeMinutes!! > settings.activeMinutes -> "ACTIVE_OUTSIDE"
         settings.maxDistanceKm > 0 && facts.distanceKm == null -> "DISTANCE_UNKNOWN"

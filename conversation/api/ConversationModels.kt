@@ -76,7 +76,6 @@ data class VisitCheckpoint(
     val taskId: String,
     val nameKey: String,
     val rowKey: String,
-    val unreadCount: Int?,
     val contactId: String? = null,
     val replyTaskId: String? = null,
     /** True only when the data owner created a new continuation for this visit. */
@@ -86,7 +85,6 @@ data class VisitCheckpoint(
         listOf(owner, platform, taskId).forEach(::requireId)
         requireHash(nameKey);
         requireHash(rowKey)
-        require(unreadCount == null || unreadCount > 0)
         contactId?.let(::requireId)
         replyTaskId?.let(::requireId)
         require(replyTaskId == null || contactId != null)
@@ -169,8 +167,8 @@ class MessageEvidence(
             observedAtMillis, messageAtMillis, projectionCoverage, projectionConfidence
         )
 
-    /** The original positively identified nontext classes require no generated reply. */
-    val nonReplyMedia: Boolean get() = direction == Direction.INCOMING && stableMessageId != null &&
+    /** Positively identified nontext needs no generated reply, even before local identity assignment. */
+    val nonReplyMedia: Boolean get() = direction == Direction.INCOMING &&
         kind in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI)
 
     /** Consume the admitted projection. Coverage NONE includes legacy rows without
@@ -193,7 +191,9 @@ class MessageEvidence(
             ?.takeIf { it.isNotBlank() }
 }
 
-/** One actual latest-window reconciliation; identity and context share the same data snapshot. */
+/** One actual latest-window reconciliation. A current-only read with no task obligation may
+ * return unbound rows and empty reply/context evidence when a durable merge is unproved.
+ * Such rows are not a send baseline or newly saved identities. */
 class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
     internal val contextProjection: Lazy<List<ContextMessage>>,
