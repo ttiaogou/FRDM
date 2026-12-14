@@ -780,6 +780,36 @@ class PublicTransactionTest {
         assertEquals(2, sideCalls)
     }
 
+    @Test fun unsubmittedReturnReusesCurrentDestinationOnlyAsFirstSample() {
+        val destination = page(node("", "FrameLayout", children = listOf(
+            node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标"),
+            node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true)
+        ))).copy(version = 1, capturedAtMillis = 600)
+        val next = destination.copy(version = 2, capturedAtMillis = 1100)
+        fun confirm(samples: List<PageSnapshot>) = navigationSamples(samples) { nav, auth ->
+            val step = ActionStep()
+            val returned = nav.returnToComponent(auth, step, { profileSurface(it) != null }, { chatSurface(it) != null }) {
+                error("A destination sample must never locate or dispatch a return")
+            }
+            assertFalse(step.submitted)
+            returned
+        }
+        val (arrived, reads) = confirm(listOf(destination, next, next.copy(version = 3, capturedAtMillis = 1700)))
+        assertSame(next, arrived)
+        assertEquals("Existing first sample and one independent confirmation", 2, reads)
+        for (samples in listOf(
+            listOf(destination),
+            listOf(destination, next.copy(version = destination.version)),
+            listOf(destination, next.copy(capturedAtMillis = 1099)),
+            listOf(destination, next.copy(window = next.window.copy(windowId = next.window.windowId + 1))),
+            listOf(destination, next.copy(connectionGeneration = next.connectionGeneration + 1))
+        )) {
+            val (unconfirmed, attempts) = confirm(samples)
+            assertNull(unconfirmed)
+            assertEquals("Existing first sample and at most five confirmation reads", 6, attempts)
+        }
+    }
+
     @Test fun reservedReturnAcceptsStableDestinationWithoutAnotherDispatch() {
         val source = profile().copy(version = 1, capturedAtMillis = 600)
         val destination = page(node("", "FrameLayout", children = listOf(

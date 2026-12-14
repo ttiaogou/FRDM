@@ -180,10 +180,10 @@ internal class Navigation(
     ): PageSnapshot? {
         val destinationOnly: (PageSnapshot) -> Boolean = { side(it) == true }
         val sourceOnly: (PageSnapshot) -> Boolean = { side(it) == false }
-        // Initial source preparation can reuse current evidence; arrival and
-        // reserved-action recovery still require independent observations.
+        // Unsubmitted returns can reuse either current side as the first sample.
+        // Arrival still needs independent confirmation; reserved recovery reads afresh.
         val existing = if (!step.submitted && active(auth)) pageOrNull(runtime.requestPage(auth, PageDemand.Existing))
-            ?.takeIf { sourceOnly(it) && runtime.isPageCurrent(auth, it) } else null
+            ?.takeIf { side(it) != null && runtime.isPageCurrent(auth, it) } else null
         var page = existing ?: read(auth) { side(it) != null } ?: return null
         if (step.submitted) {
             // The reserved return may arrive while the source is being rechecked.
