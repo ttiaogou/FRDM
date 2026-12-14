@@ -33,7 +33,7 @@ private const val LIST_SWIPE_MS = 1800L
 private const val LIST_CLICK_MS = 1000L
 
 internal sealed interface ListStep {
-    data class Selected(val page: PageSnapshot, val card: DynamicCard) : ListStep
+    data class Selected(val page: PageSnapshot, val card: DynamicCard, val shape: FeedShape) : ListStep
     data object Scrolling : ListStep
     data object Finishing : ListStep
     data object Waiting : ListStep
@@ -120,7 +120,7 @@ internal class DynamicBrowsingBusiness(
 
     @Synchronized private fun advance(lease: OperationLease, page: PageSnapshot): ListStep {
         if (!runtime.isCurrent(lease) || !runtime.isPageCurrent(lease, page)) return ListStep.Waiting
-        if (!DynamicFeed.matches(page)) return ListStep.Waiting
+        val scope = DynamicFeed.homeScope(page) ?: return ListStep.Waiting
         if (owner !== lease) {
             owner = lease
             ending = null
@@ -148,7 +148,7 @@ internal class DynamicBrowsingBusiness(
             ending = lease
             return ListStep.Finishing
         }
-        val feed = DynamicFeed.read(page) ?: return ListStep.Waiting
+        val feed = scope.read() ?: return ListStep.Waiting
         if (feed.loading) return ListStep.Waiting
         while (index + 1 < current.actions.size &&
             elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
@@ -166,7 +166,7 @@ internal class DynamicBrowsingBusiness(
         if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
             // Random current card; the shared detail chooses a safe region and reconfirms it.
             val card = feed.cards.random(random)
-            return ListStep.Selected(page, card).also { selection = it }
+            return ListStep.Selected(page, card, feed.shape).also { selection = it }
         }
         val region = scrollRegion ?: return ListStep.Waiting
         val coordinates = runtime.gestureCoordinates(lease, page) ?: return ListStep.Waiting
@@ -236,7 +236,6 @@ internal class DynamicBrowsingBusiness(
             if (active.result == null || !runtime.isCurrent(lease)) return active.child.execute(active.owner)
             val result = active.result ?: return null
             val page = pageOrNull(runtime.requestPage(lease)) ?: return null
-            if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || !DynamicFeed.matches(page)) return null
             if (!acceptReturned(lease, active.chosen, result, page)) return null
             flight = null
             return nextWake(lease) ?: 1L
@@ -247,13 +246,12 @@ internal class DynamicBrowsingBusiness(
             ListStep.Finishing -> finish(lease)
             ListStep.Waiting -> nextWake(lease)
             is ListStep.Selected -> {
-                val feed = DynamicFeed.read(next.page) ?: return null
                 val child = createDetail(
                     DynamicFeed::matches,
                     { page ->
                         val current = DynamicFeed.read(page)
                         if (current == null) emptyList()
-                        else current.regionsFor(next.card, feed.shape)
+                        else current.regionsFor(next.card, next.shape)
                     }
                 )
                 var holder: Flight? = null

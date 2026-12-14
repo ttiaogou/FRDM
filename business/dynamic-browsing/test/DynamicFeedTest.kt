@@ -262,6 +262,7 @@ class DynamicFeedTest {
         val first = business.advance(h.lease) as ListStep.Selected
         check(h.refreshCalls == 1)
         check(first.card.slot == 2)
+        check(first.shape == checkNotNull(DynamicFeed.read(first.page)).shape)
         check(!business.acceptReturned(h.lease, first, ChildResult(ChildResult.Status.FAILED, false), h.page))
         check(business.acceptReturned(h.lease, first, ChildResult(ChildResult.Status.COMPLETED, true), h.page))
         check(!business.acceptReturned(h.lease, first, ChildResult(ChildResult.Status.COMPLETED, true), h.page))
@@ -599,7 +600,26 @@ class DynamicFeedTest {
     /** Real root and detail implementations, with a controlled runtime and actual fixture transitions. */
     @Test fun rootAuthorizesVideoChildReturnsAndCompletesRound() {
         val feed = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
+        class CountedChildren(private val original: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+            var traversals = 0
+                private set
+            override val size get() = original.size
+            override fun get(index: Int) = original[index]
+            override fun iterator(): Iterator<NodeSnapshot> {
+                traversals++
+                return original.iterator()
+            }
+        }
+        val counted = CountedChildren(feed.children)
+        NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }.set(feed, counted)
         val first = snapshot(feed)
+        val initialWalks = counted.traversals
+        val expected = checkNotNull(DynamicFeed.read(first))
+        val oneReadWalks = counted.traversals - initialWalks
+        check(oneReadWalks > 0)
+        check(DynamicFeed.read(first) == expected)
+        check(counted.traversals - initialWalks == 2 * oneReadWalks)
+        var selectionStart = 0
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", first.generation, "root-test")
         var sequence = 1L
@@ -636,6 +656,8 @@ class DynamicFeedTest {
                 }
                 "authorizeChild" -> {
                     check(auth == null && args[0] === lease && args[1] == page.version && !inVideo)
+                    // The real root must not parse the selected sample again before child authorization.
+                    check(counted.traversals - selectionStart == oneReadWalks)
                     val next = args[2] as com.freedom.runtime.api.RuntimeTransaction
                     child = next
                     @Suppress("UNCHECKED_CAST")
@@ -718,6 +740,7 @@ class DynamicFeedTest {
         business.execute(lease)
         check(grants == 0)
         now = 1_000L + plan.actions.first().timing.startOffsetMs
+        selectionStart = counted.traversals
         business.execute(lease)
         check(inVideo && grants == 1 && !released)
         // Root expires while the authorized detail owns the page. It still returns normally.
