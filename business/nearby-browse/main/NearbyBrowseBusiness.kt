@@ -111,6 +111,7 @@ internal class NearbyBrowseBusiness(
 
         if (endingStep != 0 || endingAction != null) return finish(lease)
         val page = currentList(lease, reuseCurrent = newlyAdmitted) ?: return null
+        val scope = NearbyPage.listScope(page) ?: return null
         swipe?.let { action ->
             if (action.status == null || !action.drained || page.version <= action.version) return null
             swipe = null
@@ -119,8 +120,8 @@ internal class NearbyBrowseBusiness(
             preferProfile = true
         }
 
-        val content = NearbyPage.read(page)
-        val ad = if (content != null) content.advertisement else NearbyPage.advertisement(page)
+        val content = scope.read()
+        val ad = if (content != null) content.advertisement else scope.advertisement()
         closing?.let { action ->
             val status = action.status ?: return null
             if (!action.drained || page.version <= action.version) return null
@@ -170,7 +171,7 @@ internal class NearbyBrowseBusiness(
         content ?: return null
         val region = content.scrollRegion
         val target = if (preferProfile || region == null)
-            content.people.mapNotNull { NearbyPage.target(page, it) }.randomOrNull(random)
+            content.targets().randomOrNull(random)
         else null
         if (target != null) {
             val child = createProfile(NearbyPage::matches) { fresh ->
@@ -258,6 +259,6 @@ internal class NearbyBrowseBusiness(
         val demand = (closing ?: swipe)?.let { PageDemand.Independent(afterVersion = it.version) }
             ?: if (reuseCurrent) PageDemand.Current else PageDemand.Independent()
         val page = pageOrNull(runtime.requestPage(lease, demand))
-        return page?.takeIf { runtime.isPageCurrent(lease, it) && NearbyPage.matches(it) }
+        return page?.takeIf { runtime.isPageCurrent(lease, it) }
     }
 }

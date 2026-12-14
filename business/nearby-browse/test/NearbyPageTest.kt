@@ -163,9 +163,36 @@ class NearbyPageTest {
             room to listOf(322 to 498, 498 to 674, 1013 to 1189, 1189 to 1365),
             popupRows to listOf(347 to 523, 523 to 699, 1038 to 1214))
         for ((rows, expected) in samples) {
-            val content = checkNotNull(NearbyPage.read(page(nearby(rows = rows))))
+            val root = nearby(rows = rows)
+            // Count actual traversals of the detached root; no production instrumentation.
+            class CountedChildren(private val original: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+                var traversals = 0
+                    private set
+                override val size get() = original.size
+                override fun get(index: Int) = original[index]
+                override fun iterator(): Iterator<NodeSnapshot> {
+                    traversals++
+                    return original.iterator()
+                }
+            }
+            val counted = CountedChildren(root.children)
+            NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }.set(root, counted)
+            val sample = page(root)
+            val scope = checkNotNull(NearbyPage.listScope(sample))
+            val content = checkNotNull(scope.read())
             check(content.viewport == viewport)
             check(content.people == expected.map { (top, bottom) -> ScreenBounds(30, top, 690, bottom) })
+            val preparationWalks = counted.traversals
+            check(preparationWalks > 0)
+            val targets = content.targets()
+            check(targets.map { it.bounds } == content.people)
+            check(targets.all { it.labels == listOf("匿名样本", "资料") })
+            check(counted.traversals == preparationWalks)
+            // Positive control: the separate target check traverses its supplied sample.
+            check(NearbyPage.target(sample, targets.first().bounds) == targets.first())
+            check(counted.traversals > preparationWalks)
+            val next = page(nearby(rows = rows)).copy(version = sample.version + 1)
+            check(NearbyPage.target(next, targets.first().bounds) == targets.first())
         }
         val popup = checkNotNull(NearbyPage.read(page(nearby(rows = popupRows, popup = true))))
         check(popup.people == listOf(ScreenBounds(30, 347, 690, 523), ScreenBounds(30, 523, 690, 699),
@@ -196,13 +223,21 @@ class NearbyPageTest {
         check(ad.close == null && ad.bounds == ScreenBounds(30,1310,690,1456))
         check(content.scrollRegion == ScreenBounds(0,156,720,1310))
         check(content.scrollRegion?.intersect(checkNotNull(ad.bounds)) == null)
-        check(NearbyPage.target(initial, bounds) != null)
+        check(content.targets() == listOf(checkNotNull(NearbyPage.target(initial, bounds))))
+        // A second raw body at the same geometry is ambiguous even if the other
+        // row is ineligible; don't turn the geometry into a person identity.
+        val valid = person(347, 523)
+        val invalid = node("FrameLayout", bounds = valid.bounds, clickable = false, children = valid.children)
+        val ambiguous = page(nearby(rows = listOf(valid, invalid)))
+        val ambiguousContent = checkNotNull(NearbyPage.read(ambiguous))
+        check(ambiguousContent.people == listOf(bounds))
+        check(ambiguousContent.targets().isEmpty() && NearbyPage.target(ambiguous, bounds) == null)
         val moved = page(nearby(rows = rows, popup = true, popupOffsetY = -960))
         check(NearbyPage.target(moved, bounds) == null)
         val unknown = page(nearby(rows = rows, popup = true, popupTextAvailable = false))
         val uncertain = checkNotNull(NearbyPage.read(unknown))
         check(uncertain.advertisement != null && uncertain.advertisement.bounds == null)
-        check(uncertain.people.isEmpty() && uncertain.scrollRegion == null)
+        check(uncertain.people.isEmpty() && uncertain.scrollRegion == null && uncertain.targets().isEmpty())
         check(NearbyPage.dynamicControl(unknown) == null)
         check(NearbyPage.dynamicControl(initial) == ScreenBounds(10,56,126,156))
         val top = page(nearby(popup = true, popupOffsetY = -1260))

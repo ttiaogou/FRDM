@@ -18,7 +18,7 @@ private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
 
 /** Nearby owns only its entry identity. No candidate, gesture or child-page condition is admission. */
 internal object NearbyPage {
-    fun matches(page: PageSnapshot): Boolean = listRoot(page) != null
+    fun matches(page: PageSnapshot): Boolean = listScope(page) != null
 
     private fun homeCategory(page: PageSnapshot, label: String): NodeSnapshot? {
         if (!page.window.isActive || page.window.packageName != MOMO) return null
@@ -54,7 +54,7 @@ internal object NearbyPage {
 
     fun dynamicSelected(page: PageSnapshot): Boolean = homeCategory(page, "动态") != null
 
-    private fun listRoot(page: PageSnapshot): NodeSnapshot? {
+    fun listScope(page: PageSnapshot): ListScope? {
         val home = homeCategory(page, "附近") ?: return null
         if (page.partialReason != null && home.nodes().any {
                 it.id("pagertabcontent") && it.classNameRead != FieldRead.COMPLETE
@@ -69,7 +69,8 @@ internal object NearbyPage {
 
         // A proved outer list is the terminal branch of the original search.
         // Its internal row types are not evidence for the page's identity.
-        return listRoot.takeIf { outerLists(it, page.partialReason != null)?.singleOrNull() != null }
+        val list = outerLists(listRoot, page.partialReason != null)?.singleOrNull() ?: return null
+        return ListScope(page, listRoot, list)
     }
 
     private fun outerLists(node: NodeSnapshot, requireClass: Boolean = false): List<NodeSnapshot>? {
@@ -93,7 +94,7 @@ internal object NearbyPage {
 
     /** Only navigation controls; destination business keeps its own admission authority. */
     fun dynamicControl(page: PageSnapshot): ScreenBounds? {
-        if (!matches(page)) return null
+        val scope = listScope(page) ?: return null
         val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") } ?: return null
         val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
         if (page.partialReason != null && tabs.nodes().any {
@@ -104,7 +105,7 @@ internal object NearbyPage {
             it.nodes().any { title -> title.id("tab_title") && title.text == "动态" && title.visibleToUser }
         } ?: return null
         return tab.bounds.takeIf {
-            tabs.bounds.contains(it) && page.window.bounds.contains(it) && unobstructed(it, advertisement(page))
+            tabs.bounds.contains(it) && page.window.bounds.contains(it) && unobstructed(it, scope.advertisement())
         }
     }
 
@@ -139,21 +140,54 @@ internal object NearbyPage {
     private fun unobstructed(region: ScreenBounds, ad: Advertisement?): Boolean =
         ad == null || ad.bounds?.let { region.intersect(it) == null } == true
 
-    internal data class ListContent(
+    /** Local projection of one immutable sample; not a retained page cache or target authority. */
+    internal class ListContent(
         val viewport: ScreenBounds,
         val people: List<ScreenBounds>,
         val advertisement: Advertisement?,
-        val scrollRegion: ScreenBounds?
-    )
-
-    /** Recognize the actual ad independently of whether its close control is usable. */
-    fun advertisement(page: PageSnapshot): Advertisement? {
-        val root = listRoot(page) ?: return null
-        return advertisement(root, page.window.bounds, page.partialReason != null)
+        val scrollRegion: ScreenBounds?,
+        private val list: NodeSnapshot,
+        private val partial: Boolean
+    ) {
+        /** Only inspect labels when choosing a person. Include every raw one-body row
+         * in the uniqueness check, even if that row did not qualify as a candidate. */
+        fun targets(only: ScreenBounds? = null): List<Target> {
+            val candidates = if (only == null) people else people.filter { it == only }
+            if (candidates.isEmpty()) return emptyList()
+            val bodies = list.children.mapNotNull {
+                it.children.singleOrNull()?.children?.singleOrNull()
+            }.groupBy { it.bounds }
+            return candidates.mapNotNull { bounds ->
+                val body = bodies[bounds]?.singleOrNull() ?: return@mapNotNull null
+                val fields = body.children[1].nodes().filter { it.kind("TextView") && it.visibleToUser }.toList()
+                if (partial && fields.any { it.textRead != FieldRead.COMPLETE }) return@mapNotNull null
+                val labels = fields.mapNotNull { it.text?.takeIf(String::isNotBlank) }
+                Target(bounds, labels).takeIf { labels.isNotEmpty() }
+            }
+        }
     }
 
-    private fun advertisement(root: NodeSnapshot, window: ScreenBounds, partial: Boolean = false): Advertisement? {
-        val lists = outerLists(root, partial) ?: return Advertisement(null)
+    /** Structural recognition is separate from local action fields and ad visibility.
+     * The scope stays within the current caller; a fresh final guard builds its own. */
+    internal class ListScope(
+        private val page: PageSnapshot,
+        private val root: NodeSnapshot,
+        private val list: NodeSnapshot
+    ) {
+        fun advertisement(): Advertisement? =
+            NearbyPage.advertisement(root, page.window.bounds, page.partialReason != null, listOf(list))
+
+        fun read(): ListContent? = NearbyPage.read(page, list, ::advertisement)
+    }
+
+    /** Recognize the actual ad independently of whether its close control is usable. */
+    fun advertisement(page: PageSnapshot): Advertisement? = listScope(page)?.advertisement()
+
+    private fun advertisement(
+        root: NodeSnapshot, window: ScreenBounds, partial: Boolean,
+        lists: List<NodeSnapshot>? = outerLists(root, partial)
+    ): Advertisement? {
+        lists ?: return Advertisement(null)
         val listNodes = lists.flatMap { it.nodes() }.toSet()
         val outsideList = root.nodes().filter { it !in listNodes }.toList()
         // Ad layout recognition also inspects raw child roles, even when a child
@@ -202,27 +236,17 @@ internal object NearbyPage {
     /** Ephemeral current target evidence, never a person ID, visit history or deduplication key. */
     internal data class Target(val bounds: ScreenBounds, val labels: List<String>)
 
-    fun target(page: PageSnapshot, bounds: ScreenBounds): Target? {
-        val content = read(page) ?: return null
-        if (bounds !in content.people) return null
-        val root = listRoot(page) ?: return null
-        val body = outerLists(root, page.partialReason != null)?.singleOrNull()?.children?.mapNotNull {
-            it.children.singleOrNull()?.children?.singleOrNull()
-        }?.singleOrNull { it.bounds == bounds } ?: return null
-        val fields = body.children[1].nodes().filter { it.kind("TextView") && it.visibleToUser }.toList()
-        if (page.partialReason != null && fields.any { it.textRead != FieldRead.COMPLETE }) return null
-        val labels = fields.mapNotNull { it.text?.takeIf(String::isNotBlank) }
-        return Target(bounds, labels).takeIf { labels.isNotEmpty() }
-    }
+    fun target(page: PageSnapshot, bounds: ScreenBounds): Target? =
+        read(page)?.targets(bounds)?.singleOrNull()
 
     /** Positive one-body person structure. Never read names or special-entry labels. */
-    fun read(page: PageSnapshot): ListContent? {
-        val root = listRoot(page) ?: return null
-        val list = outerLists(root, page.partialReason != null)?.singleOrNull() ?: return null
+    fun read(page: PageSnapshot): ListContent? = listScope(page)?.read()
+
+    private fun read(page: PageSnapshot, list: NodeSnapshot, advertisement: () -> Advertisement?): ListContent? {
         if (page.partialReason != null && list.nodes().any { it.classNameRead != FieldRead.COMPLETE }) return null
         val viewport = list.bounds.takeIf { list.visibleToUser && page.window.bounds.contains(it) }
             ?: return null
-        val ad = advertisement(page)
+        val ad = advertisement()
         val people = list.children.mapNotNull { row ->
             if (!row.kind("FrameLayout") || !row.clickable || !row.usable() ||
                 !viewport.contains(row.bounds) || row.bounds.top <= viewport.top ||
@@ -252,6 +276,6 @@ internal object NearbyPage {
                 }
             }
         } else null
-        return ListContent(viewport, people, ad, scroll)
+        return ListContent(viewport, people, ad, scroll, list, page.partialReason != null)
     }
 }
