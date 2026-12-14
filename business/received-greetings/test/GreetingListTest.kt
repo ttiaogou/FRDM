@@ -95,7 +95,7 @@ class GreetingListTest {
         val raw = fixture("greeting-list")
         fun unmarked(n: NodeSnapshot): NodeSnapshot = copyNode(n, n.children.map(::unmarked),
             clickable = n.clickable && n.className?.endsWith("ImageButton") != true &&
-                n.viewId?.endsWith("/userlist_item_iv_face") != true,
+                n.viewId?.endsWith("/userlist_item_iv_face") != true && list.rows.none { it.bounds == n.bounds },
             scrollable = n.scrollable && n.viewId?.endsWith("/listview") != true)
         val reduced = checkNotNull(GreetingList.read(page(unmarked(raw))))
         check(reduced.back?.bounds == list.back?.bounds && reduced.scrollRegion == list.scrollRegion)
@@ -233,7 +233,7 @@ class GreetingListTest {
                             number in read && it.viewId == "com.immomo.momo:id/hilist_tv_red"
                         }.map(::anonymize), newText)
                     }
-                    anonymize(row)
+                    copyNode(anonymize(row), clickable = false)
                 }
                 check(rows.size == count)
                 return copyNode(node, rows, forward = forward, backward = start > 1, scrollable = scrollable)
