@@ -77,14 +77,13 @@ internal class DynamicBrowsingBusiness(
     }
     private var pending: Pending? = null
 
-    override fun admissionRejection(page: PageSnapshot): String? = when {
-        DynamicFeed.matches(page) -> null
-        DynamicFeed.nearbySelected(page) -> "DYNAMIC_HOME_UNCONFIRMED"
-        page.partialReason != null &&
+    override fun admissionRejection(page: PageSnapshot): String? = when (DynamicFeed.homeScope(page)?.category) {
+        "动态" -> null
+        "附近" -> "DYNAMIC_HOME_UNCONFIRMED"
+        else -> if (page.partialReason != null &&
             (page.sampledRevisionsUnchanged != true ||
-                page.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout") != false) ->
-            RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
-        else -> "DYNAMIC_HOME_UNCONFIRMED"
+                page.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout") != false))
+            RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN else "DYNAMIC_HOME_UNCONFIRMED"
     }
 
     override fun roundOutcomeOnHandoff(
@@ -120,7 +119,7 @@ internal class DynamicBrowsingBusiness(
 
     @Synchronized private fun advance(lease: OperationLease, page: PageSnapshot): ListStep {
         if (!runtime.isCurrent(lease) || !runtime.isPageCurrent(lease, page)) return ListStep.Waiting
-        val scope = DynamicFeed.homeScope(page) ?: return ListStep.Waiting
+        val scope = DynamicFeed.homeScope(page)?.takeIf { it.category == "动态" } ?: return ListStep.Waiting
         if (owner !== lease) {
             owner = lease
             ending = null

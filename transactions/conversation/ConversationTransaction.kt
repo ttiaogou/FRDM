@@ -62,8 +62,8 @@ class ConversationEntry(
         require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
         require(matchedContactId == null || captureListAvatar && !browsePersonalDynamics)
     }
-    internal fun entryBounds(page: PageSnapshot, tree: PageTree): ScreenBounds? {
-        val selection = locateSelected(page) ?: return null
+    internal fun entryBounds(tree: PageTree): ScreenBounds? {
+        val selection = locateSelected(tree.page) ?: return null
         val exact = tree.entries.singleOrNull {
             it.node === selection.row && tree.usable(it) && it.node.clickable
         } ?: return null
@@ -73,8 +73,8 @@ class ConversationEntry(
     }
 
     internal fun avatarBounds(page: PageSnapshot): ScreenBounds? {
-        val tree = PageTree.read(page, requireText = false) ?: return null
         if (!captureListAvatar) return null
+        val tree = PageTree.read(page, requireText = false) ?: return null
         val selection = locateSelected(page) ?: return null
         val row = selection.row
         val avatar = selection.avatar ?: return null
@@ -398,14 +398,14 @@ internal class ConversationTransactionImpl(
                 if (!entry.submitted) {
                     val page = nav.readExistingOrFresh(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
                     val tree = PageTree.read(page, requireText = false) ?: return retry("SOURCE_INCOMPLETE")
-                    val region = selected.entryBounds(page, tree)
+                    val region = selected.entryBounds(tree)
                     if (region == null) {
                         runtime.reportPageFact(auth, "SELECTED_ROW_NOT_ACTIONABLE", RuntimeFactNature.NORMAL)
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else {
                         val status = actionConsumer.tap(auth, page, region, entry) { fresh ->
                             if (selected.sourceMatches(fresh))
-                                PageTree.read(fresh, requireText = false)?.let { selected.entryBounds(fresh, it) }
+                                PageTree.read(fresh, requireText = false)?.let { selected.entryBounds(it) }
                             else null
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) final = retry("ENTRY_NOT_DISPATCHED")

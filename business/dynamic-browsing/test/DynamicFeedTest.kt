@@ -163,6 +163,34 @@ class DynamicFeedTest {
         check(business.admissionRejection(local) == null)
         check(business.admissionRejection(foreign) == "DYNAMIC_HOME_UNCONFIRMED")
         check(business.admissionRejection(partialTitle) == com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN)
+        val otherTab = wrongTab.transform { node ->
+            if (node.viewId?.endsWith("/tab_title") == true && node.selected)
+                node.copyNode(text = "其他") else node
+        }
+        for ((sample, expected) in listOf(
+            snapshot(textless) to null,
+            snapshot(wrongTab) to "DYNAMIC_HOME_UNCONFIRMED",
+            foreign to "DYNAMIC_HOME_UNCONFIRMED",
+            snapshot(otherTab) to "DYNAMIC_HOME_UNCONFIRMED"
+        )) {
+            class CountedAdmissionChildren(private val backingNodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+                var walks = 0
+                override val size get() = backingNodes.size
+                override fun get(index: Int) = backingNodes[index]
+                override fun iterator(): Iterator<NodeSnapshot> {
+                    walks++
+                    return backingNodes.iterator()
+                }
+            }
+            val counted = CountedAdmissionChildren(sample.nodes.children)
+            NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }
+                .set(sample.nodes, counted)
+            DynamicFeed.homeScope(sample)
+            val singleWalk = counted.walks
+            check(singleWalk > 0)
+            check(business.admissionRejection(sample) == expected)
+            check(counted.walks - singleWalk == singleWalk)
+        }
     }
 
     @Test fun homeIdentityDoesNotDependOnNavigationOrListUsability() {

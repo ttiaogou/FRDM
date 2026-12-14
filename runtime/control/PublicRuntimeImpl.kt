@@ -949,7 +949,7 @@ class PublicRuntimeImpl(
                 if (!ownsLocked(authorization))
                     return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val current = page?.takeIf {
-                    currentPageUsableLocked(authorization, it, now) && demand.acceptsSample(it, existing = true)
+                    currentPageUsableLocked(it, now) && demand.acceptsSample(it, existing = true)
                 }
                 if (current != null) return current.partialReason?.let {
                     AccessibilityReadResult.Partial(current, it, queryStage = current.queryStage)
@@ -1032,7 +1032,7 @@ class PublicRuntimeImpl(
         if (!demand.acceptsSample(evidence, existing = false))
             return AccessibilityReadResult.Rejected(ReadRejection.STALE)
         if (delivered is AccessibilityReadResult.Success &&
-            platform?.let { currentPageUsableLocked(authorization, evidence, it) } != true)
+            platform?.let { currentPageUsableLocked(evidence, it) } != true)
             return AccessibilityReadResult.Rejected(ReadRejection.STALE)
         return delivered
     }
@@ -2078,14 +2078,13 @@ class PublicRuntimeImpl(
         reconcileLocked(now)
         // Reserving a command is not a page mutation. Actual unresolved platform
         // calls may change the page before an event arrives; do not claim freshness then.
-        now.takeIf { currentPageUsableLocked(authorization, evidence, now) }
+        now.takeIf { ownsLocked(authorization) && currentPageUsableLocked(evidence, now) }
     }
 
     private fun currentPageUsableLocked(
-        authorization: OperationAuthorization,
         evidence: PageSnapshot,
         now: AccessibilityStatus
-    ): Boolean = ownsLocked(authorization) && freshEvidenceLocked(evidence, now) &&
+    ): Boolean = freshEvidenceLocked(evidence, now) &&
         !editorInFlight && pendingAction?.dispatchAttempted != true && pendingAction?.unknown != true
 
     // Capture and coordinate acquisition still obey their original operation-channel

@@ -86,18 +86,31 @@ class PublicTransactionTest {
         assertNull(chatSurface(source))
         assertEquals(avatar.bounds, entry.avatarBounds(source))
         assertEquals(1, locations)
-        assertEquals(row.bounds, entry.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        assertEquals(row.bounds, entry.entryBounds(checkNotNull(PageTree.read(source, requireText = false))))
         assertEquals(2, locations)
         val narrow = ScreenBounds(70, 220, 380, 260)
         val greeting = ConversationEntry("目标", null, { true }, {
             ConversationEntry.Selection(row, region = narrow)
         }, false, {})
-        assertEquals(narrow, greeting.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        assertEquals(narrow, greeting.entryBounds(checkNotNull(PageTree.read(source, requireText = false))))
+        class CountedNoAvatarChildren(private val backingNodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+            var walks = 0
+            override val size get() = backingNodes.size
+            override fun get(index: Int) = backingNodes[index]
+            override fun iterator(): Iterator<NodeSnapshot> {
+                walks++
+                return backingNodes.iterator()
+            }
+        }
+        val noAvatarChildren = CountedNoAvatarChildren(source.nodes.children)
+        NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }
+            .set(source.nodes, noAvatarChildren)
         assertNull(greeting.avatarBounds(source))
+        assertEquals(0, noAvatarChildren.walks)
         val outside = ConversationEntry("目标", null, { true }, {
             ConversationEntry.Selection(row, region = otherRow.bounds)
         }, false, {})
-        assertNull(outside.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        assertNull(outside.entryBounds(checkNotNull(PageTree.read(source, requireText = false))))
         val wrong = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, other) }, true, {})
         assertNull(wrong.avatarBounds(source))
         val absent = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row) }, true, {})

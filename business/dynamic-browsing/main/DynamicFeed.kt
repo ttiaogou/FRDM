@@ -53,7 +53,8 @@ internal data class DynamicFeed(
     internal class HomeScope(
         private val page: PageSnapshot,
         val nodes: List<NodeSnapshot>,
-        private val pager: NodeSnapshot
+        private val pager: NodeSnapshot,
+        val category: String
     ) {
         fun read(): DynamicFeed? = DynamicFeed.read(page, pager, nodes)
     }
@@ -61,7 +62,7 @@ internal data class DynamicFeed(
     companion object {
         // The selected main tab and selected dynamic category establish the
         // foreground business, not the usability of their controls.
-        fun homeScope(page: PageSnapshot, requiredLabel: String = "动态"): HomeScope? {
+        fun homeScope(page: PageSnapshot): HomeScope? {
             if (!page.window.isActive || page.window.packageName != MOMO) return null
             val nodes = page.nodes.nodes().toList()
             if (page.partialReason != null) {
@@ -88,25 +89,25 @@ internal data class DynamicFeed(
             if (page.partialReason != null && active.textRead != FieldRead.COMPLETE) return null
             val label = active.text?.takeIf { it.isNotBlank() }
             if (label != null) {
-                if (label != requiredLabel) return null
+                if (label != "动态" && label != "附近") return null
             } else {
-                if (requiredLabel != "动态" || page.partialReason != null) return null
+                if (page.partialReason != null) return null
                 // A textless snapshot still has the observed selected first-tab structure.
                 val firstTab = tabs.nodes().firstOrNull { it.kind("ActionBar\$Tab") }
                 if (titles.firstOrNull() !== active || firstTab?.nodes()?.any { it === active } != true) return null
             }
             val pager = home.nodes().singleOrNull { it.id("pagertabcontent") && it.kind("ViewPager") }
                 ?: return null
-            return HomeScope(page, nodes, pager)
+            return HomeScope(page, nodes, pager, label ?: "动态")
         }
 
-        fun matches(page: PageSnapshot): Boolean = homeScope(page) != null
+        fun matches(page: PageSnapshot): Boolean = homeScope(page)?.category == "动态"
 
         // Navigation arrival only; nearby's future business owns its own admission.
-        fun nearbySelected(page: PageSnapshot): Boolean = homeScope(page, "附近") != null
+        fun nearbySelected(page: PageSnapshot): Boolean = homeScope(page)?.category == "附近"
 
         fun nearbyControl(page: PageSnapshot): ScreenBounds? {
-            val scope = homeScope(page) ?: return null
+            val scope = homeScope(page)?.takeIf { it.category == "动态" } ?: return null
             val home = scope.nodes.singleOrNull { it.id("home_page_layout") } ?: return null
             val tabs = home.nodes().singleOrNull { it.id("tablayout_id") && it.usable() } ?: return null
             if (page.partialReason != null && tabs.nodes().any {
@@ -130,7 +131,7 @@ internal data class DynamicFeed(
         }
 
         /** Operational geometry; absence never revokes the structural page identity. */
-        fun read(page: PageSnapshot): DynamicFeed? = homeScope(page)?.read()
+        fun read(page: PageSnapshot): DynamicFeed? = homeScope(page)?.takeIf { it.category == "动态" }?.read()
 
         private fun read(page: PageSnapshot, pager: NodeSnapshot, nodes: List<NodeSnapshot>): DynamicFeed? {
             // The outer-list search, card roles and viewport projection actually

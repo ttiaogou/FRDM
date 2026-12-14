@@ -176,8 +176,8 @@ internal object MomoMessages {
 
         val listEvidence = all.entries.filter { it.id == LIST && it.node.visibleToUser }
         val lists = seen.filter { it.id == LIST && it.node.className == "androidx.recyclerview.widget.RecyclerView" }
-        val candidate = chatCandidate(seen, listEvidence.isNotEmpty())
-        if (!candidate) return result(false, ObservationStatus.NOT_CHAT)
+        if (scanned == null && !chatCandidate(seen, listEvidence.isNotEmpty()))
+            return result(false, ObservationStatus.NOT_CHAT)
         if (page.partialReason != null && listEvidence.any { it.node.classNameRead != FieldRead.COMPLETE })
             return result(true, ObservationStatus.TRUNCATED)
         if (lists.size != 1 || listEvidence.size != 1)

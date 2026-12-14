@@ -177,7 +177,42 @@ internal object NearbyPage {
         fun advertisement(): Advertisement? =
             NearbyPage.advertisement(root, page.window.bounds, page.partialReason != null, listOf(list))
 
-        fun read(): ListContent? = NearbyPage.read(page, list, ::advertisement)
+        fun read(): ListContent? {
+            if (page.partialReason != null && list.nodes().any { it.classNameRead != FieldRead.COMPLETE }) return null
+            val viewport = list.bounds.takeIf { list.visibleToUser && page.window.bounds.contains(it) }
+                ?: return null
+            val ad = advertisement()
+            val people = list.children.mapNotNull { row ->
+                if (!row.kind("FrameLayout") || !row.clickable || !row.usable() ||
+                    !viewport.contains(row.bounds) || row.bounds.top <= viewport.top ||
+                    row.bounds.bottom >= viewport.bottom) return@mapNotNull null
+                val shell = row.children.singleOrNull()?.takeIf {
+                    it.kind("ViewGroup") && it.clickable && it.usable()
+                } ?: return@mapNotNull null
+                val body = shell.children.singleOrNull()?.takeIf {
+                    it.kind("FrameLayout") && it.usable() && row.bounds.contains(it.bounds)
+                } ?: return@mapNotNull null
+                val avatar = body.children.getOrNull(0)
+                val info = body.children.getOrNull(1)
+                if (body.children.size != 2 || avatar?.kind("FrameLayout") != true ||
+                    avatar.nodes().none { it.kind("ImageView") && it.visibleToUser } ||
+                    info?.kind("ViewGroup") != true ||
+                    info.nodes().count { it.kind("TextView") && it.visibleToUser } < 2) return@mapNotNull null
+                // Preserve the original positive target identity. A partly covered body is
+                // unavailable until its remaining clickable semantics are established.
+                body.bounds.takeIf { unobstructed(it, ad) }
+            }
+            val scroll = if (list.usable() && list.scrollable && list.canScrollForward != false) {
+                when {
+                    ad == null -> viewport
+                    ad.bounds == null -> null
+                    else -> viewport.subtract(ad.bounds).maxByOrNull {
+                        (it.right - it.left).toLong() * (it.bottom - it.top)
+                    }
+                }
+            } else null
+            return ListContent(viewport, people, ad, scroll, list, page.partialReason != null)
+        }
     }
 
     /** Recognize the actual ad independently of whether its close control is usable. */
@@ -241,41 +276,4 @@ internal object NearbyPage {
 
     /** Positive one-body person structure. Never read names or special-entry labels. */
     fun read(page: PageSnapshot): ListContent? = listScope(page)?.read()
-
-    private fun read(page: PageSnapshot, list: NodeSnapshot, advertisement: () -> Advertisement?): ListContent? {
-        if (page.partialReason != null && list.nodes().any { it.classNameRead != FieldRead.COMPLETE }) return null
-        val viewport = list.bounds.takeIf { list.visibleToUser && page.window.bounds.contains(it) }
-            ?: return null
-        val ad = advertisement()
-        val people = list.children.mapNotNull { row ->
-            if (!row.kind("FrameLayout") || !row.clickable || !row.usable() ||
-                !viewport.contains(row.bounds) || row.bounds.top <= viewport.top ||
-                row.bounds.bottom >= viewport.bottom) return@mapNotNull null
-            val shell = row.children.singleOrNull()?.takeIf {
-                it.kind("ViewGroup") && it.clickable && it.usable()
-            } ?: return@mapNotNull null
-            val body = shell.children.singleOrNull()?.takeIf {
-                it.kind("FrameLayout") && it.usable() && row.bounds.contains(it.bounds)
-            } ?: return@mapNotNull null
-            val avatar = body.children.getOrNull(0)
-            val info = body.children.getOrNull(1)
-            if (body.children.size != 2 || avatar?.kind("FrameLayout") != true ||
-                avatar.nodes().none { it.kind("ImageView") && it.visibleToUser } ||
-                info?.kind("ViewGroup") != true ||
-                info.nodes().count { it.kind("TextView") && it.visibleToUser } < 2) return@mapNotNull null
-            // Preserve the original positive target identity. A partly covered body is
-            // unavailable until its remaining clickable semantics are established.
-            body.bounds.takeIf { unobstructed(it, ad) }
-        }
-        val scroll = if (list.usable() && list.scrollable && list.canScrollForward != false) {
-            when {
-                ad == null -> viewport
-                ad.bounds == null -> null
-                else -> viewport.subtract(ad.bounds).maxByOrNull {
-                    (it.right - it.left).toLong() * (it.bottom - it.top)
-                }
-            }
-        } else null
-        return ListContent(viewport, people, ad, scroll, list, page.partialReason != null)
-    }
 }

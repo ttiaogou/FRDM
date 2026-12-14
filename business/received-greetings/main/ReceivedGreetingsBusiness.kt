@@ -423,17 +423,17 @@ internal class ReceivedGreetingsBusiness(
         }.getOrNull() ?: return null
         val binding = Binding()
         val changed = existing != null && existing.rowKey != row.rowKey
-        fun locate(page: PageSnapshot): GreetingRow? {
+        fun locate(page: PageSnapshot): ConversationEntry.Selection? {
             val current = GreetingList.read(page) ?: return null
             if (changed && current.rows.count { it.nameKey == row.nameKey } != 1) return null
-            return current.rows.singleOrNull { it.rowKey == row.rowKey }
-                ?.takeIf { it.target != null && it.targetRegion != null && it.badge.status != Unread.UNKNOWN &&
-                    (existing != null || it.badge == row.badge && it.rejection(work.settings) == null) }
+            val target = current.rows.singleOrNull { it.rowKey == row.rowKey } ?: return null
+            val node = target.target ?: return null
+            val region = target.targetRegion ?: return null
+            if (target.badge.status == Unread.UNKNOWN ||
+                (existing == null && (target.badge != row.badge || target.rejection(work.settings) != null))) return null
+            return ConversationEntry.Selection(node, region = region)
         }
-        val entry = ConversationEntry(row.name, visit.contactId, GreetingList::matches,
-            { current -> locate(current)?.let { target ->
-                ConversationEntry.Selection(checkNotNull(target.target), region = checkNotNull(target.targetRegion))
-            } },
+        val entry = ConversationEntry(row.name, visit.contactId, GreetingList::matches, ::locate,
             false,
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
             browsePersonalDynamics = visit.contactId == null)
