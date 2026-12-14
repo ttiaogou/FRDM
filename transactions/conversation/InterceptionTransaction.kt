@@ -202,15 +202,14 @@ internal class InterceptionTransaction(
 
 /** PP-DEV's observed component contract, expressed on Main's detached tree. */
 internal object InterceptionPage {
-    private fun unique(tree: PageTree, id: String, kind: String, clickable: Boolean = false): Entry? =
-        tree.entries.singleOrNull { it.id == id && it.kind == kind && tree.usable(it) &&
-            (!clickable || it.node.clickable) }
+    private fun unique(tree: PageTree, id: String, kind: String): Entry? =
+        tree.entries.singleOrNull { it.id == id && it.kind == kind && tree.usable(it) }
 
     fun avatar(page: PageSnapshot): ScreenBounds? = PageTree.read(page, requireText = false)?.let {
-        unique(it, "chat_toolbar_avatar", "ImageView", true)?.node?.bounds
+        unique(it, "chat_toolbar_avatar", "ImageView")?.node?.bounds
     }
 
-    private fun row(tree: PageTree) = unique(tree, "setting_layout_harass", "LinearLayout", true)
+    private fun row(tree: PageTree) = unique(tree, "setting_layout_harass", "LinearLayout")
 
     private fun settings(tree: PageTree): ScreenBounds? =
         // A modal is a different step even if the underlying settings row remains exposed.
