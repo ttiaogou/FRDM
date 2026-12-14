@@ -38,8 +38,8 @@ class ConversationDataTest {
                 kind: Kind = Kind.TEXT, timestamp: Long? = null) =
             MessageEvidence(batch, index, "visual-$index", hashText(text), id, direction,
                 "verified-direction", kind, quality, text, text, time, timestamp)
-        fun observe(vararg rows: MessageEvidence, unreadCount: Int? = null): LatestObservation =
-            checkNotNull(data.reconcileLatest(scope, rows.toList(), unreadCount))
+        fun observe(vararg rows: MessageEvidence, replyRowIndices: Set<Int>? = null): LatestObservation =
+            checkNotNull(data.reconcileLatest(scope, rows.toList(), replyRowIndices, replyRequested = replyRowIndices != null))
         fun saved(target: ConversationScope = scope) =
             disk.load().histories.singleOrNull { it.scope == target }?.rows.orEmpty()
         fun claim(id: String = "task", trigger: MessageEvidence? = null): ReplyTask {
@@ -71,7 +71,7 @@ class ConversationDataTest {
         val other = VisitRoundCheckpoint("other-business", scope.platform, "other-round", "opaque")
         assertTrue(f.data.commitRound(null, other))
         val original = f.data.rememberVisit(VisitCheckpoint(owner, scope.platform, "visit",
-            hashText("name"), hashText("row"), null))
+            hashText("name"), hashText("row")))
         val visit = f.data.bindVisit(original, scope.contactId)
         f.data.enqueue(ReplyRequest(scope, visit.taskId, emptyList()))
         val claim = f.data.claim(scope, visit.taskId).task
@@ -111,7 +111,7 @@ class ConversationDataTest {
         val f = Fixture()
         val scope = ConversationScope("momo", "contact")
         val visit = f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint("business", "momo", "visit",
-            hashText("name"), hashText("row"), null)), scope.contactId)
+            hashText("name"), hashText("row"))), scope.contactId)
         val checkpoint = VisitRoundCheckpoint("business", "momo", "round", "state")
         assertTrue(f.data.commitRound(null, checkpoint))
         f.data.enqueue(ReplyRequest(scope, visit.taskId, emptyList()))
@@ -165,7 +165,7 @@ class ConversationDataTest {
         val f = Fixture()
         val scope = ConversationScope(f.scope.platform, f.scope.contactId)
         val v = VisitCheckpoint("business", scope.platform, "visit-1",
-            hashText("nickname"), hashText("row"), 2)
+            hashText("nickname"), hashText("row"))
         assertEquals(v, f.data.rememberVisit(v))
         assertEquals(v, f.data.rememberVisit(v))
         val restarted = f.restart()
@@ -187,7 +187,7 @@ class ConversationDataTest {
         val f = Fixture()
         val platform = f.scope.platform
         val id = "12345678"
-        val v = VisitCheckpoint("business", platform, "visit-id", hashText("新用户"), hashText("row"), 1)
+        val v = VisitCheckpoint("business", platform, "visit-id", hashText("新用户"), hashText("row"))
         assertNull(f.data.lookupContactId(platform, "新用户"))
         f.data.rememberVisit(v)
         val bound = f.data.bindVisit(v, id)
@@ -242,69 +242,223 @@ class ConversationDataTest {
         fails(DataError.STORAGE_FAILED) { f.restart().lookupContactId("momo", "新用户") }
     }
 
-    @Test fun unknownUnreadVisitPersistsAndVersionSixExactCountsStillDecode() {
+    @Test fun retiredVisitCountIsDiscardedWithoutLosingIdentityOrTaskBinding() {
         val f = Fixture()
-        val visit = VisitCheckpoint("business", "momo", "no-count",
-            hashText("name"), hashText("row"), null)
-        val many = visit.copy(taskId = "large-count", unreadCount = 49)
-        f.data.rememberVisit(visit)
-        f.data.rememberVisit(many)
-        val saved = f.restart().pendingVisits("business", "momo")
-        assertEquals(setOf(visit, many), saved.toSet())
-        val old = java.io.ByteArrayOutputStream()
-        java.io.DataOutputStream(old).use { d ->
-            d.writeInt(6)
-            d.writeInt(0)
-            d.writeInt(0)
-            d.writeInt(1)
-            d.writeUTF(visit.owner)
-            d.writeUTF(visit.platform)
-            d.writeUTF(visit.taskId)
-            d.writeUTF(visit.nameKey)
-            d.writeUTF(visit.rowKey)
-            d.writeInt(2)
-            d.writeBoolean(false)
-            d.writeBoolean(false)
+        val original = VisitCheckpoint("business", "momo", "visit", hashText("name"), hashText("row"))
+        val second = original.copy(taskId = "second")
+        f.data.rememberVisit(original)
+        f.data.rememberVisit(second)
+        assertEquals(setOf(original, second), f.restart().pendingVisits("business", "momo").toSet())
+        val visit = original.copy(contactId = "12345678", replyTaskId = "continued-task")
+        val continued = visit.copy(taskId = "second", ownsContinuedReply = true)
+
+        fun fixture(version: Int, firstCount: Int?, secondCount: Int?): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(out).use { d ->
+                d.writeInt(version)
+                d.writeInt(0) // histories
+                d.writeInt(0) // tasks
+                d.writeInt(2)
+                listOf(visit to firstCount, continued to secondCount).forEach { (v, count) ->
+                    listOf(v.owner, v.platform, v.taskId, v.nameKey, v.rowKey).forEach(d::writeUTF)
+                    if (version == 6) d.writeInt(checkNotNull(count))
+                    else if (version < 15) {
+                        d.writeBoolean(count != null)
+                        count?.let(d::writeInt)
+                    }
+                    d.writeBoolean(true); d.writeUTF(checkNotNull(v.contactId))
+                    d.writeBoolean(true); d.writeUTF(checkNotNull(v.replyTaskId))
+                    if (version >= 14) d.writeBoolean(v.ownsContinuedReply)
+                }
+                if (version >= 14) repeat(3) { d.writeInt(0) } // identities, rounds, ledger
+            }
+            return out.toByteArray()
         }
-        assertEquals(visit.copy(unreadCount = 2), ConversationCodec.decode(old.toByteArray()).visits.single())
-        assertTrue(runCatching { visit.copy(unreadCount = 0) }.isFailure)
+
+        val expectedLegacy = listOf(visit, continued.copy(ownsContinuedReply = false))
+        assertEquals(expectedLegacy, ConversationCodec.decode(fixture(6, 2, 49)).visits)
+        assertEquals(expectedLegacy, ConversationCodec.decode(fixture(7, null, 49)).visits)
+        val migrated = ConversationCodec.decode(fixture(14, 49, null))
+        assertEquals(listOf(visit, continued), migrated.visits)
+        val encoded = ConversationCodec.encode(migrated)
+        assertArrayEquals(fixture(15, null, null), encoded)
+        assertEquals(migrated.visits, ConversationCodec.decode(encoded).visits)
+        assertTrue(runCatching { ConversationCodec.decode(fixture(6, 0, 49)) }.isFailure)
+        assertTrue(runCatching { ConversationCodec.decode(fixture(14, -1, null)) }.isFailure)
+        assertTrue(runCatching { ConversationCodec.decode(encoded.copyOf(encoded.size - 1)) }.isFailure)
     }
 
-    @Test fun explicitLatestIncomingRowReconcilesWithoutInventingAnUnreadCount() {
+    @Test fun currentSnapshotRangeWinsOverMissingHistoricalInsertion() {
         val f = Fixture()
-        val prior = f.observe(f.row(null, "旧消息")).rows.single()
-        f.time += 1000
-        val incoming = f.row(null, "新的招呼", index = 5, batch = "fresh")
-        assertNull(f.data.reconcileLatest(f.scope, listOf(incoming), latestIncomingRowIndex = 4))
-        assertNull(f.data.reconcileLatest(f.scope, listOf(incoming), 1, 5))
-        val outgoing = f.row(null, "已发", index = 6, batch = "fresh", direction = Direction.OUTGOING)
-        assertNull(f.data.reconcileLatest(f.scope, listOf(incoming, outgoing), latestIncomingRowIndex = 5))
-        assertNull(f.data.reconcileLatest(f.scope, listOf(outgoing), latestIncomingRowIndex = 6))
-        val actual = checkNotNull(f.data.reconcileLatest(f.scope, listOf(incoming), latestIncomingRowIndex = 5))
-        assertNotEquals(prior.stableMessageId, actual.rows.single().stableMessageId)
-        assertEquals(listOf("新的招呼"), actual.context.map { it.text })
-        val same = checkNotNull(f.restart().reconcileLatest(f.scope, listOf(incoming), latestIncomingRowIndex = 5))
-        assertEquals(actual.rows.single().stableMessageId, same.rows.single().stableMessageId)
+        f.observe(f.row(null, "你好", 0),
+            f.row(null, "哈喽", 1, direction = Direction.OUTGOING),
+            f.row(null, "在干嘛", 2))
+        f.time++
+        val fresh = listOf(f.row(null, "你好", 0, "fresh"),
+            f.row(null, "哈喽", 1, "fresh", direction = Direction.OUTGOING),
+            f.row(null, "哈哈", 2, "fresh", direction = Direction.OUTGOING),
+            f.row(null, "在干嘛", 3, "fresh"),
+            f.row(null, "怎么不说话", 4, "fresh"))
+        assertNull(f.data.reconcileLatest(f.scope, fresh, setOf(5), true))
+        assertNull(f.data.reconcileLatest(f.scope, fresh, setOf(2), true))
+        assertNull(f.data.reconcileLatest(f.scope, fresh, setOf(3)))
+        val actual = checkNotNull(f.data.reconcileLatest(f.scope, fresh, setOf(3, 4), true))
+        assertEquals(listOf("在干嘛", "怎么不说话"), actual.replyRows.map { it.rawText })
+        assertEquals(fresh.map { it.rawText }, actual.context.map { it.text })
+        assertEquals(fresh.map { it.rawText }, f.saved().takeLast(fresh.size).map { it.rawText })
+        val same = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, setOf(3, 4), true))
+        assertEquals(actual.replyRows.map { it.stableMessageId }, same.replyRows.map { it.stableMessageId })
+    }
 
-        val emoji = Fixture()
-        val observed = emoji.row(null, "😊", kind = Kind.EMOJI, quality = Quality.NOT_TEXT)
-        val nontext = checkNotNull(emoji.data.reconcileLatest(emoji.scope, listOf(observed),
-            latestIncomingRowIndex = 0, replyRequested = true))
+    @Test fun emptyAndNontextCurrentRangesDoNotRequireHistoricalAlignment() {
+        val f = Fixture()
+        f.observe(f.row(null, "旧记忆"))
+        f.time++
+        val fresh = listOf(f.row(null, "已发", 0, "fresh", direction = Direction.OUTGOING),
+            f.row(null, "😊", 1, "fresh", quality = Quality.NOT_TEXT, kind = Kind.EMOJI))
+        val nontext = checkNotNull(f.data.reconcileLatest(f.scope, fresh, setOf(1), true))
         assertEquals(Kind.EMOJI, nontext.replyRows.single().kind)
-        assertTrue(nontext.context.isEmpty())
-        val replay = checkNotNull(emoji.restart().reconcileLatest(emoji.scope, listOf(observed),
-            latestIncomingRowIndex = 0, replyRequested = true))
+        assertTrue(f.disk.load().histories.single().pendingReplyIds.isEmpty())
+        assertEquals(listOf("已发"), nontext.context.map { it.text })
+        val replay = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, setOf(1), true))
         assertEquals(nontext.replyRows.single().stableMessageId, replay.replyRows.single().stableMessageId)
+        val before = f.saved().map { it.stableMessageId }
+        val empty = checkNotNull(f.restart().reconcileLatest(f.scope, emptyList(), emptySet(), true))
+        assertTrue(empty.replyRows.isEmpty())
+        assertEquals(before, f.saved().map { it.stableMessageId })
+    }
+
+    @Test fun clockRollbackDoesNotGiveChatMemoryAVetoOverCurrentFacts() {
+        val f = Fixture()
+        f.observe(f.row(null, "旧记忆"))
+        f.time--
+        val noText = checkNotNull(f.data.reconcileLatest(f.scope, listOf(
+            f.row(null, "当前出站", 0, "rollback", direction = Direction.OUTGOING),
+            f.row(null, "😊", 1, "rollback", quality = Quality.NOT_TEXT, kind = Kind.EMOJI)
+        ), setOf(1), true))
+        assertTrue(noText.replyRows.single().nonReplyMedia)
+        assertTrue(f.disk.load().histories.single().pendingReplyIds.isEmpty())
+        f.time--
+        val newText = checkNotNull(f.restart().reconcileLatest(f.scope, listOf(
+            f.row(null, "当前出站", 0, "new", direction = Direction.OUTGOING),
+            f.row(null, "现在的正文", 1, "new")
+        ), setOf(1), true))
+        assertEquals("现在的正文", newText.replyRows.single().qualifiedText())
+        assertNotNull(newText.replyRows.single().stableMessageId)
+
+        // Clock order is not occurrence identity. Keep the original pending
+        // identity under rollback, and accept a genuinely appended occurrence.
+        val pending = Fixture()
+        val first = pending.observe(pending.row(null, "待处理"), replyRowIndices = setOf(0))
+        val firstId = checkNotNull(first.rows.single().stableMessageId)
+        pending.time--
+        val restored = pending.restart()
+        val repeated = checkNotNull(restored.reconcileLatest(pending.scope,
+            listOf(pending.row(null, "待处理", batch = "rollback")), setOf(0), true))
+        assertEquals(firstId, repeated.replyRows.single().stableMessageId)
+        assertEquals(listOf(firstId), pending.disk.load().histories.single().pendingReplyIds)
+        val appended = checkNotNull(restored.reconcileLatest(pending.scope, listOf(
+            pending.row(null, "待处理", 0, "appended"),
+            pending.row(null, "新增", 1, "appended")
+        ), setOf(0, 1), true))
+        assertEquals(firstId, appended.replyRows.first().stableMessageId)
+        assertNotEquals(firstId, appended.replyRows.last().stableMessageId)
+        val ids = appended.replyRows.map { checkNotNull(it.stableMessageId) }
+        assertEquals(ids, pending.disk.load().histories.single().pendingReplyIds)
+        // The real pending identity still cannot be silently replaced by an
+        // unaligned observation, regardless of its wall-clock time.
+        assertNull(restored.reconcileLatest(pending.scope,
+            listOf(pending.row(null, "无独立锚点", batch = "unbound")), setOf(0), true))
+        assertEquals(ids, pending.disk.load().histories.single().pendingReplyIds)
+    }
+
+    @Test fun clockRollbackDoesNotReplaceUnknownSendIdentityOrReceipt() {
+        val f = Fixture()
+        val before = f.observe(
+            f.row(null, "回复", 0, direction = Direction.OUTGOING),
+            f.row(null, "当前来信", 1)
+        )
+        val baseline = SendBaseline(before.rows.map {
+            BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision)
+        })
+        val task = f.claim(trigger = before.rows.last())
+        val claim = checkNotNull(task.claimId)
+        val basis = checkNotNull(f.data.draftBasis(f.scope, task.request.taskId, baseline))
+        f.data.prepare(f.scope, task.request.taskId, claim, listOf("回复"), baseline,
+            basis, ReplyTask.Generation.REMOTE)
+        val ticket = f.data.reserveDispatch(f.scope, task.request.taskId, claim, 0,
+            "回复", "rollback-dispatch", baseline)
+        f.time--
+        val restored = f.restart()
+        val recovered = checkNotNull(restored.unresolvedDispatch(f.scope, task.request.taskId))
+        assertEquals(ticket.dispatchId, recovered.dispatchId)
+        assertEquals(baseline.rows, recovered.baseline!!.rows)
+        assertFalse(restored.claim(f.scope, task.request.taskId).acquired)
+        val after = checkNotNull(restored.reconcileLatest(f.scope, listOf(
+            f.row(null, "回复", 0, "rollback", direction = Direction.OUTGOING),
+            f.row(null, "当前来信", 1, "rollback"),
+            f.row(null, "回复", 2, "rollback", direction = Direction.OUTGOING)
+        )))
+        assertEquals(baseline.rows.map { it.messageId }, after.rows.take(2).map { it.stableMessageId })
+        val sent = after.rows.last()
+        val sentId = checkNotNull(sent.stableMessageId)
+        assertFalse(baseline.rows.any { it.messageId == sentId })
+        fails(DataError.INVALID_EVIDENCE) {
+            restored.confirm(recovered, f.receipt(observed = baseline.rows.first().messageId))
+        }
+        assertEquals(TaskState.SEND_UNKNOWN, restored.task(f.scope, task.request.taskId)!!.state)
+        val receipt = SendReceipt("new-receipt", sentId, sent.contentRevision, "回复")
+        val done = restored.confirm(recovered, receipt)
+        assertEquals(TaskState.COMPLETED, done.state)
+        assertEquals(sentId, done.segments.single().confirmedMessageId)
+        assertEquals(TaskState.COMPLETED, f.restart().confirm(recovered, receipt).state)
+    }
+
+    @Test fun ambiguousReservedRevisionAcceptsCurrentFactsWithoutInventingIdentity() {
+        val f = Fixture()
+        val old = f.observe(f.row(null, "同文", 0),
+            f.row(null, "旧尾", 1, direction = Direction.OUTGOING))
+        val target = old.rows.first()
+        val id = checkNotNull(target.stableMessageId)
+        val task = f.claim(trigger = target)
+        f.data.rejectGeneration(f.scope, task.request.taskId, checkNotNull(task.claimId),
+            ReplyTask.Generation.SAFETY_REJECTED, listOf(id))
+        f.time++
+        val fresh = listOf(f.row(null, "当前出站", 0, "fresh", direction = Direction.OUTGOING),
+            f.row(null, "同文", 1, "fresh"))
+        val before = f.saved().map { it.stableMessageId }
+        val actual = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, setOf(1), true))
+        assertEquals("同文", actual.rows.last().qualifiedText())
+        assertTrue(actual.rows.all { it.stableMessageId == null })
+        assertTrue(actual.replyRows.isEmpty())
+        assertFalse(actual.replySettled)
+        assertTrue(f.disk.load().histories.single().pendingReplyIds.isEmpty())
+        assertEquals(before, f.saved().map { it.stableMessageId })
+        assertTrue(checkNotNull(f.restart().task(f.scope, task.request.taskId)).safetyTerminal)
+
+        // Independent ordered evidence proves a distinct occurrence despite the same revision.
+        f.time++
+        val separated = checkNotNull(f.restart().reconcileLatest(f.scope, listOf(
+            f.row(null, "同文", 0, "separated"),
+            f.row(null, "旧尾", 1, "separated", direction = Direction.OUTGOING),
+            f.row(null, "同文", 2, "separated")
+        ), setOf(2), true))
+        val distinct = separated.replyRows.single()
+        assertEquals(target.contentRevision, distinct.contentRevision)
+        assertNotNull(distinct.stableMessageId)
+        assertNotEquals(id, distinct.stableMessageId)
+        assertEquals(id, separated.rows.first().stableMessageId)
+        assertTrue(checkNotNull(f.restart().task(f.scope, task.request.taskId)).safetyTerminal)
     }
 
     @Test fun visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates() {
         val f = Fixture()
         val scope = ConversationScope(f.scope.platform, f.scope.contactId)
-        val observed = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "消息")), 1)).rows.single()
+        val observed = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "消息")), setOf(0), true)).rows.single()
         val trigger = checkNotNull(observed.stableMessageId)
         val original = f.data.enqueue(ReplyRequest(scope, "original", listOf(BaselineRow(trigger, observed.contentRevision))))
         val v = f.data.rememberVisit(VisitCheckpoint("business", scope.platform,
-            "visit-alias", hashText("name"), hashText("row"), 1))
+            "visit-alias", hashText("name"), hashText("row")))
         f.data.bindVisit(v, f.scope.contactId)
         val duplicate = f.data.enqueue(ReplyRequest(scope, v.taskId, listOf(BaselineRow(trigger, observed.contentRevision))))
         assertEquals(original.request.taskId, duplicate.request.taskId)
@@ -327,7 +481,7 @@ class ConversationDataTest {
         assertNotEquals(scope, ConversationScope("other-platform", "contact"))
         assertNotEquals(scope, f.scope)
         f.observe(f.row(null, "旧分区"))
-        val current = checkNotNull(f.restart().reconcileLatest(scope, listOf(f.row(null, "新消息")), 1))
+        val current = checkNotNull(f.restart().reconcileLatest(scope, listOf(f.row(null, "新消息")), setOf(0), true))
         assertFalse(current.existingContact)
         assertEquals(listOf("新消息"), current.context.map { it.text })
         assertEquals(listOf("旧分区"), f.saved().map { it.rawText })
@@ -335,7 +489,7 @@ class ConversationDataTest {
 
     @Test fun visitWriteFailureDoesNotAuthorizeAnUnpersistedIntent() {
         val f = Fixture()
-        val v = VisitCheckpoint("business", "momo", "visit", hashText("name"), hashText("row"), 1)
+        val v = VisitCheckpoint("business", "momo", "visit", hashText("name"), hashText("row"))
         f.disk.failSave = true
         fails(DataError.STORAGE_FAILED) { f.data.rememberVisit(v) }
         f.disk.failSave = false
@@ -355,7 +509,7 @@ class ConversationDataTest {
         val ambiguous = listOf(f.row(null, "消息", 0, "batch-2"), f.row(null, "消息", 1, "batch-2"))
         assertNull(f.data.reconcileLatest(f.scope, ambiguous))
         assertEquals(first.rows.map { it.stableMessageId }, f.saved().map { it.stableMessageId })
-        val isolated = f.data.reconcileLatest(other, listOf(f.row(null, "消息")), 1)!!
+        val isolated = f.data.reconcileLatest(other, listOf(f.row(null, "消息")), setOf(0), true)!!
         assertFalse(isolated.existingContact)
         assertTrue(isolated.rows.none { row -> first.rows.any { it.stableMessageId == row.stableMessageId } })
     }
@@ -364,7 +518,7 @@ class ConversationDataTest {
         val f = Fixture()
         fun rows(batch: String, vararg values: String) =
             values.mapIndexed { i, text -> f.row(null, text, i, batch) }
-        val first = f.data.reconcileLatest(f.scope, rows("first", "甲", "一样", "一样"), 3)!!
+        val first = f.data.reconcileLatest(f.scope, rows("first", "甲", "一样", "一样"))!!
         assertFalse(first.existingContact)
         assertEquals(3, first.rows.map { it.stableMessageId }.distinct().size)
         f.time++
@@ -386,12 +540,12 @@ class ConversationDataTest {
         val shiftedAgain = f.restart().reconcileLatest(f.scope, rows("shifted-again", "新消息", "后一条", "最后"))!!
         assertEquals(listOf("甲", "一样", "一样", "新消息", "后一条", "最后"), shiftedAgain.context.map { it.text })
         f.time++
-        val detached = f.restart().reconcileLatest(f.scope, rows("detached", "未见过的最新未读"), 1)!!
+        val detached = f.restart().reconcileLatest(f.scope, rows("detached", "未见过的最新未读"), setOf(0), true)!!
         assertEquals(listOf("未见过的最新未读"), detached.context.map { it.text })
         assertTrue(detached.existingContact)
-        assertNull(f.restart().reconcileLatest(f.scope, rows("stale", "一样"), 1))
+        assertNull(f.restart().reconcileLatest(f.scope, rows("stale", "一样"), setOf(0), true))
         val other = ConversationScope("momo", "other", "contact", "conversation")
-        val isolated = f.restart().reconcileLatest(other, rows("isolated", "甲"), 1)!!
+        val isolated = f.restart().reconcileLatest(other, rows("isolated", "甲"), setOf(0), true)!!
         assertFalse(isolated.existingContact)
         assertNotEquals(first.rows.first().stableMessageId, isolated.rows.first().stableMessageId)
         f.time++
@@ -399,7 +553,7 @@ class ConversationDataTest {
         // Same text and row count in another scope still cannot transfer identity.
         val reloaded = f.restart()
         val third = ConversationScope("momo", "third", "contact", "conversation")
-        val separate = reloaded.reconcileLatest(third, rows("separate", "甲"), 1)!!
+        val separate = reloaded.reconcileLatest(third, rows("separate", "甲"), setOf(0), true)!!
         assertNotEquals(isolated.rows.single().stableMessageId, separate.rows.single().stableMessageId)
         val wrongScope = reloaded.reconcileLatest(other, rows("wrong-scope", "甲"), admitted = separate)!!
         assertFalse(wrongScope.reused)
@@ -407,43 +561,42 @@ class ConversationDataTest {
         val repeatedOnly = Fixture()
         fun repeatedRows(batch: String, vararg texts: String) =
             texts.mapIndexed { i, text -> repeatedOnly.row(null, text, i, batch) }
-        val old = repeatedOnly.data.reconcileLatest(repeatedOnly.scope, repeatedRows("old", "一样", "一样"), 2)!!
+        val old = repeatedOnly.data.reconcileLatest(repeatedOnly.scope, repeatedRows("old", "一样", "一样"))!!
         repeatedOnly.time++
         val fresh = repeatedOnly.data.reconcileLatest(repeatedOnly.scope,
-            repeatedRows("new", "一样", "一样", "独立未读"), 1)!!
-        assertEquals(listOf("独立未读"), fresh.context.map { it.text })
-        assertTrue(old.rows.none { it.stableMessageId == fresh.rows.single().stableMessageId })
+            repeatedRows("new", "一样", "一样", "独立未读"), setOf(2), true)!!
+        assertEquals(listOf("独立未读"), fresh.replyRows.map { it.rawText })
+        assertEquals(listOf("一样", "一样", "独立未读"), fresh.context.map { it.text })
+        assertTrue(old.rows.none { it.stableMessageId == fresh.replyRows.single().stableMessageId })
         val again = repeatedOnly.restart().reconcileLatest(repeatedOnly.scope,
             repeatedRows("again", "一样", "一样", "独立未读"))!!
-        assertEquals(fresh.rows.single().stableMessageId, again.rows.single().stableMessageId)
-        assertEquals(3, repeatedOnly.saved().size)
-        // A late anchor inside the unread suffix cannot justify inventing IDs for the earlier rows.
+        assertEquals(fresh.rows.map { it.stableMessageId }, again.rows.map { it.stableMessageId })
+        assertEquals(5, repeatedOnly.saved().size)
+        // A live task protects actual identities even when the current range is known.
         val late = Fixture()
         val prior = late.observe(late.row(null, "已有"))
+        late.claim(trigger = prior.rows.single())
         late.time++
         val tooLate = listOf(late.row(null, "未知前文", 0, "late"),
             late.row(null, "已有", 1, "late"))
-        assertNull(late.data.reconcileLatest(late.scope, tooLate, 2))
+        assertNull(late.data.reconcileLatest(late.scope, tooLate, setOf(0, 1), true))
         assertEquals(prior.rows.single().stableMessageId, late.saved().single().stableMessageId)
     }
 
-    @Test fun firstContactCountSelectsIncomingAcrossOutgoingAndShortVisibleRange() {
-        for (count in listOf(3, 5)) {
-            val f = Fixture()
-            val actual = f.observe(
-                f.row(null, "旧入站", 0),
-                f.row(null, "自己发送", 1, direction = Direction.OUTGOING),
-                f.row(null, "新入站一", 2),
-                f.row(null, "新入站二", 3),
-                unreadCount = count
-            )
-            assertFalse(actual.existingContact)
-            assertEquals(4, actual.rows.size)
-            assertEquals(listOf("旧入站", "新入站一", "新入站二"), actual.replyRows.map { it.rawText })
-            assertEquals(actual.rows.filter { it.direction == Direction.INCOMING }.map { it.stableMessageId },
-                actual.replyRows.map { it.stableMessageId })
-        }
-        // Mixed incoming content consumes the actual unread count; only the
+    @Test fun firstContactUsesOnlyTheCurrentSelectedRange() {
+        val f = Fixture()
+        val actual = f.observe(
+            f.row(null, "旧入站", 0),
+            f.row(null, "自己发送", 1, direction = Direction.OUTGOING),
+            f.row(null, "新入站一", 2),
+            f.row(null, "新入站二", 3),
+            replyRowIndices = setOf(2, 3)
+        )
+        assertFalse(actual.existingContact)
+        assertEquals(4, actual.rows.size)
+        assertEquals(listOf("新入站一", "新入站二"), actual.replyRows.map { it.rawText })
+        assertEquals(actual.rows.drop(2).map { it.stableMessageId }, actual.replyRows.map { it.stableMessageId })
+        // Mixed incoming content keeps its original classification; only the
         // existing ordinary projection enters AI context. An unavailable OCR
         // row is not invented as an emoji or a text projection.
         val mixed = Fixture()
@@ -457,7 +610,7 @@ class ConversationDataTest {
             Direction.INCOMING, "verified-direction", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, mixed.time)
         val observed = checkNotNull(mixed.data.reconcileLatest(mixed.scope,
             listOf(mixed.row(null, "旧回复", 0, batch, direction = Direction.OUTGOING),
-                recognized, noText, unavailable), unreadCount = 3))
+                recognized, noText, unavailable), setOf(1, 2, 3), true))
         assertEquals(listOf(Kind.TEXT, Kind.EMOJI, Kind.UNKNOWN), observed.replyRows.map { it.kind })
         assertEquals(listOf("旧回复", "本月有空吗"), observed.context.map { it.text })
         assertEquals(listOf("本月有空吗"), observed.replyRows.mapNotNull { it.qualifiedText() })
@@ -466,12 +619,13 @@ class ConversationDataTest {
         assertTrue(mixed.data.claim(mixed.scope, task.request.taskId).acquired)
 
         val noTrigger = Fixture()
-        assertNull(noTrigger.data.reconcileLatest(noTrigger.scope,
-            listOf(noTrigger.row(null, "自己发送", direction = Direction.OUTGOING)), 1))
-        assertTrue(noTrigger.saved().isEmpty())
+        val noReply = checkNotNull(noTrigger.data.reconcileLatest(noTrigger.scope,
+            listOf(noTrigger.row(null, "自己发送", direction = Direction.OUTGOING)), emptySet(), true))
+        assertTrue(noReply.replyRows.isEmpty())
+        assertEquals("自己发送", noTrigger.saved().single().rawText)
     }
 
-    @Test fun alignedHistoryDeterminesNewOccurrencesDespiteBadgeAndPreviewMismatch() {
+    @Test fun currentSelectedOccurrencesReuseIdentityWithoutReSelectingHistory() {
         val f = Fixture()
         val first = f.observe(
             f.row(null, "前文", 0),
@@ -486,14 +640,14 @@ class ConversationDataTest {
             f.row(null, "一样", 3, "new"),
             f.row(null, "新消息", 4, "new")
         )
-        val actual = checkNotNull(f.data.reconcileLatest(f.scope, fresh, unreadCount = 1))
+        val actual = checkNotNull(f.data.reconcileLatest(f.scope, fresh, setOf(3, 4), true))
         assertTrue(actual.existingContact)
         assertEquals(listOf("一样", "新消息"), actual.replyRows.map { it.rawText })
         assertNotEquals(first.rows[1].stableMessageId, actual.replyRows.first().stableMessageId)
         assertEquals(first.rows.map { it.stableMessageId }, actual.rows.take(3).map { it.stableMessageId })
         val trigger = actual.replyRows.last()
         val task = f.data.enqueue(ReplyRequest(f.scope, "task", listOf(BaselineRow(checkNotNull(trigger.stableMessageId), trigger.contentRevision))))
-        val replay = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, unreadCount = 1))
+        val replay = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, setOf(3, 4), true))
         // The unclaimed first arrival remains actionable after the last one was reserved.
         assertEquals(actual.replyRows.first().stableMessageId, replay.replyRows.single().stableMessageId)
         assertEquals(task.request.taskId, f.restart().enqueue(ReplyRequest(f.scope, "replay",
@@ -502,12 +656,13 @@ class ConversationDataTest {
         val later = fresh.mapIndexed { index, row ->
             f.row(null, checkNotNull(row.rawText), index, "later", direction = row.direction)
         } + f.row(null, "另一个新消息", 5, "later")
-        val numberless = checkNotNull(f.restart().reconcileLatest(f.scope, later, replyRequested = true))
-        assertEquals(listOf("一样", "另一个新消息"), numberless.replyRows.map { it.rawText })
+        val laterIntake = checkNotNull(f.restart().reconcileLatest(f.scope, later, setOf(3, 4, 5), true))
+        assertEquals(listOf("一样", "另一个新消息"), laterIntake.replyRows.map { it.rawText })
         val unknown = Fixture()
-        assertNull(unknown.data.reconcileLatest(unknown.scope,
-            listOf(unknown.row(null, "无独立预览证据")), replyRequested = true))
-        assertTrue(unknown.saved().isEmpty())
+        val unknownRange = checkNotNull(unknown.data.reconcileLatest(unknown.scope,
+            listOf(unknown.row(null, "当前范围未知")), replyRequested = true))
+        assertTrue(unknownRange.replyRows.isEmpty())
+        assertTrue(unknown.disk.load().histories.single().pendingReplyIds.isEmpty())
     }
 
     @Test fun repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct() {
@@ -534,7 +689,7 @@ class ConversationDataTest {
         val fresh = listOf(f.row(null, "前", 0, "failure"), failed,
             f.row(null, "锚", 2, "failure"), f.row(null, "一样", 3, "failure"),
             f.row(null, "新正文", 4, "failure"))
-        val recovered = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, unreadCount = 1))
+        val recovered = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, setOf(4), true))
         assertEquals(initial.rows.map { it.stableMessageId }, recovered.rows.take(4).map { it.stableMessageId })
         assertEquals(listOf("新正文"), recovered.replyRows.map { it.qualifiedText() })
         assertNull(recovered.rows[1].qualifiedText())
@@ -553,10 +708,10 @@ class ConversationDataTest {
         assertEquals(listOf("早", "中", "锚", "晚"), current.context.map { it.text })
         assertEquals(listOf(false, true, true, true), current.context.map { it.current })
         f.time++
-        val detached = f.observe(f.row(null, "无锚点", batch = "batch-3", timestamp = 20), unreadCount = 1)
+        val detached = checkNotNull(f.data.reconcileLatest(f.scope, listOf(f.row(null, "无锚点", batch = "batch-3", timestamp = 20)), replyRequested = true))
         assertEquals(listOf("无锚点"), detached.context.map { it.text })
         f.time++
-        val next = f.observe(f.row(null, "当前", batch = "batch-4", timestamp = 30), unreadCount = 1)
+        val next = checkNotNull(f.data.reconcileLatest(f.scope, listOf(f.row(null, "当前", batch = "batch-4", timestamp = 30)), replyRequested = true))
         assertEquals(listOf("当前"), next.context.map { it.text })
         assertEquals(6, f.saved().size)
         assertEquals(20L, f.saved().first { it.rawText == "无锚点" }.messageAtMillis)
@@ -579,7 +734,7 @@ class ConversationDataTest {
         assertEquals(38, f.saved().size)
         // More than 30 proven targets cannot be silently displaced by later history.
         val many = Fixture()
-        val intake = many.observe(*List(35) { many.row(null, "消息$it", it) }.toTypedArray(), unreadCount = 35)
+        val intake = many.observe(*List(35) { many.row(null, "消息$it", it) }.toTypedArray(), replyRowIndices = (0..34).toSet())
         val chosen = intake.replyRows.mapNotNull { it.stableMessageId }
         assertEquals(30, chosen.size)
         assertEquals(intake.rows.take(30).map { it.stableMessageId }, chosen)
@@ -644,10 +799,10 @@ class ConversationDataTest {
         val mixed = Fixture()
         val scope = ConversationScope("momo", "contact")
         val v = mixed.data.bindVisit(mixed.data.rememberVisit(VisitCheckpoint("parent", scope.platform, "visit",
-            hashText("name"), hashText("row"), 3)), scope.contactId)
+            hashText("name"), hashText("row"))), scope.contactId)
         val raw = listOf(mixed.row(null, "甲"), mixed.row(null, "密码", 1),
             mixed.row(null, "丙", 2), mixed.row(null, "己方", 3, direction = Direction.OUTGOING))
-        val admitted = mixed.data.reconcileLatest(scope, raw, unreadCount = 3)!!
+        val admitted = mixed.data.reconcileLatest(scope, raw, setOf(0, 1, 2), true)!!
         val targets = admitted.replyRows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
         assertEquals(3, targets.size)
         assertEquals(Direction.OUTGOING, admitted.context.last().direction)
@@ -666,7 +821,7 @@ class ConversationDataTest {
         // the actual unclaimed obligations. Unrelated absent locators still retire.
         assertFalse(restored.clearVisit(v))
         val absent = restored.rememberVisit(VisitCheckpoint("parent", scope.platform, "other-absent",
-            hashText("other-name"), hashText("other-row"), 1))
+            hashText("other-name"), hashText("other-row")))
         assertTrue(restored.clearVisit(absent))
         assertEquals(listOf(v), mixed.restart().pendingVisits("parent", scope.platform))
         assertTrue(mixed.restart().hasPendingReply(scope, v.taskId))
@@ -877,7 +1032,7 @@ class ConversationDataTest {
 
     @Test fun contextProjectionIsOnlyMaterializedByItsConsumerAndRetainsTheOriginalSnapshot() {
         val f = Fixture()
-        val original = checkNotNull(f.data.reconcileLatest(f.scope, listOf(f.row(null, "旧来信")), 1))
+        val original = checkNotNull(f.data.reconcileLatest(f.scope, listOf(f.row(null, "旧来信")), setOf(0), true))
         assertFalse(original.contextProjection.isInitialized())
         f.time++
         val same = checkNotNull(f.data.reconcileLatest(f.scope,
@@ -902,7 +1057,7 @@ class ConversationDataTest {
         fun baseline(rows: List<MessageEvidence>) =
             SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
         val initial = f.observe(f.row(null, "前文"), f.row(null, "目标", 1),
-            f.row(null, "尾锚", 2), unreadCount = 2)
+            f.row(null, "尾锚", 2), replyRowIndices = setOf(1, 2))
         val old = baseline(initial.rows)
         val t = f.claim(trigger = initial.rows[1])
         val basis = checkNotNull(f.data.draftBasis(f.scope, "task", old))
@@ -943,7 +1098,7 @@ class ConversationDataTest {
                 hashText("e你好"), null, Direction.INCOMING, "verified-direction", Kind.TEXT,
                 Quality.PARTIAL, "e你好", text, g.time, null, ProjectionCoverage.PARTIAL, 0.91f)
             val before = g.observe(g.row(null, "前"), projection("batch-1", "你好"),
-                g.row(null, "后", 2), unreadCount = 2)
+                g.row(null, "后", 2), replyRowIndices = setOf(1, 2))
             val checkpoint = baseline(before.rows)
             val originalTarget = before.rows[1]
             val claimed = g.claim(trigger = originalTarget)
@@ -974,7 +1129,7 @@ class ConversationDataTest {
 
     @Test fun preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration() {
         val f = Fixture()
-        val admitted = f.observe(f.row(null, "来信"), unreadCount = 1)
+        val admitted = f.observe(f.row(null, "来信"), replyRowIndices = setOf(0))
         val incoming = admitted.rows.single()
         val claimed = f.claim(trigger = incoming)
         val claim = checkNotNull(claimed.claimId)
@@ -1011,7 +1166,7 @@ class ConversationDataTest {
         assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
         // The same admitted result is not authority for a new unread intake.
         val intake = checkNotNull(f.data.reconcileLatest(f.scope,
-            listOf(f.row(null, "来信", batch = "new-intake")), unreadCount = 1, admitted = same))
+            listOf(f.row(null, "来信", batch = "new-intake")), setOf(0), true, admitted = same))
         assertFalse(intake.reused)
         assertEquals(listOf(incoming.stableMessageId), intake.replyRows.map { it.stableMessageId })
         val savedBeforeRejection = checkNotNull(f.disk.encoded).copyOf()
@@ -1092,7 +1247,7 @@ class ConversationDataTest {
         val task = f.prepared()
         f.data.reserveDispatch(f.scope, "task", task.claimId!!, 0, "回复", "d")
         f.time += RETENTION_MS - 1
-        f.observe(f.row(null, "新", batch = "batch-2"), unreadCount = 1)
+        f.observe(f.row(null, "历史", 0, "batch-2"), f.row(null, "新", 1, "batch-2"))
         assertEquals(2, f.saved().size)
         f.time++
         assertEquals(TaskState.SEND_UNKNOWN, f.restart().task(f.scope, "task")!!.state)
@@ -1161,7 +1316,7 @@ class ConversationDataTest {
     @Test fun largeVerifiedBatchAndSendBaselinesSurviveRestartWithoutDroppingRows() {
         val f = Fixture()
         val initial = List(50) { i -> f.row(null, "消息" + i, i) }
-        val admitted = f.observe(*initial.toTypedArray(), unreadCount = 1)
+        val admitted = f.observe(*initial.toTypedArray(), replyRowIndices = setOf(49))
         assertEquals(50, admitted.rows.size)
         assertEquals(50, admitted.rows.map { it.stableMessageId }.distinct().size)
         assertEquals(30, admitted.context.size) // Model context limit is independent.
@@ -1253,7 +1408,7 @@ class ConversationDataTest {
         val expected = listOf(BaselineRow("old-trigger", hashText("旧正文")))
         assertEquals(expected, legacy.tasks.single().request.replyTargets)
         val migrated = ConversationCodec.encode(legacy)
-        assertEquals(14, java.io.DataInputStream(java.io.ByteArrayInputStream(migrated)).readInt())
+        assertEquals(15, java.io.DataInputStream(java.io.ByteArrayInputStream(migrated)).readInt())
         assertEquals(expected, ConversationCodec.decode(migrated).tasks.single().request.replyTargets)
         assertNull(ConversationCodec.decode(migrated).tasks.single().generation)
         assertTrue(ConversationCodec.decode(migrated).tasks.single().completedReplyTargets.isEmpty())
@@ -1376,8 +1531,8 @@ class ConversationDataTest {
         val f = Fixture()
         val scope = ConversationScope("momo", "12345678")
         val visit = f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint("private-messages", scope.platform,
-            "original", hashText("name"), hashText("row"), 1)), scope.contactId)
-        val admitted = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "来信")), 1))
+            "original", hashText("name"), hashText("row"))), scope.contactId)
+        val admitted = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "来信")), setOf(0), true))
         val target = admitted.rows.single().let { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
         val baseline = SendBaseline(listOf(target))
         f.data.enqueue(ReplyRequest(scope, visit.taskId, listOf(target)))
@@ -1393,10 +1548,10 @@ class ConversationDataTest {
         assertEquals(before, f.disk.successfulWrites)
         assertEquals(listOf(visit), restored.pendingVisits("private-messages", scope.platform))
         val other = restored.rememberVisit(VisitCheckpoint("private-messages", scope.platform,
-            "absent", hashText("other"), hashText("other-row"), null))
+            "absent", hashText("other"), hashText("other-row")))
         assertTrue(restored.clearVisit(other))
         val newcomer = restored.bindVisit(restored.rememberVisit(VisitCheckpoint("received-greetings",
-            scope.platform, "new-visit", hashText("name"), hashText("new-row"), 1)), scope.contactId)
+            scope.platform, "new-visit", hashText("name"), hashText("new-row"))), scope.contactId)
         val receipt = f.receipt("private-receipt", "private-message")
         f.time += RETENTION_MS + 1
         val expired = f.restart()
@@ -1429,8 +1584,8 @@ class ConversationDataTest {
         val f = Fixture()
         val scope = ConversationScope("momo", "12345678")
         val visit = f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint("private-messages", scope.platform,
-            "visit", hashText("name"), hashText("row"), 1)), scope.contactId)
-        val admitted = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "来信")), 1))
+            "visit", hashText("name"), hashText("row"))), scope.contactId)
+        val admitted = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "来信")), setOf(0), true))
         val target = admitted.rows.single().let { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
         val baseline = SendBaseline(listOf(target))
         f.data.enqueue(ReplyRequest(scope, visit.taskId, listOf(target)))
@@ -1455,7 +1610,7 @@ class ConversationDataTest {
         assertEquals("第二段", restored.task(scope, visit.taskId)!!.segments.last().originalText)
         assertEquals(0, restored.privateReplyProgress(scope).count)
         val empty = restored.bindVisit(restored.rememberVisit(VisitCheckpoint("private-messages", scope.platform,
-            "empty", hashText("empty-name"), hashText("empty-row"), null)), "87654321")
+            "empty", hashText("empty-name"), hashText("empty-row"))), "87654321")
         assertTrue(restored.clearVisit(empty))
         // Once the original history retention boundary expires the saved draft
         // no longer has the evidence required for safe continuation.
@@ -1474,7 +1629,7 @@ class ConversationDataTest {
         val scope = ConversationScope("momo", "12345678")
         fun prepare(owner: String, id: String): Pair<VisitCheckpoint, DispatchTicket> {
             val original = f.data.rememberVisit(VisitCheckpoint(owner, scope.platform, id,
-                hashText("name"), hashText("row-" + id), null))
+                hashText("name"), hashText("row-" + id)))
             val visit = f.data.bindVisit(original, scope.contactId)
             f.data.enqueue(ReplyRequest(scope, id, emptyList()))
             val task = f.data.claim(scope, id).task
@@ -1514,7 +1669,7 @@ class ConversationDataTest {
         assertEquals(0, expired.privateReplyProgress(ConversationScope("momo", "87654321")).count)
         val current = f.restart()
         val next = current.rememberVisit(VisitCheckpoint("private-messages", scope.platform, "multi",
-            hashText("name"), hashText("row-multi"), null))
+            hashText("name"), hashText("row-multi")))
         current.bindVisit(next, scope.contactId)
         current.enqueue(ReplyRequest(scope, "multi", emptyList()))
         val claim = current.claim(scope, "multi").task.claimId!!
@@ -1532,7 +1687,7 @@ class ConversationDataTest {
         val f = Fixture()
         val scope = ConversationScope("momo", "12345678")
         val visit = f.data.rememberVisit(VisitCheckpoint("private-messages", scope.platform, "follow-up",
-            hashText("name"), hashText("row"), null))
+            hashText("name"), hashText("row")))
         f.data.bindVisit(visit, scope.contactId)
         assertEquals(PrivateReplyFollowUps.Progress(), f.data.armPrivateFollowUps(scope, true, true))
         f.data.enqueue(ReplyRequest(scope, "follow-up", emptyList()))
@@ -1596,9 +1751,9 @@ class ConversationDataTest {
         val f = Fixture()
         val scope = ConversationScope("momo", "12345678")
         val visit = f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint("private-messages",
-            scope.platform, "visit", hashText("name"), hashText("row"), 2)), scope.contactId)
+            scope.platform, "visit", hashText("name"), hashText("row"))), scope.contactId)
         val raw = listOf(f.row(null, "甲"), f.row(null, "乙", 1))
-        val admitted = checkNotNull(f.data.reconcileLatest(scope, raw, unreadCount = 2))
+        val admitted = checkNotNull(f.data.reconcileLatest(scope, raw, setOf(0, 1), true))
         val targets = admitted.replyRows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
         assertEquals(2, targets.size)
         f.data.enqueue(ReplyRequest(scope, visit.taskId, targets))
@@ -1628,15 +1783,13 @@ class ConversationDataTest {
         val ledger = state.privateReplies.single()
         assertEquals("image-attempt", ledger.imageAttempt)
 
-        // Build the exact pre-ownership visit record in the old layout.
-        // Remove only the v14 ownership byte from this single-visit fixture,
-        // and the empty private-ledger section for message candidate v11.
+        // Build exact historical visit layouts from the new count-free record.
+        // Insert the retired count in v14; remove ownership for v13 and v11.
+        // Remove the empty private-ledger section for message candidate v11.
         val messageOnly = ConversationCodec.encode(state.copy(privateReplies = emptyList()))
         val visitBytes = java.io.ByteArrayOutputStream().also { out ->
             java.io.DataOutputStream(out).use { d ->
                 listOf(visit.owner, visit.platform, visit.taskId, visit.nameKey, visit.rowKey).forEach(d::writeUTF)
-                d.writeBoolean(visit.unreadCount != null)
-                visit.unreadCount?.let(d::writeInt)
                 d.writeBoolean(visit.contactId != null)
                 visit.contactId?.let(d::writeUTF)
                 d.writeBoolean(visit.replyTaskId != null)
@@ -1648,7 +1801,17 @@ class ConversationDataTest {
                 visitBytes.indices.all { j -> messageOnly[i + j] == visitBytes[j] }
         } + visitBytes.size
         assertEquals(0, messageOnly[offset].toInt())
-        val v13 = messageOnly.copyOfRange(0, offset) + messageOnly.copyOfRange(offset + 1, messageOnly.size)
+        val countOffset = offset - visitBytes.size + java.io.ByteArrayOutputStream().also { out ->
+            java.io.DataOutputStream(out).use { d ->
+                listOf(visit.owner, visit.platform, visit.taskId, visit.nameKey, visit.rowKey).forEach(d::writeUTF)
+            }
+        }.size()
+        val oldCount = byteArrayOf(1, 0, 0, 0, 49)
+        val v14 = messageOnly.copyOfRange(0, countOffset) + oldCount + messageOnly.copyOfRange(countOffset, messageOnly.size)
+        java.nio.ByteBuffer.wrap(v14).putInt(14)
+        assertEquals(visit, ConversationCodec.decode(v14).visits.single())
+        val ownershipOffset = offset + oldCount.size
+        val v13 = v14.copyOfRange(0, ownershipOffset) + v14.copyOfRange(ownershipOffset + 1, v14.size)
         java.nio.ByteBuffer.wrap(v13).putInt(13)
         assertEquals(visit, ConversationCodec.decode(v13).visits.single())
         val v11 = v13.copyOf(v13.size - 4)
@@ -1711,7 +1874,7 @@ class ConversationDataTest {
         val scope = ConversationScope("momo", "12345678")
         fun visit(id: String, owner: String = "private-messages", contact: String = scope.contactId) =
             f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint(owner, scope.platform, id,
-                hashText("name-" + id), hashText("row-" + id), null)), contact)
+                hashText("name-" + id), hashText("row-" + id))), contact)
         fun draft(id: String, segments: List<String>): ReplyTask {
             f.data.enqueue(ReplyRequest(scope, id, emptyList()))
             val task = f.data.claim(scope, id).task
@@ -1807,7 +1970,7 @@ class ConversationDataTest {
         assertEquals(small.size, f.disk.encoded!!.size)
         val data = f.restart()
         val visit = data.rememberVisit(VisitCheckpoint("private-messages", scope.platform, "after-cap",
-            hashText("name"), hashText("row"), null))
+            hashText("name"), hashText("row")))
         data.bindVisit(visit, scope.contactId)
         data.enqueue(ReplyRequest(scope, visit.taskId, emptyList()))
         val claim = data.claim(scope, visit.taskId).task.claimId!!

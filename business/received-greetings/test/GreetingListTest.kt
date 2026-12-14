@@ -93,6 +93,17 @@ class GreetingListTest {
                 .copy(windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
         }
         val raw = fixture("greeting-list")
+        fun unmarked(n: NodeSnapshot): NodeSnapshot = copyNode(n, n.children.map(::unmarked),
+            clickable = n.clickable && n.className?.endsWith("ImageButton") != true &&
+                n.viewId?.endsWith("/userlist_item_iv_face") != true && list.rows.none { it.bounds == n.bounds },
+            scrollable = n.scrollable && n.viewId?.endsWith("/listview") != true)
+        val reduced = checkNotNull(GreetingList.read(page(unmarked(raw))))
+        check(reduced.back?.bounds == list.back?.bounds && reduced.scrollRegion == list.scrollRegion)
+        check(reduced.rows.map { Triple(it.rowKey, it.badge, it.targetRegion) } ==
+            list.rows.map { Triple(it.rowKey, it.badge, it.targetRegion) })
+        fun duplicateBack(n: NodeSnapshot): NodeSnapshot = copyNode(n, n.children.map(::duplicateBack) +
+            n.children.filter { it.className?.endsWith("ImageButton") == true && it.bounds == list.back?.bounds })
+        check(GreetingList.backControl(page(duplicateBack(unmarked(raw)))) == null)
         fun disableTitle(node: NodeSnapshot): NodeSnapshot = NodeSnapshot(
             node.className, node.viewId, node.text, node.contentDescription, node.bounds,
             node.visibleToUser, node.clickable, node.children.map(::disableTitle), node.truncated,
@@ -168,6 +179,9 @@ class GreetingListTest {
 
     @Test fun enabledConditionsAreInclusiveAndUnknownNeverBecomesZero() {
         val row = checkNotNull(GreetingList.read(page(fixture("greeting-list")))).rows.first()
+        check(row.copy(preview = "", badge = Badge(Unread.UNREAD)).rejection(GreetingSettings()) == null)
+        check(row.copy(preview = "", badge = Badge(Unread.READ)).rejection(GreetingSettings()) == "NOT_CONFIRMED_UNREAD")
+        check(row.copy(preview = "", badge = Badge(Unread.UNKNOWN)).rejection(GreetingSettings()) == "NOT_CONFIRMED_UNREAD")
         check(row.rejection(GreetingSettings(1, 3, 21, 21, 0)) == null)
         check(row.rejection(GreetingSettings(1, 2, 21, 21, 5)) == "DISTANCE_OUTSIDE")
         check(row.rejection(GreetingSettings(1, 3, 22, 0, 0)) == "AGE_BELOW")
@@ -188,11 +202,12 @@ class GreetingListTest {
     private fun copyNode(
         node: NodeSnapshot, children: List<NodeSnapshot> = node.children,
         text: String? = node.text, forward: Boolean? = node.canScrollForward,
-        backward: Boolean? = node.canScrollBackward
+        backward: Boolean? = node.canScrollBackward, clickable: Boolean = node.clickable,
+        scrollable: Boolean = node.scrollable
     ) = NodeSnapshot(node.className, node.viewId, text, node.contentDescription,
-        node.bounds, node.visibleToUser, node.clickable, children, node.truncated,
+        node.bounds, node.visibleToUser, clickable, children, node.truncated,
         enabled = node.enabled, editable = node.editable, password = node.password,
-        scrollable = node.scrollable, selected = node.selected, canScrollForward = forward,
+        scrollable = scrollable, selected = node.selected, canScrollForward = forward,
         canScrollBackward = backward)
 
     private fun NodeSnapshot.all(): Sequence<NodeSnapshot> = sequence {
@@ -201,7 +216,7 @@ class GreetingListTest {
     }
 
     private fun viewport(start: Int, count: Int, forward: Boolean, excluded: Set<Int> = emptySet(),
-                         read: Set<Int> = emptySet()): NodeSnapshot {
+                         read: Set<Int> = emptySet(), scrollable: Boolean = true): NodeSnapshot {
         val root = fixture("greeting-list")
         fun replace(node: NodeSnapshot): NodeSnapshot {
             if (node.viewId == "com.immomo.momo:id/listview") {
@@ -221,10 +236,10 @@ class GreetingListTest {
                             number in read && it.viewId == "com.immomo.momo:id/hilist_tv_red"
                         }.map(::anonymize), newText)
                     }
-                    anonymize(row)
+                    copyNode(anonymize(row), clickable = false)
                 }
                 check(rows.size == count)
-                return copyNode(node, rows, forward = forward, backward = start > 1)
+                return copyNode(node, rows, forward = forward, backward = start > 1, scrollable = scrollable)
             }
             return copyNode(node, node.children.map(::replace))
         }
@@ -434,9 +449,6 @@ class GreetingListTest {
             check(!mode.includeHistory && entry.expectedContactId == visit.contactId)
             check(!entry.captureListAvatar && entry.matchedContactId == null)
             check(entry.browsePersonalDynamics == (visit.contactId == null))
-            check(mode.unreadCount == visit.unreadCount)
-            if (!request.resumeOnly && mode.unreadCount == null)
-                check(mode.latestIncomingPreview == "招呼" + entry.peerName.removePrefix("用户"))
             return object : ConversationTransaction {
                 override val id = "conversation-" + request.taskId
                 private var final: ConversationResult? = null
@@ -456,7 +468,7 @@ class GreetingListTest {
                         if (prior) ConversationOutcome.ALREADY_COMPLETED
                         else if (skipped) ConversationOutcome.NO_REPLY
                         else if (success) ConversationOutcome.SENT else ConversationOutcome.SEND_UNKNOWN,
-                        if (skipped) "UNREAD_NON_TEXT_ONLY" else if (success) "CONFIRMED" else "UNKNOWN", true)
+                        if (skipped) "CURRENT_RANGE_NO_TEXT" else if (success) "CONFIRMED" else "UNKNOWN", true)
                     final = result
                     check(runtime.completeChild(auth, evidence.version, ChildResult(
                         if (success) ChildResult.Status.COMPLETED else ChildResult.Status.UNKNOWN, true)))
@@ -503,7 +515,7 @@ class GreetingListTest {
     }
 
     @Test fun normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit() {
-        val first = viewport(1, 3, true)
+        val first = viewport(1, 3, true, scrollable = false)
         val second = viewport(4, 3, false)
         val limited = RoundHarness(GreetingSettings(roundLimit = 5), listOf(first, second),
             asynchronousReturn = true)
@@ -709,7 +721,7 @@ class GreetingListTest {
         val row = list.rows.first()
         val work = GreetingRound.start("received-greetings", "com.immomo.momo", GreetingSettings())
         val old = VisitCheckpoint("received-greetings", "com.immomo.momo", "task-1",
-            row.nameKey, "a".repeat(64), null)
+            row.nameKey, "a".repeat(64))
         check(work.select(list, listOf(old))?.row?.name == "用户2")
         val bound = old.copy(contactId = "id-0001")
         val selected = checkNotNull(work.select(list, listOf(bound)))

@@ -68,7 +68,7 @@ class DynamicReadingTest {
         bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
         forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable,
         editable: Boolean = this.editable, visible: Boolean = this.visibleToUser,
-        enabled: Boolean = this.enabled
+        enabled: Boolean = this.enabled, clickable: Boolean = this.clickable
     ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visible, clickable, children,
         truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
         focusable, hasClickAction)
@@ -88,13 +88,38 @@ class DynamicReadingTest {
         check(DynamicReadingPage.read(manySample.copy(version = 2)) == many)
         check(many.kind == ReadingKind.ORDINARY && !many.bottom && many.commentCount == 51)
         check(many.images == 9 && many.body.isNotEmpty() && many.body.any { it.text == null })
+        val unmarked = fixture("detail-many").transform { node ->
+            if (node.isList()) node.copyNode(scrollable = false, forward = false) else node
+        }
+        check(many.viewport != null)
+        check(DynamicReadingPage.read(snapshot(unmarked)) == many)
+        val disabled = unmarked.transform { node ->
+            if (node.isList()) node.copyNode(enabled = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(disabled))?.let {
+            it.kind == ReadingKind.ORDINARY && !it.bottom && it.viewport == null
+        } == true)
         val text = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-text"))))
         check(text.kind == ReadingKind.ORDINARY && text.commentCount == 131)
         val scrolled = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-scrolled"))))
         check(scrolled.kind == ReadingKind.ORDINARY && !scrolled.bottom)
         val bottom = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-bottom"))))
         check(bottom.kind == ReadingKind.ORDINARY && bottom.bottom && bottom.close == scrolled.close)
+        for (name in listOf("detail-empty", "detail-few", "detail-bottom")) {
+            val marked = fixture(name).transform { node ->
+                if (node.isList()) node.copyNode(forward = true, scrollable = false) else node
+            }
+            check(DynamicReadingPage.read(snapshot(marked))?.bottom == true)
+        }
         check(many.close == ScreenBounds(30, 72, 92, 144))
+        val unmarkedClose = fixture("detail-many").transform { node ->
+            if (node.bounds == many.close) node.copyNode(clickable = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(unmarkedClose)) == many)
+        val protectedClose = unmarkedClose.transform { node ->
+            if (node.bounds == many.close) node.copyNode(editable = true) else node
+        }
+        check(DynamicReadingPage.read(snapshot(protectedClose)) == many.copy(close = null))
         check(DynamicReadingPage.read(snapshot(fixture("feed"))) == null)
     }
 
@@ -102,6 +127,15 @@ class DynamicReadingTest {
         val image = checkNotNull(DynamicReadingPage.read(snapshot(fixture("image-rich"))))
         check(image.kind == ReadingKind.IMAGE && image.position?.current == 8 && image.position?.total == 9)
         check(image.commentCount == 129 && image.commentControl != null)
+        val unmarkedImage = fixture("image-rich").transform { node ->
+            when (node.viewId?.substringAfterLast('/')) {
+                "viewpager" -> node.copyNode(scrollable = false, forward = false)
+                "include_feed_img_close", "include_feed_comment_container" -> node.copyNode(clickable = false)
+                else -> node
+            }
+        }
+        check(image.viewport != null)
+        check(DynamicReadingPage.read(snapshot(unmarkedImage)) == image)
         val empty = checkNotNull(DynamicReadingPage.read(snapshot(fixture("image-empty"))))
         check(empty.kind == ReadingKind.IMAGE && empty.commentCount == 0)
         val single = fixture("image-empty").transform {
@@ -112,6 +146,22 @@ class DynamicReadingTest {
         check(comments.kind == ReadingKind.IMAGE_COMMENTS && comments.close == image.close)
         check(comments.comments.isNotEmpty() && comments.commentCount == 129 && comments.commentControl == null)
         check((comments.viewport?.bottom ?: 1600) <= 1469)
+        val unmarkedComments = fixture("image-comments").transform { node ->
+            if (node.viewId?.endsWith("/list_view_feed_comment") == true)
+                node.copyNode(scrollable = false) else node
+        }
+        check(comments.viewport != null && !comments.bottom)
+        check(DynamicReadingPage.read(snapshot(unmarkedComments)) == comments)
+        val boundary = unmarkedComments.transform { node ->
+            if (node.viewId?.endsWith("/list_view_feed_comment") == true)
+                node.copyNode(forward = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(boundary)) == comments.copy(bottom = true))
+        val disabledComments = unmarkedComments.transform { node ->
+            if (node.viewId?.endsWith("/list_view_feed_comment") == true)
+                node.copyNode(enabled = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(disabledComments))?.viewport == null)
         check(comments.comments.all { it.text == null && it.bounds.bottom <= 1469 })
         val redacted = fixture("image-comments").transform {
             if (it.editable) it.copyNode(text = null) else it
@@ -128,6 +178,14 @@ class DynamicReadingTest {
         val video = checkNotNull(DynamicReadingPage.read(snapshot(fixture("video"))))
         check(video.kind == ReadingKind.VIDEO && video.close == ScreenBounds(30, 70, 102, 142))
         check(video.viewport == null && video.body.isEmpty())
+        val unmarkedVideo = fixture("video").transform { node ->
+            if (node.bounds == video.close) node.copyNode(clickable = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(unmarkedVideo)) == video)
+        val disabledVideo = unmarkedVideo.transform { node ->
+            if (node.bounds == video.close) node.copyNode(enabled = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(disabledVideo)) == video.copy(close = null))
     }
 
     @Test fun detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers() {
@@ -949,7 +1007,7 @@ class DynamicReadingTest {
         fun tab(title: String, bounds: ScreenBounds, active: Boolean) =
             node("ActionBar\$Tab", bounds, children = listOf(
                 node("TextView", bounds, "tv_tab_title", title, active = active)
-            ), click = if (title.startsWith("动态")) tabClickable else true, active = active)
+            ), click = tabClickable, active = active)
         val tabs = node("HorizontalScrollView", ScreenBounds(0, 56, 720, 156), "tabs", children = listOf(
             tab("关于他", ScreenBounds(0, 56, 360, 156), !selected),
             tab(label, ScreenBounds(360, 56, 720, 156), selected)
@@ -983,13 +1041,17 @@ class DynamicReadingTest {
             check(PersonalFeed.read(page) == null)
         }
         val invalid = checkNotNull(com.freedom.transactions.profile.profileShell(profileSnapshot("动态未知", false)))
-        check(com.freedom.transactions.profile.personalDynamicTab(invalid) == null)
+        check(checkNotNull(com.freedom.transactions.profile.personalDynamicTab(invalid)).let {
+            it.count == null && it.bounds == ScreenBounds(360, 56, 720, 156) && !it.selected
+        })
         check(com.freedom.transactions.profile.profileTabSelection(invalid) == false)
         // An actual selected dynamic tab identifies this page even when its
         // count is unavailable; the original parent still owns count eligibility.
         val unknownCount = profileSnapshot("动态未知", true)
         val unknownCountShell = checkNotNull(com.freedom.transactions.profile.profileShell(unknownCount))
-        check(com.freedom.transactions.profile.personalDynamicTab(unknownCountShell) == null)
+        check(checkNotNull(com.freedom.transactions.profile.personalDynamicTab(unknownCountShell)).let {
+            it.count == null && it.selected
+        })
         check(com.freedom.transactions.profile.profileTabSelection(unknownCountShell) == true)
         check(PersonalFeed.matches(unknownCount))
         check(PersonalFeed.read(unknownCount)?.regions?.isNotEmpty() == true)
@@ -1044,7 +1106,7 @@ class DynamicReadingTest {
         val selectedTab = checkNotNull(com.freedom.transactions.profile.personalDynamicTab(
             checkNotNull(com.freedom.transactions.profile.profileShell(selectedButNotClickable))
         ))
-        check(selectedTab.selected && selectedTab.count == 18 && selectedTab.bounds == null)
+        check(selectedTab.selected && selectedTab.count == 18 && selectedTab.bounds == ScreenBounds(360, 56, 720, 156))
         check(com.freedom.transactions.profile.profileTabSelection(preparedShell) == true)
         for (selection in listOf(false, true)) {
             val uncertain = selectedButNotClickable.copy(nodes = selectedButNotClickable.nodes.transform { node ->
@@ -1109,6 +1171,18 @@ class DynamicReadingTest {
                 windowRevisionAfterCapture = original.windowRevision, windowRevisionAtDeliveryCheck = original.windowRevision)
         }
 
+        val original = profileSnapshot("动态18", true)
+        val originalFeed = checkNotNull(PersonalFeed.read(original))
+        val reduced = original.copy(nodes = original.nodes.transform { n ->
+            when {
+                n.className?.endsWith(".ViewGroup") == true && n.bounds == ScreenBounds(0, 186, 720, 286) ->
+                    n.copyNode(children = emptyList())
+                n.bounds == ScreenBounds(0, 156, 720, 957) ||
+                    n.bounds.top == 859 && n.bounds.bottom == 939 -> n.copyNode(clickable = false)
+                else -> n
+            }
+        })
+        check(PersonalFeed.read(reduced)?.regions == originalFeed.regions)
         val cut = sampled(insideList = false, visible = true)
         check(PersonalFeed.matches(cut))
         val titleCut = sampled(insideList = false, visible = true, truncateSelectedTitle = true)
@@ -1236,9 +1310,10 @@ class DynamicReadingTest {
         }
     }
 
-    private inner class PersonalHarness(firstAction: ListReadingAction) {
+    private inner class PersonalHarness(firstAction: ListReadingAction, lastAction: ListReadingAction? = null) {
         private val seed = (0..1000).first {
-            ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(it)).actions.firstOrNull()?.action == firstAction
+            val actions = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(it)).actions
+            actions.firstOrNull()?.action == firstAction && (lastAction == null || actions.lastOrNull()?.action == lastAction)
         }
         val plan = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(seed))
         var now = 1000L
@@ -1247,7 +1322,8 @@ class DynamicReadingTest {
         var entryStatus = GestureStatus.COMPLETED
         var swipeStatus = GestureStatus.COMPLETED
         var rejectSwipe = false
-        var blockScroll = false
+        var unmarkedScroll = false
+        var entryLabel = "动态18"
         var blockContent = false
         var hideList = false
         var blockEntry = false
@@ -1285,20 +1361,20 @@ class DynamicReadingTest {
                 parentSamples--
                 false
             } else selected
-            val root = profileSnapshot("动态18", observedSelected).nodes.transform { node ->
+            val root = profileSnapshot(entryLabel, observedSelected).nodes.transform { node ->
                 if (node.isList()) {
                     when {
                         hideList -> node.copyNode(visible = false)
                         else -> node.copyNode(
                             children = if (blockContent) emptyList() else node.children,
-                            scrollable = !blockScroll
+                            scrollable = !unmarkedScroll, forward = !unmarkedScroll
                         )
                     }
                 } else if (ambiguousSelection != null && (node.className?.endsWith("Tab") == true ||
                     node.viewId == "com.immomo.momo:id/tv_tab_title")) {
                     node.copyNode(selected = checkNotNull(ambiguousSelection))
                 } else if (blocked && node.className?.endsWith("Tab") == true &&
-                    node.children.any { it.text == "动态18" }) {
+                    node.children.any { it.text == entryLabel }) {
                     node.copyNode(enabled = false)
                 } else node
             }
@@ -1387,6 +1463,7 @@ class DynamicReadingTest {
 
     @Test fun personalEntryMissingControlRechecksAndReturnsLocalFailure() {
         val recovering = PersonalHarness(ListReadingAction.SWIPE)
+        recovering.entryLabel = "动态未知"
         recovering.entryMissingSamples = 1
         recovering.advance()
         check(recovering.selected && recovering.requests.size == 1 && recovering.outcome == null)
@@ -1401,6 +1478,7 @@ class DynamicReadingTest {
         check(unavailable.faults.isEmpty())
 
         val noProgress = PersonalHarness(ListReadingAction.SWIPE)
+        noProgress.entryLabel = "动态10"
         noProgress.entryStatus = GestureStatus.CANCELLED
         noProgress.advance()
         val failed = ChildResult(ChildResult.Status.FAILED, true, "PERSONAL_DYNAMIC_ENTRY_CANCELLED_NO_PROGRESS")
@@ -1421,7 +1499,8 @@ class DynamicReadingTest {
         check(blocked.outcome == null && blocked.requests.size == 1 && blocked.reads == 3)
         blocked.rejectCompletion = false
         blocked.advance()
-        check(blocked.outcome == failed && blocked.requests.size == 1 && blocked.reads == 5)
+        // The still-current parent supplies the first sample; one fresh confirmation is still required.
+        check(blocked.outcome == failed && blocked.requests.size == 1 && blocked.reads == 4)
     }
 
     @Test fun personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity() {
@@ -1434,12 +1513,11 @@ class DynamicReadingTest {
             h.advance()
             check(h.selected && h.outcome == null && h.requests.size == 2)
             h.firstDue()
-            h.blockScroll = true
-            h.blockContent = true
+            h.hideList = true
             h.advance()
             check(h.swipes() == 0 && h.grants == 0)
-            h.blockScroll = false
-            h.blockContent = false
+            h.hideList = false
+            h.unmarkedScroll = true
             h.rejectSwipe = reject
             h.swipeStatus = GestureStatus.NOT_DISPATCHED
             h.advance()
@@ -1460,12 +1538,10 @@ class DynamicReadingTest {
         val h = PersonalHarness(ListReadingAction.CLICK)
         h.advance()
         h.firstDue()
-        h.blockContent = true
-        h.blockScroll = true
+        h.hideList = true
         h.advance()
         check(h.grants == 0 && h.swipes() == 0)
-        h.blockContent = false
-        h.blockScroll = false
+        h.hideList = false
         h.rejectChild = true
         h.advance()
         check(h.grants == 0)
@@ -1519,10 +1595,10 @@ class DynamicReadingTest {
         // Current list sample supplies initial return control; two fresh destination samples remain.
         check(swipe.reads - beforeReturn == 3)
 
-        val click = PersonalHarness(ListReadingAction.SWIPE)
+        val click = PersonalHarness(ListReadingAction.CLICK)
         click.advance()
         click.firstDue()
-        click.blockScroll = true
+        click.unmarkedScroll = true
         click.advance()
         check(click.grants == 1 && click.swipes() == 0)
         click.advance()
@@ -1549,16 +1625,17 @@ class DynamicReadingTest {
         swipe.advance()
         check(swipe.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
 
-        val click = PersonalHarness(ListReadingAction.SWIPE)
+        val click = PersonalHarness(ListReadingAction.SWIPE, lastAction = ListReadingAction.SWIPE)
         click.advance()
-        click.blockScroll = true
         click.now = 1000L + click.plan.totalMs - 1000L
+        check(click.plan.actions.last().let { it.action == ListReadingAction.SWIPE &&
+            it.timing.startOffsetMs <= click.plan.totalMs - 1000L })
         click.advance()
         check(click.grants == 1 && click.swipes() == 0)
 
         val tooLate = PersonalHarness(ListReadingAction.SWIPE)
         tooLate.advance()
-        tooLate.blockScroll = true
+        tooLate.unmarkedScroll = true
         tooLate.now = 1000L + tooLate.plan.totalMs - 999L
         tooLate.advance()
         check(tooLate.grants == 0 && tooLate.swipes() == 0 && tooLate.outcome == null)

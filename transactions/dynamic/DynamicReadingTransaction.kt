@@ -147,13 +147,13 @@ internal class DynamicReadingTransaction(
                 Kind.ENTRY -> when {
                     status == GestureStatus.NOT_DISPATCHED && atSource && locateRegions(page) != null -> pending = null
                     status != GestureStatus.NOT_DISPATCHED && observed != null &&
-                        observed.kind != ReadingKind.IMAGE_COMMENTS && !atSource -> {
+                        observed.kind != ReadingKind.IMAGE_COMMENTS -> {
                         entered = observed.kind
                         pending = null
                     }
                     atSource -> {
-                        val regions = locateRegions(page)
                         if (!stable(p, page)) return 500L
+                        val regions = locateRegions(page)
                         // The source page is confirmed after the action settled. Missing
                         // old target geometry cannot prevent returning the local failure.
                         failureReason = when {
@@ -487,7 +487,7 @@ internal class DynamicReadingTransaction(
             } else {
                 val surface = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)
                 val current = surface?.takeIf {
-                    it.kind == before?.kind && it.readingEvidenceComplete
+                    it.kind == before?.kind
                 }
                 when (kind) {
                     Kind.VERTICAL -> current?.takeUnless { it.bottom }?.viewport

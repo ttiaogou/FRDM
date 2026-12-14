@@ -155,11 +155,11 @@ internal class DynamicBrowsingBusiness(
         val action = current.actions.getOrNull(index) ?: return ListStep.Waiting
         if (elapsed < action.timing.startOffsetMs) return ListStep.Waiting
         // The scheduled preference applies when both actions are available. A missing
-        // local capability excludes only its own action; an alternative must fit the
+        // safe target region excludes only its own action; an alternative must fit the
         // original round budget using its own serial gesture allowance.
         val remaining = current.totalMs - elapsed
         fun scrollTarget(candidate: DynamicFeed) = candidate.scrollRegion?.takeIf {
-            !candidate.loading && candidate.scrollable && candidate.forward != false
+            !candidate.loading
         }
         val scrollRegion = scrollTarget(feed)?.takeIf { remaining >= LIST_SWIPE_MS }
         val canClick = feed.cards.isNotEmpty() && remaining >= LIST_CLICK_MS

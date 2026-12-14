@@ -211,7 +211,6 @@ internal class WindowQuery(
     }
 
     fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
-        val budget = ReadBudget()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
             val window = prefix.firstOrNull { it.isActive }
@@ -227,7 +226,7 @@ internal class WindowQuery(
             val value = snapshot(stamp(window))
             if (!verifyReadWindow(value))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK.name)
-            budget.result(value)
+            AccessibilityReadResult.Success(value)
         }
     }
 

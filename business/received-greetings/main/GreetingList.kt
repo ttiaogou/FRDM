@@ -75,7 +75,7 @@ internal data class GreetingRow(
     fun rejection(settings: GreetingSettings): String? = when {
         target == null || targetRegion == null -> "ROW_INCOMPLETE"
         badge.status != Unread.UNREAD -> "NOT_CONFIRMED_UNREAD"
-        name.length > 256 || (badge.count == null && preview.isBlank()) -> "ROW_EVIDENCE_UNAVAILABLE"
+        name.length > 256 -> "ROW_EVIDENCE_UNAVAILABLE"
         settings.activeMinutes > 0 && facts.activeMinutes == null -> "ACTIVE_UNKNOWN"
         settings.activeMinutes > 0 && facts.activeMinutes!! > settings.activeMinutes -> "ACTIVE_OUTSIDE"
         settings.maxDistanceKm > 0 && facts.distanceKm == null -> "DISTANCE_UNKNOWN"
@@ -156,7 +156,7 @@ internal class GreetingList(
         }
 
         private fun back(toolbar: NodeSnapshot) = toolbar.children.singleOrNull {
-            it.kind("ImageButton") && it.clickable && it.usable(toolbar.bounds) &&
+            it.kind("ImageButton") && it.usable(toolbar.bounds) &&
                 it.bounds.right <= toolbar.bounds.left + (toolbar.bounds.right - toolbar.bounds.left) / 3
         }
 
@@ -181,7 +181,7 @@ internal class GreetingList(
             }
             val back = back(toolbar)
             val rows = list.children.mapNotNull { holder ->
-                if (!holder.kind("ViewGroup") || !holder.clickable || !holder.visibleToUser ||
+                if (!holder.kind("ViewGroup") || !holder.visibleToUser ||
                     !holder.bounds.overlaps(list.bounds)) return@mapNotNull null
                 // Do not enter nested recommendation/card lists.
                 val fields = holder.nodes().toList()
@@ -189,7 +189,7 @@ internal class GreetingList(
                 fun field(id: String) = fields.singleOrNull { it.id(id) }
                 val profile = field("profile_container")?.takeIf { it.kind("LinearLayout") }
                     ?: return@mapNotNull null
-                val avatar = field("userlist_item_iv_face")?.takeIf { it.kind("FrameLayout") && it.clickable }
+                val avatar = field("userlist_item_iv_face")?.takeIf { it.kind("FrameLayout") }
                     ?: return@mapNotNull null
                 val name = profile.nodes().singleOrNull { it.id("userlist_item_tv_name") && it.kind("TextView") }
                     ?: return@mapNotNull null
@@ -236,7 +236,7 @@ internal class GreetingList(
             }.maxOfOrNull { it.bounds.bottom } ?: list.bounds.top
             val scroll = ScreenBounds(list.bounds.left, maxOf(list.bounds.top, recommendationBottom),
                 list.bounds.right, list.bounds.bottom).takeIf {
-                list.scrollable && it.valid() && it.bottom - it.top >= (list.bounds.bottom - list.bounds.top) / 4
+                it.valid() && it.bottom - it.top >= (list.bounds.bottom - list.bounds.top) / 4
             }
             val loading = list.nodes().any { it.kind("ProgressBar") && it.visibleToUser && it.bounds.overlaps(list.bounds) }
             val unresolved = visibleHolders.any { holder ->

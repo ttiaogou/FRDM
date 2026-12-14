@@ -49,7 +49,7 @@ class NearbyPageTest {
         visible, clickable, children, truncated, enabled = enabled, selected = selected,
         scrollable = scrollable, canScrollForward = forward)
 
-    private fun tab(label: String, active: Boolean) = node("ActionBar\$Tab", selected = active, clickable = true,
+    private fun tab(label: String, active: Boolean, clickable: Boolean = true) = node("ActionBar\$Tab", selected = active, clickable = clickable,
         bounds = when (label) {
             "动态" -> ScreenBounds(10, 56, 126, 156)
             "附近" -> ScreenBounds(126, 56, 242, 156)
@@ -75,20 +75,23 @@ class NearbyPageTest {
         listBounds: ScreenBounds = viewport,
         popupCloseEnabled: Boolean = true,
         popupOffsetY: Int = 0,
-        popupTextAvailable: Boolean = true
+        popupTextAvailable: Boolean = true,
+        listEnabled: Boolean = true,
+        navigationClickable: Boolean = true,
+        popupCloseClickable: Boolean = true
     ): NodeSnapshot {
         val tabs = node("HorizontalScrollView", "tablayout_id", children = listOf(
-            node("ViewGroup", children = listOf("动态", "附近", "AI小陌").map { tab(it, it == active) })
+            node("ViewGroup", children = listOf("动态", "附近", "AI小陌").map { tab(it, it == active, navigationClickable) })
         ))
         val appBar = node("LinearLayout", "appbar_id", children = listOf(
             node("RelativeLayout", children = listOf(tabs))
         ))
         val list = node("RecyclerView", bounds = listBounds, scrollable = scrollable,
-            visible = listVisible, children = rows, forward = forward)
+            visible = listVisible, enabled = listEnabled, children = rows, forward = forward)
         val listRoot = node("FrameLayout", "view_root", children = listOf(
             node("FrameLayout", children = listOf(node("ViewGroup",
                 children = if (listPresent) listOf(list) else emptyList())) +
-                if (popup) listOf(advertisement(popupCloseEnabled, popupOffsetY, popupTextAvailable)) else emptyList())
+                if (popup) listOf(advertisement(popupCloseEnabled, popupOffsetY, popupTextAvailable, popupCloseClickable)) else emptyList())
         ))
         val offscreen = node("FrameLayout", bounds = ScreenBounds(0, 0, 0, 1486), visible = false,
             children = listOf(node("RecyclerView", visible = false)))
@@ -96,7 +99,7 @@ class NearbyPageTest {
         val home = node("ViewGroup", "home_page_layout", children = listOf(pager, appBar))
         val bottom = node("FrameLayout", "maintab_bottom_container", children = listOf(
             node("LinearLayout", "tabwidget", children = listOf(
-                node("FrameLayout", "maintab_layout_nearby", selected = mainSelected, clickable = true,
+                node("FrameLayout", "maintab_layout_nearby", selected = mainSelected, clickable = navigationClickable,
                     bounds = ScreenBounds(0, 1486, 144, 1600), children = listOf(
                         node("TextView", "tab_item_tv_label", "首页", selected = mainSelected)
                     ))
@@ -108,7 +111,8 @@ class NearbyPageTest {
     private fun advertisement(
         closeEnabled: Boolean = true,
         offsetY: Int = 0,
-        textAvailable: Boolean = true
+        textAvailable: Boolean = true,
+        closeClickable: Boolean = true
     ): NodeSnapshot {
         fun at(left: Int, top: Int, right: Int, bottom: Int) =
             ScreenBounds(left, top + offsetY, right, bottom + offsetY)
@@ -126,14 +130,14 @@ class NearbyPageTest {
                     node("TextView", text = "帮我找".takeIf { textAvailable }, clickable = true,
                         bounds = at(466, 1353, 610, 1413))
                 )),
-                node("FrameLayout", bounds = close, clickable = true, enabled = closeEnabled,
+                node("FrameLayout", bounds = close, clickable = closeClickable, enabled = closeEnabled,
                     children = listOf(node("ImageView", bounds = at(634, 1367, 666, 1399))))
             ))
         ))
     }
 
     // Anonymous geometry and structural projection from the four actual supplied lists.
-    private fun person(top: Int, bottom: Int, extended: Boolean = false): NodeSnapshot {
+    private fun person(top: Int, bottom: Int, extended: Boolean = false, clickable: Boolean = true): NodeSnapshot {
         val area = ScreenBounds(0, top, 720, bottom)
         val bodyBottom = if (extended) minOf(top + 176, bottom) else bottom
         val body = ScreenBounds(30, top, 690, bodyBottom)
@@ -141,8 +145,8 @@ class NearbyPageTest {
             children = listOf(node("ImageView", bounds = ScreenBounds(30, top, 189, bodyBottom), clickable = true)))
         val info = node("ViewGroup", bounds = ScreenBounds(194, top, 690, bodyBottom),
             children = listOf(node("TextView", text = "匿名样本"), node("TextView", text = "资料")) )
-        return node("FrameLayout", bounds = area, clickable = true, children = listOf(
-            node("ViewGroup", bounds = area, clickable = true,
+        return node("FrameLayout", bounds = area, clickable = clickable, children = listOf(
+            node("ViewGroup", bounds = area, clickable = clickable,
                 children = listOf(node("FrameLayout", bounds = body, children = listOf(avatar, info))) +
                     if (extended) listOf(node("ViewGroup", bounds = ScreenBounds(194, bodyBottom, 720, bottom)))
                     else emptyList())
@@ -194,6 +198,12 @@ class NearbyPageTest {
             val next = page(nearby(rows = rows)).copy(version = sample.version + 1)
             check(NearbyPage.target(next, targets.first().bounds) == targets.first())
         }
+        val unmarked = page(nearby(rows = listOf(person(347,523, clickable = false),
+            person(523,862, extended = true, clickable = false))))
+        val unmarkedContent = checkNotNull(NearbyPage.read(unmarked))
+        check(unmarkedContent.people == listOf(ScreenBounds(30,347,690,523)))
+        check(unmarkedContent.targets().single() == NearbyPage.target(unmarked, unmarkedContent.people.single()))
+        check(unmarkedContent.targets().single().labels == listOf("匿名样本", "资料"))
         val popup = checkNotNull(NearbyPage.read(page(nearby(rows = popupRows, popup = true))))
         check(popup.people == listOf(ScreenBounds(30, 347, 690, 523), ScreenBounds(30, 523, 690, 699),
             ScreenBounds(30, 1038, 690, 1214)))
@@ -206,6 +216,10 @@ class NearbyPageTest {
         val raw = nearby(popup = true)
         val close = checkNotNull(NearbyPage.advertisement(page(raw)))
         check(close.close == ScreenBounds(620, 1353, 680, 1413))
+        check(NearbyPage.advertisement(page(nearby(popup = true, popupCloseClickable = false))) == close)
+        val disabledClose = NearbyPage.advertisement(page(nearby(popup = true,
+            popupCloseEnabled = false, popupCloseClickable = false)))
+        check(disabledClose?.close == null && disabledClose?.bounds == close.bounds)
         check(NearbyPage.advertisement(page(nearby())) == null)
         val malformed = node("FrameLayout", children = listOf(node("TextView", text = "帮我找")))
         val row = person(347,523)
@@ -227,11 +241,13 @@ class NearbyPageTest {
         // A second raw body at the same geometry is ambiguous even if the other
         // row is ineligible; don't turn the geometry into a person identity.
         val valid = person(347, 523)
-        val invalid = node("FrameLayout", bounds = valid.bounds, clickable = false, children = valid.children)
+        val invalid = node("FrameLayout", bounds = valid.bounds, enabled = false, children = valid.children)
         val ambiguous = page(nearby(rows = listOf(valid, invalid)))
         val ambiguousContent = checkNotNull(NearbyPage.read(ambiguous))
         check(ambiguousContent.people == listOf(bounds))
         check(ambiguousContent.targets().isEmpty() && NearbyPage.target(ambiguous, bounds) == null)
+        val duplicate = page(nearby(rows = listOf(valid, person(347,523, clickable = false))))
+        check(NearbyPage.target(duplicate, bounds) == null)
         val moved = page(nearby(rows = rows, popup = true, popupOffsetY = -960))
         check(NearbyPage.target(moved, bounds) == null)
         val unknown = page(nearby(rows = rows, popup = true, popupTextAvailable = false))
@@ -240,16 +256,19 @@ class NearbyPageTest {
         check(uncertain.people.isEmpty() && uncertain.scrollRegion == null && uncertain.targets().isEmpty())
         check(NearbyPage.dynamicControl(unknown) == null)
         check(NearbyPage.dynamicControl(initial) == ScreenBounds(10,56,126,156))
-        val top = page(nearby(popup = true, popupOffsetY = -1260))
+        check(NearbyPage.dynamicControl(page(nearby(navigationClickable = false))) == ScreenBounds(10,56,126,156))
+        val top = page(nearby(popup = true, popupOffsetY = -1260, navigationClickable = false))
         check(NearbyPage.dynamicControl(top) == null)
-        val home = page(nearby(active = "动态", popup = true, popupOffsetY = 100))
+        val home = page(nearby(active = "动态", popup = true, popupOffsetY = 100, navigationClickable = false))
         check(NearbyPage.homeControl(home) == null)
         check(NearbyPage.homeControl(page(nearby(active = "动态", popup = true))) ==
+            ScreenBounds(0,1486,144,1600))
+        check(NearbyPage.homeControl(page(nearby(active = "动态", navigationClickable = false))) ==
             ScreenBounds(0,1486,144,1600))
     }
 
     @Test fun popupCloseFailureAllowsSafeVisitAfterPhysicalDrain() {
-        val root = nearby(rows = listOf(person(347,523)), popup = true, forward = false)
+        val root = nearby(rows = listOf(person(347,523)), popup = true, forward = false, listEnabled = false)
         var snapshot = page(root)
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-test")
@@ -459,14 +478,18 @@ class NearbyPageTest {
         }
     }
 
-    @Test fun unavailableForwardSwipeAllowsCurrentProfile() = verifyVisit(false, forward = false)
+    @Test fun unavailableForwardSwipeAllowsCurrentProfile() {
+        verifyVisit(false, forward = false)
+        verifyVisit(false, forward = false, listEnabled = false)
+    }
 
     private fun verifyVisit(
         expireDuringChild: Boolean,
         status: GestureStatus = GestureStatus.COMPLETED,
-        forward: Boolean? = null
+        forward: Boolean? = null,
+        listEnabled: Boolean = true
     ) {
-        val root = nearby(rows = listOf(person(347,523)), forward = forward)
+        val root = nearby(rows = listOf(person(347,523)), forward = forward, listEnabled = listEnabled)
         val initial = page(root)
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", initial.generation, "root-test")
@@ -530,8 +553,8 @@ class NearbyPageTest {
             }
         }, Random(1), { now })
         business.execute(lease)
-        val beforeVisitRequests = if (forward == false) 0 else 1
-        if (forward != false) {
+        val beforeVisitRequests = if (listEnabled) 1 else 0
+        if (listEnabled) {
             check(requests.size == 1 && requests[0].intent is GestureIntent.VerticalSwipe)
             business.execute(lease)
             check(grants == 0)
@@ -582,9 +605,11 @@ class NearbyPageTest {
             val snapshot = page(nearby(rows = listOf(person(347,523)), forward = forward))
             val content = checkNotNull(NearbyPage.read(snapshot))
             check(NearbyPage.matches(snapshot) && content.people.isNotEmpty())
-            check(content.scrollRegion == if (forward == false) null else viewport)
+            check(content.scrollRegion == viewport)
         }
-        val disabled = page(nearby(scrollable = false, forward = true))
+        val unmarked = page(nearby(scrollable = false, forward = false))
+        check(NearbyPage.matches(unmarked) && NearbyPage.read(unmarked)?.scrollRegion == viewport)
+        val disabled = page(nearby(listEnabled = false, scrollable = true, forward = true))
         check(NearbyPage.matches(disabled) && NearbyPage.read(disabled)?.scrollRegion == null)
         val hidden = page(nearby(listVisible = false, forward = true))
         check(NearbyPage.read(hidden) == null)
@@ -592,7 +617,9 @@ class NearbyPageTest {
         check(NearbyPage.read(invalid) == null)
         val nested = node("RecyclerView", bounds = ScreenBounds(30, 350, 690, 520),
             scrollable = true, forward = true)
-        val blocked = page(nearby(rows = listOf(nested), forward = false))
+        val unmarkedOuter = page(nearby(rows = listOf(nested), forward = false))
+        check(NearbyPage.read(unmarkedOuter)?.scrollRegion == viewport)
+        val blocked = page(nearby(rows = listOf(nested), listEnabled = false, forward = false))
         check(NearbyPage.read(blocked)?.scrollRegion == null)
     }
 
@@ -638,7 +665,7 @@ class NearbyPageTest {
         check(requests.size == 2 && requests.last().intent is GestureIntent.VerticalSwipe)
         business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
             GestureResult(requests.last().id, GestureStatus.COMPLETED)))
-        snapshot = page(nearby(forward = false)).copy(version = 3L)
+        snapshot = page(nearby(forward = false, listEnabled = false)).copy(version = 3L)
         business.execute(lease)
         now = budget - 1L
         business.execute(lease)

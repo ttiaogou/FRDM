@@ -151,7 +151,8 @@ internal object MomoMessages {
         }?.let {
             it.text?.trim()?.takeIf { text -> text.isNotBlank() } ?: it.contentDescription?.trim().orEmpty()
         }
-        return ChatPageStructure(label, atLatest, page) { parse(page, all) }
+        val atStart = list?.let { it.canScrollBackward == false || !it.scrollable } == true
+        return ChatPageStructure(label, atLatest, atStart, page) { parse(page, all) }
     }
 
     fun parse(page: PageSnapshot): MessageObservation = parse(page, null)

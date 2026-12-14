@@ -65,7 +65,7 @@ class ConversationEntry(
     internal fun entryBounds(page: PageSnapshot, tree: PageTree): ScreenBounds? {
         val selection = locateSelected(page) ?: return null
         val exact = tree.entries.singleOrNull {
-            it.node === selection.row && tree.usable(it) && it.node.clickable
+            it.node === selection.row && tree.usable(it)
         } ?: return null
         return selection.region.takeIf {
             exact.node.bounds.contains(it) && tree.window.contains(it)
@@ -79,7 +79,7 @@ class ConversationEntry(
         val row = selection.row
         val avatar = selection.avatar ?: return null
         return tree.entries.singleOrNull {
-            it.node === avatar && tree.usable(it) && it.node.clickable &&
+            it.node === avatar && tree.usable(it) &&
                 it.parents.any { parent -> parent === row } && row.bounds.contains(it.node.bounds)
         }?.node?.bounds
     }
@@ -146,7 +146,7 @@ internal fun ChatSurface.matchesMessageTarget(name: String, window: Int): Boolea
 internal fun chatBackControl(tree: PageTree): ScreenBounds? {
     val w = tree.window
     return tree.visible.singleOrNull { e ->
-        tree.usable(e) && e.node.clickable &&
+        tree.usable(e) &&
             e.kind == "ImageButton" &&
             (e.ancestor("toolbar_id") || e.ancestor("appbar_id")) &&
             e.node.bounds.right <= w.left + (w.right - w.left) / 3 &&

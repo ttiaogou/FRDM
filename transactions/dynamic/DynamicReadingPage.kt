@@ -37,7 +37,7 @@ private fun NodeSnapshot.kind(value: String) = className?.substringAfterLast('.'
 private fun NodeSnapshot.id(value: String) = viewId == "com.immomo.momo:id/$value"
 private fun NodeSnapshot.visible() = visibleToUser && bounds.valid()
 private fun NodeSnapshot.label() = text?.trim()?.takeIf(String::isNotEmpty) ?: contentDescription?.trim().orEmpty()
-private fun NodeSnapshot.control() = clickable && enabled && !editable && !password && visible()
+private fun NodeSnapshot.control() = enabled && !editable && !password && visible()
 private fun NodeSnapshot.safe(w: ScreenBounds) = bounds.intersect(w)?.takeIf { it == bounds && control() }
 private fun area(b: ScreenBounds) = (b.right - b.left).toLong() * (b.bottom - b.top)
 private fun safeViewport(bounds: ScreenBounds?, exclusions: List<ScreenBounds>): ScreenBounds? =
@@ -134,7 +134,7 @@ internal object DynamicReadingPage {
                 val input = overlayNodes.singleOrNull { it.id("feed_comment_input_layout") && it.visible() }
                 val readingRegion = safeViewport(list?.takeIf { it.visible() }?.bounds?.intersect(w)?.intersect(overlay.bounds),
                     listOfNotNull(input?.bounds))
-                val region = readingRegion.takeIf { list?.enabled == true && list.scrollable }
+                val region = readingRegion.takeIf { list?.enabled == true }
                 // The platform can mark rendered comment TextViews editable. Only the
                 // confirmed comment row's body qualifies for a read-only visual sample.
                 // Actual input fields and protected native text remain excluded.
@@ -161,7 +161,7 @@ internal object DynamicReadingPage {
                     likes = like, progress = projection(listNodes, readingRegion))
             }
             val exclusions = listOfNotNull(top, info, functions).filter { it.visible() }.map { it.bounds }
-            val viewport = safeViewport(pager.takeIf { it.visible() && it.enabled && it.scrollable }?.bounds?.intersect(w),
+            val viewport = safeViewport(pager.takeIf { it.visible() && it.enabled }?.bounds?.intersect(w),
                 exclusions)
             val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersect(w)) }.orEmpty()
             val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
@@ -206,7 +206,7 @@ internal object DynamicReadingPage {
                 it.right, minOf(it.bottom, limit))
                 .takeIf(ScreenBounds::valid)
         }
-        val viewport = safeViewport(readingArea.takeIf { list.enabled && list.scrollable }, outside)
+        val viewport = safeViewport(readingArea.takeIf { list.enabled }, outside)
         val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
             ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
         val post = listNodes.asSequence().drop(1).firstOrNull { n ->
@@ -236,7 +236,7 @@ internal object DynamicReadingPage {
             }
         }
         return ReadingSurface(ReadingKind.ORDINARY, header.children.first().safe(w), viewport,
-            terminal != null || (list.visible() && list.enabled && list.canScrollForward == false),
+            terminal != null,
             body = textSamples(bodyNodes, readingArea, outside),
             comments = textSamples(commentBodies, readingArea, outside),
             images = imageCount, commentCount = commentCount, likes = likes,

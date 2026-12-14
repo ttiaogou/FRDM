@@ -13,12 +13,12 @@ private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
 }
 private fun NodeSnapshot.control() = clickable || longClickable || editable || password || hasClickAction == true
 
-/** Positive publisher + content + interaction roles in one clickable list holder.
+/** Positive content + interaction roles in one list holder.
  * No card text, media category, ad/chat labels, or fixed geometry is used. */
 fun dynamicContentRegions(row: NodeSnapshot): List<ScreenBounds> {
-    if (!row.kind("FrameLayout") || !row.clickable) return emptyList()
+    if (!row.kind("FrameLayout")) return emptyList()
     val group = row.nodes().firstOrNull { n ->
-        n.kind("ViewGroup") && n.children.size >= 3 && publisher(n.children.first()) &&
+        n.kind("ViewGroup") && n.children.size >= 3 &&
             n.children.drop(2).any(::interactions)
     } ?: return emptyList()
     val body = group.children[1]
@@ -37,14 +37,10 @@ fun dynamicContentRegions(row: NodeSnapshot): List<ScreenBounds> {
     }
 }
 
-private fun publisher(n: NodeSnapshot): Boolean = n.kind("ViewGroup") &&
-    n.children.any { it.kind("FrameLayout") && it.clickable && it.nodes().any { child -> child.kind("ImageView") } } &&
-    n.children.any { it.kind("ViewGroup") && it.nodes().any { child -> child.kind("TextView") && child.clickable } }
-
 private fun interactions(n: NodeSnapshot): Boolean = n.kind("ViewGroup") && n.children.any { wrapper ->
-    wrapper.kind("FrameLayout") && wrapper.children.count { action -> action.clickable &&
+    wrapper.kind("FrameLayout") && wrapper.children.count { action ->
         action.nodes().any { it.kind("ImageView") } && action.nodes().any { it.kind("TextView") } } >= 2 &&
-        wrapper.children.any { action -> action.clickable && action.nodes().any { it.kind("ImageView") } &&
+        wrapper.children.any { action -> action.nodes().any { it.kind("ImageView") } &&
             action.nodes().none { it.kind("TextView") } }
 }
 

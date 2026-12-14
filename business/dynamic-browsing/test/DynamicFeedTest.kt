@@ -64,7 +64,7 @@ class DynamicFeedTest {
         bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
         forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable,
         editable: Boolean = this.editable, visible: Boolean = this.visibleToUser,
-        enabled: Boolean = this.enabled
+        enabled: Boolean = this.enabled, clickable: Boolean = this.clickable
     ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visible, clickable, children,
         truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
         focusable, hasClickAction)
@@ -80,6 +80,21 @@ class DynamicFeedTest {
         check(feed.cards[0].safeRegions == listOf(ScreenBounds(30, 302, 690, 343),
             ScreenBounds(30, 359, 246, 575), ScreenBounds(252, 359, 468, 575),
             ScreenBounds(30, 580, 246, 796), ScreenBounds(252, 580, 468, 796)))
+        val reduced = fixture("feed").transform { n ->
+            when {
+                n.kindForTest("ViewGroup") && n.bounds == ScreenBounds(0, 186, 720, 286) ->
+                    n.copyNode(children = emptyList())
+                n.bounds == ScreenBounds(0, 156, 720, 957) ||
+                    n.bounds.top == 859 && n.bounds.bottom == 939 -> n.copyNode(clickable = false)
+                else -> n
+            }
+        }
+        check(DynamicFeed.read(snapshot(reduced))?.cards == feed.cards)
+        val withoutInteractions = reduced.transform { n ->
+            if (n.kindForTest("ViewGroup") && n.bounds == ScreenBounds(0, 859, 720, 939))
+                n.copyNode(children = emptyList()) else n
+        }
+        check(DynamicFeed.read(snapshot(withoutInteractions))?.cards?.map { it.slot } == listOf(1))
         val ad = checkNotNull(DynamicFeed.read(snapshot(fixture("mixed-ad"))))
         check(ad.cards.map { it.slot } == listOf(2))
         val room = checkNotNull(DynamicFeed.read(snapshot(fixture("mixed-room"))))
@@ -97,7 +112,7 @@ class DynamicFeedTest {
         val feed = checkNotNull(DynamicFeed.read(snapshot(empty)))
         check(feed.cards.isEmpty())
         check(DynamicFeed.matches(snapshot(empty)))
-        check(feed.scrollRegion == null)
+        check(feed.scrollRegion != null)
         val nested = fixture("feed").transform { n ->
             if (n.isList()) n.copyNode(children = n.children + NodeSnapshot(
                 "androidx.recyclerview.widget.RecyclerView", null, null, null, n.bounds,
@@ -144,6 +159,42 @@ class DynamicFeedTest {
         val raw = fixture("feed")
         val local = sampled(raw, { false })
         check(DynamicFeed.matches(local) && DynamicFeed.read(local) != null)
+        // Preserve identity proof for the selected card, not for the whole swipe viewport.
+        val original = checkNotNull(DynamicFeed.read(snapshot(raw)))
+        val first = original.cards.first()
+        val second = original.cards.last()
+        val firstLabel = ScreenBounds(126, 196, 306, 237)
+        val secondLabel = ScreenBounds(126, 997, 350, 1038)
+        val missingSecond = sampled(raw, { it.clickable && it.bounds == secondLabel })
+        val missingFirst = sampled(raw, { it.clickable && it.bounds == firstLabel })
+        val missingBoth = sampled(raw, { it.clickable && it.bounds in listOf(firstLabel, secondLabel) })
+        val secondCut = checkNotNull(DynamicFeed.read(missingSecond))
+        val firstCut = checkNotNull(DynamicFeed.read(missingFirst))
+        val bothCut = checkNotNull(DynamicFeed.read(missingBoth))
+        check(listOf(secondCut, firstCut, bothCut).all { it.scrollRegion == original.scrollRegion })
+        check(secondCut.cards == listOf(first) && firstCut.cards == listOf(second))
+        check(bothCut.cards.isEmpty())
+        check(secondCut.regionsFor(first, original.shape) == first.safeRegions)
+        check(firstCut.regionsFor(second, original.shape) == second.safeRegions)
+        check(firstCut.regionsFor(first, original.shape)?.isNotEmpty() != true)
+        check(secondCut.regionsFor(second, original.shape)?.isNotEmpty() != true)
+        val changed = raw.transform {
+            if (it.clickable && it.bounds == firstLabel) it.copyNode(text = "changed-identity") else it
+        }
+        val changedFirst = checkNotNull(DynamicFeed.read(sampled(changed, { it.clickable && it.bounds == secondLabel })))
+        check(changedFirst.regionsFor(first, original.shape) == null)
+        // The real business and its fresh target locator both consume the legal swipe region.
+        val h = RuntimeHarness(missingBoth)
+        val seed = seedFor(ListReadingAction.SWIPE)
+        val swipePlan = homePlan(seed)
+        val scrollBusiness = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(scrollBusiness.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + swipePlan.actions.first().timing.startOffsetMs
+        check(scrollBusiness.advance(h.lease) == ListStep.Scrolling)
+        check(h.requests.single().intent is GestureIntent.VerticalSwipe)
+        val locator = checkNotNull(h.locateTarget)
+        check(locator(missingBoth.copy(version = 2)) == original.scrollRegion)
+        check(locator(missingSecond.copy(version = 3)) == original.scrollRegion)
         val classOutside = sampled(raw, { false }, unrelatedClass = true)
         check(DynamicFeed.matches(classOutside) && DynamicFeed.read(classOutside) != null)
         val classPager = sampled(raw, { it.viewId?.endsWith("/pagertabcontent") == true }, classCut = true)
@@ -197,6 +248,13 @@ class DynamicFeedTest {
         val feed = checkNotNull(DynamicFeed.read(snapshot(covered)))
         check(feed.cards.first().safeRegions.none { it.intersect(overlay.bounds) != null })
         check(feed.cards.first().safeRegions.isNotEmpty())
+        val nonTarget = raw.transform { n ->
+            if (n.bounds == ScreenBounds(30, 359, 246, 575) && n.kindForTest("FrameLayout"))
+                n.copyNode(clickable = false) else n
+        }
+        check(DynamicFeed.read(snapshot(nonTarget))?.cards?.first()?.safeRegions?.none {
+            it.intersect(ScreenBounds(30, 359, 246, 575)) != null
+        } == true)
         val all = overlay.copyNode(bounds = window)
         check(DynamicFeed.read(snapshot(raw.copyNode(children = raw.children + all)))?.cards?.isEmpty() == true)
         val scaled = raw.transform { n -> n.copyNode(bounds = n.bounds.let {
@@ -286,6 +344,7 @@ class DynamicFeedTest {
         var refresh: (() -> PageSnapshot)? = null
         var refreshCalls = 0
         var onSubmit: ((GestureIntentRequest) -> Unit)? = null
+        var locateTarget: ((PageSnapshot) -> ScreenBounds?)? = null
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "requestPage" -> {
@@ -307,6 +366,9 @@ class DynamicFeedTest {
                     check(args[0] === lease && args[1] == page.version)
                     val request = args[2] as GestureIntentRequest
                     requests += request
+                    @Suppress("UNCHECKED_CAST")
+                    val locator = args[4] as (PageSnapshot) -> ScreenBounds?
+                    locateTarget = locator
                     onSubmit?.invoke(request)
                     ActionResult.Submitted(request.id)
                 }
@@ -322,7 +384,9 @@ class DynamicFeedTest {
     }
 
     @Test fun authorizedScrollWaitsForReceiptAndFreshViewport() {
-        val root = fixture("feed")
+        val root = fixture("feed").transform {
+            if (it.isList()) it.copyNode(forward = false, scrollable = false) else it
+        }
         val h = RuntimeHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
@@ -333,6 +397,12 @@ class DynamicFeedTest {
         check(business.advance(h.lease) == ListStep.Scrolling)
         val request = h.requests.single()
         check((request.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
+        val locator = checkNotNull(h.locateTarget)
+        val region = checkNotNull(DynamicFeed.read(h.page)?.scrollRegion)
+        check(locator(snapshot(root, 2)) == region)
+        check(locator(snapshot(fixture("feed"), 3)) == region)
+        val disabled = root.transform { if (it.isList()) it.copyNode(enabled = false) else it }
+        check(locator(snapshot(disabled, 4)) == null)
         check(business.advance(h.lease) == ListStep.Waiting)
         business.onActionResult(RuntimeActionReceipt(h.lease, h.page.version, GestureResult("wrong", GestureStatus.COMPLETED)))
         check(business.advance(h.lease) == ListStep.Waiting)
@@ -394,7 +464,7 @@ class DynamicFeedTest {
         val root = fixture("feed")
         // Preserve the original wait/retry protection when neither operation is legal.
         val unavailable = root.transform {
-            if (it.isList()) it.copyNode(children = emptyList(), forward = false) else it
+            if (it.isList()) it.copyNode(children = emptyList(), enabled = false) else it
         }
         val h = RuntimeHarness(snapshot(unavailable))
         val seed = seedFor(ListReadingAction.SWIPE)
@@ -408,7 +478,7 @@ class DynamicFeedTest {
         h.page = snapshot(unavailable, 3, 3_000)
         check(business.advance(h.lease) == ListStep.Waiting)
         check(h.released == 0 && h.requests.isEmpty())
-        // The same still-due action may run when the live list becomes scrollable.
+        // The same still-due action may run when the live list has a usable region.
         h.page = snapshot(root, 4, 4_000)
         check(business.advance(h.lease) == ListStep.Scrolling)
         check(h.released == 0 && h.requests.size == 1)
@@ -416,7 +486,7 @@ class DynamicFeedTest {
 
     @Test fun unscrollableFeedSelectsLegalCardAtSwipeSlot() {
         val root = fixture("mixed-ad").transform {
-            if (it.isList()) it.copyNode(forward = false) else it
+            if (it.isList()) it.copyNode(enabled = false) else it
         }
         val h = RuntimeHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
@@ -446,7 +516,7 @@ class DynamicFeedTest {
             val root = nonDynamicRowsOnly(name)
             val h = RuntimeHarness(snapshot(root))
             val feed = checkNotNull(DynamicFeed.read(h.page))
-            check(feed.cards.isEmpty() && feed.scrollable && feed.forward == true && feed.scrollRegion != null)
+            check(feed.cards.isEmpty() && feed.scrollRegion != null)
             val seed = seedFor(ListReadingAction.CLICK, ListReadingAction.CLICK)
             val plan = homePlan(seed)
             val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
@@ -488,9 +558,9 @@ class DynamicFeedTest {
         val after = fixture("incident-feed-after")
         val h = RuntimeHarness(snapshot(before))
         val initial = checkNotNull(DynamicFeed.read(h.page))
-        check(initial.forward == true && initial.scrollRegion != null && initial.cards.isNotEmpty())
+        check(initial.scrollRegion != null && initial.cards.isNotEmpty())
         val final = checkNotNull(DynamicFeed.read(snapshot(after, 2, 2_000)))
-        check(final.forward == false && final.cards.map { it.slot } == listOf(1))
+        check(final.scrollRegion != null && final.cards.map { it.slot } == listOf(1))
         check(initial.shape != final.shape && !initial.loading && !final.loading)
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
@@ -503,35 +573,45 @@ class DynamicFeedTest {
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs
         check(business.advance(h.lease) == ListStep.Waiting)
         business.onActionResult(RuntimeActionReceipt(h.lease, 1, GestureResult(swipe.id, GestureStatus.COMPLETED)))
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        check(h.requests.size == 2 && h.released == 0)
+        val second = h.requests.last()
+        check((second.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
+        check(checkNotNull(h.locateTarget)(snapshot(after, 3, 3_000)) == final.scrollRegion)
+        business.onActionResult(RuntimeActionReceipt(h.lease, 2, GestureResult(second.id, GestureStatus.COMPLETED)))
+        h.now = 1_000L + plan.actions[2].timing.startOffsetMs
+        h.page = snapshot(after, 3, 3_000)
         val selected = business.advance(h.lease) as ListStep.Selected
         check(selected.card.slot == 1 && selected.card.safeRegions == final.cards.single().safeRegions)
-        check(h.requests.size == 1 && h.released == 0)
         // A returned local failure is consumed, not promoted to success.
         check(!business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.FAILED, false), h.page))
         check(business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.FAILED, true), h.page))
-        h.now = 1_000L + plan.actions[2].timing.startOffsetMs
-        h.page = snapshot(after, 3, 3_000)
-        check((business.advance(h.lease) as ListStep.Selected).card.slot == 1)
         h.now = 1_000L + plan.totalMs
         check(business.advance(h.lease) == ListStep.Finishing)
-        check(h.requests.size == 1 && h.released == 0)
+        check(h.requests.size == 2 && h.released == 0)
     }
 
     @Test fun incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires() {
         val root = fixture("incident-feed-after")
         val h = RuntimeHarness(snapshot(root))
-        val seed = seedFor(ListReadingAction.SWIPE)
+        val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
         check(business.advance(h.lease) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        val swipe = h.requests.single()
+        check((swipe.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
+        business.onActionResult(RuntimeActionReceipt(h.lease, 1, GestureResult(swipe.id, GestureStatus.COMPLETED)))
+        h.page = snapshot(root, 2, 2_000)
+        h.now = 1_000L + plan.actions[1].timing.startOffsetMs
         check((business.advance(h.lease) as ListStep.Selected).card.slot == 1)
         h.now = 1_000L + plan.totalMs
         check(business.advance(h.lease) == ListStep.Finishing)
         // The export omits the tab container's class (the observation class-code
         // filter excludes the dollar character. Do not fabricate a missing class or receipt.
         check(DynamicFeed.nearbyControl(h.page) == null)
-        check(h.requests.isEmpty() && h.released == 0)
+        check(h.requests.size == 1 && h.released == 0)
     }
 
     private fun nearbyPage(root: NodeSnapshot): NodeSnapshot = root.transform {
@@ -543,6 +623,11 @@ class DynamicFeedTest {
         val source = snapshot(root)
         check(DynamicFeed.nearbyControl(source) == ScreenBounds(126, 56, 242, 156))
         check(!DynamicFeed.nearbySelected(source))
+        val nonClickable = root.transform { node ->
+            if (node.className?.endsWith("ActionBar\$Tab") == true && !node.selected)
+                node.copyNode(clickable = false) else node
+        }
+        check(DynamicFeed.nearbyControl(snapshot(nonClickable)) == DynamicFeed.nearbyControl(source))
         val destination = snapshot(nearbyPage(root))
         check(DynamicFeed.nearbySelected(destination) && !DynamicFeed.matches(destination))
         check(DynamicFeed.nearbyControl(destination) == null)
@@ -558,7 +643,7 @@ class DynamicFeedTest {
 
     @Test fun completedVisitDoesNotImmediatelyReadmit() {
         val root = fixture("feed").transform {
-            if (it.isList()) it.copyNode(children = emptyList(), forward = false) else it
+            if (it.isList()) it.copyNode(children = emptyList(), enabled = false) else it
         }
         val h = RuntimeHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE)

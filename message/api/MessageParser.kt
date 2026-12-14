@@ -172,6 +172,7 @@ class MessageObservation internal constructor(
 class ChatPageStructure internal constructor(
     val title: String?,
     val atLatest: Boolean,
+    val atStart: Boolean,
     private val sample: PageSnapshot,
     private val parseNative: () -> MessageObservation
 ) {

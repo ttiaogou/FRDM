@@ -3666,7 +3666,7 @@ class ObservationTest {
             true, false, emptyList(), false, false, true, false, false, false, false,
             null, null, null, null, text = "observed page")
         val fact = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "PAGE_ISSUE",
-            ObservationResult.UNKNOWN, reason = "LATEST_UNREAD_TEXT_NOT_PROVEN",
+            ObservationResult.UNKNOWN, reason = "CURRENT_TEXT_NOT_PROVEN",
             correlation = ObservationCorrelation(runId = "run-1", generation = 1,
                 taskId = "root-1", transactionId = "child-1", pageIdentity = "page-4"),
             nonSensitiveContentConfirmed = true)
@@ -3798,7 +3798,7 @@ class ObservationTest {
         var pipeline = ObservationPipeline(root, FakeClock(), 128, 16, true)
         fun records() = partFiles(root).flatMap { file -> file.readLines().map(ObservationCodec::decode) }
         val source = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "PAGE_ISSUE",
-            ObservationResult.UNKNOWN, reason = "LATEST_UNREAD_TEXT_NOT_PROVEN", nonSensitiveContentConfirmed = true)
+            ObservationResult.UNKNOWN, reason = "CURRENT_TEXT_NOT_PROVEN", nonSensitiveContentConfirmed = true)
         fun trigger(reason: String = checkNotNull(source.reason), busy: Boolean = false): ObservationSubmission.Accepted =
             pipeline.submit(source.copy(reason = reason, attributes = mapOf("scene_state" to
                 if (busy) "CAPTURE_BUSY_BOTH" else "REQUESTED")), captureRequested = true) as ObservationSubmission.Accepted

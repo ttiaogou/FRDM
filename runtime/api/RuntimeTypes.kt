@@ -72,10 +72,6 @@ interface RuntimeTransaction {
      * result means unconfirmed, not that a competing page has been excluded. */
     fun confirmsScopedPage(page: PageSnapshot): Boolean = false
 
-    fun onPageUnavailable(reason: ReadRejection) = Unit
-
-    fun onPage(snapshot: PageSnapshot) = Unit
-
     fun onActionResult(receipt: RuntimeActionReceipt) = Unit
 
     fun onActionChannelReleased(actionId: String) = Unit

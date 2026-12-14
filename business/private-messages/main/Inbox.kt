@@ -207,12 +207,9 @@ internal class Inbox(
                     !full && badges[0].first.text.isNullOrBlank() -> unknown
                     else -> badges[0].second
                 }
-                val target = if (!full) null else listOf(item, holder).firstOrNull {
-                    it.clickable && it.visibleIn(list.bounds) && it.bounds.contains(item.bounds)
-                }
                 rows += InboxRow(
-                    RowHint(n, p, if (timeOk) t else "fire"), item.bounds, target, full, fireOk, state,
-                    avatar.takeIf { full && target != null }
+                    RowHint(n, p, if (timeOk) t else "fire"), item.bounds, item.takeIf { full }, full, fireOk, state,
+                    avatar.takeIf { full }
                 )
             }
             val blocked = entries

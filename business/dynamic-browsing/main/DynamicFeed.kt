@@ -31,8 +31,6 @@ internal data class DynamicFeed(
     val scrollRegion: ScreenBounds?,
     val cards: List<DynamicCard>,
     val shape: FeedShape,
-    val forward: Boolean?,
-    val scrollable: Boolean,
     val loading: Boolean
 ) {
     /** Reconfirm only the selected row in this viewport. Never match a different slot
@@ -114,7 +112,7 @@ internal data class DynamicFeed(
                         it.id("tab_title") && it.kind("TextView") && it.textRead != FieldRead.COMPLETE
                 }) return null
             val tab = tabs.nodes().singleOrNull { candidate ->
-                candidate.kind("ActionBar\$Tab") && candidate.usable() && candidate.clickable &&
+                candidate.kind("ActionBar\$Tab") && candidate.usable() &&
                     !candidate.selected && candidate.nodes().singleOrNull {
                         it.id("tab_title") && it.kind("TextView") && it.text == "附近" &&
                             it.usable() && !it.selected && candidate.bounds.intersect(it.bounds) == it.bounds
@@ -158,18 +156,16 @@ internal data class DynamicFeed(
             }
             val rows = list.children.filter { it.visibleRegion() && it.bounds.intersect(viewport) != null }
                 .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
-            // Only the original projected rows consume clickable text.
-            if (page.partialReason != null && rows.any { row ->
-                    row.nodes().any { it.clickable && it.kind("TextView") && it.textRead != FieldRead.COMPLETE }
-                }) return null
             val cards = rows.mapIndexedNotNull { index, row ->
                 val bounds = row.bounds.intersect(viewport) ?: return@mapIndexedNotNull null
-                if (!row.usable()) return@mapIndexedNotNull null
+                if (!row.usable() || page.partialReason != null && row.nodes().any {
+                        it.clickable && it.kind("TextView") && it.textRead != FieldRead.COMPLETE
+                    }) return@mapIndexedNotNull null
                 val areas = dynamicContentRegions(row).mapNotNull { it.intersect(bounds) }.flatMap(::uncovered)
                     .filter { it.right - it.left > 2 && it.bottom - it.top > 2 }
                 if (areas.isEmpty()) null else DynamicCard(index, bounds, areas.distinct())
             }
-            val scroll = if (list.enabled && list.scrollable)
+            val scroll = if (list.enabled)
                 uncovered(viewport).maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) } else null
             return DynamicFeed(viewport, scroll, cards, FeedShape(viewport, rows.map { it.bounds }, rows.map { row ->
                     row.nodes().fold(1) { hash, node ->
@@ -177,7 +173,6 @@ internal data class DynamicFeed(
                             node.text.takeIf { node.clickable && node.kind("TextView") }).hashCode()
                     }
                 }),
-                list.canScrollForward.takeIf { list.enabled }, list.scrollable && list.enabled,
                 list.nodes().any { it.kind("ProgressBar") && it.visibleRegion() })
         }
 

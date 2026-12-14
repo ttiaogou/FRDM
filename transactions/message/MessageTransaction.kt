@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 /** The authorized target supplies conversation-level arrival evidence only.
- * Local message identity and the unread suffix belong to the shared transaction/data owner. */
+ * Current message scope belongs to the message transaction; durable identities belong to the data owner. */
 class ConversationProof(
     val scope: ConversationScope,
     val directChat: Boolean,
@@ -46,17 +46,7 @@ sealed interface MessageMode {
         val text: String
     ) : MessageMode
 
-    /** Exact count when exposed; otherwise the admitted entry's independently checkable latest preview.
-     * A preview identifies one actual incoming row, never an invented unread count. */
-    class Generated(
-        val unreadCount: Int?,
-        val includeHistory: Boolean,
-        val latestIncomingPreview: String? = null
-    ) : MessageMode {
-        init {
-            require(unreadCount == null || unreadCount > 0)
-        }
-    }
+    class Generated(val includeHistory: Boolean) : MessageMode
 }
 
 class MessageRequest(
@@ -311,25 +301,16 @@ internal fun replyTargets(rows: List<MessageEvidence>): List<MessageEvidence> {
     return rows.filter { it.qualifiedText() != null && it.stableMessageId != null }
 }
 
-/** No text is a normal terminal only for an identified, wholly nontext unread range.
- * An empty range or unsuccessful OCR must not be invented as nontext. */
-internal fun allUnreadNonText(rows: List<MessageEvidence>, unreadCount: Int?): Boolean =
-    rows.isNotEmpty() &&
-        (unreadCount == null || rows.size >= unreadCount) &&
-        rows.all { it.nonReplyMedia }
-
-/** Unknown count is not a license to use the entire history or an arbitrary tail.
- * The admitted list preview must match the actual latest incoming content. */
-internal fun previewIncoming(
+/** The current ordered formal-message suffix is the only fresh reply range.
+ * Without an outgoing boundary, use the entire suffix only if the conversation starts here.
+ * Null means unproved; an empty proved range means no fresh candidates. */
+internal fun currentReplyRange(
     rows: List<MessageEvidence>,
-    preview: String?
-): MessageEvidence? {
-    if (preview.isNullOrBlank()) return null
-    return rows.lastOrNull()?.takeIf {
-        it.direction == Direction.INCOMING &&
-            it.rawText == preview &&
-            (it.qualifiedText() != null || it.kind == Kind.EMOJI)
-    }
+    atStart: Boolean
+): List<MessageEvidence>? {
+    val boundary = rows.indexOfLast { it.direction == Direction.OUTGOING }
+    if (boundary < 0 && !atStart) return null
+    return rows.drop(boundary + 1).takeIf { tail -> tail.all { it.direction == Direction.INCOMING } }
 }
 
 /** Shared, same-page child transaction. No list navigation, main admission, scheduler or new
@@ -387,7 +368,8 @@ internal class MessageTransactionImpl(
     private class Frame(
         val page: PageSnapshot,
         val latest: LatestObservation,
-        val observation: MessageObservation
+        val observation: MessageObservation,
+        val currentRange: List<MessageEvidence>?
     ) {
         val rows get() = latest.rows
         val context get() = latest.context
@@ -445,8 +427,7 @@ internal class MessageTransactionImpl(
         auth: ChildAuthorization,
         taskId: String,
         phase: String,
-        unreadCount: Int? = null,
-        latestIncomingPreview: String? = null,
+        freshIntake: Boolean = false,
         replyRequested: Boolean = false,
         previous: Frame? = null,
         receiptSample: Int? = null,
@@ -523,22 +504,29 @@ internal class MessageTransactionImpl(
                     observed, proof, scope,
                     UUID.randomUUID().toString(), System.currentTimeMillis()
                 ) { bindRejection = it } ?: return@attemptResult bindRejection
-                val previewRow = previewIncoming(raw, latestIncomingPreview)
+                val currentRange = if (freshIntake) currentReplyRange(raw,
+                    proof.structure?.atStart == true && raw.size == observed.rows.size) else null
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_ALIGN"
                 // Initial intake and independent receipt samples have no admitted
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.
-                val evidence = data.reconcileLatest(scope, raw, unreadCount, previewRow?.rowIndex,
-                    replyRequested, admitted, taskId.takeIf { replyRequested })
+                val evidence = data.reconcileLatest(scope, raw,
+                    replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
+                    replyRequested = replyRequested, admitted = admitted,
+                    replyTaskId = taskId.takeIf { replyRequested })
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
                 // A saved result remains data even when its page is subsequently
-                // invalidated. Do not reuse unread selection or receipt evidence
+                // invalidated. Do not reuse reply selection or receipt evidence
                 // as an independent confirmation of another sample.
                 if (!replyRequested && receiptSample == null) admitted = evidence
-                fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current, null)
+                fact?.invoke(when {
+                    evidence.reused -> "FRAME_MESSAGES_REUSED"
+                    evidence.rows.any { it.stableMessageId == null } || evidence.rows.isEmpty() -> "FRAME_CURRENT_ONLY"
+                    else -> "FRAME_MESSAGES_ALIGNED"
+                }, number, current, null)
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
                 fact?.invoke("FRAME_READY", number, current, null)
-                return Frame(current, evidence, observed)
+                return Frame(current, evidence, observed, currentRange)
             }
             fact?.invoke(rejection, number, page, null)
             if (attempt < 2) pause()
@@ -631,21 +619,22 @@ internal class MessageTransactionImpl(
                         existing.segments.count { it.state == SegmentState.CONFIRMED })
                 val generated = (request.mode as? MessageMode.Generated)
                     ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
-                val freshIntake = existing == null && continuedTaskId == null && !request.resumeOnly
-                val unread = generated?.unreadCount?.takeIf { freshIntake }
-                val preview = generated?.latestIncomingPreview?.takeIf { freshIntake && unread == null }
+                val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
                 val initial = frame(auth, taskId,
                     if (existing?.state == TaskState.FAILED) "DRAFT_RECOVERY" else "INITIAL",
-                    unread, preview, replyRequested = generated != null)
+                    freshIntake = freshIntake, replyRequested = generated != null)
                     ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
-                // A positively classified nontext-only visit needs neither composer nor AI.
+                // A proved empty/nontext current range is normal, not missing unread text.
+                // Existing obligations keep their original recovery/settlement path.
                 if (generated != null && existing == null &&
-                    (allUnreadNonText(initial.replyRows, unread) || initial.replySettled && replyTargets(initial.replyRows).isEmpty())
+                    (initial.replySettled && replyTargets(initial.replyRows).isEmpty() ||
+                        freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
+                        initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
                 ) {
                     if (!active(auth) || !runtime.isPageCurrent(auth, initial.page))
                         return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
                     return@execution MessageResult(MessageOutcome.NO_REPLY,
-                        if (initial.replySettled) "REPLY_RANGE_SETTLED" else "UNREAD_NON_TEXT_ONLY")
+                        if (initial.replySettled) "REPLY_RANGE_SETTLED" else "CURRENT_RANGE_NO_TEXT")
                 }
                 val mode = request.mode
                 // A new fixed reply retains its original composer gate. Saved
@@ -659,8 +648,16 @@ internal class MessageTransactionImpl(
                         is MessageMode.Fixed -> emptyList()
                         is MessageMode.Generated -> {
                             val selected = replyTargets(initial.replyRows)
+                            if (selected.isEmpty() &&
+                                initial.currentRange?.any { it.qualifiedText() != null } == true &&
+                                initial.rows.any { it.stableMessageId == null })
+                                return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
                             if (selected.isEmpty())
-                                return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_UNREAD_TEXT_NOT_PROVEN")
+                                return@execution MessageResult(MessageOutcome.RETRYABLE, when {
+                                    freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
+                                    initial.currentRange?.any { it.qualifiedText() != null } == true -> "CONTEXT_NOT_CURRENT"
+                                    else -> "CURRENT_TEXT_NOT_PROVEN"
+                                })
                             val selectedTargets = selected.map {
                                 BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision)
                             }
@@ -930,9 +927,9 @@ internal class MessageTransactionImpl(
             // owns its result and fault declaration; send verification reports at its boundary.
             val pageNature = when (result.reason) {
                 "BEFORE_INPUT_UNAVAILABLE", "CONVERSATION_CHANGED", "BEFORE_SEND_UNAVAILABLE",
-                "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE" -> RuntimeFactNature.NORMAL
+                "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE", "CURRENT_REPLY_RANGE_UNPROVEN" -> RuntimeFactNature.NORMAL
                 "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN",
-                "LATEST_UNREAD_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
+                "CURRENT_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
                 "SEND_CONTROL_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED",
                 "READ_ONLY_RECOVERY_UNCONFIRMED" -> RuntimeFactNature.ANOMALY
                 else -> null

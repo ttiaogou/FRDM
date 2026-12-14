@@ -45,12 +45,12 @@ class PublicTransactionTest {
         selected = selected, canScrollForward = forward, canScrollBackward = backward)
     private fun page(root: NodeSnapshot) = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
         WindowSnapshot(1, MOMO, 1, screen, true, true), 1, root, 1)
-    private fun profile(vararg fields: NodeSnapshot): PageSnapshot {
+    private fun profile(vararg fields: NodeSnapshot, scroll: Boolean = true): PageSnapshot {
         val back = node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
         val header = node("collapsingToolbarLayout", "FrameLayout", children = listOf(
             node("toolbar_id", "ViewGroup", children = listOf(node("rl_toolbar", "RelativeLayout", children = listOf(back))))))
         val bar = node("appbar_layout", "LinearLayout", children = listOf(header, node("tabs", "HorizontalScrollView")))
-        val list = node("", "RecyclerView", ScreenBounds(0, 240, 400, 800), scroll = true,
+        val list = node("", "RecyclerView", ScreenBounds(0, 240, 400, 800), scroll = scroll,
             children = fields.toList())
         val root = node("root_layout", "ViewGroup", children = listOf(bar,
             node("pagertabcontent", "ViewPager", children = listOf(list))))
@@ -71,9 +71,9 @@ class PublicTransactionTest {
     }
 
     @Test fun profileEntryUsesOwnedListAvatarWithoutConversationMessages() {
-        val avatar = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 210, 60, 260), click = true)
+        val avatar = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 210, 60, 260))
         val other = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 310, 60, 360), click = true)
-        val row = node("item_layout", "FrameLayout", ScreenBounds(0, 200, 400, 280), click = true,
+        val row = node("item_layout", "FrameLayout", ScreenBounds(0, 200, 400, 280),
             children = listOf(avatar))
         val otherRow = node("item_layout", "FrameLayout", ScreenBounds(0, 300, 400, 380), click = true,
             children = listOf(other))
@@ -145,6 +145,7 @@ class PublicTransactionTest {
         val surface = checkNotNull(profileSurface(profile(fixed)))
         assertNull(profileId(surface).value)
         assertEquals(ScreenBounds(0, 240, 400, 620), profileViewport(surface))
+        assertEquals(profileViewport(surface), profileViewport(checkNotNull(profileSurface(profile(fixed, scroll = false)))))
         assertNull(profileSurface(page(node("pagertabcontent", "ViewPager"))))
     }
 
@@ -155,13 +156,13 @@ class PublicTransactionTest {
         val flattened = page(node("", "FrameLayout", children = listOf(
             node("appbar_layout", "LinearLayout"),
             node("tabs", "HorizontalScrollView"),
-            node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
+            node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60))
         )))
         assertNotNull(profileSurface(flattened))
         assertEquals(ScreenBounds(10, 10, 50, 60), profileBackControl(checkNotNull(PageTree.read(flattened))))
         val wrong = node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
         assertNull(profileBackControl(checkNotNull(PageTree.read(page(node("", "FrameLayout", children = listOf(wrong)))))))
-        val button = node("", "ImageButton", ScreenBounds(10, 10, 50, 60), click = true)
+        val button = node("", "ImageButton", ScreenBounds(10, 10, 50, 60))
         val chat = page(node("appbar_id", "FrameLayout", children = listOf(
             node("toolbar_id", "ViewGroup", children = listOf(button)))))
         assertEquals(button.bounds, chatBackControl(checkNotNull(PageTree.read(chat))))
@@ -779,6 +780,36 @@ class PublicTransactionTest {
         assertEquals(2, sideCalls)
     }
 
+    @Test fun unsubmittedReturnReusesCurrentDestinationOnlyAsFirstSample() {
+        val destination = page(node("", "FrameLayout", children = listOf(
+            node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标"),
+            node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true)
+        ))).copy(version = 1, capturedAtMillis = 600)
+        val next = destination.copy(version = 2, capturedAtMillis = 1100)
+        fun confirm(samples: List<PageSnapshot>) = navigationSamples(samples) { nav, auth ->
+            val step = ActionStep()
+            val returned = nav.returnToComponent(auth, step, { profileSurface(it) != null }, { chatSurface(it) != null }) {
+                error("A destination sample must never locate or dispatch a return")
+            }
+            assertFalse(step.submitted)
+            returned
+        }
+        val (arrived, reads) = confirm(listOf(destination, next, next.copy(version = 3, capturedAtMillis = 1700)))
+        assertSame(next, arrived)
+        assertEquals("Existing first sample and one independent confirmation", 2, reads)
+        for (samples in listOf(
+            listOf(destination),
+            listOf(destination, next.copy(version = destination.version)),
+            listOf(destination, next.copy(capturedAtMillis = 1099)),
+            listOf(destination, next.copy(window = next.window.copy(windowId = next.window.windowId + 1))),
+            listOf(destination, next.copy(connectionGeneration = next.connectionGeneration + 1))
+        )) {
+            val (unconfirmed, attempts) = confirm(samples)
+            assertNull(unconfirmed)
+            assertEquals("Existing first sample and at most five confirmation reads", 6, attempts)
+        }
+    }
+
     @Test fun reservedReturnAcceptsStableDestinationWithoutAnotherDispatch() {
         val source = profile().copy(version = 1, capturedAtMillis = 600)
         val destination = page(node("", "FrameLayout", children = listOf(
@@ -881,7 +912,6 @@ class PublicTransactionTest {
                 override fun cancel(id: String) = false
                 override fun close() = Unit
             }
-            val observed = AtomicReference<PageSnapshot?>()
             val admitted = java.util.concurrent.atomic.AtomicReference<OperationLease?>()
             val parent = object : RuntimeBusiness {
                 override val id = "root"
@@ -890,20 +920,19 @@ class PublicTransactionTest {
                     admitted.compareAndSet(null, lease)
                     return null
                 }
-                override fun onPage(snapshot: PageSnapshot) { observed.set(snapshot) }
             }
             val child = object : RuntimeTransaction {
                 override val id = "returning-profile"
-                override fun onPage(snapshot: PageSnapshot) = Unit
                 override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
             }
             runtime.bindGestureHost(1, api)
             assertTrue(runtime.register(parent))
             runtime.start()
             val deadline = System.nanoTime() + 5_000_000_000L
-            while ((observed.get() == null || admitted.get() == null) && System.nanoTime() < deadline) Thread.sleep(10)
+            while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val root = checkNotNull(admitted.get())
-            val auth = checkNotNull(runtime.authorizeChild(root, checkNotNull(observed.get()).version, child) { _, _ -> })
+            val existing = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
+            val auth = checkNotNull(runtime.authorizeChild(root, existing.version, child) { _, _ -> })
             val from: (PageSnapshot) -> Boolean = { profileSurface(it) != null }
             val to: (PageSnapshot) -> Boolean = { chatSurface(it) != null }
             val current = checkNotNull(nav.read(auth, from))
@@ -1201,7 +1230,6 @@ class PublicTransactionTest {
         }
         PublicRuntimeImpl(source).use { runtime ->
             val admitted = AtomicReference<OperationLease?>()
-            val observed = AtomicReference<PageSnapshot?>()
             val parent = object : RuntimeBusiness {
                 override val id = "follow-up-parent"
                 override val needsPageText = true
@@ -1210,7 +1238,6 @@ class PublicTransactionTest {
                     admitted.compareAndSet(null, lease)
                     return null
                 }
-                override fun onPage(snapshot: PageSnapshot) { observed.set(snapshot) }
             }
             val requests = mutableListOf<GestureIntentRequest>()
             val host = object : GestureApi {
@@ -1237,7 +1264,7 @@ class PublicTransactionTest {
             assertTrue(runtime.register(parent))
             runtime.start()
             val deadline = System.nanoTime() + 5_000_000_000L
-            while ((admitted.get() == null || observed.get() == null) && System.nanoTime() < deadline) Thread.sleep(10)
+            while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val lease = checkNotNull(admitted.get())
             val child = create(runtime)
             val consumed = mutableListOf<ChildResult>()
@@ -1302,7 +1329,8 @@ class PublicTransactionTest {
                     { error("No message child") }, it)
             }
             val conversationAuth = conversation?.let {
-                checkNotNull(runtime.authorizeChild(lease, checkNotNull(observed.get()).version, it) { _, _ ->
+                val existing = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
+                checkNotNull(runtime.authorizeChild(lease, existing.version, it) { _, _ ->
                     error("This boundary test does not execute the outer conversation return")
                 })
             }
@@ -1420,14 +1448,14 @@ class PublicTransactionTest {
     }
 
     @Test fun interceptionFiveActionsReturnAndAlreadyOnNeverToggles() {
-        val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(330, 10, 390, 70), click = true)
+        val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(330, 10, 390, 70))
         val title = node("chat_user_name", "TextView", ScreenBounds(100, 10, 300, 70), "目标")
         val chat = page(node("", "FrameLayout", children = listOf(title, avatar)))
         val missingAvatar = page(node("", "FrameLayout", children = listOf(title)))
         val back = node("", "ImageButton", ScreenBounds(10, 15, 60, 65), click = true)
         fun settings(on: Boolean, hasBack: Boolean = true) = page(node("", "FrameLayout", children = listOf(
             node("", "LinearLayout", ScreenBounds(0, 0, 400, 80), children = if (hasBack) listOf(back) else emptyList()),
-            node("setting_layout_harass", "LinearLayout", ScreenBounds(0, 200, 400, 280), click = true,
+            node("setting_layout_harass", "LinearLayout", ScreenBounds(0, 200, 400, 280),
                 children = listOf(node("tv_harass_status", "TextView", ScreenBounds(280, 210, 380, 260),
                     if (on) "已开启" else "")))))).let { it.copy(window = it.window.copy(windowId = 2)) }
         val popupTitle = node("tv_title", "TextView", ScreenBounds(0, 400, 400, 450), "拦截消息")
@@ -1480,7 +1508,7 @@ class PublicTransactionTest {
     }
 
     @Test fun imageFiveActionsReserveBeforeSendAndReturnOnlyProvenResult() {
-        val entry = node("message_btn_selectpic", "ImageView", ScreenBounds(310, 720, 380, 780), click = true)
+        val entry = node("message_btn_selectpic", "ImageView", ScreenBounds(310, 720, 380, 780))
         val title = node("chat_user_name", "TextView", ScreenBounds(100, 10, 300, 70), "目标")
         fun raw(id: String, type: String, bounds: ScreenBounds, children: List<NodeSnapshot> = emptyList(),
                 click: Boolean = false, row: Int? = null, focus: Boolean? = null, action: Boolean? = null) =
