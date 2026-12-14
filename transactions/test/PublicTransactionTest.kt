@@ -882,7 +882,6 @@ class PublicTransactionTest {
                 override fun cancel(id: String) = false
                 override fun close() = Unit
             }
-            val observed = AtomicReference<PageSnapshot?>()
             val admitted = java.util.concurrent.atomic.AtomicReference<OperationLease?>()
             val parent = object : RuntimeBusiness {
                 override val id = "root"
@@ -891,20 +890,19 @@ class PublicTransactionTest {
                     admitted.compareAndSet(null, lease)
                     return null
                 }
-                override fun onPage(snapshot: PageSnapshot) { observed.set(snapshot) }
             }
             val child = object : RuntimeTransaction {
                 override val id = "returning-profile"
-                override fun onPage(snapshot: PageSnapshot) = Unit
                 override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
             }
             runtime.bindGestureHost(1, api)
             assertTrue(runtime.register(parent))
             runtime.start()
             val deadline = System.nanoTime() + 5_000_000_000L
-            while ((observed.get() == null || admitted.get() == null) && System.nanoTime() < deadline) Thread.sleep(10)
+            while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val root = checkNotNull(admitted.get())
-            val auth = checkNotNull(runtime.authorizeChild(root, checkNotNull(observed.get()).version, child) { _, _ -> })
+            val existing = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
+            val auth = checkNotNull(runtime.authorizeChild(root, existing.version, child) { _, _ -> })
             val from: (PageSnapshot) -> Boolean = { profileSurface(it) != null }
             val to: (PageSnapshot) -> Boolean = { chatSurface(it) != null }
             val current = checkNotNull(nav.read(auth, from))
@@ -1202,7 +1200,6 @@ class PublicTransactionTest {
         }
         PublicRuntimeImpl(source).use { runtime ->
             val admitted = AtomicReference<OperationLease?>()
-            val observed = AtomicReference<PageSnapshot?>()
             val parent = object : RuntimeBusiness {
                 override val id = "follow-up-parent"
                 override val needsPageText = true
@@ -1211,7 +1208,6 @@ class PublicTransactionTest {
                     admitted.compareAndSet(null, lease)
                     return null
                 }
-                override fun onPage(snapshot: PageSnapshot) { observed.set(snapshot) }
             }
             val requests = mutableListOf<GestureIntentRequest>()
             val host = object : GestureApi {
@@ -1238,7 +1234,7 @@ class PublicTransactionTest {
             assertTrue(runtime.register(parent))
             runtime.start()
             val deadline = System.nanoTime() + 5_000_000_000L
-            while ((admitted.get() == null || observed.get() == null) && System.nanoTime() < deadline) Thread.sleep(10)
+            while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val lease = checkNotNull(admitted.get())
             val child = create(runtime)
             val consumed = mutableListOf<ChildResult>()
@@ -1303,7 +1299,8 @@ class PublicTransactionTest {
                     { error("No message child") }, it)
             }
             val conversationAuth = conversation?.let {
-                checkNotNull(runtime.authorizeChild(lease, checkNotNull(observed.get()).version, it) { _, _ ->
+                val existing = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
+                checkNotNull(runtime.authorizeChild(lease, existing.version, it) { _, _ ->
                     error("This boundary test does not execute the outer conversation return")
                 })
             }

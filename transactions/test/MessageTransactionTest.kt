@@ -220,7 +220,6 @@ class MessageTransactionTest {
             type.classLoader, arrayOf(type)
         ) { _, method, _ -> error("Unexpected dependency access: " + method.name) })
         PublicRuntimeImpl(source).use { runtime ->
-            val pageSeen = AtomicReference<PageSnapshot?>()
             val admitted = AtomicReference<OperationLease?>()
             val root = object : RuntimeBusiness {
                 override val id = "generation-root"
@@ -229,7 +228,6 @@ class MessageTransactionTest {
                     admitted.compareAndSet(null, lease)
                     return null
                 }
-                override fun onPage(snapshot: PageSnapshot) { pageSeen.set(snapshot) }
             }
             // Script only the transaction's refresh results; real runtime owns authorization.
             val reads = java.util.ArrayDeque<AccessibilityReadResult<PageSnapshot>>()
@@ -262,10 +260,12 @@ class MessageTransactionTest {
             assertTrue(runtime.register(root))
             runtime.start()
             val deadline = System.nanoTime() + 5_000_000_000L
-            while ((pageSeen.get() == null || admitted.get() == null) && System.nanoTime() < deadline)
+            while (admitted.get() == null && System.nanoTime() < deadline)
                 Thread.sleep(10)
-            val auth = checkNotNull(runtime.authorizeChild(checkNotNull(admitted.get()),
-                checkNotNull(pageSeen.get()).version, transaction) { _, _ -> })
+            val parent = checkNotNull(admitted.get())
+            val current = checkNotNull(pageOrNull(runtime.requestPage(parent, PageDemand.Existing)))
+            val auth = checkNotNull(runtime.authorizeChild(parent,
+                current.version, transaction) { _, _ -> })
             val before = (runtime.requestPage(auth, PageDemand.Independent()) as AccessibilityReadResult.Success).value
             val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")), setOf(0))
             assertTrue(request.isCurrent())
