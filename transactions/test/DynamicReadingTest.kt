@@ -88,13 +88,38 @@ class DynamicReadingTest {
         check(DynamicReadingPage.read(manySample.copy(version = 2)) == many)
         check(many.kind == ReadingKind.ORDINARY && !many.bottom && many.commentCount == 51)
         check(many.images == 9 && many.body.isNotEmpty() && many.body.any { it.text == null })
+        val unmarked = fixture("detail-many").transform { node ->
+            if (node.isList()) node.copyNode(scrollable = false, forward = false) else node
+        }
+        check(many.viewport != null)
+        check(DynamicReadingPage.read(snapshot(unmarked)) == many)
+        val disabled = unmarked.transform { node ->
+            if (node.isList()) node.copyNode(enabled = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(disabled))?.let {
+            it.kind == ReadingKind.ORDINARY && !it.bottom && it.viewport == null
+        } == true)
         val text = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-text"))))
         check(text.kind == ReadingKind.ORDINARY && text.commentCount == 131)
         val scrolled = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-scrolled"))))
         check(scrolled.kind == ReadingKind.ORDINARY && !scrolled.bottom)
         val bottom = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-bottom"))))
         check(bottom.kind == ReadingKind.ORDINARY && bottom.bottom && bottom.close == scrolled.close)
+        for (name in listOf("detail-empty", "detail-few", "detail-bottom")) {
+            val marked = fixture(name).transform { node ->
+                if (node.isList()) node.copyNode(forward = true, scrollable = false) else node
+            }
+            check(DynamicReadingPage.read(snapshot(marked))?.bottom == true)
+        }
         check(many.close == ScreenBounds(30, 72, 92, 144))
+        val unmarkedClose = fixture("detail-many").transform { node ->
+            if (node.bounds == many.close) node.copyNode(clickable = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(unmarkedClose)) == many)
+        val protectedClose = unmarkedClose.transform { node ->
+            if (node.bounds == many.close) node.copyNode(editable = true) else node
+        }
+        check(DynamicReadingPage.read(snapshot(protectedClose)) == many.copy(close = null))
         check(DynamicReadingPage.read(snapshot(fixture("feed"))) == null)
     }
 
@@ -102,6 +127,15 @@ class DynamicReadingTest {
         val image = checkNotNull(DynamicReadingPage.read(snapshot(fixture("image-rich"))))
         check(image.kind == ReadingKind.IMAGE && image.position?.current == 8 && image.position?.total == 9)
         check(image.commentCount == 129 && image.commentControl != null)
+        val unmarkedImage = fixture("image-rich").transform { node ->
+            when (node.viewId?.substringAfterLast('/')) {
+                "viewpager" -> node.copyNode(scrollable = false, forward = false)
+                "include_feed_img_close", "include_feed_comment_container" -> node.copyNode(clickable = false)
+                else -> node
+            }
+        }
+        check(image.viewport != null)
+        check(DynamicReadingPage.read(snapshot(unmarkedImage)) == image)
         val empty = checkNotNull(DynamicReadingPage.read(snapshot(fixture("image-empty"))))
         check(empty.kind == ReadingKind.IMAGE && empty.commentCount == 0)
         val single = fixture("image-empty").transform {
@@ -112,6 +146,22 @@ class DynamicReadingTest {
         check(comments.kind == ReadingKind.IMAGE_COMMENTS && comments.close == image.close)
         check(comments.comments.isNotEmpty() && comments.commentCount == 129 && comments.commentControl == null)
         check((comments.viewport?.bottom ?: 1600) <= 1469)
+        val unmarkedComments = fixture("image-comments").transform { node ->
+            if (node.viewId?.endsWith("/list_view_feed_comment") == true)
+                node.copyNode(scrollable = false) else node
+        }
+        check(comments.viewport != null && !comments.bottom)
+        check(DynamicReadingPage.read(snapshot(unmarkedComments)) == comments)
+        val boundary = unmarkedComments.transform { node ->
+            if (node.viewId?.endsWith("/list_view_feed_comment") == true)
+                node.copyNode(forward = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(boundary)) == comments.copy(bottom = true))
+        val disabledComments = unmarkedComments.transform { node ->
+            if (node.viewId?.endsWith("/list_view_feed_comment") == true)
+                node.copyNode(enabled = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(disabledComments))?.viewport == null)
         check(comments.comments.all { it.text == null && it.bounds.bottom <= 1469 })
         val redacted = fixture("image-comments").transform {
             if (it.editable) it.copyNode(text = null) else it
@@ -128,6 +178,14 @@ class DynamicReadingTest {
         val video = checkNotNull(DynamicReadingPage.read(snapshot(fixture("video"))))
         check(video.kind == ReadingKind.VIDEO && video.close == ScreenBounds(30, 70, 102, 142))
         check(video.viewport == null && video.body.isEmpty())
+        val unmarkedVideo = fixture("video").transform { node ->
+            if (node.bounds == video.close) node.copyNode(clickable = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(unmarkedVideo)) == video)
+        val disabledVideo = unmarkedVideo.transform { node ->
+            if (node.bounds == video.close) node.copyNode(enabled = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(disabledVideo)) == video.copy(close = null))
     }
 
     @Test fun detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers() {
