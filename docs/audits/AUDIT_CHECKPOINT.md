@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 独立去中心化｜02 纯节点解析直接事实接线（候选，未验收）
+
+- 基线 `8be94ea1505c1462158969c674adc7e8916ff8fa`。原10个纯节点解析文件（DynamicFeed、NearbyPage、Inbox、GreetingList、MomoMessages、DynamicReadingPage、ImageSendEvidence、MomoComposer、MessageInbox、PageTree）直接改用 `com.freedom.accessibility.api.PageSnapshot`，原窗口、节点、局部完整性、结构、方向、几何、发送回读判定保持原样。9个文件仅替换导入；MomoMessages 的消息观测身份改用真实样本版本、请求开始的连接/配置/窗口修订、实际窗口及采样时间。配套修改现有 MessageParser 原生入口与 MessageObservationId，删除其旧中央运行代次字段，不伪造代次，不引入替代类型、采集、缓存或调度。
+- 消息 OCR 的旧 CaptureRuntime/OperationAuthorization 及旧代次比较仍在待接线范围，现阶段不可编译；真实调用事务必须闭合停止/跨任务隔离后才准入旧证据复用，不能把平台连接代次当任务代次。旧 OCR 断言、跨任务反例和八个混合测试文件保持，不删除或跳过有效保护。其余执行调用者、首样本/事件消费、既有 accessibility 编译缺口仍待独立接线。原架构门禁、Gradle、测试登记不改。仅静态差异核验，完整编译/CI PENDING，真机 NOT_RUN，不核销、不交付、不合入 main。
+
 ## 独立去中心化｜01 无障碍事实读取与事件更新（候选，未验收）
 
 - 起点 `f67557b886194b8bf445bb43776bea4ddd75595d`，新分支 audit/runtime-direct-decoupling-20261214。施工三个最已写入 AGENTS.md 及00分片：最短调用链、最短完整闭环、最小必要前置。

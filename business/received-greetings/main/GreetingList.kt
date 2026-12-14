@@ -6,7 +6,7 @@ import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 
 private const val MOMO = "com.immomo.momo"
 private fun NodeSnapshot.id(id: String) = viewId == "$MOMO:id/$id"

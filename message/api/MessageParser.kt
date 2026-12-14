@@ -7,7 +7,7 @@ import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.OperationAuthorization
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 
 enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
 
@@ -46,7 +46,6 @@ enum class ObservationStatus { COMPLETE, PARTIAL, OCR_REQUIRED, NOT_CHAT, NO_UNI
 
 /** Scope identifies one detached observation, not a permanent conversation identity. */
 data class MessageObservationId(
-    val generation: Long,
     val version: Long,
     val connection: Long,
     val configuration: Long,
@@ -181,7 +180,7 @@ class ChatPageStructure internal constructor(
 }
 
 /** Read-only shared entry for the current Momo implementation.
- * Caller supplies the actual authorized runtime observation, with page text opted in when needed.
+ * Caller supplies actual detached accessibility facts, with page text opted in when needed.
  * Does not acquire fresh platform nodes, control a transaction, identify a permanent contact,
  * decide a reply, or invoke a send. */
 object MessageParser {

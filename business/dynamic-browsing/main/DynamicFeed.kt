@@ -4,7 +4,7 @@ import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.transactions.dynamic.dynamicContentRegions
 import com.freedom.transactions.dynamic.dynamicObstacles
 import com.freedom.transactions.dynamic.valid

@@ -2,7 +2,7 @@ package com.freedom.business.privatemessages
 
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.page.messageInboxWorkspace

@@ -6,7 +6,7 @@ import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -159,8 +159,9 @@ internal object MomoMessages {
 
     private fun parse(page: PageSnapshot, scanned: Scan?): MessageObservation {
         val observation = MessageObservationId(
-            page.generation.value, page.version, page.connectionGeneration,
-            page.configurationGeneration, page.window.windowId, page.windowRevision, page.capturedAtMillis
+            page.version, page.sampledStatus.connectionGeneration,
+            page.sampledStatus.configurationGeneration, page.window.windowId,
+            page.sampledStatus.windowRevision, page.capturedAtMillis
         )
 
         fun result(

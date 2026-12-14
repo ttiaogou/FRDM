@@ -1,7 +1,7 @@
 package com.freedom.transactions.page
 
 import com.freedom.accessibility.api.*
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 
 /** Detached current-page tree, never a live platform node. */
 internal const val MOMO = "com.immomo.momo"
