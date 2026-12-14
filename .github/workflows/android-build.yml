@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, audit/minimal-preconditions-s01-20261214]
+    branches: [main, audit/minimal-preconditions-s01-20261214, audit/second-conversation-reply-20261214]
   workflow_dispatch:
 
 permissions:
