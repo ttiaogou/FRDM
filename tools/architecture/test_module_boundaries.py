@@ -142,7 +142,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Production source outside approved module"):
             verify.module_graph_boundary(self.root, ["Rogue.kt"])
 
-    def test_greetings_parser_cannot_own_execution_or_leak_into_runtime(self):
+    def test_greetings_parser_cannot_own_execution_or_leak_into_other_modules(self):
         module = self.root / "business/received-greetings"
         names = ("main/GreetingList.kt", "main/GreetingConfiguration.kt", "main/ReceivedGreetingsBusiness.kt",
                  "test/GreetingListTest.kt", "test/GreetingConfigurationTest.kt",
@@ -152,29 +152,29 @@ class ModuleBoundariesTest(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text("package com.freedom.business.receivedgreetings\n", encoding="utf-8")
         main = module / "main/ReceivedGreetingsBusiness.kt"
-        main.write_text("fun createReceivedGreetingsBusiness(): RuntimeBusiness = TODO()\ninternal class ReceivedGreetingsBusiness {}", encoding="utf-8")
+        main.write_text("internal class ReceivedGreetingsBusiness {}", encoding="utf-8")
         parser = module / names[0]
         verify.received_greetings_boundary(self.root, [])
-        for source in ("val x: PublicRuntime", "runtime.submitAction(auth, version, request)",
+        for source in ("val x: GestureEngine", "val x: ConversationReplies",
                        "import android.content.SharedPreferences"):
             parser.write_text(source, encoding="utf-8")
             with self.subTest(source=source), self.assertRaises(AssertionError):
                 verify.received_greetings_boundary(self.root, [])
         parser.write_text("internal class GreetingList {}", encoding="utf-8")
         original = main.read_text(encoding="utf-8")
-        for source in ("val x: ConversationReplies", "import com.freedom.business.privatemessages.createPrivateMessagesBusiness", "runtime.completeChild(auth, version, result)"):
+        for source in ("val x: ConversationReplies", "import com.freedom.business.privatemessages.createPrivateMessagesBusiness", "val x: GestureEngine"):
             main.write_text(original + "\n" + source, encoding="utf-8")
             with self.subTest(source=source), self.assertRaises(AssertionError):
                 verify.received_greetings_boundary(self.root, [])
         main.write_text(original, encoding="utf-8")
-        bypass = self.root / "runtime/Bypass.kt"
+        bypass = self.root / "message/Bypass.kt"
         bypass.parent.mkdir()
         bypass.write_text("val x: GreetingList", encoding="utf-8")
         with self.assertRaises(AssertionError):
-            verify.received_greetings_boundary(self.root, ["runtime/Bypass.kt"])
+            verify.received_greetings_boundary(self.root, ["message/Bypass.kt"])
 
     def test_public_contracts_cannot_expand_outside_existing_entrypoints(self):
-        for path in ("accessibility/api/AccessibilityTypes.kt", "runtime/api/RuntimeTypes.kt",
+        for path in ("accessibility/api/AccessibilityTypes.kt",
                      "ai/api/AiModels.kt", "conversation/api/ConversationData.kt", "observation/event/ObservationEvent.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrManager.kt", "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt",
                      "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt",
@@ -236,7 +236,6 @@ class ModuleBoundariesTest(unittest.TestCase):
             "import com.freedom.accessibility.service.FreedomAccessibilityService",
             "AccessibilityAccess.installGestureHost { service, generation -> resource }",
             "AndroidGestureSystem.create(service, guard)",
-            "runtime.bindGestureHost(generation, engine)",
         ):
             with self.subTest(source=source):
                 candidate.write_text(source, encoding="utf-8")
@@ -299,7 +298,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             (home, "val access: AccessibilityClient = client"),
             (home, "val nodes = access.nodeSnapshot(window)"),
             ("business/example/Bypass.kt", "val access = AccessibilityAccess.controls(context)"),
-            ("runtime/control/Other.kt", "val access: AccessibilityControl = controls"),
+            ("transactions/Other.kt", "val access: AccessibilityControl = controls"),
             ("business/example/Bypass.kt", "val api: GestureApi"),
             ("app/src/main/Bypass.kt", "val guard: GestureRequestGuard"),
         ):
@@ -346,7 +345,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             verify.assert_accessibility_manifest(manifest(declaration), expected=False)
 
-    def test_accessibility_editor_allows_only_exact_text_write_and_runtime_owner(self):
+    def test_accessibility_editor_allows_only_exact_text_write_and_platform_owner(self):
         query = "accessibility/query/WindowQuery.kt"
         candidate = self.root / query
         candidate.parent.mkdir(parents=True, exist_ok=True)
@@ -370,7 +369,6 @@ class ModuleBoundariesTest(unittest.TestCase):
         candidate = self.root / outside
         candidate.parent.mkdir(parents=True, exist_ok=True)
         for source in ("client.accessEditor(window, target, op, guard)",
-                       "runtime.operateEditor(auth, page, target, op)",
                        "val guard = EditorDispatchGuard { it() }",
                        "val action = ACTION_SET_TEXT"):
             with self.subTest(source=source):
@@ -388,7 +386,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         for path in (api, parser, tests, visual, separation):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.message", encoding="utf-8")
-        (module / "build.gradle.kts").write_text('dependencies { implementation(project(":runtime")); implementation(project(":accessibility")); implementation(project(":ocr")) }', encoding="utf-8")
+        (module / "build.gradle.kts").write_text('dependencies { implementation(project(":accessibility")); implementation(project(":ocr")) }', encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":message")', encoding="utf-8")
         (self.root / "app").mkdir()
         (self.root / "app/build.gradle").write_text("implementation project(':message')", encoding="utf-8")
@@ -542,7 +540,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             runCatching { preflight(correlationId = requestId) }
         }
     }""",
-            verify.RUNTIME_HOST: "internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)",
+            verify.APP_HOST: "internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)",
             "app/src/main/java/com/freedom/MainActivity.kt": """    override fun onResume() {
         (application as FreedomApplication).prepareOcrAtStartup(this)
     }""",
@@ -650,13 +648,12 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "OCR recognition must not depend on business page state"):
             verify.ocr_module_boundaries(self.root)
 
-    def test_screenshot_uses_existing_platform_and_runtime_authority(self):
+    def test_screenshot_uses_existing_platform_owner(self):
         path = self.root / "app/src/main/ForbiddenCapture.kt"
         path.parent.mkdir(parents=True, exist_ok=True)
         for call in ("service.takeScreenshot(0, executor, callback)",
                      "service.takeScreenshotOfWindow(id, executor, callback)",
-                     "client.captureWindow(window, scope, region, guard)",
-                     "runtime.capturePage(auth, page, bounds)"):
+                     "client.captureWindow(window, scope, region, guard)"):
             path.write_text(call, encoding="utf-8")
             with self.subTest(call=call):
                 with self.assertRaises(AssertionError):
@@ -708,9 +705,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertIn("context.priorWindow == window", fault)
         self.assertIn("context.pageVersion?.takeIf", fault)
         host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
-        runtime = (root / "runtime/control/PublicRuntimeImpl.kt").read_text(encoding="utf-8")
         self.assertNotIn("observationSceneContext", host)
-        self.assertNotIn("observationSceneContext", runtime)
         self.assertNotIn("ORIGIN_ENDED", host)
         self.assertNotIn("originCurrent", host)
         reader = (root / "accessibility/screenshot/ScreenshotCapture.kt").read_text(encoding="utf-8")
@@ -776,32 +771,21 @@ class ModuleBoundariesTest(unittest.TestCase):
             path = module / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.transactions.message", encoding="utf-8")
-        dependencies = (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading")
+        dependencies = (":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading")
         (module / "build.gradle.kts").write_text("\n".join('implementation(project("%s"))' % x for x in dependencies), encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":transactions")', encoding="utf-8")
         (self.root / "app").mkdir()
         (self.root / "app/build.gradle").write_text("implementation project(':transactions')", encoding="utf-8")
         verify.transaction_boundary(self.root)
         path = module / "message/MessageTransaction.kt"
-        for source in ("import com.freedom.ai.generation.AiHttp", "runtime.requestAdmission(id)",
-                       "runtime.authorizeChild(parent, version, child, callback)", "val storage = ConversationData(context)",
-                       "val engine = GestureEngine()", "runtime.operateEditor(auth, page, target, op)",
-                       "import com.freedom.transactions.navigation.Navigation", "runtime.submitAction(auth, version, request)"):
+        for source in ("import com.freedom.ai.generation.AiHttp", "val storage = ConversationData(context)",
+                       "val engine = GestureEngine()", "client.operateEditor(window, target, op)",
+                       "import com.freedom.transactions.navigation.Navigation", "service.dispatchGesture(gesture)"):
             path.write_text(source, encoding="utf-8")
             with self.subTest(source=source):
                 with self.assertRaises(AssertionError):
                     verify.transaction_boundary(self.root)
         path.write_text("package com.freedom.transactions.message", encoding="utf-8")
-        detail = module / "conversation/ConversationTransaction.kt"
-        detail.write_text("runtime.authorizeChild(parent, version, child, callback)", encoding="utf-8")
-        verify.transaction_boundary(self.root)
-        for name in ("profile/ProfileTransaction.kt", "conversation/ConversationTransaction.kt"):
-            candidate = module / name
-            candidate.write_text("runtime.submitAction(auth, version, request)", encoding="utf-8")
-            with self.assertRaises(AssertionError):
-                verify.transaction_boundary(self.root)
-            candidate.write_text("package com.freedom.transactions", encoding="utf-8")
-
         consumer = module / "action/TransactionAction.kt"
         consumer.write_text("import com.freedom.transactions.navigation.Navigation", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "must not depend on navigation"):
@@ -835,9 +819,9 @@ class ModuleBoundariesTest(unittest.TestCase):
             verify.transaction_boundary(self.root)
         old_inbox.unlink()
         adapter = module / "dynamic/DynamicText.kt"
-        adapter.write_text("import com.freedom.runtime.api.CaptureRuntime\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")
+        adapter.write_text("import com.freedom.accessibility.api.AccessibilityClient\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")
         verify.transaction_boundary(self.root)
-        adapter.write_text("import com.freedom.runtime.api.PublicRuntime", encoding="utf-8")
+        adapter.write_text("val manager: OcrManager", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Dynamic OCR must remain read-only"):
             verify.transaction_boundary(self.root)
 
@@ -850,18 +834,18 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("transactions/message/MessageTransaction.kt", "val data: VisitRounds"),
             ("transactions/conversation/ImageSendTransaction.kt", "val data: PrivateReplyFollowUps"),
             ("transactions/conversation/ImageSendTransaction.kt", "data.withdrawPrivateFollowUps(scope, false, true)"),
-            (verify.RUNTIME_HOST, "conversationData.withdrawPrivateFollowUps(scope, false, true)"),
+            (verify.APP_HOST, "conversationData.withdrawPrivateFollowUps(scope, false, true)"),
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "data.withdrawPrivateFollowUps(scope, false, true)"),
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: PrivateReplyFollowUps"),
             ("app/src/main/java/com/freedom/ui/Other.kt", "val data: PrivateReplyFollowUps"),
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: VisitRounds"),
-            ("runtime/control/PublicRuntimeImpl.kt", "val checkpoint: VisitRoundCheckpoint"),
+            ("transactions/action/Forbidden.kt", "val checkpoint: VisitRoundCheckpoint"),
             ("business/example/Example.kt", "val ocr: OcrManagement"),
             ("business/example/Example.kt", "host.activateStartupPlugin(activity)"),
             ("app/src/main/java/com/freedom/ui/Other.kt", "app.prepareOcrAtStartup(activity)"),
             ("message/api/MessageParser.kt", "val ocr = OcrManager.shared(context, 1)"),
             ("app/src/main/Other.kt", "val host: OcrPluginHost"),
-            (verify.RUNTIME_HOST, "Thread({ ocrOwner.preflight() }).start()"),
+            (verify.APP_HOST, "Thread({ ocrOwner.preflight() }).start()"),
             ("app/src/main/java/com/freedom/ui/Other.kt", "ocrOwner.startBackgroundPreflight()"),
             ("business/example/Example.kt", "val observation = Observation(root)"),
             ("app/src/main/java/com/freedom/MainActivity.kt", "observation?.close()"),
@@ -878,20 +862,20 @@ class ModuleBoundariesTest(unittest.TestCase):
             "app/src/main/IndependentImageReader.kt": "val recognizer: OcrRecognition",
             "business/received-greetings/main/ReceivedGreetingsBusiness.kt": "val visits: VisitRounds; val round: VisitRoundCheckpoint",
             "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt": "val manager: OcrManagement",
-            verify.RUNTIME_HOST: "internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)",
+            verify.APP_HOST: "internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)",
         }
         for path, source in allowed.items():
             candidate = self.root / path
             candidate.parent.mkdir(parents=True, exist_ok=True)
             candidate.write_text(source, encoding="utf-8")
         verify.independent_capability_boundary(self.root, list(allowed))
-        diagnostic = self.root / "runtime/control/PublicRuntimeImpl.kt"
+        diagnostic = self.root / "transactions/action/Forbidden.kt"
         diagnostic.parent.mkdir(parents=True, exist_ok=True)
-        diagnostic.write_text('check(ready) { "Observation sink must be installed once before start" }', encoding="utf-8")
-        verify.independent_capability_boundary(self.root, ["runtime/control/PublicRuntimeImpl.kt"])
+        diagnostic.write_text("val receipt = result", encoding="utf-8")
+        verify.independent_capability_boundary(self.root, ["transactions/action/Forbidden.kt"])
         diagnostic.write_text("val owner = Observation.forProcess(root)", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Observation host bypass"):
-            verify.independent_capability_boundary(self.root, ["runtime/control/PublicRuntimeImpl.kt"])
+            verify.independent_capability_boundary(self.root, ["transactions/action/Forbidden.kt"])
 
     def test_observation_semantic_factories_preserve_host_submission_boundary(self):
         # Exercise the actual migrated host and the existing observation gate,
@@ -901,7 +885,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         shutil.copytree(source_root / "observation", self.root / "observation",
                         ignore=shutil.ignore_patterns("build", ".gradle"))
         for path in ("settings.gradle.kts", "app/build.gradle", "app/src/main/AndroidManifest.xml",
-                     verify.RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt",
+                     verify.APP_HOST, "app/src/main/java/com/freedom/MainActivity.kt",
                      "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrRuntimeFacts.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt",
@@ -916,7 +900,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source_root / path, target)
         verify.observation(self.root)
-        host = self.root / verify.RUNTIME_HOST
+        host = self.root / verify.APP_HOST
         original = host.read_text(encoding="utf-8")
         for before, after in (
             ("ConversationData.forProcess(this, observationOwner?.let", "ConversationData.forProcess(this, requireNotNull(observationOwner).let"),
@@ -926,17 +910,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("val observation = source ?: return@result", "val observation = requireNotNull(source)"),
             ("observe = observationOwner?.let { source ->", "observe = requireNotNull(observationOwner).let { source ->"),
             ("ObservationRecord.fromMessage(", "removedMessageProjection("),
-            ("publishRuntimeVisual(fact,", "removedRuntimeVisual(fact,"),
-            ("SourceEventNature.valueOf(fact.nature.name)", "SourceEventNature.NORMAL"),
-            ("ObservationNature.valueOf(fact.nature.name)", "ObservationNature.NORMAL"),
-            ("val archiveFactSink: ((RuntimeFact) -> Unit)? = observation?.let { source ->", "val archiveFactSink: ((RuntimeFact) -> Unit)? = requireNotNull(observation).let { source ->"),
-            ("segmentSink = archiveFactSink", "segmentSink = null"),
-            ("archiveSink = archiveFactSink", "archiveSink = null"),
-            ("uiSink = { fact ->\n                publishRuntimeVisual", "uiSink = observation?.let { source -> { fact ->\n                publishRuntimeVisual"),
             ("uiSink = { fact ->\n                val origin = parseRoundScope", "uiSink = source?.let { { fact ->\n                val origin = parseRoundScope"),
-            ("submitRuntimeObservation(source, fact, platform)", "removedRuntimeProjection(source, fact, platform)"),
-            ("val record = ObservationRecord.fromRuntime(", "val record = removedRuntimeMapping("),
-            ("source.submit(record, fact.faultContext", "source.removedSubmit(record, fact.faultContext"),
             ("uiSink = { event ->", "uiSink = observation?.let { { event ->"),
             ("diagnosticSink = observation?.let { source ->", "diagnosticSink = requireNotNull(observation).let { source ->"),
             ("ocrObservationRecords(event).forEach", "removedOcrProjection(event).forEach"),
@@ -1071,19 +1045,9 @@ class ModuleBoundariesTest(unittest.TestCase):
         activity.write_text(original_activity, encoding="utf-8")
         event = self.root / "observation/event/ObservationEvent.kt"
         original_event = event.read_text(encoding="utf-8")
-        for before, after in (
-            ("nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }",
-             "nonFaultNature = ObservationNature.NORMAL"),
-            ("faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT }",
-             "faultClass = ObservationFailureClass.UNKNOWN"),
-        ):
-            self.assertIn(before, original_event)
-            event.write_text(original_event.replace(before, after, 1), encoding="utf-8")
-            with self.subTest(removed=before), self.assertRaises(AssertionError):
-                verify.observation(self.root)
         event.write_text(original_event +
 
-                         "\nimport com.freedom.runtime.api.RuntimeFact\n", encoding="utf-8")
+                         "\nimport com.freedom.accessibility.api.PageSnapshot\n", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Observation reverse dependency"):
             verify.observation(self.root)
 
@@ -1120,47 +1084,27 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Internal implementation exposed"):
             verify.independent_capability_boundary(self.root, [path])
 
-    def test_runtime_capability_rejects_host_and_cross_role_access(self):
-        api = self.root / "runtime/api/RuntimeTypes.kt"
-        api.parent.mkdir(parents=True, exist_ok=True)
-        api.write_text(
-            "interface RuntimeControl { fun start(); fun stop(); fun isRunning() }\n"
-            "interface PageEvidence { fun isPageCurrent() }\n"
-            "interface PageAccess : PageEvidence { fun requestPage(); fun isCurrent() }\n"
-            "interface EditorRuntime : PageAccess { fun operateEditor() }\n"
-            "interface CaptureRuntime : PageEvidence { fun capturePage() }\n"
-            "interface PublicRuntime : PageAccess { fun authorizeChild(); fun completeChild(); "
-            "fun release(); fun submitAction(); fun submitClosingNavigation(); fun reportPageFact(); fun reportWaitFact(); fun gestureCoordinates() }",
-            encoding="utf-8",
-        )
-        verify.runtime_capability_boundary(self.root, [])
-        original = api.read_text(encoding="utf-8")
-        api.write_text(original.replace("fun operateEditor()", "fun operateEditor(); fun stop()"), encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Runtime capability expansion"):
-            verify.runtime_capability_boundary(self.root, [])
-        api.write_text(original.replace("fun operateEditor()", "fun operateEditor(); fun currentPage()"), encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Runtime capability expansion"):
-            verify.runtime_capability_boundary(self.root, [])
-        api.write_text(original, encoding="utf-8")
-        for name, code in (
-            ("input/api/Bypass.kt", "val runtime: PublicRuntimeImpl"),
-            ("message/api/Bypass.kt", "val runtime: EditorRuntime"),
-            ("business/example/Bypass.kt", "val runtime: RuntimeControl"),
-            ("business/example/Bypass.kt", "val state = runtime.runIndicator()"),
-            ("app/src/main/java/com/freedom/ui/Bypass.kt", "val runtime: PublicRuntime"),
-            ("input/api/Bypass.kt", "val runtime: CaptureRuntime"),
-            ("business/example/Bypass.kt", "runtime.submitClosingNavigation(lease, version, request, destination, locate)"),
-            ("business/example/Bypass.kt", "runtime.refreshPage()"),
-            ("business/example/Bypass.kt", "runtime.currentPage(auth)"),
-            ("business/example/Bypass.kt", "val oldRead = runtime::refreshPage"),
-            ("business/example/Bypass.kt", "runtime.observePage()"),
-        ):
-            path = self.root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(code, encoding="utf-8")
-            with self.subTest(name=name, code=code), self.assertRaises(AssertionError):
-                verify.runtime_capability_boundary(self.root, [name])
-            path.unlink()
+    def test_retired_runtime_boundary_rejects_reintroduction(self):
+        settings = self.root / "settings.gradle.kts"
+        settings.write_text('include(":accessibility")', encoding="utf-8")
+        verify.retired_runtime_boundary(self.root, [])
+        settings.write_text('include(":runtime")', encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Retired central runtime registration"):
+            verify.retired_runtime_boundary(self.root, [])
+        settings.write_text('include(":accessibility")', encoding="utf-8")
+        module = self.root / "runtime"
+        module.mkdir()
+        with self.assertRaisesRegex(AssertionError, "Retired central runtime directory"):
+            verify.retired_runtime_boundary(self.root, [])
+        module.rmdir()
+        path = "business/example/Bypass.kt"
+        candidate = self.root / path
+        candidate.parent.mkdir(parents=True)
+        candidate.write_text("import com.freedom.runtime.api.PublicRuntime", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Retired central runtime reference"):
+            verify.retired_runtime_boundary(self.root, [path])
+        candidate.write_text("import com.freedom.accessibility.api.PageSnapshot", encoding="utf-8")
+        verify.retired_runtime_boundary(self.root, [path])
 
     def test_business_capability_rejects_implementation_and_host_bypass(self):
         cases = (
@@ -1173,8 +1117,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("business/example/Example.kt", "val child: MessageTransaction"),
             ("app/src/main/java/com/freedom/ui/Other.kt", "val business = createPrivateMessagesBusiness(runtime, data, factory)"),
             ("app/src/main/java/com/freedom/ui/Other.kt", "val child: ConversationTransaction"),
-            (verify.RUNTIME_HOST, "child.execute(auth, request)"),
-            (verify.RUNTIME_HOST, "fun messageTransaction(target: MessageTarget): MessageTransaction = factory(target)"),
+            (verify.APP_HOST, "child.execute(auth, request)"),
+            (verify.APP_HOST, "fun messageTransaction(target: MessageTarget): MessageTransaction = factory(target)"),
             ("app/src/main/java/com/freedom/ui/home/HomePage.kt", "(context.applicationContext as FreedomApplication).ocrManager"),
         )
         for path, source in cases:
@@ -1188,7 +1132,7 @@ class ModuleBoundariesTest(unittest.TestCase):
                 "    fun returnTo(): PageSnapshot?\n}\ninternal class ComponentReturnImpl : ComponentReturn"),
             "app/src/main/java/com/freedom/ui/home/HomePage.kt": "(context.applicationContext as FreedomApplication).runtime",
             "business/example/Example.kt": "val child: ConversationTransaction",
-            verify.RUNTIME_HOST: "private fun messageTransaction(target: MessageTarget): MessageTransaction = createMessageTransaction(target)",
+            verify.APP_HOST: "private fun messageTransaction(target: MessageTarget): MessageTransaction = createMessageTransaction(target)",
         }
         for path, source in positives.items():
             candidate = self.root / path
@@ -1216,7 +1160,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         for path, prefix in (
             ("business/received-greetings/main/ReceivedGreetingsBusiness.kt", ""),
             ("business/dynamic-browsing/main/DynamicBrowsingBusiness.kt",
-             "internal class DynamicBrowsingBusiness {}\nfun createDynamicBrowsingBusiness(): RuntimeBusiness = TODO()\n"),
+             "internal class DynamicBrowsingBusiness {}\n"),
         ):
             candidate = self.root / path
             candidate.parent.mkdir(parents=True, exist_ok=True)
@@ -1234,7 +1178,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         test.write_text("", encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
         (self.root / "app/build.gradle").write_text("", encoding="utf-8")
-        (self.root / verify.RUNTIME_HOST).write_text("runtimeImpl.register(createNearbyBrowseBusiness(runtimeImpl) { })", encoding="utf-8")
+        (self.root / verify.APP_HOST).write_text("val nearby = createNearbyBrowseBusiness(platform) { }", encoding="utf-8")
         candidate = main / "NearbyBrowseBusiness.kt"
         allowed = "import com.freedom.transactions.profile.ProfileVisitTransaction"
         candidate.write_text(allowed, encoding="utf-8")
@@ -1246,7 +1190,7 @@ class ModuleBoundariesTest(unittest.TestCase):
 
     def test_private_messages_retirement_rejects_remaining_process_reference(self):
         (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
-        host = self.root / verify.RUNTIME_HOST
+        host = self.root / verify.APP_HOST
         host.parent.mkdir(parents=True)
         (self.root / "app/build.gradle").write_text("", encoding="utf-8")
         host.write_text("import com.freedom.business.privatemessages.PrivateMessagesBusiness", encoding="utf-8")
@@ -1261,7 +1205,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             path = module / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.business.privatemessages", encoding="utf-8")
-        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":transactions"))\nimplementation(project(":conversation"))', encoding="utf-8")
+        (module / "build.gradle.kts").write_text('implementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":transactions"))\nimplementation(project(":conversation"))', encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":private-messages")\nproject(":private-messages").projectDir = file("business/private-messages")', encoding="utf-8")
         (self.root / "app").mkdir(exist_ok=True)
         (self.root / "app/build.gradle").write_text("implementation project(':private-messages')", encoding="utf-8")
@@ -1271,7 +1215,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Private messages implementation dependency"):
             verify.private_messages_boundary(self.root)
         source.write_text("package com.freedom.business.privatemessages", encoding="utf-8")
-        reverse = self.root / "runtime/api/Reverse.kt"
+        reverse = self.root / "gesture/api/Reverse.kt"
         reverse.parent.mkdir(parents=True, exist_ok=True)
         reverse.write_text("import com.freedom.business.privatemessages.PrivateMessagesBusiness", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Reverse private messages dependency"):
@@ -1305,18 +1249,17 @@ class ModuleBoundariesTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":dynamic-browsing")\nproject(":dynamic-browsing").projectDir = file("business/dynamic-browsing")', encoding="utf-8")
-        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))\nimplementation(project(":reading"))', encoding="utf-8")
-        host = self.root / verify.RUNTIME_HOST
+        (module / "build.gradle.kts").write_text('implementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))\nimplementation(project(":reading"))', encoding="utf-8")
+        host = self.root / verify.APP_HOST
         host.parent.mkdir(parents=True, exist_ok=True)
         app = self.root / "app/build.gradle"
         dependency = "implementation project(':dynamic-browsing')"
         registration = ("import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness\n"
-                        "runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner))")
+                        "val browsing = createDynamicBrowsingBusiness(platform, gesture, detailFactory)")
         app.write_text(dependency, encoding="utf-8")
         host.write_text(registration, encoding="utf-8")
         verify.dynamic_browsing_boundary(self.root)
-        for invalid in ("package com.freedom", registration + "\n" + registration,
-                        registration.replace("ocrOwner", "otherOwner")):
+        for invalid in ("package com.freedom", registration + "\n" + registration):
             host.write_text(invalid, encoding="utf-8")
             with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
                 verify.dynamic_browsing_boundary(self.root)

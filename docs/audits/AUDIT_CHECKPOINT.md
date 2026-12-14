@@ -2063,3 +2063,11 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 ## DB/OCR 最终整合验证与 Main 交付
 
 - 基线 Main `d9615674950a16a6d3e2662928b2d10455b9a9ca` CI 48338071586 success；OCR-B `e696c805ccee82cc6cfa482749812c016e1b09c7` CI 48342997054 success；分叉共同基线 `08c2e71cfd46cf25390449e0957f142e2735fce1`。保留并行 RG-02～06、PM-ORDER-01、PM-C02/C03，及 DB-R、OCR-R、OCR-B1～5；OBS-R 独立候选不摘取。动态详情、文本适配与安全区域改动原位整合至 transactions/dynamic；不恢复旧业务目录。共用详情保留直接父权及源页回调：目标变化 null，暂缺合法区域 empty，个人动态原有无目标失败语义不变。新增四项动态回归按现有主列表/公共详情归属登记，不复活六项已迁移测试。保留 RG 现有阅读计划、持久化、授权及全仓 CI。最新 Main 原 PM/DB 退役脚本旧锚点缺口已由 RG-06 登记，不以常规 CI 冒充独立退役；实际真机 NOT_RUN。首次候选 `4bd91828ed261e84930db259f3a8223477b10f1f` CI 48352097646 因两处迁移测试编译错误失败；仅修正测试辅助函数 visible/enabled 参数和主业务测试引用公共内部类的问题，不改生产代码，不减断言。最终候选 `03abfad72fddd9ab834429d60b9e0353f3a1991a` CI 48353667079 success：架构、全仓登记回归、编译边界、主程序/OCR APK 与发布检查通过，CodeQL 按原配置跳过。正式交付恢复 Main 原工作流，生产与测试 blob 与通过候选一致；Main CI_PENDING，设备 NOT_RUN，不核销。
+
+## DIRECT-DECOUPLE-01 — 旧中央运行层测试与门禁退役（02 前专项）
+
+- 基线：79fc141bcebb325381b8bbb37f323d5b543ef502；仅测试、检测与治理记录，不修改生产代码，不恢复中央运行层。
+- 移除已经不存在的两个 runtime 测试文件的 83 个有效登记位置；历史断言可在删除前 Git 基线 f117d306c3e12f1d2536e9f7de41e6f2d88629b5 追溯。另删除 App 的 8 个中央投影/运行控制夹具用例及私聊旧租约重入用例 1 个，名称：hostActionResultAdmissionPreservesStatusDistinctCauseAndEndpoints、hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary、hostPreservesReadFailureAndLocalNodeEvidence、runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation、runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock、runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation、runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart、runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation、deferredRootRequiresRealInboxBeforeNewLease。此为旧实现测试退役，不代表相关有效保护已经核销。
+- 取消检测器对 runtime 模块、旧接口、中央注册、租约授权及观测转发的存在性要求；替换为禁止旧模块/包重新出现的负向检查。更新真实 17 模块依赖、直接调用角色及无障碍 PageSnapshot/readPage 边界；保留平台原始接口、真实物理手势、输入、截图、数据及业务隔离保护。编译探针保留独立模块内部可见性检查；旧动态业务退役探针因硬编码中央注册路径退役，后续按实际直连路径验证物理删除、构建与 DEX。
+- 原有效语义仍待闭合：真实节点/事件、实际入口、物理排空、停止隔离、父子结果、观测非阻塞、异常及数据安全；不得用旧租约、旧调度、旧中央投影恢复测试。剩余含旧类型的混合测试随对应独立接口施工处理，不删除有效业务断言，不以兼容层消除编译错误。
+- 当前非最终可构建候选；生产旧调用残留仍应被负向检查阻断，CI 未通过前不得记为验收。02 尚未开始。

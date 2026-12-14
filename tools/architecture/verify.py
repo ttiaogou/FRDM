@@ -126,18 +126,12 @@ def execution_public_symbols(path, source):
     """Only the current cross-module contracts may be exported; implementations stay internal."""
     allowed = {
         "accessibility/api/AccessibilityTypes.kt": {"AccessibilityTarget", "AccessibilityAuthorization", "AccessibilityStatus",
-            "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "EventDeliveryStats",
+            "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "PageSnapshot", "EventDeliveryStats",
             "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
             "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
             "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
             "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScreenshot", "AccessibilityFaultNodes"},
         "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
-        "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
-            "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
-            "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
-            "RuntimeRoundOutcome", "RuntimeFactNature", "RuntimeFact", "RuntimeControl", "PageEvidence",
-            "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime", "PageDemand", "pageOrNull"},
-        "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
         "ai/api/AiModels.kt": {"AiProvider", "ModelPreset", "AiCatalog", "Personalization", "ModelSettings", "KeyChange",
             "AiSettings", "AiRole", "AiMessage", "AiRequest", "AiError", "ContentState", "AiUsage", "AiMetadata",
@@ -254,7 +248,7 @@ def ocr_module_boundaries(root):
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt",
         "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt",
         "ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
-        RUNTIME_HOST,
+        APP_HOST,
         "app/src/main/java/com/freedom/MainActivity.kt",
     }
     seen = set()
@@ -317,7 +311,7 @@ def ocr_module_boundaries(root):
                     assert len(re.findall(r"\b(?:preflight|getOrBindPlugin|bindPlugin)\s*\(", body)) == 1, "OCR startup must not bind before activation"
                     source = source[:method.start()] + source[method.end():]
                     assert not activation.search(source), "OCR activation outside process-start preparation"
-                elif relative == RUNTIME_HOST:
+                elif relative == APP_HOST:
                     entry = "internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)"
                     assert source.count(entry) == 1 and len(activation.findall(source)) == 1, "Process host may only forward OCR startup"
                 else:
@@ -471,7 +465,6 @@ def architecture(root):
     accessibility(root)
     ocr_binary_notice_boundary(root)
     observation(root)
-    runtime_page_boundary(root)
     input_boundary(root)
     message_boundary(root)
     ocr_module_boundaries(root)
@@ -487,6 +480,7 @@ def architecture(root):
     module_graph_boundary(root, paths)
     independent_capability_boundary(root, paths)
     business_capability_boundary(root, paths)
+    retired_runtime_boundary(root, paths)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -498,8 +492,7 @@ ACC_SCREENSHOT = "accessibility/screenshot/ScreenshotCapture.kt"
 ACC_API = "accessibility/api/AccessibilityTypes.kt"
 GESTURE_DISPATCH = "gesture/android/AndroidGestureDispatcher.kt"
 GESTURE_HOST = "gesture/android/AndroidGestureSystem.kt"
-RUNTIME_HOST = "app/src/main/java/com/freedom/FreedomApplication.kt"
-RUNTIME_IMPL = "runtime/control/PublicRuntimeImpl.kt"
+APP_HOST = "app/src/main/java/com/freedom/FreedomApplication.kt"
 
 
 def tracked_paths(root):
@@ -538,27 +531,38 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"(?::\s*(?:android\.accessibilityservice\.)?AccessibilityService\s*(?:\(|\{)|\bextends\s+(?:android\.accessibilityservice\.)?AccessibilityService\b)|\bonAccessibilityEvent\s*\(|\bonServiceConnected\s*\(\s*\)", source, re.M), f"Duplicate accessibility entry: {path}"
         if path not in {ACC_SERVICE, ACC_API}:
             assert not re.search(r"\bFreedomAccessibilityService\b", source), f"Concrete service exposure: {path}"
-        if path not in {ACC_SERVICE, ACC_API, RUNTIME_HOST}:
+        if path not in {ACC_SERVICE, ACC_API, APP_HOST}:
             assert not re.search(r"\b(?:installGestureHost|installDiagnosticSink)\b", source), f"Platform lifecycle host bypass: {path}"
         controls = {
             "app/src/main/java/com/freedom/ui/home/HomePage.kt",
             "app/src/main/java/com/freedom/ui/settings/SettingsMenu.kt",
         }
+        business_entries = {
+            "business/private-messages/main/PrivateMessagesBusiness.kt",
+            "business/received-greetings/main/ReceivedGreetingsBusiness.kt",
+            "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt",
+            "business/nearby-browse/main/NearbyBrowseBusiness.kt",
+        }
+        fact_consumers = business_entries | {
+            APP_HOST, "input/api/TextInput.kt", "message/api/MessageParser.kt",
+            "message/momo/MessageVisualOcr.kt",
+        }
+        transaction_consumer = path.startswith("transactions/") and not path.startswith("transactions/page/")
         if not path.startswith("accessibility/"):
-            if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
-                assert not re.search(r"\bAccessibilityClient\b", source), f"Full platform client bypass: {path}"
-            if path != RUNTIME_HOST and path not in controls:
+            if path not in fact_consumers and not transaction_consumer:
+                assert not re.search(r"\bAccessibilityClient\b", source), f"Platform client role bypass: {path}"
+            if path != APP_HOST and path not in controls:
                 assert not re.search(r"\bAccessibilityAccess\b", source), f"Platform factory bypass: {path}"
             if path not in controls:
                 assert not re.search(r"\bAccessibilityControl\b", source), f"Platform control bypass: {path}"
             if path in controls:
                 assert not re.search(r"\b(?:client|installGestureHost|installDiagnosticSink|activeWindow|targetWindows|nodeSnapshot|validateActionWindow|eventStats)\b", source), f"UI platform-read bypass: {path}"
-        if not path.startswith("gesture/") and path not in {RUNTIME_HOST, RUNTIME_IMPL}:
-            assert not re.search(r"\b(?:GestureApi|GestureRequestGuard|GestureListener|GestureDispatchGuard)\b", source), f"Physical gesture capability bypass: {path}"
-        if path not in {GESTURE_HOST, RUNTIME_HOST}:
+        if not path.startswith("gesture/") and path != APP_HOST:
+            if path not in business_entries and not transaction_consumer:
+                assert not re.search(r"\b(?:GestureApi|GestureListener|GestureRequestGuard)\b", source), f"Gesture consumer role bypass: {path}"
+            assert not re.search(r"\bGestureDispatchGuard\b", source), f"Physical dispatch guard bypass: {path}"
+        if path not in {GESTURE_HOST, APP_HOST}:
             assert not re.search(r"\bAndroidGestureSystem\b", source), f"Gesture factory bypass: {path}"
-        if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
-            assert not re.search(r"\b(?:bindGestureHost|gestureGuard|installRuntimeFactSink|observationSceneContext)\b", source), f"Runtime host boundary bypass: {path}"
         if path not in {ACC_QUERY, ACC_CAPTURE}:
             assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
         if path == ACC_CAPTURE:
@@ -576,18 +580,16 @@ def accessibility_entrypoints(root, paths):
             source = re.sub(r"\bnode\.actionList\.any \{ it\.id == AccessibilityNodeInfo\.AccessibilityAction\.ACTION_CLICK\.id \}", "approvedClickAvailability()", source)
             source = re.sub(r"\bnode\.actionList\.any \{ it\.id == AccessibilityNodeInfo\.AccessibilityAction\.ACTION_SCROLL_(?:FORWARD|BACKWARD)\.id \}", "approvedScrollAvailability()", source)
         assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*|ACTION_SET_TEXT|ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)\b", source), f"Node/global action bypass: {path}"
-        if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
-            assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
-        if path not in {ACC_API, RUNTIME_HOST}:
+        if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, "input/api/TextInput.kt"}:
+            assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard)\b", source), f"Editor platform role bypass: {path}"
+        if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, "message/momo/MessageVisualOcr.kt", "transactions/dynamic/DynamicText.kt"}:
+            assert not re.search(r"\bcaptureWindow\b", source), f"Capture platform role bypass: {path}"
+        if path not in {ACC_API, APP_HOST}:
             assert not re.search(r"\b(?:readFaultScreenshot|readFaultNodes)\b", source), f"Fault read capability bypass: {path}"
         if path != ACC_SCREENSHOT:
             assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
         if path not in {ACC_QUERY, ACC_SCREENSHOT}:
             assert not re.search(r"\bcaptureScreenshot\s*\(", source), f"Screenshot reader bypass: {path}"
-        if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "message/momo/MessageVisualOcr.kt", "transactions/dynamic/DynamicText.kt"}:
-            assert not re.search(r"\bcapturePage\b", source), f"Screenshot runtime authority bypass: {path}"
-        if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "input/api/TextInput.kt"}:
-            assert not re.search(r"\boperateEditor\b", source), f"Editor runtime authority bypass: {path}"
         if path == "gesture/execution/GestureExecutionPort.kt":
             source = re.sub(r"\bfun\s+dispatchGesture\s*\(", "fun approvedDispatch(", source)
         elif path == "gesture/execution/GestureEngine.kt":
@@ -657,7 +659,7 @@ def accessibility(root):
     api = code_without_comments((root / ACC_API).read_text(encoding="utf-8"))
     for name, allowed in {
         "AccessibilityControl": {"status", "setTarget", "accessibilitySettingsComponent", "accessibilitySettingsIntent"},
-        "AccessibilityClient": {"status", "subscribe", "eventStats", "activeWindow", "nodeSnapshot",
+        "AccessibilityClient": {"status", "subscribe", "eventStats", "activeWindow", "readPage", "nodeSnapshot",
                                 "validateActionWindow", "accessEditor", "captureWindow"},
     }.items():
         match = re.search(r"\binterface\s+" + name + r"\s*\{([^{}]*)\}", api, re.S)
@@ -690,11 +692,9 @@ def accessibility(root):
     budget = code_without_comments((root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8"))
     assert "!screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes" in budget, "Fault node read must not compete with business or screenshot admission"
     assert "context.priorWindow == window" in fault_reader and "context.pageVersion?.takeIf" in fault_reader, "Historical page identity must be proven separately"
-    runtime = code_without_comments((root / RUNTIME_IMPL).read_text(encoding="utf-8"))
-    assert "observationSceneContext" not in runtime, "Retired business approval for observation capture"
     assert not re.search(r"\bfun\s+targetWindows\s*\(", api), "Retired window enumeration capability"
     assert re.search(r"\bfun\s+activeWindow\s*\(\s*\)", api), "Missing shared current-window lookup"
-    host = code_without_comments((root / RUNTIME_HOST).read_text(encoding="utf-8"))
+    host = code_without_comments((root / APP_HOST).read_text(encoding="utf-8"))
     assert not re.search(r"\bnodeSnapshot\s*\(", host), "Observer host must not directly query node trees"
     if (root / "observation").is_dir():
         assert "platform.readFaultNodes()" in host, "Missing independent active fault node source"
@@ -710,12 +710,12 @@ def accessibility(root):
     assert owners == [ACC_MANIFEST], f"Duplicate or misplaced service registration: {owners}"
     config = ET.parse(required[-1]).getroot()
     assert config.get(ANDROID + "canRetrieveWindowContent") == "true"
-    assert config.get(ANDROID + "canPerformGestures") == "true", "Approved runtime gesture host requires capability"
+    assert config.get(ANDROID + "canPerformGestures") == "true", "Physical gesture host requires capability"
     assert config.get(ANDROID + "canTakeScreenshot") == "true", "Target-window capture capability missing"
     assert not config.get(ANDROID + "accessibilityEventTypes"), "Unconfigured service must not subscribe to events"
     assert "flagRetrieveInteractiveWindows" in config.get(ANDROID + "accessibilityFlags", "")
     assert "flagIncludeNotImportantViews" in config.get(ANDROID + "accessibilityFlags", ""), "Full node visibility missing from XML"
-    assert "FLAG_INCLUDE_NOT_IMPORTANT_VIEWS" in (root / ACC_SERVICE).read_text(encoding="utf-8"), "Full node visibility missing from runtime configuration"
+    assert "FLAG_INCLUDE_NOT_IMPORTANT_VIEWS" in (root / ACC_SERVICE).read_text(encoding="utf-8"), "Full node visibility missing from service configuration"
     assert "flagReportViewIds" in config.get(ANDROID + "accessibilityFlags", "")
     host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
     assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host
@@ -763,36 +763,14 @@ def observation(root):
     assert "setDefaultUncaughtExceptionHandler" in api_text and "previous.uncaughtException(" in api_text
     assert "setDefaultUncaughtExceptionHandler" not in activity and "observation.close()" not in activity, "Observation lifetime must not belong to Activity"
     assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
-    host = (root / RUNTIME_HOST).read_text(encoding="utf-8")
-    assert "runtimeImpl.installRuntimeFactSink" in host and '"runtime.foundation"' in host
+    host = (root / APP_HOST).read_text(encoding="utf-8")
     host_code = code_without_comments(host)
     assert host_code.count("Observation.forProcess(") == 1, "Only one optional process archive owner"
-    archive_setup = host_code.split("val archiveFactSink:", 1)[1].split("runtimeImpl.installRuntimeFactSink(", 1)[0]
-    runtime_install = host_code.split("runtimeImpl.installRuntimeFactSink(", 1)[1].split("AccessibilityAccess.installDiagnosticSink(", 1)[0]
-    assert "observation?.let { source ->" in archive_setup, "Runtime and segment diagnostics require a real optional archive consumer"
-    assert "submitRuntimeObservation(source, fact, platform)" in archive_setup, "Missing runtime and segment archive connection"
-    assert "publishRuntimeVisual(" not in archive_setup, "Archive-only diagnostics must not enter the UI consumer"
-    assert "segmentSink = archiveFactSink" in runtime_install and "archiveSink = archiveFactSink" in runtime_install, "Both archive connections must share the actual optional consumer"
-    assert re.search(r"uiSink\s*=\s*\{\s*fact\s*->\s*publishRuntimeVisual\(fact, SourceEventNature\.valueOf\(fact\.nature\.name\)\)\s*\}", runtime_install), "Runtime presentation must not require archive availability"
     platform_callback = host_code.split("AccessibilityAccess.installDiagnosticSink(", 1)[1]
     assert re.search(r"onConnectionChanged\s*=\s*\{\s*FloatingWindowService\.feedbackChanged\(\)\s*onAccessibilityConnectionChanged\?\.invoke\(\)\s*\}", platform_callback), "Connection presentation must not require archive availability"
     assert "sink = observation?.let { source ->" in platform_callback, "Platform diagnostics require a real optional archive consumer"
     platform_archive = platform_callback.split("sink = observation?.let { source ->", 1)[1]
     assert "ConversationData.forProcess(this, observationOwner?.let" in host_code, "Storage reports must have a real archive consumer"
-    visual = host_code.split("private fun publishRuntimeVisual(", 1)[1].split("internal fun isRunningFromFloating", 1)[0]
-    assert "fact.faultSeries" not in visual and "fact.faultBoundary" not in visual and "ObservationRecord" not in visual, "Presentation consumes source facts, not archive lifecycle metadata"
-    assert "submitRuntimeObservation(" not in runtime_install, "Runtime UI must not perform archive projection"
-    runtime_projection = host_code.split("internal fun submitRuntimeObservation(", 1)[1].split("private fun NodeSnapshot.toObservationNode(", 1)[0]
-    assert "val record = ObservationRecord.fromRuntime(" in runtime_projection, "Missing runtime fact mapping"
-    assert "publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))" in runtime_install, "Runtime UI must use source event nature"
-    assert "nature = ObservationNature.valueOf(fact.nature.name)" in runtime_projection, "Runtime archive must use the same source event nature"
-    assert "runtimeNonFaultNature" not in host_code, "Retired host runtime event classifier"
-    event_code = code_without_comments((module / "event/ObservationEvent.kt").read_text(encoding="utf-8"))
-    runtime_factory = event_code.split("fun fromRuntime(", 1)[1].split("fun fromAccessibility(", 1)[0]
-    assert "nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }" in runtime_factory, "Runtime archive must preserve source event nature"
-    assert "faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT }" in runtime_factory, "Only explicit runtime source faults declare archive faults"
-    assert re.search(r"source\.submit\(\s*record\s*,", runtime_projection), "Missing runtime fact submission"
-    assert "runtimeHandoff = true" in runtime_projection, "Runtime producer must use deferred validation"
     pipeline_code = code_without_comments((module / "logging/ObservationPipeline.kt").read_text(encoding="utf-8"))
     assert "nonBlockingRuntimeAdmission" not in host_code + api_text + pipeline_code, "Retired contention-rejection switch"
     assert "withAdmissionLock" not in pipeline_code and "tryLock(" not in pipeline_code, "Admission must not reject events for lock contention"
@@ -932,70 +910,15 @@ def observation(root):
                          app_manifest, re.I), "Observation integration must not add broad storage/network permissions"
 
 
-def runtime_page_boundary(root):
-    module = root / "runtime"
-    assert module.is_dir(), "Missing independent runtime"
-    assert '":runtime"' in (root / "settings.gradle.kts").read_text(encoding="utf-8")
-    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) <= {":accessibility", ":gesture"}, "Runtime reverse or optional-observation dependency"
-    for source in list((module / "api").rglob("*.kt")) + list((module / "control").rglob("*.kt")):
-        for imported in re.findall(r"^import (com\.freedom\.[^\n]+)", source.read_text(encoding="utf-8"), re.M):
-            assert imported.startswith(("com.freedom.runtime.", "com.freedom.accessibility.api.",
-                "com.freedom.gesture.api.", "com.freedom.core.accessibility.gesture.")), f"Runtime implementation/business dependency: {source}: {imported}"
-    assert (module / "test/RuntimePageObservationTest.kt").is_file(), "Missing runtime page contract protection"
-    assert (module / "test/RuntimeAuthorizationTest.kt").is_file(), "Missing runtime authorization contract protection"
-    host = (root / RUNTIME_HOST).read_text(encoding="utf-8")
-    assert "AccessibilityAccess.installGestureHost" in host and "AndroidGestureSystem.create(" in host
-    assert "runtimeImpl.gestureGuard(" in host and "runtimeImpl.bindGestureHost(" in host
-    api = (module / "api/RuntimeTypes.kt").read_text(encoding="utf-8")
-    assert "fun onActionResult(result: GestureResult)" not in api, "Untrusted action-result injection"
-    runtime_capability_boundary(root, tracked_paths(root))
-
-
-def runtime_capability_boundary(root, paths):
-    """No production caller may widen its role to the host or another execution capability."""
-    api_path = "runtime/api/RuntimeTypes.kt"
-    api = code_without_comments((root / api_path).read_text(encoding="utf-8"))
-    for contract, allowed in {
-        "RuntimeControl": {"start", "stop", "isRunning"},
-        "PageEvidence": {"isPageCurrent"},
-        "PageAccess": {"requestPage", "isCurrent"},
-        "EditorRuntime": {"operateEditor"},
-        "CaptureRuntime": {"capturePage"},
-        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "submitClosingNavigation", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
-    }.items():
-        match = re.search(r"\binterface\s+" + contract + r"\b[^{}]*\{([^{}]*)\}", api, re.S)
-        assert match is not None, f"Missing runtime capability: {contract}"
-        assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == allowed, f"Runtime capability expansion: {contract}"
-        # Only the named, narrow evidence parents are permitted; no aggregate host interface.
-        parent = {"PageAccess": "PageEvidence", "EditorRuntime": "PageAccess",
-                  "CaptureRuntime": "PageEvidence", "PublicRuntime": "PageAccess"}.get(contract)
-        header = match.group(0).split("{", 1)[0].strip()
-        assert header == ("interface " + contract + (" : " + parent if parent else "")), f"Runtime capability inheritance: {contract}"
+def retired_runtime_boundary(root, paths):
+    """Reject restoration of the retired central module and its source references."""
+    assert not (root / "runtime").exists(), "Retired central runtime directory"
+    assert '":runtime"' not in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Retired central runtime registration"
     for path in paths:
-        if Path(path).suffix not in {".kt", ".java"} or test_source(path) or path.startswith("runtime/"):
-            continue
         file = root / path
-        if not file.is_file():
-            continue
-        code = code_without_comments(file.read_text(encoding="utf-8"))
-        assert not re.search(r"(?:\.\s*|::\s*)(?:refreshPage|currentPage|observePage|supplyPage)\b", code), f"Retired or internal page supply bypass: {path}"
-        if path != RUNTIME_HOST:
-            assert not re.search(r"\bPublicRuntimeImpl\b|com\.freedom\.runtime\.control\.", code), f"Runtime host bypass: {path}"
-        if path != RUNTIME_HOST and not path.startswith("app/src/main/"):
-            assert not re.search(r"\b(?:RuntimeControl|RunIndicator|runIndicator)\b", code), f"User run-control bypass: {path}"
-        if path != RUNTIME_HOST and not path.startswith("input/"):
-            assert not re.search(r"\bEditorRuntime\b", code), f"Editor capability bypass: {path}"
-        if path not in {RUNTIME_HOST, "transactions/message/MessageTransaction.kt", "transactions/dynamic/DynamicText.kt", "transactions/dynamic/DynamicReadingTransaction.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"} and not path.startswith("message/"):
-            assert not re.search(r"\bCaptureRuntime\b", code), f"Capture capability bypass: {path}"
-        if path != RUNTIME_HOST and not path.startswith(("business/", "transactions/")):
-            assert not re.search(r"\bPublicRuntime\b", code), f"Business capability bypass: {path}"
-        if path.startswith("business/"):
-            assert not re.search(r"\boverride\s+val\s+automatic\b", code), f"Production business cannot opt out of execution: {path}"
-        if path != "business/nearby-browse/main/NearbyBrowseBusiness.kt":
-            assert not re.search(r"\bsubmitClosingNavigation\b", code), f"Unapproved closing-navigation consumer: {path}"
-        if path != RUNTIME_HOST:
-            assert not re.search(r"\b(?:PageAccess|PageEvidence)\b", code), f"Direct shared runtime base capability bypass: {path}"
+        if file.suffix in {".kt", ".java"} and not test_source(path) and file.is_file():
+            source = code_without_comments(file.read_text(encoding="utf-8"))
+            assert not re.search(r"\bcom\.freedom\.runtime\.", source), f"Retired central runtime reference; reconnect actual owner: {path}"
 
 
 def input_boundary(root):
@@ -1003,7 +926,7 @@ def input_boundary(root):
     assert '\":input\"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Input module not registered"
     assert "implementation project(':input')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Input not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility"}, "Input dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":accessibility"}, "Input dependency boundary"
     required = {module / "api/TextInput.kt", module / "execution/InputExecution.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing input contract"
@@ -1012,8 +935,8 @@ def input_boundary(root):
         source = code_without_comments(path.read_text(encoding="utf-8"))
         execution_public_symbols(path.relative_to(root).as_posix(), source)
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
-            assert imp.startswith(("com.freedom.input.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")), f"Input dependency bypass: {imp}"
-        assert not re.search(r"\b(?:GestureIntentRequest|dispatchGesture|AccessibilityAccess|AccessibilityClient|ClipboardManager|RuntimeBusiness)\b", source), "Input must not send or control business"
+            assert imp.startswith(("com.freedom.input.", "com.freedom.accessibility.api.")), f"Input dependency bypass: {imp}"
+        assert not re.search(r"\b(?:GestureIntentRequest|dispatchGesture|AccessibilityAccess|ClipboardManager|RuntimeBusiness)\b", source), "Input must not send or control business"
     query = code_without_comments((root / ACC_QUERY).read_text(encoding="utf-8"))
     assert query.count("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)") == 1, "Unique authorized editor platform write missing"
     assert (module / "test/TextInputTest.kt").is_file(), "Missing input contract protection"
@@ -1024,7 +947,7 @@ def message_boundary(root):
     assert '":message"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Message module not registered"
     assert "implementation project(':message')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Message module not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":ocr"}, "Message dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":accessibility", ":ocr"}, "Message dependency boundary"
     required = {module / "api/MessageParser.kt", module / "momo/MomoMessages.kt", module / "momo/MessageVisualOcr.kt", module / "separation/ContentSeparation.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing message parser contract"
@@ -1035,14 +958,16 @@ def message_boundary(root):
         execution_public_symbols(path.relative_to(root).as_posix(), source)
         visual = relative in {"api/MessageParser.kt", "momo/MessageVisualOcr.kt"}
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
-            assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")) or (
+            assert imp.startswith(("com.freedom.message.", "com.freedom.accessibility.api.")) or (
                 (visual and imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrLineResult"}) or
                 (relative == "separation/ContentSeparation.kt" and imp in {"com.freedom.ocr.OcrLineResult", "com.freedom.ocr.ContentSemantics"})), f"Message reverse dependency: {imp}"
         if not visual:
             assert not re.search(r"\b(?:PublicRuntime|CaptureRuntime|EditorRuntime|RuntimeControl|PageAccess|PageEvidence|OperationAuthorization|OcrManager|OcrRecognition|OcrManagement)\b", source), "Native parser must remain detached"
         if relative.startswith("separation/"):
             assert not re.search(r"\b(?:Bitmap|PageSnapshot|NodeSnapshot|SystemClock|capturePage|recognize)\b", source), "Separation must consume detached evidence only"
-        assert not re.search(r"\b(?:RuntimeBusiness|AccessibilityAccess|AccessibilityClient|operateEditor|submitAction|authorizeChild|completeChild|requestAdmission|GestureIntentRequest|dispatchGesture|ClipboardManager|SharedPreferences|Thread|ExecutorService|Log)\b", source), "Message parser must remain read-only"
+        assert not re.search(r"\b(?:RuntimeBusiness|AccessibilityAccess|operateEditor|submitAction|authorizeChild|completeChild|requestAdmission|GestureIntentRequest|dispatchGesture|ClipboardManager|SharedPreferences|Thread|ExecutorService|Log)\b", source), "Message parser must remain read-only"
+        if not visual:
+            assert not re.search(r"\bAccessibilityClient\b", source), "Native parser must consume detached facts"
         assert not re.search(r"\bOcrManager\s*\(", source), "Message cannot create a second OCR manager"
     assert (module / "test/MessageParserTest.kt").is_file(), "Missing message contract protection"
 
@@ -1071,7 +996,7 @@ def ai_boundary(root):
         name = path.relative_to(root).as_posix()
         source = code_without_comments(path.read_text(encoding="utf-8"))
         assert not re.search(r"import\s+com\.freedom\.ai\.(?:config|generation)\.", source), "App bypasses AI public boundary"
-        if name != RUNTIME_HOST:
+        if name != APP_HOST:
             assert not re.search(r"\bAiModelSystem\s*\(", source), "Duplicate AI process owner"
 
 def conversation_boundary(root):
@@ -1097,7 +1022,7 @@ def conversation_boundary(root):
         name = path.relative_to(root).as_posix()
         source = code_without_comments(path.read_text(encoding="utf-8"))
         assert not re.search(r"import\s+com\.freedom\.conversation\.storage\.", source), "App bypasses conversation entry"
-        if name != RUNTIME_HOST:
+        if name != APP_HOST:
             assert not re.search(r"\bConversationData\s*\(", source), "Duplicate conversation process owner"
 
 
@@ -1107,7 +1032,7 @@ def transaction_boundary(root):
     assert "implementation project(':transactions')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
     assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {
-        ":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"
+        ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"
     }, "Public transaction dependency boundary"
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert {module / name for name in (
@@ -1132,30 +1057,26 @@ def transaction_boundary(root):
         if ownership == "navigation":
             assert not re.search(r"\b(?:chatBackControl|profileBackControl)\b|\bfun\s+backControl\s*\(", source), "Navigation must not own dedicated return locators"
         if ownership == "page":
-            assert all(imp.startswith("com.freedom.accessibility.api.") or imp == "com.freedom.runtime.api.PageSnapshot"
+            assert all(imp.startswith("com.freedom.accessibility.api.")
                 for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Shared page dependency bypass"
             assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|submitAction|refreshPage|currentPage|requestPage|PageDemand|observePage|RuntimeTransaction|GestureIntentRequest)\b", source), "Shared page must remain detached evidence"
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
-            assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
+            assert imp.startswith(("com.freedom.transactions.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
                 "com.freedom.core.accessibility.gesture.", "com.freedom.input.api.", "com.freedom.message.api.",
                 "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition" or (ownership == "dynamic" and imp.startswith("com.freedom.reading.")) or (path == module / "dynamic/DynamicText.kt" and imp in {"com.freedom.ocr.OcrPluginException", "com.freedom.ocr.ContentSemantics"}), \
                 f"Transaction implementation dependency: {imp}"
-        assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|AccessibilityClient|operateEditor|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
+        assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|operateEditor|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
         if path == module / "dynamic/DynamicText.kt":
             assert not re.search(r"\b(?:PublicRuntime|EditorRuntime|RuntimeControl|submitAction|authorizeChild|OcrManagement|OcrManager)\b", source), "Dynamic OCR must remain read-only"
             assert all(imp == "android.os.SystemClock" for imp in re.findall(r"^\s*import\s+(android\.[^\n]+)", source, re.M)), "Dynamic OCR platform bypass"
         else:
             assert not re.search(r"\bcapturePage\b", source), "Only dynamic text adapter may read OCR crops"
-        if path.relative_to(module).as_posix() not in {"conversation/ConversationTransaction.kt", "profile/ProfileTransaction.kt", "dynamic/PersonalDynamicTransaction.kt"}:
-            assert not re.search(r"\bauthorizeChild\b", source), "Only the direct parent may authorize these children"
-        if ownership in {"profile", "conversation", "message", "navigation"}:
-            assert not re.search(r"\bsubmitAction\b", source), "Transaction must reuse the shared action consumer"
         if ownership in {"message", "action"}:
             assert not re.search(r"\bcom\.freedom\.transactions\.navigation\b|\bNavigation\b", source), "Non-navigation action consumer must not depend on navigation"
         if ownership == "action":
             assert all(imp.startswith(("com.freedom.accessibility.api.", "com.freedom.core.accessibility.api.",
-                "com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.", "com.freedom.runtime.api."))
+                "com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api."))
                 for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Action consumer dependency bypass"
         else:
             assert not re.search(r"\bclass\s+(?:TransactionAction|ActionStep)\b", source), "Duplicate action consumer or checkpoint"
@@ -1171,7 +1092,7 @@ def private_messages_boundary(root):
     module = root / "business/private-messages"
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
     app = (root / "app/build.gradle").read_text(encoding="utf-8")
-    host = root / RUNTIME_HOST
+    host = root / APP_HOST
     marker = "com.freedom.business.privatemessages"
     app_sources = list((root / "app/src/main").rglob("*.kt"))
     references = [path for path in app_sources
@@ -1185,11 +1106,10 @@ def private_messages_boundary(root):
         assert references == [host], "Private messages registration must belong to the process host alone"
         code = code_without_comments(host.read_text(encoding="utf-8"))
         assert len(re.findall(r"\bcreatePrivateMessagesBusiness\s*\(", code)) == 1, "Private messages must have one process registration"
-        assert re.search(r"runtimeImpl\.register\(\s*createPrivateMessagesBusiness\s*\(", code), "Private messages not registered"
     assert '":private-messages"' in settings and 'file("business/private-messages")' in settings, "Private messages module not registered"
     assert "implementation project(':private-messages')" in app, "Private messages not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"}, "Private messages dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":accessibility", ":gesture", ":transactions", ":conversation"}, "Private messages dependency boundary"
     required = {module / "main/Inbox.kt", module / "main/PrivateMessagesBusiness.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing private messages business"
@@ -1197,14 +1117,14 @@ def private_messages_boundary(root):
         assert path.relative_to(module).parts[0] == "main", "Private messages source ownership"
         code = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", code, re.M):
-            assert imp.startswith(("com.freedom.business.privatemessages.", "com.freedom.runtime.api.",
+            assert imp.startswith(("com.freedom.business.privatemessages.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 "com.freedom.conversation.api.", "com.freedom.transactions.conversation.",
                 "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.page.messageInboxWorkspace", f"Private messages implementation dependency: {imp}"
-        assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
+        assert not re.search(r"\b(?:AccessibilityAccess|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
     assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
-    for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):
+    for other in ("accessibility", "gesture", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):
         for path in (root / other).rglob("*.kt"):
             if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):
                 continue
@@ -1242,7 +1162,7 @@ def independent_capability_boundary(root, paths):
         "app/src/main/java/com/freedom/ui/UiHost.kt",
         "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt",
     }
-    observation_hosts = {RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt"}
+    observation_hosts = {APP_HOST, "app/src/main/java/com/freedom/MainActivity.kt"}
     for path in paths:
         file = root / path
         if Path(path).suffix not in {".kt", ".java"} or test_source(path) or not file.is_file():
@@ -1293,29 +1213,29 @@ def independent_capability_boundary(root, paths):
             assert re.search(r"\bclass\s+" + constructors[path] + r"\s+internal\s+constructor\b", source), f"Owner constructor exposed: {path}"
             assert not re.search(r"^\s*(?:(?:public|protected)\s+)?constructor\s*\(", source, re.M), f"Public alternate owner constructor: {path}"
         if not path.startswith("ai/"):
-            if path != RUNTIME_HOST:
+            if path != APP_HOST:
                 assert not re.search(r"\bAiModelSystem\b", source), f"AI owner bypass: {path}"
-            if path not in ai_ui | {RUNTIME_HOST}:
+            if path not in ai_ui | {APP_HOST}:
                 assert not re.search(r"\bAiConfiguration\b", source), f"AI configuration bypass: {path}"
-            if path not in {message_child, RUNTIME_HOST}:
+            if path not in {message_child, APP_HOST}:
                 assert not re.search(r"\bAiReplyGenerator\b", source), f"AI generation bypass: {path}"
             assert not re.search(r"com\.freedom\.ai\.(?:config|generation)\.", source), f"AI internal implementation bypass: {path}"
         if not path.startswith("conversation/"):
-            if path != RUNTIME_HOST:
+            if path != APP_HOST:
                 assert not re.search(r"\bConversationData\b", source), f"Conversation owner bypass: {path}"
-            if path not in {message_child, RUNTIME_HOST}:
+            if path not in {message_child, APP_HOST}:
                 assert not re.search(r"\bConversationReplies\b", source), f"Reply data capability bypass: {path}"
-            if path != RUNTIME_HOST and not path.startswith("business/"):
+            if path != APP_HOST and not path.startswith("business/"):
                 assert not re.search(r"\bConversationVisits\b", source), f"Visit data capability bypass: {path}"
-            if path not in {RUNTIME_HOST, "transactions/conversation/ConversationTransaction.kt"}:
+            if path not in {APP_HOST, "transactions/conversation/ConversationTransaction.kt"}:
                 assert not re.search(r"\bPrivateReplyFollowUps\b", source), f"Private follow-up data capability bypass: {path}"
             if path != "transactions/conversation/ConversationTransaction.kt":
                 assert not re.search(r"\bwithdrawPrivateFollowUps\b", source), f"Private follow-up withdrawal bypass: {path}"
-            if path not in {RUNTIME_HOST, "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
+            if path not in {APP_HOST, "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
                 assert not re.search(r"\b(?:VisitRounds|VisitRoundCheckpoint)\b", source), f"Round data capability bypass: {path}"
             assert not re.search(r"com\.freedom\.conversation\.storage\.", source), f"Conversation storage bypass: {path}"
         if not path.startswith("ocr/"):
-            if path == RUNTIME_HOST:
+            if path == APP_HOST:
                 # The process host may trigger preparation, not own its worker or synchronous handshake.
                 remaining = re.sub(r"(?m)^\s*internal fun prepareOcrAtStartup\(activity: Activity\) = ocrOwner\.startBackgroundPreflight\(activity\)\s*$", "", source)
                 assert not re.search(r"\b(?:startBackgroundPreflight|preflight)\s*\(|Freedom-OCR-Background-Preflight", remaining), "OCR preparation belongs to OCR owner"
@@ -1325,7 +1245,7 @@ def independent_capability_boundary(root, paths):
                 if path != "app/src/main/java/com/freedom/MainActivity.kt":
                     assert not re.search(r"\b(?:activateStartupPlugin|prepareOcrAtStartup)\b", source), f"OCR startup ownership bypass: {path}"
             # Detached-image recognition is public; owner/management/internals remain isolated.
-            if path not in ocr_ui | {RUNTIME_HOST}:
+            if path not in ocr_ui | {APP_HOST}:
                 assert not re.search(r"\b(?:OcrManagement|OcrPluginInstaller)\b", source), f"OCR management capability bypass: {path}"
             assert not re.search(r"\b(?:OcrPluginHost|BoundOcrPlugin)\b", source), f"OCR internal implementation bypass: {path}"
         if not path.startswith("observation/"):
@@ -1342,7 +1262,7 @@ def dynamic_browsing_boundary(root):
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
     app_build = root / "app/build.gradle"
     app = app_build.read_text(encoding="utf-8") if app_build.is_file() else ""
-    host = root / RUNTIME_HOST
+    host = root / APP_HOST
     references = [p for p in (root / "app/src/main").rglob("*.kt")
                   if re.search(r"\b(?:DynamicBrowsingBusiness|createDynamicBrowsingBusiness)\b|com\.freedom\.business\.dynamicbrowsing\.",
                                code_without_comments(p.read_text(encoding="utf-8")))]
@@ -1355,9 +1275,8 @@ def dynamic_browsing_boundary(root):
     assert references == [host], "Dynamic browsing registration must belong to process host alone"
     host_code = code_without_comments(host.read_text(encoding="utf-8"))
     assert len(re.findall(r"\bcreateDynamicBrowsingBusiness\s*\(", host_code)) == 1, "Dynamic browsing must have one process registration"
-    assert re.search(r"runtimeImpl\.register\(\s*createDynamicBrowsingBusiness\(runtimeImpl,\s*runtimeImpl,\s*ocrOwner\)\s*\)", host_code), "Dynamic browsing not registered with existing capabilities"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":transactions", ":ocr", ":reading"}, "Dynamic browsing dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":accessibility", ":gesture", ":transactions", ":ocr", ":reading"}, "Dynamic browsing dependency boundary"
     required = {module / "main" / name for name in ("DynamicFeed.kt", "DynamicBrowsingBusiness.kt")}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required == sources, "Dynamic browsing must own only list implementation"
@@ -1365,7 +1284,7 @@ def dynamic_browsing_boundary(root):
         assert path.relative_to(module).parts[0] == "main", "Dynamic browsing source ownership"
         code = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", code, re.M):
-            assert imp.startswith(("com.freedom.business.dynamicbrowsing.", "com.freedom.runtime.api.",
+            assert imp.startswith(("com.freedom.business.dynamicbrowsing.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 )) or imp in {
@@ -1376,15 +1295,13 @@ def dynamic_browsing_boundary(root):
                     "com.freedom.reading.ReadingPolicy", "com.freedom.reading.ListReadingAction", "com.freedom.reading.ListReadingPlan",
                     "com.freedom.transactions.navigation.createComponentReturn"
                 } or imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrPluginException"}, f"Dynamic browsing implementation dependency: {imp}"
-        assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
-        if path.name == "DynamicBrowsingBusiness.kt":
-            code = re.sub(r"^import com\.freedom\.(?:runtime\.api\.CaptureRuntime|ocr\.OcrRecognition)\s*$", "", code, flags=re.M)
-            code = re.sub(r"^fun createDynamicBrowsingBusiness\(\s*runtime: PublicRuntime,\s*capture: CaptureRuntime,\s*ocr: OcrRecognition\s*\): RuntimeBusiness = DynamicBrowsingBusiness\(runtime\)\s*\{\s*source, locate ->\s*createDynamicDetailTransaction\(runtime, capture, ocr, source, locate\)\s*\}", "", code, flags=re.M)
-        assert not re.search(r"^\s*import\s+android\.|\b(?:CaptureRuntime|capturePage)\b", code, re.M), "Only dynamic text adapter may capture page crops"
+        assert not re.search(r"\b(?:AccessibilityAccess|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
+        # Actual dynamic text capture belongs to the shared transaction, not the list.
+        assert not re.search(r"^\s*import\s+android\.|\b(?:captureWindow|capturePage)\b", code, re.M), "Only dynamic text adapter may capture page crops"
     assert (module / "test/DynamicFeedTest.kt").is_file(), "Missing B03 dynamic list protection"
     for name in ("mixed-ad.tsv", "mixed-room.tsv"):
         assert (module / "test/fixtures" / name).is_file(), f"Missing anonymized feed sample: {name}"
-    for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation", "reading", "business/private-messages"):
+    for other in ("accessibility", "gesture", "transactions", "message", "input", "ai", "conversation", "ocr", "observation", "reading", "business/private-messages"):
         for path in (root / other).rglob("*.kt"):
             if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):
                 continue
@@ -1403,7 +1320,7 @@ def received_greetings_boundary(root, paths):
         code = code_without_comments(file.read_text(encoding="utf-8"))
         if not path.startswith(directory + "/"):
             assert not re.search(r"\b(?:GreetingList|GreetingRow|GreetingFacts|GreetingRound|ReceivedGreetingsBusiness)\b", code), f"Greeting implementation bypass: {path}"
-            if path not in {ui, RUNTIME_HOST}:
+            if path not in {ui, APP_HOST}:
                 assert marker not in code and not re.search(r"\b(?:GreetingSetting|GreetingSettings|GreetingConfiguration|createReceivedGreetingsBusiness)\b", code), f"Greeting configuration bypass: {path}"
             elif not module.exists():
                 assert marker not in code and not re.search(r"\b(?:GreetingSetting|GreetingSettings|GreetingConfiguration|createReceivedGreetingsBusiness)\b", code), "Greeting removal leaves production reference"
@@ -1411,7 +1328,6 @@ def received_greetings_boundary(root, paths):
                 assert not re.search(r"\bcreateReceivedGreetingsBusiness\b", code), "UI must not create a main business"
             else:
                 assert len(re.findall(r"\bcreateReceivedGreetingsBusiness\s*\(", code)) == 1, "Greeting registration must be unique"
-                assert re.search(r"runtimeImpl\.register\(\s*createReceivedGreetingsBusiness\(runtimeImpl,\s*conversationData,\s*GreetingConfiguration\(this\),\s*::conversationTransaction\)\s*\)", code), "Greeting registration must reuse process capabilities"
     if not module.exists():
         return
     required = {"main/GreetingList.kt", "main/GreetingConfiguration.kt", "main/ReceivedGreetingsBusiness.kt"}
@@ -1421,19 +1337,19 @@ def received_greetings_boundary(root, paths):
     for name in sources:
         code = code_without_comments((module / name).read_text(encoding="utf-8"))
         execution_public_symbols(directory + "/" + name, code)
-        assert not re.search(r"\b(?:requestAdmission|completeChild|GestureEngine|AndroidGestureSystem|AccessibilityAccess|AccessibilityClient|operateEditor|capturePage|dispatchGesture|OcrRecognition|AiReplyGenerator|ConversationReplies|ExecutorService|ScheduledExecutorService|AtomicFile)\b", code), "Greetings cannot own shared capabilities"
+        assert not re.search(r"\b(?:requestAdmission|completeChild|GestureEngine|AndroidGestureSystem|AccessibilityAccess|operateEditor|capturePage|dispatchGesture|OcrRecognition|AiReplyGenerator|ConversationReplies|ExecutorService|ScheduledExecutorService|AtomicFile)\b", code), "Greetings cannot own shared capabilities"
         imports = re.findall(r"^\s*import\s+([^\n]+)", code, re.M)
         if name == "main/GreetingConfiguration.kt":
             assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|submitAction|authorizeChild)\b", code), "Configuration cannot execute business"
             assert all(i in {"android.content.Context", "android.content.SharedPreferences"} for i in imports), "Greeting configuration dependency"
         elif name == "main/GreetingList.kt":
             assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|submitAction|authorizeChild|SharedPreferences)\b", code), "Greeting parser cannot execute business"
-            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
+            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
         else:
-            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
+            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
                        or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.page.messageInboxWorkspace"} for i in imports), "Greeting main business dependency"
             assert not re.search(r"\b(?:SharedPreferences|PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|com\.freedom\.business\.privatemessages\.", code), "Greeting main business must not own configuration storage or other business"
-            assert re.search(r"^internal class ReceivedGreetingsBusiness\b", code, re.M) and re.search(r"^fun createReceivedGreetingsBusiness\([\s\S]*?\): RuntimeBusiness\s*=", code, re.M), "Greeting main business capability must remain internal"
+            assert re.search(r"^internal class ReceivedGreetingsBusiness\b", code, re.M), "Greeting main business capability must remain internal"
     assert (module / "test/GreetingListTest.kt").is_file(), "Missing B02 protection"
     assert (module / "test/GreetingConfigurationTest.kt").is_file(), "Missing configuration protection"
     assert (module / "test/fixtures/greeting-list.tsv").is_file(), "Missing anonymized greeting sample"
@@ -1445,7 +1361,7 @@ def nearby_browse_boundary(root):
     module = root / "business/nearby-browse"
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
     app = (root / "app/build.gradle").read_text(encoding="utf-8")
-    host = root / RUNTIME_HOST
+    host = root / APP_HOST
     outside = [path for path in root.rglob("*.kt")
                if "build" not in path.relative_to(root).parts and not test_source(path.relative_to(root).as_posix())
                and not path.is_relative_to(module)
@@ -1458,7 +1374,6 @@ def nearby_browse_boundary(root):
     assert outside == [host], "Nearby may be referenced only by the process host"
     host_code = code_without_comments(host.read_text(encoding="utf-8"))
     assert len(re.findall(r"\bcreateNearbyBrowseBusiness\s*\(", host_code)) == 1, "Nearby must have one process registration"
-    assert re.search(r"runtimeImpl\.register\(\s*createNearbyBrowseBusiness\(runtimeImpl\)\s*\{", host_code), "Nearby not registered"
     required = {module / "main/NearbyPage.kt", module / "main/NearbyBrowseBusiness.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing nearby entry"
@@ -1466,7 +1381,7 @@ def nearby_browse_boundary(root):
         assert path.relative_to(module).parts[0] == "main", "Nearby source ownership"
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imported in re.findall(r"^import\s+([\w.]+)", source, re.M):
-            assert imported.startswith(("com.freedom.accessibility.api.", "com.freedom.runtime.api.",
+            assert imported.startswith(("com.freedom.accessibility.api.",
                                         "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "java.util.UUID", "kotlin.random.Random"})), f"Nearby dependency bypass: {path}: {imported}"
         if path.name == "NearbyPage.kt":
             assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
@@ -1489,27 +1404,22 @@ def business_capability_boundary(root, paths):
             execution_public_symbols(path, source)
         if path == "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt":
             assert re.search(r"^internal class DynamicBrowsingBusiness\b", source, re.M), "Dynamic browsing implementation exposed"
-            assert re.search(r"^fun createDynamicBrowsingBusiness\([\s\S]*?\): RuntimeBusiness\s*=", source, re.M), "Dynamic browsing entry must return runtime contract"
         if not path.startswith("business/dynamic-browsing/"):
             assert not re.search(r"\b(?:DynamicBrowsingBusiness|DynamicFeed|DynamicCard)\b", source), f"Dynamic browsing implementation bypass: {path}"
-            if path != RUNTIME_HOST:
+            if path != APP_HOST:
                 assert not re.search(r"\bcreateDynamicBrowsingBusiness\b|com\.freedom\.business\.dynamicbrowsing\.", source), f"Dynamic browsing entry bypass: {path}"
         if not path.startswith("transactions/"):
             assert not re.search(r"\b(?:DynamicReadingTransaction|DynamicText|DynamicReadingPage|PersonalDynamicTransaction|PersonalFeed|ListActiveTime)\b", source), f"Shared dynamic implementation bypass: {path}"
-        if not path.startswith("transactions/") and path not in {RUNTIME_HOST, "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
+        if not path.startswith("transactions/") and path not in {APP_HOST, "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
             assert not re.search(r"\b(?:DynamicDetailTransaction|createDynamicDetailTransaction)\b", source), f"Shared dynamic capability bypass: {path}"
         if path == "transactions/profile/ProfileTransaction.kt":
-            match = re.search(r"^interface ProfileVisitTransaction\s*:\s*RuntimeTransaction\s*\{([\s\S]*?)^\}", source, re.M)
-            assert match is not None and set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == {"advance"}, "Profile visit capability expansion"
             assert re.search(r"^internal class ProfileTransaction\b", source, re.M), "Profile implementation exposed"
         elif not path.startswith("transactions/"):
-            if path != RUNTIME_HOST:
+            if path != APP_HOST:
                 assert not re.search(r"\bcreateProfileVisitTransaction\b", source), f"Profile factory bypass: {path}"
             if path != "business/nearby-browse/main/NearbyBrowseBusiness.kt":
                 assert not re.search(r"\bProfileVisitTransaction\b", source), f"Profile visit execution bypass: {path}"
         if path == "transactions/navigation/Navigation.kt":
-            match = re.search(r"^interface ComponentReturn\s*\{([\s\S]*?)^\}", source, re.M)
-            assert match is not None and set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == {"onActionResult", "returnTo"}, "Component return capability expansion"
             assert re.search(r"^internal class ComponentReturnImpl\b", source, re.M), "Component return implementation exposed"
         else:
             assert not re.search(r"\bComponentReturnImpl\b", source), f"Navigation implementation bypass: {path}"
@@ -1520,24 +1430,20 @@ def business_capability_boundary(root, paths):
             assert not re.search(r"\bmessageInboxWorkspace\b", source), f"Message inbox recognition bypass: {path}"
         if path == pm:
             assert re.search(r"^internal class PrivateMessagesBusiness\b", source, re.M), "Private messages implementation exposed"
-            assert re.search(r"^fun createPrivateMessagesBusiness\([\s\S]*?\): RuntimeBusiness\s*=", source, re.M), "Private messages entry must return runtime contract"
         if path in contracts:
             contract, implementation = contracts[path]
-            match = re.search(r"^interface " + contract + r"\s*:\s*RuntimeTransaction\s*\{([\s\S]*?)^\}", source, re.M)
-            assert match is not None, f"Missing transaction execution contract: {contract}"
-            assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == {"execute", "resultFor"}, f"Transaction capability expansion: {contract}"
             assert re.search(r"^internal class " + implementation + r"\b", source, re.M), f"Transaction implementation exposed: {implementation}"
         if not path.startswith("business/private-messages/"):
             assert not re.search(r"\bPrivateMessagesBusiness\b", source), f"Private messages implementation bypass: {path}"
-            if path != RUNTIME_HOST:
+            if path != APP_HOST:
                 assert not re.search(r"\bcreatePrivateMessagesBusiness\b|com\.freedom\.business\.privatemessages\.", source), f"Private messages entry bypass: {path}"
         if not path.startswith("transactions/"):
             assert not re.search(r"\b(?:ConversationTransactionImpl|MessageTransactionImpl|ProfileTransaction|ReturnSource|retryHandoff)\b", source), f"Transaction implementation bypass: {path}"
-            if path != RUNTIME_HOST:
+            if path != APP_HOST:
                 assert not re.search(r"\b(?:createConversationTransaction|createMessageTransaction|MessageTransaction|MessageTarget|ConversationProof|MessageFact|MessageResult|MessageOutcome)\b", source), f"Transaction construction or nested child bypass: {path}"
                 if not path.startswith("business/"):
                     assert not re.search(r"com\.freedom\.transactions\.|\b(?:ConversationTransaction|ConversationEntry|ConversationResult|ConversationOutcome|MessageRequest|MessageMode)\b", source), f"Business transaction access bypass: {path}"
-        if path == RUNTIME_HOST:
+        if path == APP_HOST:
             assert not re.search(r"\b(?:ConversationTransaction|MessageTransaction)\s*\(", source), "Host directly constructs transaction implementation"
             assert not re.search(r"\.\s*(?:execute|resultFor|retryHandoff)\s*\(", source), "Host must not execute transactions"
             assert not re.search(r"^\s*(?:public\s+|internal\s+)?fun\s+(?:messageTransaction|conversationTransaction)\s*\(", source, re.M), "Host exposes transaction factory to UI"
@@ -1558,21 +1464,20 @@ MODULE_DEPENDENCIES = {
     ":accessibility": (),
     ":gesture": (),
     ":observation": (),
-    ":runtime": (":accessibility", ":gesture"),
-    ":input": (":runtime", ":accessibility"),
-    ":message": (":runtime", ":accessibility", ":ocr"),
+    ":input": (":accessibility"),
+    ":message": (":accessibility", ":ocr"),
     ":ai": (),
     ":conversation": (),
-    ":transactions": (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"),
-    ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
-    ":received-greetings": (":runtime", ":accessibility", ":conversation", ":gesture", ":transactions"),
-    ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr", ":reading"),
-    ":nearby-browse": (":runtime", ":accessibility", ":transactions", ":gesture"),
+    ":transactions": (":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"),
+    ":private-messages": (":accessibility", ":gesture", ":transactions", ":conversation"),
+    ":received-greetings": (":accessibility", ":conversation", ":gesture", ":transactions"),
+    ":dynamic-browsing": (":accessibility", ":gesture", ":transactions", ":ocr", ":reading"),
+    ":nearby-browse": (":accessibility", ":transactions", ":gesture"),
     ":reading": (),
     ":ocr-plugin-api": (),
     ":ocr-plugin": (":ocr-plugin-api",),
     ":ocr": (":ocr-plugin-api",),
-    ":app": (":accessibility", ":observation", ":runtime", ":input", ":message", ":ai", ":conversation",
+    ":app": (":accessibility", ":observation", ":input", ":message", ":ai", ":conversation",
              ":transactions", ":private-messages", ":dynamic-browsing", ":received-greetings", ":nearby-browse", ":gesture", ":ocr"),
 }
 BUSINESS_DIRECTORIES = {
@@ -1642,11 +1547,7 @@ def compile_boundary_probe(root):
             "package com.freedom.business.privatemessages\n"
             "import com.freedom.core.accessibility.gesture.GestureGeometryPolicy\n"
             "import com.freedom.transactions.message.MessageTransactionImpl\n"
-            "import com.freedom.runtime.api.PublicRuntime\n"
-            "internal fun forbidden(runtime: PublicRuntime) {\n"
-            "    runtime.start()\n"
-            "    runtime.operateEditor()\n"
-            "}\n", encoding="utf-8")
+            "internal fun forbidden() = Unit\n", encoding="utf-8")
         rejected = subprocess.run(command, cwd=root, text=True, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, check=False)
         print(rejected.stdout, flush=True)
@@ -1655,100 +1556,18 @@ def compile_boundary_probe(root):
                        if "ArchitectureCompileProbe.kt" in line]
         for symbol in ("GestureGeometryPolicy", "MessageTransactionImpl"):
             assert any(symbol in line and "internal" in line.lower() for line in diagnostics), f"Missing internal visibility rejection: {symbol}"
-        for symbol in ("start", "operateEditor"):
-            assert any(symbol in line and "unresolved reference" in line.lower() for line in diagnostics), f"Missing capability rejection: {symbol}"
     finally:
         source.unlink(missing_ok=True)
     subprocess.run(command, cwd=root, check=True)
-    print("Real Kotlin compilation rejected all four forbidden accesses; normal compilation restored", flush=True)
-
-
-def dynamic_retirement_probe(root):
-    """Remove the registered dynamic business and its call sites in a detached worktree and prove the retained APK."""
-    import sys
-    import tempfile
-    import zipfile
-
-    def run(work, *args):
-        print("+", " ".join(args), flush=True)
-        subprocess.run(args, cwd=work, check=True)
-
-    def retire(work):
-        shutil.rmtree(work / "business/dynamic-browsing")
-        settings = work / "settings.gradle.kts"
-        source = settings.read_text(encoding="utf-8")
-        for line in ('include(":dynamic-browsing")', 'project(":dynamic-browsing").projectDir = file("business/dynamic-browsing")'):
-            assert source.splitlines().count(line) == 1, f"Missing retirement anchor: {line}"
-            source = source.replace(line + "\n", "")
-        settings.write_text(source, encoding="utf-8")
-        for name, line in (
-            ("app/build.gradle", "    implementation project(':dynamic-browsing')"),
-            (RUNTIME_HOST, "import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness"),
-            (RUNTIME_HOST, "        check(runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner)))"),
-        ):
-            path = work / name
-            source = path.read_text(encoding="utf-8")
-            assert source.splitlines().count(line) == 1, f"Missing retirement call site: {name}: {line}"
-            path.write_text(source.replace(line + "\n", ""), encoding="utf-8")
-        ledger = work / LEDGER
-        data = json.loads(ledger.read_text(encoding="utf-8"))
-        data["gradle"] = [entry for entry in data["gradle"]
-                          if not entry["path"].startswith("business/dynamic-browsing/")]
-        ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        workflow = work / ".github/workflows/android-build.yml"
-        source = workflow.read_text(encoding="utf-8")
-        source = re.sub(r" :dynamic-browsing:[A-Za-z0-9_]+(?: --rerun)?", "", source)
-        source = "".join(line for line in source.splitlines(keepends=True)
-                         if "business/dynamic-browsing/build/" not in line)
-        start = source.index("      - name: DB isolated retirement build and regression")
-        end = source.index("      - name: PM isolated retirement build and regression", start)
-        workflow.write_text(source[:start] + source[end:], encoding="utf-8")
-        run(work, "git", "add", "-A")
-        residue = re.compile(r"com[./]freedom[./]business[./]dynamicbrowsing|\b(?:DynamicBrowsingBusiness|createDynamicBrowsingBusiness)\b|:dynamic-browsing")
-        for name in tracked_paths(work):
-            file = work / name
-            if name.startswith(("docs/", "tools/architecture/")) or test_source(name):
-                continue
-            if file.is_file() and file.suffix in {".kt", ".java", ".xml", ".gradle", ".kts", ".yml"}:
-                assert not residue.search(file.read_text(encoding="utf-8")), f"Dynamic retirement residue: {name}"
-        run(work, sys.executable, "-m", "unittest", "discover", "-s", "tools/architecture", "-p", "test_*.py", "-v")
-        run(work, sys.executable, "tools/architecture/verify.py")
-        tasks = sorted({f":{Path(module).name}:{report.split('/')[-1]}"
-                        for entry in data["gradle"]
-                        for module, report in [entry["report"].split("/build/", 1)]})
-        run(work, "gradle", "--no-daemon", "--build-cache",
-            f"-PfreedomOcrCacheDir={Path.home() / '.cache/freedom-ocr'}",
-            *tasks, ":app:assembleDebug", ":ocr-plugin:assembleDebug")
-        run(work, sys.executable, "tools/architecture/verify.py", "--gradle-results")
-        apk = work / "app/build/outputs/apk/debug/app-debug.apk"
-        run(work, sys.executable, "tools/architecture/verify.py", "--apk", str(apk))
-        with zipfile.ZipFile(apk) as archive:
-            dex = [name for name in archive.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
-            assert dex, "No DEX evidence"
-            for name in dex:
-                assert b"Lcom/freedom/business/dynamicbrowsing/" not in archive.read(name), name
-        print("DB_RETIREMENT_PASS: source removal, retained regression and real APK", flush=True)
-
-    with tempfile.TemporaryDirectory(prefix="db-retirement-") as temp:
-        scratch = Path(temp) / "worktree"
-        run(root, "git", "worktree", "add", "--detach", str(scratch), "HEAD")
-        try:
-            assert scratch.resolve() != root.resolve()
-            retire(scratch)
-        finally:
-            run(root, "git", "worktree", "remove", "--force", str(scratch))
+    print("Real Kotlin compilation rejected both forbidden internal accesses; normal compilation restored", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gradle-results", action="store_true")
     parser.add_argument("--compile-boundary-probe", action="store_true")
-    parser.add_argument("--dynamic-retirement", action="store_true")
     parser.add_argument("--apk", type=Path, help="Verify the actual merged accessibility service in a built APK")
     args = parser.parse_args()
-    if args.dynamic_retirement:
-        dynamic_retirement_probe(ROOT)
-        return 0
     if args.compile_boundary_probe:
         compile_boundary_probe(ROOT)
         return 0

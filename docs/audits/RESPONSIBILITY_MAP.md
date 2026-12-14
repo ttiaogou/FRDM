@@ -178,3 +178,11 @@ flowchart TD
 | business/private-messages | 唯一宿主工厂返回 RuntimeBusiness，具体实现 internal；私聊主业务专属：正向列表页面准入、同一 holder 真人会话识别、未读仅按已知正向徽标识别且与火花独立、当前有效节点树可见普通未读徽标决定正常下探与即时反向（系统通知排除），独立于整行可操作性/完整历史覆盖、物理顶部底部、普通列表遍历和选择、现有 runtime 授权滑动及回执；SEEK_READ_BOUNDARY先定位已读边界或确认物理底部，SCAN_UP自下而上处理普通未读并确认顶部，此后有历史访问才进入HISTORY_DOWN补查；历史不替代普通未读遍历；新准入Current、后续普通遍历Independent；列表选中行、头像由locateSelected同样本返回，保留原目标及权限复核。PM-03 接入实际公共详情子事务并负责访问意图/历史补查/核销决策，消费现有加密数据入口，负责昵称查询、已知同名歧义和历史目标的采集分支，接收真实采集结果并持久化关联，不另建发送状态；原attemptedHistory登记本轮已尝试的持久visit，普通未读扫描期间已尝试访问也计入；历史补查排除本轮已尝试visit，下一合法轮次仍可补查；保留义务的缺席定位延期不阻断其他定位清理；真实列表准入不依赖本方账号；PM-04/PM-S1 接入唯一 runtime 调度和真实启停；轮次完成释放租约，基于已完成列表证据变化或有界补查重新准入；身份歧义与设备行为仍待验证；不持联系人档案、全局调度或物理派发。；A5候选：原工作区归属与行数据解耦，明确招呼选中证据排除私聊，行数据不足不裁决完成轮次重扫，保留原未读/历史及行身份门禁；A6余项候选：原MessageInbox行读取仅实际命名文本字段；身份及行所需类型范围分开，raw结构与真实字段/未读保护保留；原滚动延期与已确认无进展按实际责任源 Decision.Deferred.nature 传递，不由宿主推断。 |
 
 手势宿主、最终授权及运行观测已接线；首页消费进程 runtime 的真实启停与运行意图，用户显式启动时由首页请求系统启动当前目标应用，启动请求不代表页面准入；默认陌陌目标显式配置，Activity 生命周期不停止任务。私聊仅在进程宿主一处注册，runtime 唯一调度器通用驱动，阻塞事务单串行执行通道不持调度权；UI、共享事务和运行层不依赖私聊实现。实际设备及完整业务闭环未验收。
+
+## DIRECT-DECOUPLE-01 — 旧中央运行层测试与门禁退役（02 前专项）
+
+- 基线：79fc141bcebb325381b8bbb37f323d5b543ef502；仅测试、检测与治理记录，不修改生产代码，不恢复中央运行层。
+- 移除已经不存在的两个 runtime 测试文件的 83 个有效登记位置；历史断言可在删除前 Git 基线 f117d306c3e12f1d2536e9f7de41e6f2d88629b5 追溯。另删除 App 的 8 个中央投影/运行控制夹具用例及私聊旧租约重入用例 1 个，名称：hostActionResultAdmissionPreservesStatusDistinctCauseAndEndpoints、hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary、hostPreservesReadFailureAndLocalNodeEvidence、runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation、runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock、runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation、runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart、runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation、deferredRootRequiresRealInboxBeforeNewLease。此为旧实现测试退役，不代表相关有效保护已经核销。
+- 取消检测器对 runtime 模块、旧接口、中央注册、租约授权及观测转发的存在性要求；替换为禁止旧模块/包重新出现的负向检查。更新真实 17 模块依赖、直接调用角色及无障碍 PageSnapshot/readPage 边界；保留平台原始接口、真实物理手势、输入、截图、数据及业务隔离保护。编译探针保留独立模块内部可见性检查；旧动态业务退役探针因硬编码中央注册路径退役，后续按实际直连路径验证物理删除、构建与 DEX。
+- 原有效语义仍待闭合：真实节点/事件、实际入口、物理排空、停止隔离、父子结果、观测非阻塞、异常及数据安全；不得用旧租约、旧调度、旧中央投影恢复测试。剩余含旧类型的混合测试随对应独立接口施工处理，不删除有效业务断言，不以兼容层消除编译错误。
+- 当前非最终可构建候选；生产旧调用残留仍应被负向检查阻断，CI 未通过前不得记为验收。02 尚未开始。
