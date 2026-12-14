@@ -31,8 +31,6 @@ internal data class DynamicFeed(
     val scrollRegion: ScreenBounds?,
     val cards: List<DynamicCard>,
     val shape: FeedShape,
-    val forward: Boolean?,
-    val scrollable: Boolean,
     val loading: Boolean
 ) {
     /** Reconfirm only the selected row in this viewport. Never match a different slot
@@ -169,7 +167,7 @@ internal data class DynamicFeed(
                     .filter { it.right - it.left > 2 && it.bottom - it.top > 2 }
                 if (areas.isEmpty()) null else DynamicCard(index, bounds, areas.distinct())
             }
-            val scroll = if (list.enabled && list.scrollable)
+            val scroll = if (list.enabled)
                 uncovered(viewport).maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) } else null
             return DynamicFeed(viewport, scroll, cards, FeedShape(viewport, rows.map { it.bounds }, rows.map { row ->
                     row.nodes().fold(1) { hash, node ->
@@ -177,7 +175,6 @@ internal data class DynamicFeed(
                             node.text.takeIf { node.clickable && node.kind("TextView") }).hashCode()
                     }
                 }),
-                list.canScrollForward.takeIf { list.enabled }, list.scrollable && list.enabled,
                 list.nodes().any { it.kind("ProgressBar") && it.visibleRegion() })
         }
 
