@@ -156,7 +156,7 @@ internal class GreetingList(
         }
 
         private fun back(toolbar: NodeSnapshot) = toolbar.children.singleOrNull {
-            it.kind("ImageButton") && it.clickable && it.usable(toolbar.bounds) &&
+            it.kind("ImageButton") && it.usable(toolbar.bounds) &&
                 it.bounds.right <= toolbar.bounds.left + (toolbar.bounds.right - toolbar.bounds.left) / 3
         }
 
@@ -189,7 +189,7 @@ internal class GreetingList(
                 fun field(id: String) = fields.singleOrNull { it.id(id) }
                 val profile = field("profile_container")?.takeIf { it.kind("LinearLayout") }
                     ?: return@mapNotNull null
-                val avatar = field("userlist_item_iv_face")?.takeIf { it.kind("FrameLayout") && it.clickable }
+                val avatar = field("userlist_item_iv_face")?.takeIf { it.kind("FrameLayout") }
                     ?: return@mapNotNull null
                 val name = profile.nodes().singleOrNull { it.id("userlist_item_tv_name") && it.kind("TextView") }
                     ?: return@mapNotNull null
@@ -236,7 +236,7 @@ internal class GreetingList(
             }.maxOfOrNull { it.bounds.bottom } ?: list.bounds.top
             val scroll = ScreenBounds(list.bounds.left, maxOf(list.bounds.top, recommendationBottom),
                 list.bounds.right, list.bounds.bottom).takeIf {
-                list.scrollable && it.valid() && it.bottom - it.top >= (list.bounds.bottom - list.bounds.top) / 4
+                it.valid() && it.bottom - it.top >= (list.bounds.bottom - list.bounds.top) / 4
             }
             val loading = list.nodes().any { it.kind("ProgressBar") && it.visibleToUser && it.bounds.overlaps(list.bounds) }
             val unresolved = visibleHolders.any { holder ->
