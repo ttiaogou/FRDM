@@ -2232,7 +2232,7 @@ class RuntimeAuthorizationTest {
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             source.event(revision = source.state.windowRevision)
             await { installedPage(runtime)?.nodes?.viewId == "child-page" }
-            val original = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing))).version
+            val original = checkNotNull(pageOrNull(runtime.requestPage(auth, PageDemand.Existing))).version
             val rect = ScreenRect(10, 10, 90, 90)
             val trajectory = ScreenRect(40, 20, 50, 80)
             val request = GestureIntentRequest("child-continuation-handoff",

@@ -372,7 +372,7 @@ class RuntimePageObservationTest {
             source.failure = null
             source.state = source.state.copy(windowRevision = 3)
             source.event()
-            await { checkNotNull(installedPage(runtime)).version > beforeFailure }
+            await { (installedPage(runtime)?.version ?: 0L) > beforeFailure }
             assertEquals(3L, checkNotNull(installedPage(runtime)).windowRevision)
             assertEquals(2, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
             assertSame(checkNotNull(installedPage(runtime)), facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
