@@ -31,7 +31,7 @@ class PrivateMessagesBusinessTest {
                     fire: Boolean = false, user: Boolean = true, badgeVisible: Boolean = true,
                     timestamp: Boolean = !fire, truncated: Boolean = false,
                     bounds: ScreenBounds = ScreenBounds(0, y, 400, y + 65),
-                    extra: List<NodeSnapshot> = emptyList()): NodeSnapshot {
+                    extra: List<NodeSnapshot> = emptyList(), clickable: Boolean = true): NodeSnapshot {
         fun field(id: String, text: String, x: Int, top: Int) =
             node(id, "TextView", ScreenBounds(x, y + top, x + 70, y + top + 20), text)
         val fields = mutableListOf(
@@ -43,7 +43,7 @@ class PrivateMessagesBusinessTest {
         if (fire) fields += node("session_fire", "ImageView", ScreenBounds(290, y + 5, 325, y + 30))
         if (count != null) fields += node("chatlist_item_tv_status_new", "TextView",
             ScreenBounds(350, y + 5, 380, y + 25), count, visible = badgeVisible)
-        return node("item_layout", "FrameLayout", bounds, click = true, children = fields + extra, truncated = truncated)
+        return node("item_layout", "FrameLayout", bounds, click = clickable, children = fields + extra, truncated = truncated)
     }
     private fun page(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
                      forward: Boolean? = true, backward: Boolean? = true,
@@ -277,8 +277,8 @@ class PrivateMessagesBusinessTest {
 
     @Test fun listAvatarBelongsToItsOwnCompleteSelectedRow() {
         val first = row(200, "同名", "甲")
-        val second = row(300, "同名", "乙")
-        val parsed = inbox(first, second)
+        val second = row(300, "同名", "乙", clickable = false)
+        val parsed = inbox(first, node("", "FrameLayout", second.bounds, click = true, children = listOf(second)))
         assertSame(first, parsed.rows[0].target)
         assertSame(first.children.first(), parsed.rows[0].avatar)
         assertSame(second, parsed.rows[1].target)
