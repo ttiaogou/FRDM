@@ -24,15 +24,10 @@ internal class AccessibilityConnection<S : Any> {
             )
 
         fun rejection(authorization: AccessibilityAuthorization): ReadRejection? =
-            when {
-                authorization == AccessibilityAuthorization.UNKNOWN -> ReadRejection.AUTHORIZATION_UNKNOWN
-                authorization != AccessibilityAuthorization.GRANTED -> ReadRejection.NOT_AUTHORIZED
-                owner == null -> ReadRejection.DISCONNECTED
-                !initialized -> ReadRejection.INITIALIZING
-                target == null -> ReadRejection.NOT_CONFIGURED
-                appliedGeneration != configurationGeneration -> ReadRejection.CONFIGURATION_PENDING
-                else -> null
-            }
+            platformReadRejection(
+                authorization, owner != null, initialized, target != null,
+                appliedGeneration == configurationGeneration
+            )
 
         fun acceptsPackage(packageName: String?): Boolean = target != null && packageName != null && packageName == target.packageName
 

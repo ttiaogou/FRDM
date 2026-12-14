@@ -550,19 +550,6 @@ class PublicRuntimeImpl(
 
     private fun currentRun(expected: RuntimeGeneration) = running && generation == expected.value
 
-    private fun AccessibilityStatus.rejection(): ReadRejection? =
-        when {
-            authorization == AccessibilityAuthorization.UNKNOWN -> ReadRejection.AUTHORIZATION_UNKNOWN
-            authorization != AccessibilityAuthorization.GRANTED -> ReadRejection.NOT_AUTHORIZED
-            !bound -> ReadRejection.DISCONNECTED
-            !initialized -> ReadRejection.INITIALIZING
-            target == null -> ReadRejection.NOT_CONFIGURED
-            !configurationApplied -> ReadRejection.CONFIGURATION_PENDING
-            else -> null
-        }
-
-    private fun AccessibilityStatus.scope() = copy(windowRevision = 0L, windowTopologyRevision = 0L)
-
     /** Match the query owner's detached structural fact to an existing authorization check.
      * No platform read or new operation gate is performed to classify a busy result. */
     private fun queryBlockedInScope(blocked: AccessibilityStatus?, checked: AccessibilityStatus): Boolean =

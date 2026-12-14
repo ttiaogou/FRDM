@@ -26,6 +26,8 @@
 | business/nearby-browse | 自身入口、轮次预算、广告/滑动/资料目标、直接资料调用 | 跨页第二收尾、其他业务控制 |
 | business/received-greetings | 自身入口、筛选、计数、轮次、直接会话结果及真实数据核销 | 释放或交接权限、复制公共能力 |
 
+**施工实际进展（未验收）：** S02首个局部候选（基线 4ce051886fa7e2e137e002c34693458f3f6ae8ce）：实际平台读取拒绝分类及去除窗口修订后的连接/配置作用域表达归位 accessibility/api/AccessibilityTypes.kt；原 AccessibilityConnection.Snapshot.rejection 与 PublicRuntimeImpl 的重复分类收敛为同一纯规则，运行层私有副本退役。保留原优先顺序、真实授权/绑定/初始化/配置条件、当前性和物理保护；既有 AccessibilityConnectionTest 两用例增强状态事实及作用域断言，未删除原断言。尚未迁移采样、共享缓存、64处调用、10个纯类型文件及中央安装裁决；不宣称S02完成，CI及真机NOT_RUN。
+
 ### 目标架构图
 
 ```mermaid

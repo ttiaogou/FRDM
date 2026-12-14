@@ -32,7 +32,31 @@ data class AccessibilityStatus(
     val windowRevision: Long = 0L,
     /** Window/state signals, not ordinary content events or business identity. */
     val windowTopologyRevision: Long = 0L
-)
+) {
+    /** Actual platform read prerequisites only; never a business admission decision. */
+    fun rejection(): ReadRejection? =
+        platformReadRejection(authorization, bound, initialized, target != null, configurationApplied)
+
+    /** Connection/configuration identity without content or topology revisions. */
+    fun scope(): AccessibilityStatus = copy(windowRevision = 0L, windowTopologyRevision = 0L)
+}
+
+/** One definition shared by the live connection and its detached status fact. */
+internal fun platformReadRejection(
+    authorization: AccessibilityAuthorization,
+    bound: Boolean,
+    initialized: Boolean,
+    hasTarget: Boolean,
+    configurationApplied: Boolean
+): ReadRejection? = when {
+    authorization == AccessibilityAuthorization.UNKNOWN -> ReadRejection.AUTHORIZATION_UNKNOWN
+    authorization != AccessibilityAuthorization.GRANTED -> ReadRejection.NOT_AUTHORIZED
+    !bound -> ReadRejection.DISCONNECTED
+    !initialized -> ReadRejection.INITIALIZING
+    !hasTarget -> ReadRejection.NOT_CONFIGURED
+    !configurationApplied -> ReadRejection.CONFIGURATION_PENDING
+    else -> null
+}
 
 data class NormalizedAccessibilityEvent(
     val eventType: Int,
