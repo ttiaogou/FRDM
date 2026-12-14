@@ -1,5 +1,7 @@
 # Main 职责归属表
 
+> **独立施工分支删除基线（未验收）**：基于 `f117d306c3e12f1d2536e9f7de41e6f2d88629b5`，按用户授权先物理删除整个 `runtime/` 及 Gradle 模块声明、8条入边；现有17个模块的生产源码未改。以下原架构总表、图及权威状态表中涉及 runtime 的关系是删除前历史基线，不代表本候选仍有该实现或已完成新职责接线；其原职责在本轮删除后形成待核实缺口，未指定替代所有者。原有效安全、业务及测试合同待逐项验证。当前候选不可交付 APK，不得合入 main；规范和门禁未修改。
+
 ## 1. 总架构与职责速查
 
 第1节职责总表核验基线：`362ebfcfc62cf91d056f1915a75ffd06543f12aa`（原定向复审）；D-01增量核验`2c046af6aafb7e9ad2537500ef32af67de759765`（main，仅本次受影响职责）。依据模块声明、构建依赖、宿主接线及已核实的核心接口、事务调用，仅同步有证据的职责条目；第2–5节以各节核验进度为准，不以本节基线代替其核验结果。下文仅归纳当前已批准职责及静态实现；不将未合入候选、未验证行为或现存违规实现认定为已验收架构。强制约束仍以 [AGENTS.md](../../AGENTS.md) 和适用规范为准，本文不另行授权变更。
@@ -211,19 +213,18 @@ flowchart TD
 
 ### 2.4 Gradle 直接项目依赖矩阵
 
-来源为 [settings.gradle.kts](../../settings.gradle.kts)、[app/build.gradle](../../app/build.gradle) 与各模块 `build.gradle.kts` 的实际声明；[verify.py](../../tools/architecture/verify.py) 的 `MODULE_DEPENDENCIES` / `module_graph_boundary` 是现有允许边门禁，不代替实际构建文件。下表逐一列出全部18个模块，只记录直接项目依赖；未列第三方库、传递依赖、运行时回调或 IPC。行首模块是依赖发起方，右列为被依赖方；除 `:ocr` 对 API 为 `api` 外，有边的其他行均为 `implementation`。
+来源为 [settings.gradle.kts](../../settings.gradle.kts)、[app/build.gradle](../../app/build.gradle) 与各模块 `build.gradle.kts` 的实际声明；[verify.py](../../tools/architecture/verify.py) 的 `MODULE_DEPENDENCIES` / `module_graph_boundary` 是现有允许边门禁，不代替实际构建文件。下表逐一列出全部17个模块，只记录直接项目依赖；未列第三方库、传递依赖、运行时回调或 IPC。行首模块是依赖发起方，右列为被依赖方；除 `:ocr` 对 API 为 `api` 外，有边的其他行均为 `implementation`。
 
 | 模块 | 直接项目依赖 |
 |---|---|
-| :app | :accessibility, :observation, :runtime, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr |
-| :runtime | :accessibility, :gesture |
-| :private-messages | :runtime, :accessibility, :gesture, :transactions, :conversation |
-| :received-greetings | :runtime, :accessibility, :conversation, :gesture, :transactions |
-| :dynamic-browsing | :runtime, :accessibility, :gesture, :transactions, :ocr, :reading |
-| :nearby-browse | :runtime, :accessibility, :transactions, :gesture |
-| :transactions | :runtime, :accessibility, :gesture, :input, :message, :ai, :conversation, :ocr, :reading |
-| :input | :runtime, :accessibility |
-| :message | :runtime, :accessibility, :ocr |
+| :app | :accessibility, :observation, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr |
+| :private-messages | :accessibility, :gesture, :transactions, :conversation |
+| :received-greetings | :accessibility, :conversation, :gesture, :transactions |
+| :dynamic-browsing | :accessibility, :gesture, :transactions, :ocr, :reading |
+| :nearby-browse | :accessibility, :transactions, :gesture |
+| :transactions | :accessibility, :gesture, :input, :message, :ai, :conversation, :ocr, :reading |
+| :input | :accessibility |
+| :message | :accessibility, :ocr |
 | :ocr | :ocr-plugin-api（api） |
 | :ocr-plugin | :ocr-plugin-api |
 | :accessibility | 无项目依赖 |
@@ -234,7 +235,7 @@ flowchart TD
 | :reading | 无项目依赖 |
 | :ocr-plugin-api | 无项目依赖 |
 
-四个业务模块的实际目录为 `business/private-messages`、`business/received-greetings`、`business/dynamic-browsing`、`business/nearby-browse`。18个模块、52条直接项目依赖边；模块级依赖图无环。App 不直接依赖 `:ocr-plugin` 或 `:ocr-plugin-api`，Runtime 不编译依赖具体主业务，observation 无其他项目依赖。业务对 gesture 的构建依赖不意味着业务拥有物理派发权；`transactions` 内部包不是独立 Gradle 模块。本矩阵与上方逻辑视图共同表达现状，不新增任何实际依赖或授权关系。
+四个业务模块的实际目录为 `business/private-messages`、`business/received-greetings`、`business/dynamic-browsing`、`business/nearby-browse`。17个模块、42条直接项目依赖边；模块级依赖图无环。App 不直接依赖 `:ocr-plugin` 或 `:ocr-plugin-api`，observation 无其他项目依赖。业务对 gesture 的构建依赖不意味着业务拥有物理派发权；`transactions` 内部包不是独立 Gradle 模块。本矩阵与上方逻辑视图共同表达现状，不新增任何实际依赖或授权关系。
 
 ## 3. 权威状态归属
 

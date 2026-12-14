@@ -18,7 +18,6 @@ android {
     }
 }
 dependencies {
-    implementation(project(":runtime"))
     implementation(project(":accessibility"))
     implementation(project(":gesture"))
     implementation(project(":input"))
