@@ -1310,9 +1310,10 @@ class DynamicReadingTest {
         }
     }
 
-    private inner class PersonalHarness(firstAction: ListReadingAction) {
+    private inner class PersonalHarness(firstAction: ListReadingAction, lastAction: ListReadingAction? = null) {
         private val seed = (0..1000).first {
-            ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(it)).actions.firstOrNull()?.action == firstAction
+            val actions = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(it)).actions
+            actions.firstOrNull()?.action == firstAction && (lastAction == null || actions.lastOrNull()?.action == lastAction)
         }
         val plan = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(seed))
         var now = 1000L
@@ -1623,10 +1624,11 @@ class DynamicReadingTest {
         swipe.advance()
         check(swipe.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
 
-        val click = PersonalHarness(ListReadingAction.SWIPE)
+        val click = PersonalHarness(ListReadingAction.SWIPE, lastAction = ListReadingAction.SWIPE)
         click.advance()
-        click.unmarkedScroll = true
         click.now = 1000L + click.plan.totalMs - 1000L
+        check(click.plan.actions.last().let { it.action == ListReadingAction.SWIPE &&
+            it.timing.startOffsetMs <= click.plan.totalMs - 1000L })
         click.advance()
         check(click.grants == 1 && click.swipes() == 0)
 
