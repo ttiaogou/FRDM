@@ -1,5 +1,9 @@
 # Main 检查点
 
+## 独立去中心化｜04B-1 动态阅读截图及OCR直连（候选，未验收）
+
+- 04B-1 动态阅读截图/OCR直接接线：DynamicText 去除 CaptureRuntime、ChildAuthorization、中央 PageSnapshot，直接用现有 AccessibilityClient.captureWindow(page.window, page.finishedStatus, sample.bounds)，以当前事务条件、平台实际新鲜度及原阅读剩余时限约束截图和识别。识别前后检查实际页面；拒绝由原无障碍事实源记录，不重复上报。保留原 native 优先、未知不置零、每组最多4个裁剪、单辅助物理worker、非阻塞消费及原计划计算。DynamicReadingTransaction 的实际 DynamicText 构造与 start 调用同步接通，诊断关联标识暂取原调用者字段，随父子直接接线退役；其余旧执行接口尚待04B/05。DynamicReadingTest 的4处截图夹具及样本字段原位迁移，不删除具名用例。04A CI49423217369 在 TransactionAction.kt 无直接编译诊断，transactions 其余9个文件编译失败，混合测试未执行；04B-1 CI PENDING、设备 NOT_RUN，App 实际装配待07，不宣称模块闭合。
+
 ## 独立去中心化｜04A 公共事务动作直连（候选，未验收）
 
 - 04A 公共事务动作直连候选：现有 TransactionAction 直接消费 AccessibilityClient、GestureApi。原 ActionStep 局部检查点保留，真实请求监听器绑定精确 Pending 与请求ID；拒绝提交和实际 NOT_DISPATCHED 才解除保留，UNKNOWN/局部超时不作未派发，retire 仅取消本请求，不宣称物理排空。首次派发使用真实新节点事实及实际目标定位，发送文本确认由调用者提供已有输入比对；复用 validateActionWindow 的拓扑/遮挡检查，不重复采集节点；连续段只检查同平台及拓扑，原手势引擎负责物理串行。原8秒回执等待、开始/结束/超时事实以局部可选观察回调返回，09装配源事实。现有 PublicTransactionTest 两项检查点用例原位迁移，旧混合组合测试及实际事务调用者仍待04B/05，不能宣称 transactions 编译通过。上轮 CI49422236810 Gesture 生产、测试编译及测试通过，全仓阻塞 transactions。04A 静态差异核验，CI PENDING、真机 NOT_RUN，不核销、不交付。

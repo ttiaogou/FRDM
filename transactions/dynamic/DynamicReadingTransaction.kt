@@ -1,5 +1,6 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
@@ -20,7 +21,7 @@ import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.PageDemand
 import com.freedom.runtime.api.pageOrNull
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeTransaction
@@ -40,7 +41,7 @@ interface DynamicDetailTransaction : RuntimeTransaction {
 
 fun createDynamicDetailTransaction(
     runtime: PublicRuntime,
-    capture: com.freedom.runtime.api.CaptureRuntime?,
+    capture: AccessibilityClient?,
     ocr: com.freedom.ocr.OcrRecognition?,
     sourceMatches: (PageSnapshot) -> Boolean,
     // null = target changed; empty = current target temporarily unavailable.
@@ -400,8 +401,9 @@ internal class DynamicReadingTransaction(
             else richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH
         if (useful) {
             val originalDeadline = deadline
-            val task = text.start(auth, page, surface.body, surface.comments, native, originalDeadline - clock(),
-                current = { clock() < originalDeadline && runtime.isCurrent(auth) }
+            val task = text.start(page, surface.body, surface.comments, native, originalDeadline - clock(),
+                current = { clock() < originalDeadline && runtime.isCurrent(auth) },
+                diagnosticScope = { auth.diagnosticWaitScope }
             ) { reason ->
                 runtime.reportPageFact(auth, reason,
                     if (reason in setOf("DYNAMIC_OCR_REQUEST_CANCELLED", "DYNAMIC_OCR_BUSY_DEFERRED"))

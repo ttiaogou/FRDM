@@ -2,6 +2,10 @@ package com.freedom.transactions.dynamic
 
 import com.freedom.runtime.api.pageOrNull
 import com.freedom.runtime.api.PageDemand
+import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.accessibility.api.AccessibilityAuthorization
+import com.freedom.accessibility.api.AccessibilityStatus
+import com.freedom.accessibility.api.AccessibilityTarget
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
@@ -18,9 +22,8 @@ import com.freedom.runtime.api.ActionResult
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
-import com.freedom.runtime.api.PageSnapshot
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
-import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeRoundOutcome
@@ -39,10 +42,12 @@ class DynamicReadingTest {
     private val window = ScreenBounds(0, 0, 720, 1600)
 
     private fun snapshot(root: NodeSnapshot, version: Long = 1, at: Long = 1_000,
-                         bounds: ScreenBounds = window, partial: ReadRejection? = null) = PageSnapshot(
-        version, RuntimeGeneration(1), 1, 1,
-        WindowSnapshot(1, "com.immomo.momo", 1, bounds, true, true), at, root, version, partial
-    )
+                         bounds: ScreenBounds = window, partial: ReadRejection? = null): PageSnapshot {
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("com.immomo.momo"), 1, 1, true, windowRevision = version)
+        return PageSnapshot(WindowSnapshot(1, "com.immomo.momo", 1, bounds, true, true),
+            root, version, at, status, status, partial)
+    }
 
     private fun fixture(name: String): NodeSnapshot {
         val rows = checkNotNull(javaClass.getResourceAsStream("/$name.tsv")).bufferedReader().use { it.readLines() }
@@ -250,7 +255,6 @@ class DynamicReadingTest {
                     contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
             }
             return snapshot(copy(root, -1), partial = ReadRejection.BUDGET_FIELD)
-                .copy(windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
         }
         val video = sampled("video", null)
         check(DynamicReadingPage.read(video)?.close == ScreenBounds(30, 70, 102, 142))
@@ -264,7 +268,7 @@ class DynamicReadingTest {
             limited.commentControl == null && limited.body.isEmpty() && limited.comments.isEmpty() &&
             limited.progress.isEmpty())
         check(DynamicReadingPage.read(sampled("video", null, unknownStructure = true)) == null)
-        check(DynamicReadingPage.read(video.copy(windowRevisionAtDeliveryCheck = 2L)) == null)
+        check(DynamicReadingPage.read(video.copy(finishedStatus = video.finishedStatus.copy(windowRevision = 2L))) == null)
 
         // Exercise the actual detail transaction's refresh and return path;
         // the existing harness binds the exact current observation per action.
@@ -348,7 +352,7 @@ class DynamicReadingTest {
                     val demand = args[1] as PageDemand
                     val existing = evidence.takeIf { active && !pendingEntry && args[0] === auth }
                     if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it) }
                             ?: AccessibilityReadResult.Success(existing)
                     } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
                     else {
@@ -360,8 +364,6 @@ class DynamicReadingTest {
                             else if (scene == "feed") raw else modifyDetail(raw), version,
                             now + navigationElapsed,
                             partial = if (partial) ReadRejection.BUDGET_FIELD else null)
-                            .let { if (partial) it.copy(windowRevisionAfterCapture = version,
-                                windowRevisionAtDeliveryCheck = version) else it }
                         evidence = page
                         if (partial) AccessibilityReadResult.Partial(page, ReadRejection.BUDGET_FIELD)
                         else AccessibilityReadResult.Success(page)
@@ -418,19 +420,26 @@ class DynamicReadingTest {
 
         init {
             val text = if (captureDelay == 0L) DynamicText() else {
-                val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
-                    arrayOf(CaptureRuntime::class.java)) { _, method, args ->
+                val capture = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+                    arrayOf(AccessibilityClient::class.java)) { _, method, args ->
                     when (method.name) {
-                        "isPageCurrent" -> active && args[0] === auth && args[1] === evidence
-                        "capturePage" -> {
-                            captureCalls++
-                            now += captureDelay
-                            if (invalidateDuringCapture) evidence = null
-                            AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                        "status" -> evidence?.finishedStatus ?: snapshot(fixture("feed"), version = -1).finishedStatus
+                        "captureWindow" -> {
+                            @Suppress("UNCHECKED_CAST")
+                            val current = args[5] as () -> Boolean
+                            if (!current()) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                            else {
+                                val page = checkNotNull(evidence)
+                                check(args[0] == page.window && args[1] == page.finishedStatus)
+                                captureCalls++
+                                now += captureDelay
+                                if (invalidateDuringCapture) evidence = null
+                                AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                            }
                         }
                         else -> error("Unexpected capture call")
                     }
-                } as CaptureRuntime
+                } as AccessibilityClient
                 val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
                     arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Rejected capture must not recognize") } as OcrRecognition
                 DynamicText(capture, ocr, elapsedMs = { now }, executor = Executor {
@@ -899,7 +908,6 @@ class DynamicReadingTest {
     }
 
     @Test fun captureRejectionStaysWithSourceAndDoesNotPoisonOtherCrops() {
-        val h = DetailHarness("video")
         val page = snapshot(fixture("image-comments"))
         val missing = listOf(
             ReadingTextSample(ScreenBounds(0, 0, 10, 10), null),
@@ -907,22 +915,31 @@ class DynamicReadingTest {
         )
         val failures = mutableListOf<String>()
         var captures = 0
-        val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
-            arrayOf(CaptureRuntime::class.java)) { _, method, _ ->
-            check(method.name == "capturePage")
-            captures++
-            AccessibilityReadResult.Rejected(if (captures == 1) ReadRejection.BUSY else ReadRejection.STALE)
-        } as CaptureRuntime
+        val capture = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
+            when (method.name) {
+                "status" -> page.finishedStatus
+                "captureWindow" -> {
+                    check(args[0] == page.window && args[1] == page.finishedStatus)
+                    @Suppress("UNCHECKED_CAST")
+                    val current = args[5] as () -> Boolean
+                    check(current())
+                    check(args[2] == missing[captures].bounds)
+                    captures++
+                    AccessibilityReadResult.Rejected(if (captures == 1) ReadRejection.BUSY else ReadRejection.STALE)
+                }
+                else -> error("Unexpected capture method: " + method.name)
+            }
+        } as AccessibilityClient
         val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
             arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("No valid image was acquired") } as OcrRecognition
         check(DynamicText(capture, ocr, elapsedMs = { 0L }).count(
-            h.auth, page, missing, emptyList(), deadline = 10_000L) { failures += it } == (null to null))
+            page, missing, emptyList(), deadline = 10_000L, current = { true }, diagnosticScope = { "test" }) { failures += it } == (null to null))
         check(captures == 2)
         check(failures.isEmpty()) // The adapter must not publish duplicate source rejections.
     }
 
     @Test fun auxiliaryDeadlineAndRevocationPreserveNativeCountsAndSuppressLateFailures() {
-        val h = DetailHarness("video")
         val page = snapshot(fixture("image-comments"))
         val nativeSample = ReadingTextSample(ScreenBounds(0, 0, 10, 10), "文字123")
         val missing = ReadingTextSample(ScreenBounds(10, 0, 20, 10), null)
@@ -935,11 +952,14 @@ class DynamicReadingTest {
             var captures = 0
             var queued: Runnable? = null
             val failures = mutableListOf<String>()
-            val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
-                arrayOf(CaptureRuntime::class.java)) { _, method, args ->
-                check(args[0] === h.auth && args[1] === page)
+            val capture = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+                arrayOf(AccessibilityClient::class.java)) { _, method, args ->
                 when (method.name) {
-                    "capturePage" -> {
+                    "captureWindow" -> {
+                        check(args[0] == page.window && args[1] == page.finishedStatus)
+                        @Suppress("UNCHECKED_CAST")
+                        val stillCurrent = args[5] as () -> Boolean
+                        check(stillCurrent() == (current && samePage && now < 200L))
                         captures++
                         if (captures == 1) when (boundary) {
                             "EXPIRED" -> now = 200L
@@ -949,10 +969,11 @@ class DynamicReadingTest {
                         // Independent adapter exception, not an already reported source rejection.
                         throw IllegalStateException("capture invocation failed")
                     }
-                    "isPageCurrent" -> samePage
+                    "status" -> if (samePage) page.finishedStatus else
+                        page.finishedStatus.copy(windowRevision = page.finishedStatus.windowRevision + 1)
                     else -> error("Unexpected capture method: " + method.name)
                 }
-            } as CaptureRuntime
+            } as AccessibilityClient
             val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
                 arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("No captured image may be recognized") } as OcrRecognition
             val adapter = DynamicText(capture, ocr, elapsedMs = { now }, executor = Executor {
@@ -961,10 +982,10 @@ class DynamicReadingTest {
             })
             val native = DynamicText.nativeCounts(body, comments)
             check(native == (5 to null))
-            check(adapter.start(h.auth, page, body, comments, native, 0L, { current }, failures::add) == null)
+            check(adapter.start(page, body, comments, native, 0L, { current }, { "test" }, failures::add) == null)
             check(queued == null && captures == 0)
-            val task = checkNotNull(adapter.start(h.auth, page, body, comments, native, 100L,
-                { current }, failures::add))
+            val task = checkNotNull(adapter.start(page, body, comments, native, 100L,
+                { current }, { "test" }, failures::add))
             check(captures == 0)
             checkNotNull(queued).run()
             check(task.get() == native)
@@ -979,22 +1000,21 @@ class DynamicReadingTest {
     }
 
     @Test fun nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero() {
-        val h = DetailHarness("video")
         val page = snapshot(fixture("image-comments"))
         val samples = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), "文字123"))
-        val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
-            arrayOf(CaptureRuntime::class.java)) { _, _, _ -> error("Native text must not capture") } as CaptureRuntime
+        val capture = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, _, _ -> error("Native text must not capture") } as AccessibilityClient
         val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
             arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Native text must not recognize") } as OcrRecognition
         val adapter = DynamicText(capture, ocr, elapsedMs = { error("Native text needs no OCR deadline") })
-        check(adapter.count(h.auth, page, samples, emptyList(), deadline = 10_000L) { error(it) } == (5 to null))
+        check(adapter.count(page, samples, emptyList(), deadline = 10_000L, current = { true }, diagnosticScope = { "test" }) { error(it) } == (5 to null))
         val mixed = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), "本🈷️🈚️空😊"))
-        check(adapter.count(h.auth, page, mixed, emptyList(), deadline = 10_000L) { error(it) } == (4 to null))
+        check(adapter.count(page, mixed, emptyList(), deadline = 10_000L, current = { true }, diagnosticScope = { "test" }) { error(it) } == (4 to null))
         check(DynamicText.characters("😊1️⃣") == 0)
         check(DynamicText.characters("🆗") == 2)
         val unavailable = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), null))
         val failures = mutableListOf<String>()
-        check(DynamicText().count(h.auth, page, unavailable, samples, deadline = 10_000L) { failures += it } == (null to 5))
+        check(DynamicText().count(page, unavailable, samples, deadline = 10_000L, current = { true }, diagnosticScope = { "test" }) { failures += it } == (null to 5))
         check(failures == listOf("DYNAMIC_CAPTURE_UNAVAILABLE"))
     }
 
@@ -1168,7 +1188,7 @@ class DynamicReadingTest {
                     textRead = textRead, contentDescriptionRead = textRead)
             }
             return original.copy(nodes = copy(original.nodes, -1), partialReason = ReadRejection.NODE_UNAVAILABLE,
-                windowRevisionAfterCapture = original.windowRevision, windowRevisionAtDeliveryCheck = original.windowRevision)
+                finishedStatus = original.sampledStatus)
         }
 
         val original = profileSnapshot("动态18", true)
@@ -1300,7 +1320,7 @@ class DynamicReadingTest {
             // A single source revision selects both the content and its capture identity.
             source.state = source.state.copy(windowRevision = 2)
             val delay = child.execute(auth)
-            check(delay == 250L) { "Expected submitted entry, delay=$delay, requests=${requests.size}, consumedRevision=${consumed?.windowRevision}, partial=${consumed?.partialReason}" }
+            check(delay == 250L) { "Expected submitted entry, delay=$delay, requests=${requests.size}, consumedRevision=${consumed?.sampledStatus?.windowRevision}, partial=${consumed?.partialReason}" }
             val observed = checkNotNull(consumed)
             check(observed.partialReason == ReadRejection.NODE_UNAVAILABLE)
             check(observed.nodes === partialRoot)
@@ -1390,7 +1410,7 @@ class DynamicReadingTest {
                     val demand = args[1] as PageDemand
                     val existing = currentPage.takeIf { !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) }
                     if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it) }
                             ?: AccessibilityReadResult.Success(existing)
                     } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
                     else {
