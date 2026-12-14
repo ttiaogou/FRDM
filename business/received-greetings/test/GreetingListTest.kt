@@ -432,7 +432,7 @@ class GreetingListTest {
             val mode = request.mode as MessageMode.Generated
             val visit = saved.single { (it.replyTaskId ?: it.taskId) == request.taskId }
             check(!mode.includeHistory && entry.expectedContactId == visit.contactId)
-            check(entry.locateSelectedAvatar == null && entry.matchedContactId == null)
+            check(!entry.captureListAvatar && entry.matchedContactId == null)
             check(entry.browsePersonalDynamics == (visit.contactId == null))
             check(mode.unreadCount == visit.unreadCount)
             if (!request.resumeOnly && mode.unreadCount == null)
@@ -443,9 +443,9 @@ class GreetingListTest {
                 override fun resultFor(auth: ChildAuthorization) = final
                 override fun execute(auth: ChildAuthorization): ConversationResult {
                     check(auth === childAuth && entry.sourceMatches(evidence))
-                    val node = checkNotNull(entry.locateSelectedRow(evidence))
-                    val region = checkNotNull(entry.locateEntryRegion(evidence, node))
-                    check(region == GreetingList.read(evidence)?.rows?.single { it.name == entry.peerName }?.targetRegion)
+                    val target = checkNotNull(entry.locateSelected(evidence))
+                    val expected = checkNotNull(GreetingList.read(evidence)?.rows?.single { it.name == entry.peerName })
+                    check(target.row === expected.target && target.region == expected.targetRegion && target.avatar == null)
                     selected += entry.peerName
                     entry.onCapturedIdentity("id-" + entry.peerName.removePrefix("用户").padStart(4, '0'))
                     val prior = request.taskId in data.sent

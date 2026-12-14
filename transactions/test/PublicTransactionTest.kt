@@ -58,15 +58,15 @@ class PublicTransactionTest {
     }
 
     @Test fun cachedEntryCannotReplaceAnAlreadyBoundContact() {
-        val match = ConversationEntry("目标", null, { true }, { null }, { null }, {}, "12345678")
+        val match = ConversationEntry("目标", null, { true }, { null }, true, {}, "12345678")
         assertEquals("12345678", match.matchedContactId)
-        val same = ConversationEntry("目标", "12345678", { true }, { null }, { null }, {}, "12345678")
+        val same = ConversationEntry("目标", "12345678", { true }, { null }, true, {}, "12345678")
         assertEquals("12345678", same.matchedContactId)
         assertTrue(runCatching {
-            ConversationEntry("目标", "87654321", { true }, { null }, { null }, {}, "12345678")
+            ConversationEntry("目标", "87654321", { true }, { null }, true, {}, "12345678")
         }.isFailure)
         assertTrue(runCatching {
-            ConversationEntry("目标", null, { true }, { null }, { null }, {}, " ")
+            ConversationEntry("目标", null, { true }, { null }, true, {}, " ")
         }.isFailure)
     }
 
@@ -78,12 +78,29 @@ class PublicTransactionTest {
         val otherRow = node("item_layout", "FrameLayout", ScreenBounds(0, 300, 400, 380), click = true,
             children = listOf(other))
         val source = page(node("", "FrameLayout", children = listOf(row, otherRow)))
-        val entry = ConversationEntry("目标", null, { true }, { row }, { avatar }, {})
+        var locations = 0
+        val entry = ConversationEntry("目标", null, { true }, {
+            locations++
+            ConversationEntry.Selection(row, avatar)
+        }, true, {})
         assertNull(chatSurface(source))
         assertEquals(avatar.bounds, entry.avatarBounds(source))
-        val wrong = ConversationEntry("目标", null, { true }, { row }, { other }, {})
+        assertEquals(1, locations)
+        assertEquals(row.bounds, entry.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        assertEquals(2, locations)
+        val narrow = ScreenBounds(70, 220, 380, 260)
+        val greeting = ConversationEntry("目标", null, { true }, {
+            ConversationEntry.Selection(row, region = narrow)
+        }, false, {})
+        assertEquals(narrow, greeting.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        assertNull(greeting.avatarBounds(source))
+        val outside = ConversationEntry("目标", null, { true }, {
+            ConversationEntry.Selection(row, region = otherRow.bounds)
+        }, false, {})
+        assertNull(outside.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        val wrong = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, other) }, true, {})
         assertNull(wrong.avatarBounds(source))
-        val absent = ConversationEntry("目标", null, { true }, { row }, { null }, {})
+        val absent = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row) }, true, {})
         assertNull(absent.avatarBounds(source))
         assertNull(entry.avatarBounds(source.copy(partialReason = ReadRejection.BUDGET_NODES)))
         assertNull(entry.avatarBounds(page(node("", "FrameLayout", children = listOf(otherRow)))))
@@ -642,11 +659,11 @@ class PublicTransactionTest {
         val other = sampled("other", "TextView", 1, truncated = true, textRead = NodeSnapshot.FieldRead.TRUNCATED)
         val snapshot = page(sampled("root", "FrameLayout", -1, children = listOf(row, other), truncated = true))
             .copy(partialReason = ReadRejection.BUDGET_FIELD, windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
-        val selected = ConversationEntry("目标", null, { true }, { row }, { avatar }, {})
+        val selected = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, avatar) }, true, {})
         assertEquals(avatar.bounds, selected.avatarBounds(snapshot))
         assertNull(PageTree.read(snapshot))
         assertNull(selected.avatarBounds(snapshot.copy(windowRevisionAtDeliveryCheck = 2L)))
-        val foreign = ConversationEntry("目标", null, { true }, { row }, { other }, {})
+        val foreign = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, other) }, true, {})
         assertNull(foreign.avatarBounds(snapshot))
     }
 
@@ -1106,7 +1123,7 @@ class PublicTransactionTest {
                 error("No visual read")
             }
             val conversation = createConversationTransaction(gateway,
-                ConversationEntry("目标", null, { false }, { null }, { null }, {}),
+                ConversationEntry("目标", null, { false }, { null }, true, {}),
                 MessageRequest("resource-count", MessageMode.Fixed("unused")),
                 { error("No message child") }, config)
             val advance = conversation.javaClass.getDeclaredMethod("advanceFollowUps",
@@ -1256,7 +1273,7 @@ class PublicTransactionTest {
             }
             val conversation = config?.let {
                 createConversationTransaction(runtime,
-                    ConversationEntry("目标", null, { false }, { null }, { null }, {}, "12345678"),
+                    ConversationEntry("目标", null, { false }, { null }, true, {}, "12345678"),
                     MessageRequest("record-test", MessageMode.Fixed("unused")),
                     { error("No message child") }, it)
             }

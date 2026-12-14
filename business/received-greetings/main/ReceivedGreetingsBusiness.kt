@@ -431,11 +431,12 @@ internal class ReceivedGreetingsBusiness(
                     (existing != null || it.badge == row.badge && it.rejection(work.settings) == null) }
         }
         val entry = ConversationEntry(row.name, visit.contactId, GreetingList::matches,
-            { locate(it)?.target },
-            null,
+            { current -> locate(current)?.let { target ->
+                ConversationEntry.Selection(checkNotNull(target.target), region = checkNotNull(target.targetRegion))
+            } },
+            false,
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
-            browsePersonalDynamics = visit.contactId == null,
-            locateEntryRegion = { current, node -> locate(current)?.takeIf { it.target === node }?.targetRegion })
+            browsePersonalDynamics = visit.contactId == null)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             MessageMode.Generated(visit.unreadCount, false, row.preview.takeIf { visit.unreadCount == null && !changed }),
             resumeOnly = changed)

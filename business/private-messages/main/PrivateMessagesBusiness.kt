@@ -565,8 +565,10 @@ internal class PrivateMessagesBusiness(
                     { Inbox.matches(it) },
                     { freshPage -> list(freshPage)?.takeIf {
                         matched == null || it.uniqueNickname(selected.hint.name)
-                    }?.let { locateSelectedRow(selected, it)?.target } },
-                    { freshPage -> list(freshPage)?.let { locateSelectedRow(selected, it)?.avatar } },
+                    }?.let { locateSelectedRow(selected, it) }?.let { row ->
+                        row.target?.let { ConversationEntry.Selection(it, row.avatar) }
+                    } },
+                    true,
                     { contact ->
                         data.bindVisit(visit, contact)
                         data.rememberIdentity(visit.platform, selected.hint.name, contact)

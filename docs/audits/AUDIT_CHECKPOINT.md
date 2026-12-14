@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 页面证据 S04｜公共会话选中入口同样本解析（候选 CI_PENDING）
+
+- 继承 S03 固定 `61a60d077f92fad0cf97cead457fbce1585faacf` / CI49194150867 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）。S01–S03 工程回归通过；剩余独立轮询必要性、实际采集及解析性能收益、设备验收尚未核销。
+- 根因：ConversationEntry 原分别请求 selected row / avatar / entry region，私聊及招呼定位回调重复解析整列表。原位改为一次 locateSelected 返回同样本 Selection(row, avatar, region)，以明确 captureListAvatar 意图替代旧可空头像回调。私聊原 nickname 唯一性、精确 hint、badge、历史任务条件及归属头像保护保留；招呼原 rowKey、changed name 唯一性、历史/新任务 badge 与设置、非独立点击正文区域保留。来源页身份确认与完整行证据不同，保留原 matches；公共 PageTree 几何独立验证、节点同一性、父子归属、窗口内收及实际派发新样本重检均不删，不引入跨样本缓存。旧三个公开定位回调同步退役；App 工厂不变。
+- 原 A03/B02 既有回归原位迁移，增加单次定位消费、原行/头像/区域一致性、跨行区域拒绝，保留异主头像、局部截断及原完整招呼业务回放。无新增目录、依赖、测试名称或门禁；候选待 CI，设备 NOT_RUN，main 与工作流不改。
+
 ## 页面证据 S03｜动态首页同样本解析（候选 CI_PENDING）
 
 - 继承 S02 固定 `1bcf6022f99761f0b8db0af81d69b6567dc88c46` / CI49192966304 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）。S01/S02 工程回归通过；独立轮询必要性、实际物理采集和解析耗时收益、设备证据尚未核销。
