@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(13);
+            d.writeInt(14);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -215,6 +215,7 @@ internal object ConversationCodec {
                 v.unreadCount?.let(d::writeInt)
                 d.nullable(v.contactId);
                 d.nullable(v.replyTaskId)
+                d.writeBoolean(v.ownsContinuedReply)
             }
             d.writeInt(state.identities.size)
             state.identities.forEach { identity ->
@@ -246,8 +247,8 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version in 1..13)
-        if (version !in 10..11) return decodeLayout(bytes, messageLayout = version == 13)
+        check(version in 1..14)
+        if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
         // Two independent historical candidates reused these numbers. Accept
         // only one complete authenticated, validated layout; never guess.
         val main = try { decodeLayout(bytes, messageLayout = false) } catch (_: Exception) { null }
@@ -259,7 +260,7 @@ internal object ConversationCodec {
     private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
         DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..13)
+            check(version in 1..14)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -343,7 +344,8 @@ internal object ConversationCodec {
                     d.readUTF(), d.readUTF(), d.readUTF(),
                     d.readUTF(), d.readUTF(),
                     if (version < 7 || d.readBoolean()) d.readInt() else null,
-                    d.nullable(), d.nullable()
+                    d.nullable(), d.nullable(),
+                    if (version >= 14) d.readBoolean() else false
                 )
             } else emptyList()
             fun identities() = List(d.count(MAX_IDENTITIES)) {

@@ -626,7 +626,7 @@ class GreetingListTest {
 
         // A later legal traversal consumes the data owner's canonical next batch.
         // The already counted contact is not visited repeatedly within this round.
-        val rebound = original.copy(replyTaskId = "next-batch")
+        val rebound = original.copy(replyTaskId = "next-batch", ownsContinuedReply = true)
         memory.saved[0] = rebound
         memory.retained.clear()
         val resumed = RoundHarness(GreetingSettings(roundLimit = 1),
@@ -638,6 +638,43 @@ class GreetingListTest {
         check("next-batch" in memory.sent && memory.saved.isEmpty())
         resumed.run()
         check(resumed.released == RuntimeRoundOutcome.COMPLETE)
+    }
+
+    @Test fun completedContinuationCountsAfterRestartButHistoricalAliasDoesNot() {
+        for (owned in listOf(true, false)) {
+            val memory = RoundMemory()
+            val initial = RoundHarness(GreetingSettings(roundLimit = 1),
+                listOf(viewport(1, 1, false)), data = memory)
+            initial.step()
+            val original = memory.saved.single()
+            memory.retained += original.taskId
+            initial.run()
+            check(memory.saved.single() == original && memory.checkpoint == null)
+
+            val canonical = if (owned) "next-batch" else "historical-alias"
+            memory.saved[0] = original.copy(replyTaskId = canonical, ownsContinuedReply = owned)
+            memory.retained.clear()
+            val screen = listOf(viewport(1, 1, false, read = setOf(1)))
+            if (owned) {
+                // New batch really completes, then the parent is interrupted before counting.
+                val interrupted = RoundHarness(GreetingSettings(roundLimit = 1), screen, data = memory)
+                interrupted.step()
+                check(canonical in memory.sent)
+                check(GreetingRound.restore(checkNotNull(memory.checkpoint)).count == 0)
+            } else {
+                // An independent historical send is not a new reply in this round.
+                memory.sent += canonical
+            }
+            val restarted = RoundHarness(GreetingSettings(roundLimit = 1), screen, data = memory)
+            restarted.step()
+            memory.loseCompletionAcknowledgement = true
+            restarted.step()
+            check(GreetingRound.restore(checkNotNull(memory.checkpoint)).count == if (owned) 1 else 0)
+            check(memory.saved.isEmpty())
+            restarted.run()
+            check(restarted.selected == listOf("用户1") && memory.checkpoint == null)
+            check(memory.sent.size == 2)
+        }
     }
 
     @Test fun pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart() {

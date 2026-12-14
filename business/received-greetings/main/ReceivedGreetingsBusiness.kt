@@ -384,9 +384,7 @@ internal class ReceivedGreetingsBusiness(
                     round = work.adopt(persisted)
                 } else {
                     if (actual.contactId != contact) return null
-                    val canonical = actual.replyTaskId
-                    val countable = outcome == ConversationOutcome.SENT ||
-                        canonical == null || canonical == active.visit.taskId
+                    val countable = outcome == ConversationOutcome.SENT || actual.ownsReplyTask
                     val next = work.completedCheckpoint(active.visit.taskId, contact, countable)
                     if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
                         return null

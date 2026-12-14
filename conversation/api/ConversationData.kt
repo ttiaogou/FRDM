@@ -311,7 +311,8 @@ class ConversationData internal constructor(
             requireId(contactId)
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: fail(DataError.NOT_FOUND)
-            if (old.copy(contactId = visit.contactId, replyTaskId = visit.replyTaskId) != visit ||
+            if (old.copy(contactId = visit.contactId, replyTaskId = visit.replyTaskId,
+                ownsContinuedReply = visit.ownsContinuedReply) != visit ||
                 old.contactId != null &&
                 old.contactId != contactId
             ) fail(DataError.CONFLICT)
@@ -732,7 +733,7 @@ class ConversationData internal constructor(
                         if (continuedTaskId == null && actual.replyTaskId != null &&
                             actual.replyTaskId != existing.request.taskId) fail(DataError.CONFLICT)
                         if (actual.replyTaskId != existing.request.taskId) persist(s.copy(
-                            visits = s.visits.map { if (it === actual) it.copy(replyTaskId = existing.request.taskId) else it }
+                            visits = s.visits.map { if (it === actual) it.copy(replyTaskId = existing.request.taskId, ownsContinuedReply = false) else it }
                         ), actual.taskId)
                     }
                 }
@@ -747,7 +748,7 @@ class ConversationData internal constructor(
                     else it
                 },
                 visits = s.visits.map {
-                    if (it === visit) it.copy(replyTaskId = request.taskId) else it
+                    if (it === visit) it.copy(replyTaskId = request.taskId, ownsContinuedReply = true) else it
                 }
             ), request.taskId)
             task

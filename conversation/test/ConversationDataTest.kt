@@ -311,6 +311,8 @@ class ConversationDataTest {
         val restart = f.restart()
         val saved = restart.pendingVisits("business", scope.platform).single()
         assertEquals("original", saved.replyTaskId)
+        assertFalse(saved.ownsContinuedReply)
+        assertFalse(saved.ownsReplyTask)
         assertNotNull(restart.task(scope, checkNotNull(saved.replyTaskId)))
         assertNull(restart.task(scope, v.taskId))
         assertTrue(restart.clearVisit(saved))
@@ -672,6 +674,7 @@ class ConversationDataTest {
         assertEquals(listOf(targets[0].messageId, targets[2].messageId), pending.replyRows.map { it.stableMessageId })
         val next = restored.enqueue(ReplyRequest(scope, "next-batch", listOf(targets[0], targets[2])), v.taskId)
         assertEquals("next-batch", restored.pendingVisits("parent", scope.platform).single().replyTaskId)
+        assertTrue(mixed.restart().pendingVisits("parent", scope.platform).single().ownsContinuedReply)
         assertFalse(restored.hasPendingReply(scope, "next-batch"))
         val nextOwner = restored.claim(scope, next.request.taskId).task.claimId!!
         restored.prepare(scope, next.request.taskId, nextOwner, listOf("回复一", "回复二"),
@@ -717,6 +720,7 @@ class ConversationDataTest {
         assertEquals(ReplyTask.Generation.REMOTE, finalDone.generation)
         val finalVisit = durable.pendingVisits("parent", scope.platform).single()
         assertEquals("final-batch", finalVisit.replyTaskId)
+        assertTrue(mixed.restart().pendingVisits("parent", scope.platform).single().ownsReplyTask)
         assertTrue(durable.commitRound(counted, counted, finalVisit))
         assertTrue(mixed.restart().pendingVisits("parent", scope.platform).isEmpty())
     }
@@ -1249,7 +1253,7 @@ class ConversationDataTest {
         val expected = listOf(BaselineRow("old-trigger", hashText("旧正文")))
         assertEquals(expected, legacy.tasks.single().request.replyTargets)
         val migrated = ConversationCodec.encode(legacy)
-        assertEquals(13, java.io.DataInputStream(java.io.ByteArrayInputStream(migrated)).readInt())
+        assertEquals(14, java.io.DataInputStream(java.io.ByteArrayInputStream(migrated)).readInt())
         assertEquals(expected, ConversationCodec.decode(migrated).tasks.single().request.replyTargets)
         assertNull(ConversationCodec.decode(migrated).tasks.single().generation)
         assertTrue(ConversationCodec.decode(migrated).tasks.single().completedReplyTargets.isEmpty())
@@ -1624,10 +1628,30 @@ class ConversationDataTest {
         val ledger = state.privateReplies.single()
         assertEquals("image-attempt", ledger.imageAttempt)
 
-        // Exact message candidate v11 layout differs from v13 only by the final
-        // private-ledger section. The empty section is a four-byte count.
+        // Build the exact pre-ownership visit record in the old layout.
+        // Remove only the v14 ownership byte from this single-visit fixture,
+        // and the empty private-ledger section for message candidate v11.
         val messageOnly = ConversationCodec.encode(state.copy(privateReplies = emptyList()))
-        val v11 = messageOnly.copyOf(messageOnly.size - 4)
+        val visitBytes = java.io.ByteArrayOutputStream().also { out ->
+            java.io.DataOutputStream(out).use { d ->
+                listOf(visit.owner, visit.platform, visit.taskId, visit.nameKey, visit.rowKey).forEach(d::writeUTF)
+                d.writeBoolean(visit.unreadCount != null)
+                visit.unreadCount?.let(d::writeInt)
+                d.writeBoolean(visit.contactId != null)
+                visit.contactId?.let(d::writeUTF)
+                d.writeBoolean(visit.replyTaskId != null)
+                visit.replyTaskId?.let(d::writeUTF)
+            }
+        }.toByteArray()
+        val offset = messageOnly.indices.single { i ->
+            i + visitBytes.size < messageOnly.size &&
+                visitBytes.indices.all { j -> messageOnly[i + j] == visitBytes[j] }
+        } + visitBytes.size
+        assertEquals(0, messageOnly[offset].toInt())
+        val v13 = messageOnly.copyOfRange(0, offset) + messageOnly.copyOfRange(offset + 1, messageOnly.size)
+        java.nio.ByteBuffer.wrap(v13).putInt(13)
+        assertEquals(visit, ConversationCodec.decode(v13).visits.single())
+        val v11 = v13.copyOf(v13.size - 4)
         java.nio.ByteBuffer.wrap(v11).putInt(11)
         val legacy = ConversationCodec.decode(v11)
         assertTrue(legacy.privateReplies.isEmpty())
