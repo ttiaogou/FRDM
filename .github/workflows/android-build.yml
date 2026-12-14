@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, audit/runtime-decoupling-20261214]
   workflow_dispatch:
 
 permissions:
