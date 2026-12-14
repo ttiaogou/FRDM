@@ -1285,7 +1285,7 @@ class ConversationDataTest {
         val expected = listOf(BaselineRow("old-trigger", hashText("旧正文")))
         assertEquals(expected, legacy.tasks.single().request.replyTargets)
         val migrated = ConversationCodec.encode(legacy)
-        assertEquals(14, java.io.DataInputStream(java.io.ByteArrayInputStream(migrated)).readInt())
+        assertEquals(15, java.io.DataInputStream(java.io.ByteArrayInputStream(migrated)).readInt())
         assertEquals(expected, ConversationCodec.decode(migrated).tasks.single().request.replyTargets)
         assertNull(ConversationCodec.decode(migrated).tasks.single().generation)
         assertTrue(ConversationCodec.decode(migrated).tasks.single().completedReplyTargets.isEmpty())
