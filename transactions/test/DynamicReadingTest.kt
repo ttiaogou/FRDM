@@ -1007,7 +1007,7 @@ class DynamicReadingTest {
         fun tab(title: String, bounds: ScreenBounds, active: Boolean) =
             node("ActionBar\$Tab", bounds, children = listOf(
                 node("TextView", bounds, "tv_tab_title", title, active = active)
-            ), click = if (title.startsWith("动态")) tabClickable else true, active = active)
+            ), click = tabClickable, active = active)
         val tabs = node("HorizontalScrollView", ScreenBounds(0, 56, 720, 156), "tabs", children = listOf(
             tab("关于他", ScreenBounds(0, 56, 360, 156), !selected),
             tab(label, ScreenBounds(360, 56, 720, 156), selected)
@@ -1041,13 +1041,17 @@ class DynamicReadingTest {
             check(PersonalFeed.read(page) == null)
         }
         val invalid = checkNotNull(com.freedom.transactions.profile.profileShell(profileSnapshot("动态未知", false)))
-        check(com.freedom.transactions.profile.personalDynamicTab(invalid) == null)
+        check(checkNotNull(com.freedom.transactions.profile.personalDynamicTab(invalid)).let {
+            it.count == null && it.bounds == ScreenBounds(360, 56, 720, 156) && !it.selected
+        })
         check(com.freedom.transactions.profile.profileTabSelection(invalid) == false)
         // An actual selected dynamic tab identifies this page even when its
         // count is unavailable; the original parent still owns count eligibility.
         val unknownCount = profileSnapshot("动态未知", true)
         val unknownCountShell = checkNotNull(com.freedom.transactions.profile.profileShell(unknownCount))
-        check(com.freedom.transactions.profile.personalDynamicTab(unknownCountShell) == null)
+        check(checkNotNull(com.freedom.transactions.profile.personalDynamicTab(unknownCountShell)).let {
+            it.count == null && it.selected
+        })
         check(com.freedom.transactions.profile.profileTabSelection(unknownCountShell) == true)
         check(PersonalFeed.matches(unknownCount))
         check(PersonalFeed.read(unknownCount)?.regions?.isNotEmpty() == true)
@@ -1102,7 +1106,7 @@ class DynamicReadingTest {
         val selectedTab = checkNotNull(com.freedom.transactions.profile.personalDynamicTab(
             checkNotNull(com.freedom.transactions.profile.profileShell(selectedButNotClickable))
         ))
-        check(selectedTab.selected && selectedTab.count == 18 && selectedTab.bounds == null)
+        check(selectedTab.selected && selectedTab.count == 18 && selectedTab.bounds == ScreenBounds(360, 56, 720, 156))
         check(com.freedom.transactions.profile.profileTabSelection(preparedShell) == true)
         for (selection in listOf(false, true)) {
             val uncertain = selectedButNotClickable.copy(nodes = selectedButNotClickable.nodes.transform { node ->
@@ -1317,7 +1321,8 @@ class DynamicReadingTest {
         var entryStatus = GestureStatus.COMPLETED
         var swipeStatus = GestureStatus.COMPLETED
         var rejectSwipe = false
-        var blockScroll = false
+        var unmarkedScroll = false
+        var entryLabel = "动态18"
         var blockContent = false
         var hideList = false
         var blockEntry = false
@@ -1355,20 +1360,20 @@ class DynamicReadingTest {
                 parentSamples--
                 false
             } else selected
-            val root = profileSnapshot("动态18", observedSelected).nodes.transform { node ->
+            val root = profileSnapshot(entryLabel, observedSelected).nodes.transform { node ->
                 if (node.isList()) {
                     when {
                         hideList -> node.copyNode(visible = false)
                         else -> node.copyNode(
                             children = if (blockContent) emptyList() else node.children,
-                            scrollable = !blockScroll
+                            scrollable = !unmarkedScroll, forward = !unmarkedScroll
                         )
                     }
                 } else if (ambiguousSelection != null && (node.className?.endsWith("Tab") == true ||
                     node.viewId == "com.immomo.momo:id/tv_tab_title")) {
                     node.copyNode(selected = checkNotNull(ambiguousSelection))
                 } else if (blocked && node.className?.endsWith("Tab") == true &&
-                    node.children.any { it.text == "动态18" }) {
+                    node.children.any { it.text == entryLabel }) {
                     node.copyNode(enabled = false)
                 } else node
             }
@@ -1457,6 +1462,7 @@ class DynamicReadingTest {
 
     @Test fun personalEntryMissingControlRechecksAndReturnsLocalFailure() {
         val recovering = PersonalHarness(ListReadingAction.SWIPE)
+        recovering.entryLabel = "动态未知"
         recovering.entryMissingSamples = 1
         recovering.advance()
         check(recovering.selected && recovering.requests.size == 1 && recovering.outcome == null)
@@ -1471,6 +1477,7 @@ class DynamicReadingTest {
         check(unavailable.faults.isEmpty())
 
         val noProgress = PersonalHarness(ListReadingAction.SWIPE)
+        noProgress.entryLabel = "动态10"
         noProgress.entryStatus = GestureStatus.CANCELLED
         noProgress.advance()
         val failed = ChildResult(ChildResult.Status.FAILED, true, "PERSONAL_DYNAMIC_ENTRY_CANCELLED_NO_PROGRESS")
@@ -1504,12 +1511,11 @@ class DynamicReadingTest {
             h.advance()
             check(h.selected && h.outcome == null && h.requests.size == 2)
             h.firstDue()
-            h.blockScroll = true
-            h.blockContent = true
+            h.hideList = true
             h.advance()
             check(h.swipes() == 0 && h.grants == 0)
-            h.blockScroll = false
-            h.blockContent = false
+            h.hideList = false
+            h.unmarkedScroll = true
             h.rejectSwipe = reject
             h.swipeStatus = GestureStatus.NOT_DISPATCHED
             h.advance()
@@ -1530,12 +1536,10 @@ class DynamicReadingTest {
         val h = PersonalHarness(ListReadingAction.CLICK)
         h.advance()
         h.firstDue()
-        h.blockContent = true
-        h.blockScroll = true
+        h.hideList = true
         h.advance()
         check(h.grants == 0 && h.swipes() == 0)
-        h.blockContent = false
-        h.blockScroll = false
+        h.hideList = false
         h.rejectChild = true
         h.advance()
         check(h.grants == 0)
@@ -1589,10 +1593,10 @@ class DynamicReadingTest {
         // Current list sample supplies initial return control; two fresh destination samples remain.
         check(swipe.reads - beforeReturn == 3)
 
-        val click = PersonalHarness(ListReadingAction.SWIPE)
+        val click = PersonalHarness(ListReadingAction.CLICK)
         click.advance()
         click.firstDue()
-        click.blockScroll = true
+        click.unmarkedScroll = true
         click.advance()
         check(click.grants == 1 && click.swipes() == 0)
         click.advance()
@@ -1621,14 +1625,14 @@ class DynamicReadingTest {
 
         val click = PersonalHarness(ListReadingAction.SWIPE)
         click.advance()
-        click.blockScroll = true
+        click.unmarkedScroll = true
         click.now = 1000L + click.plan.totalMs - 1000L
         click.advance()
         check(click.grants == 1 && click.swipes() == 0)
 
         val tooLate = PersonalHarness(ListReadingAction.SWIPE)
         tooLate.advance()
-        tooLate.blockScroll = true
+        tooLate.unmarkedScroll = true
         tooLate.now = 1000L + tooLate.plan.totalMs - 999L
         tooLate.advance()
         check(tooLate.grants == 0 && tooLate.swipes() == 0 && tooLate.outcome == null)
