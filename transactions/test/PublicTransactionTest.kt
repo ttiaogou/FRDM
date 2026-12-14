@@ -1010,14 +1010,14 @@ class PublicTransactionTest {
         // Neither a different title nor a different window proves a write.
         assertTrue(surface.matchesMessageTarget("目标", 1))
         val originalPage = chat(false)
-        class CountedChatChildren(private val original: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+        class CountedChatChildren(private val backingNodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
             var traversals = 0
                 private set
-            override val size get() = original.size
-            override fun get(index: Int) = original[index]
+            override val size get() = backingNodes.size
+            override fun get(index: Int) = backingNodes[index]
             override fun iterator(): Iterator<NodeSnapshot> {
                 traversals++
-                return original.iterator()
+                return backingNodes.iterator()
             }
         }
         val countedChat = CountedChatChildren(originalPage.nodes.children)

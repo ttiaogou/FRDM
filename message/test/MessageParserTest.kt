@@ -100,14 +100,14 @@ class MessageParserTest {
                 windowRevisionAfterCapture = original.windowRevision, windowRevisionAtDeliveryCheck = original.windowRevision)
         }
         val good = sample("decoration")
-        class CountedChildren(private val original: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+        class CountedChildren(private val backingNodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
             var traversals = 0
                 private set
-            override val size get() = original.size
-            override fun get(index: Int) = original[index]
+            override val size get() = backingNodes.size
+            override fun get(index: Int) = backingNodes[index]
             override fun iterator(): Iterator<NodeSnapshot> {
                 traversals++
-                return original.iterator()
+                return backingNodes.iterator()
             }
         }
         val counted = CountedChildren(good.nodes.children)
