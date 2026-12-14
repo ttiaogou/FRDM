@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 职责归属增量核验（文档施工候选）
+
+- 原事实基线 `362ebfcfc62cf91d056f1915a75ffd06543f12aa`；D-01核验 `2c046af6aafb7e9ad2537500ef32af67de759765`（main，领先9/落后0），[CI49202102363](https://github.com/ttiaogou/FRDM/actions/runs/49202102363) SUCCESS。该CI对应现有生产树，不是本次文档补丁CI。
+- 保留原页面证据S01–S07完整记录及原未结保护、实际采集性能和设备验收条件；原阶段记录不作为现行工程状态。此次仅更新职责事实表达，不核销专项，不更改架构/生产/门禁。P5交叉及完整应用验证待完成。
+
 ## 页面证据 S07｜消息原生同样本基础扫描（候选 CI_PENDING）
 
 - CI 49199061535 对应 `fbe2c06bce8adf67dd8d76e5896449d7339904d8`：架构、主程序及OCR APK构建通过，业务测试在 :message:compileDebugUnitTestKotlin 失败（MessageParserTest.kt:106–110，size/get/iterator 无法解析），产物发布跳过。根因是局部计数辅助类 original 与外层同名 PageSnapshot 冲突；两个本轮计数辅助类统一改为独立 backingNodes 属性，保留全部原断言及计数方式，生产代码、测试登记、CI门禁不改。修复提交待重新验证；设备 NOT_RUN。
@@ -44,25 +49,25 @@
 - 保守保留尚无充分等效证据的部分独立轮询、实际派发复核、导航/发送独立确认、全局修订失效、真实编辑器读写及故障只读取证。S01 尚未实际完整编译或验证，部分普通轮询及不足样本推进的必要性仍待核验，不标记已核销、不宣称实际物理采集收益、设备 NOT_RUN。原固定历史剥离重放脚本不随现行源码接口改写。
 - 用户明确授权向本候选分支推送以执行远端 CI，main 不动，原任务欠证与临时 CI 配置恢复要求保留。
 
-## 消息证据治理｜P5 工程验收与治理收尾（候选 CI SUCCESS；正式验收欠证）
+## 消息证据治理｜P6 正式 main 工程合入（CI SUCCESS；正式业务验收欠证）
 
-- 固定候选 `7d530f3df2444c90f38b7a5825d258d6be80f954` / CI [49183176262](https://github.com/ttiaogou/FRDM/actions/runs/49183176262) SUCCESS：架构、全模块测试及具名登记核查、实际编译反证、双APK构建和产物校验五项必需job通过，CodeQL按原配置跳过。main `50006399c5ddb98fcde9d117617c4834c205584d`，候选领先16/落后0（本资料提交前），未合入。此前专项 P1–P4 8095c017 / CI49173033640、R03/R07/R10 9bbfd8ea / CI49177993914、R09 705ccd8a / CI49179981765 均SUCCESS；详细历史及原断言见固定提交。
+- 固定候选 `7d530f3df2444c90f38b7a5825d258d6be80f954` / CI [49183176262](https://github.com/ttiaogou/FRDM/actions/runs/49183176262) SUCCESS：架构、全模块测试及具名登记核查、实际编译反证、双APK构建和产物校验五项必需job通过，CodeQL按原配置跳过。原候选基线 main `50006399c5ddb98fcde9d117617c4834c205584d`；原固定 main `362ebfcfc62cf91d056f1915a75ffd06543f12aa` 包含固定候选7d530f3d（领先2/落后0），正式 [CI49189575181](https://github.com/ttiaogou/FRDM/actions/runs/49189575181) SUCCESS，五项必需job通过、CodeQL跳过。此前专项 P1–P4 8095c017 / CI49173033640、R03/R07/R10 9bbfd8ea / CI49177993914、R09 705ccd8a / CI49179981765 均SUCCESS；详细历史及原断言见固定提交。
 - 原施工C01–C07与R01–R10工程对账：结构可证明范围内独立识别、同源新鲜像素复用、显式多目标及历史分离、实际必要发送边界、独立双样本回执、收发交错、剩余义务和惰性上下文已施工。R03/R07现行生产定向审计未发现确定性缺陷，不再安排推测性优化；不宣称全OCR范围还能无损削减或实际请求次数下降。原目标修订、歧义及真实回执安全保护保留。
 - R09：原clearVisit按实际绑定保留SEND_UNKNOWN及仍有效的已存草稿，空定位及无有效草稿保持原退役，原业务计数归属不丢失。X07：原enqueue原子保存本visit新建后续批次归属，招呼消费ownsReplyTask，保留原SENT计数、按联系人去重、真实完成及轮次CAS；关联旧完成任务不冒充新批。原B02/B06及worker回归已随上述CI通过。v14兼容读取v1–13，旧不同ID无归属证据维持原判定；不补记历史次数，不降级旧APK。私聊原完整确认草稿一次计数、图片预约、已确认拦截终止及未知只读核验保留。
 - P5第01次：定向反向残留检查覆盖AI/会话数据/消息解析/公共事务/私聊/招呼34个生产Kotlin文件及相关宿主、架构入口；旧单触发、admittedPartialRows、全投影强等值及招呼旧计数消费等已识别对象未见有效残留；legacyContinuationProjection、replyTaskId保留实际兼容/恢复消费者。不是全树全部退役符号穷尽证明。第02次：跨模块源码契约及已通过组合/组件回归对照，未发现新的确定性缺陷；招呼恢复回归与数据持久化测试分别验证，不冒称整链真机。第03次：原P0–P4/R01–R10及X07工程成果对账完成，原定逐项独立反例、全树反查仍欠完整证据。第04次：本记录滚动更新；不增加新的施工问题，不删除未完成的台账项。
 - 待证：原事故精确拒绝分支PARTIAL；原任务书全树退役反查与逐条V/P/N/X独立证据未完全覆盖；原必需真机、真实provider、实际FULL/REGION请求次数、安装身份及性能收益NOT_RUN/未测。不将CI等同真机，不将工程阶段完成等同正式核销或正式APK交付。MT-06、MSG-04、RG-05等未结事项保留，独立私聊后续专项欠证不在本次核销范围。
-- P6下一步：复核届时main及候选提交关系，恢复main正式workflow完整blob（保留已批准Gradle daemon参数，删除临时候选push触发），核验最终树生产/测试/门禁与已通过候选一致；用户明确授权后方可合入main并核查main CI。若工程合入与正式设备验收分开，须明确其边界及原必需交付条件，不能提前关闭欠证事项。
+- P6工程合入及正式main CI已确认；保留正式设备验收与工程合入的区分，以及原必需交付条件（正式workflow完整blob核验，保留已批准Gradle daemon参数、移除临时候选push触发，核验最终生产/测试/门禁与已通过候选的一致性；后续任何远端修改仍须符合原授权规则）。原候选与最终树逐项一致性、工作流完整blob对账未在本次文档治理重做，已有证据按历史固定提交追溯；上述欠证不得提前关闭。
 
 ## 构建耗时优化｜正式 main 参数恢复（CI_PENDING）
 
 - main 20a4049805a0ab014e853a0fa55aca0972e6c8a1 / CI49173193489 SUCCESS。用户明确Gradle daemon为独立持久构建耗时优化，不属于临时验证配置；纠正上次工作流全量恢复时误移除该参数。
 - 恢复联合验证通过候选328de18 / CI49172555368的唯一全模块测试命令 `--daemon` 参数，使后续编译器探针可复用Gradle进程；完整工作流与该已验候选仅主分支触发范围不同，仍为 `[main]`。其他测试、架构门禁、APK构建、发布条件及生产代码不变，main新CI待验。未测量本次实际耗时收益，不提前核销原业务证据缺口。
 
-## 私聊后续事务与运行指示器/公共等待专项｜用户批准正式合入（Main CI_PENDING）
+## 私聊后续事务与运行指示器/公共等待专项｜已正式合入（原基线 main CI SUCCESS；业务欠证）
 
 - 共同基线 main a4ba87d10f8e5b49fe66c20d12e12e9a26355d35；私聊候选 8d79ea013eae5b7fe7d0a9646fe7acd9102c1af7 / CI49170021579 SUCCESS；运行指示器/稳定性候选 74c5e4be670598e393bd1edacacea50fb24b3763 / CI49167629704 SUCCESS；联合整合 328de18b1ceb76dffd5977296dffe59071a9e47d / CI49172555368 SUCCESS：架构、全模块测试、具名结果核对、真实编译器反例、app/OCR构建及候选APK上传均通过，CodeQL依原工作流禁用而跳过。
-- 两候选共同测试文件精确上下文合并、登记并集725项（Gradle/Python），双方提交历史保留；正式树生产及测试与联合通过候选一致。按用户合入授权，恢复原main工作流完整blob 7569497222473b39052d3565e50efe7385109302，含原no-daemon参数；不将临时触发、尚未单独批准的daemon优化、剥离模拟带入正式树。正式main CI待验。
-- 本次仅工程候选合入，不宣称正式APK或真机验收。PM-FOLLOW-UP-01仍保留：完整主业务实际端到端、合法列表反复重入的组合反证、历史有效保护对账、三独立剥离结论对最终树影响复核及真实设备NOT_RUN；已有三剥离成功只对应固定fc55663基线，不做实际删除。原有效保护与业务行为不退役，不提前核销。
+- 两候选共同测试文件精确上下文合并、登记并集725项（Gradle/Python），双方提交历史保留；正式树生产及测试与联合通过候选一致。按用户合入授权，恢复原main工作流完整blob 7569497222473b39052d3565e50efe7385109302，含原no-daemon参数；不将临时触发、尚未单独批准的daemon优化、剥离模拟带入正式树。原固定main 362ebfcf包含联合候选328de18（领先20/落后0），CI49189575181 SUCCESS。
+- 本次仅工程合入，不宣称正式APK或真机验收。PM-FOLLOW-UP-01仍保留：完整主业务实际端到端、合法列表反复重入的组合反证、历史有效保护对账、三独立剥离结论对最终树影响复核及真实设备NOT_RUN；已有三剥离成功只对应固定fc55663基线，不做实际删除。原有效保护与业务行为不退役，不提前核销。
 
 ## 私聊双目标专项｜P4 跨根准入反证补充（候选 CI_PENDING）
 
@@ -181,10 +186,10 @@
 - 独立JVM：旧Guard真实文件反例失败，新Guard（blob c46c7a0eb10eaacbb33a2c45aee4ee6aeabb9349）13/13通过，deadline原blob保持；真实loadModels与release方法提取经长度/hash31匹配，模拟ONNX资源及日志失败，旧2/5、新5/5通过；Holder改动为静态核查、待全工程CI，并非真机。新增1项原测试登记；旧退出保护未削弱。完整CI_PENDING。
 - 真机尚无ADB/连接设备，须验证正常输出等效、真实软超时/硬超时及晚退役、持久卡死退出前后PID、真实Binder死亡/代理代次/旧IPC退出、下一次新识别、二次故障止损及成功后预算恢复、用户停止、文件/调度异常和长期压力；采集首次故障前后日志（非阻塞请求管道可能丢弃/关闭，晚期退出须另用logcat核对），不以连接成功代替识别恢复。10秒为候选默认值未做设备优化；MAIN-OCR-01仍开放，main未改。
 
-## 当前专项｜PLG-F06 最终工程验收与临时配置清理（候选，清理提交CI_PENDING）
+## 既有专项｜PLG-F06 工程验收与临时配置清理（固定候选已进入main；设备及发行欠证）
 
-- PLG-F06：固定完整生产树 860c6646ba6b8a114be2b4e1dbf59ba80339c07d，CI49078369421 SUCCESS（五必需job通过，CodeQL skipped）；实际Gradle报告29 suites/694 tests/0失败/0错误/0跳过，Python实际52项通过；主/插件APK实际ZIP、37个DEX的类定义及定向退役方法反查、两APK哈希、三个模型文件哈希/最小大小与内置目录、实际许可证打包核验通过。主APK无插件/Paddle/ONNX/OpenCV类、native库或模型，插件无宿主/业务/观测类；共享API各24类保留。配置开发签名同一SHA256，stable_signing=CONFIGURED；实际候选目录apkUrl为空，不可在线安装。仅清除临时候选push分支触发、保留main与workflow_dispatch及正式schema/URL校验；本次无生产/测试/Gradle/规范变更，清理后同SHA CI仍待手动触发，真机与正式发行证据NOT_RUN/PENDING，MAIN-OCR-01不核销，不合入Main。
-- Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec 未修改，候选固定生产树领先25、落后0；最终仅工作流单行及原治理文档更新，需手动workflow_dispatch核实最终HEAD。测试登记及实际执行证据、8项测试迁移映射、双APK及模型实际反证见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) PLG-F06 节。真实设备、发行条件及CodeQL限制继续独立登记。
+- PLG-F06：固定完整生产树 860c6646ba6b8a114be2b4e1dbf59ba80339c07d，CI49078369421 SUCCESS（五必需job通过，CodeQL skipped）；实际Gradle报告29 suites/694 tests/0失败/0错误/0跳过，Python实际52项通过；主/插件APK实际ZIP、37个DEX的类定义及定向退役方法反查、两APK哈希、三个模型文件哈希/最小大小与内置目录、实际许可证打包核验通过。主APK无插件/Paddle/ONNX/OpenCV类、native库或模型，插件无宿主/业务/观测类；共享API各24类保留。配置开发签名同一SHA256，stable_signing=CONFIGURED；实际候选目录apkUrl为空，不可在线安装。仅清除临时候选push分支触发、保留main与workflow_dispatch及正式schema/URL校验；本次无生产/测试/Gradle/规范变更，原候选清理后CI曾待手动触发；原固定main 362ebfcf已包含860c6646（领先98/落后0），正式CI49189575181 SUCCESS。清理提交自身CI与最终树逐项对账未在本次重做，真机与正式发行证据NOT_RUN/PENDING，MAIN-OCR-01不核销。
+- 历史候选基线 Main 25f3abcf775ea1cc28f3a19dd287ee74f1b34eec，候选固定生产树曾领先25、落后0；保留原清理仅工作流单行及治理文档更新的核验要求，以及原清理提交需手动workflow_dispatch核实最终HEAD的独立验证条件；不得以当前main CI替代清理提交自身CI。当前工程合入状态见上。测试登记及实际执行证据、8项测试迁移映射、双APK及模型实际反证见原专项 [EXECUTION-CHECKPOINT.md](../tasks/active/plugin-management/EXECUTION-CHECKPOINT.md) PLG-F06 节。真实设备、发行条件及CodeQL限制继续独立登记。
 
 ## 既有专项｜PLG-F05-D2～D4 统一治理闭环（固定860c6646，CI49078369421 SUCCESS）
 
