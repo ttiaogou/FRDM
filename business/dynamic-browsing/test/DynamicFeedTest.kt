@@ -80,6 +80,21 @@ class DynamicFeedTest {
         check(feed.cards[0].safeRegions == listOf(ScreenBounds(30, 302, 690, 343),
             ScreenBounds(30, 359, 246, 575), ScreenBounds(252, 359, 468, 575),
             ScreenBounds(30, 580, 246, 796), ScreenBounds(252, 580, 468, 796)))
+        val reduced = fixture("feed").transform { n ->
+            when {
+                n.kindForTest("ViewGroup") && n.bounds == ScreenBounds(0, 186, 720, 286) ->
+                    n.copyNode(children = emptyList())
+                n.bounds == ScreenBounds(0, 156, 720, 957) ||
+                    n.bounds.top == 859 && n.bounds.bottom == 939 -> n.copyNode(clickable = false)
+                else -> n
+            }
+        }
+        check(DynamicFeed.read(snapshot(reduced))?.cards == feed.cards)
+        val withoutInteractions = reduced.transform { n ->
+            if (n.kindForTest("ViewGroup") && n.bounds == ScreenBounds(0, 859, 720, 939))
+                n.copyNode(children = emptyList()) else n
+        }
+        check(DynamicFeed.read(snapshot(withoutInteractions))?.cards?.map { it.slot } == listOf(1))
         val ad = checkNotNull(DynamicFeed.read(snapshot(fixture("mixed-ad"))))
         check(ad.cards.map { it.slot } == listOf(2))
         val room = checkNotNull(DynamicFeed.read(snapshot(fixture("mixed-room"))))
@@ -233,6 +248,13 @@ class DynamicFeedTest {
         val feed = checkNotNull(DynamicFeed.read(snapshot(covered)))
         check(feed.cards.first().safeRegions.none { it.intersect(overlay.bounds) != null })
         check(feed.cards.first().safeRegions.isNotEmpty())
+        val nonTarget = raw.transform { n ->
+            if (n.bounds == ScreenBounds(30, 359, 246, 575) && n.kindForTest("FrameLayout"))
+                n.copyNode(clickable = false) else n
+        }
+        check(DynamicFeed.read(snapshot(nonTarget))?.cards?.first()?.safeRegions?.none {
+            it.intersect(ScreenBounds(30, 359, 246, 575)) != null
+        } == true)
         val all = overlay.copyNode(bounds = window)
         check(DynamicFeed.read(snapshot(raw.copyNode(children = raw.children + all)))?.cards?.isEmpty() == true)
         val scaled = raw.transform { n -> n.copyNode(bounds = n.bounds.let {
