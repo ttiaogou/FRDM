@@ -1874,7 +1874,7 @@ class RuntimeObservationContractTest {
                                               expectedDraft: Pair<EditorTarget, String>?,
                                               locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
                         check(runtime.isCurrent(authorization) && typed == "回")
-                        val fresh = checkNotNull(runtime.currentPage(authorization))
+                        val fresh = checkNotNull(pageOrNull(runtime.requestPage(authorization, PageDemand.Existing)))
                         assertNotNull(locateTarget(fresh))
                         assertEquals(typed, expectedDraft?.second)
                         sends++
@@ -1914,7 +1914,7 @@ class RuntimeObservationContractTest {
                             .withRoundOrigin(parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)),
                             pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
                     }
-                    val read = runtime.refreshPage()
+                    val read = runtime.requestPage(parent, PageDemand.Independent())
                     check(read is AccessibilityReadResult.Success) {
                         when (read) {
                             is AccessibilityReadResult.Partial -> "Expected complete page: ${read.reason}, stage=${read.queryStage}, revision=${read.value.windowRevision}"

@@ -1,6 +1,5 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
@@ -11,6 +10,7 @@ import com.freedom.runtime.api.*
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.navigation.Navigation
+import com.freedom.transactions.profile.ProfileSurface
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
 import com.freedom.transactions.profile.profileShell
@@ -31,13 +31,17 @@ internal class PersonalFeed(
     val loading: Boolean
 ) {
     companion object {
-        fun matches(page: PageSnapshot): Boolean =
-            profileShell(page, requireText = false)?.let(::profileTabSelection) == true
+        private fun source(page: PageSnapshot): ProfileSurface? =
+            profileShell(page, requireText = false)?.takeIf { profileTabSelection(it) == true }
 
-        fun read(page: PageSnapshot): PersonalFeed? {
-            val surface = profileShell(page, requireText = false) ?: return null
-            if (profileTabSelection(surface) != true) return null
+        fun matches(page: PageSnapshot): Boolean = source(page) != null
+
+        fun read(page: PageSnapshot): PersonalFeed? = source(page)?.let(::readConfirmed)
+
+        /** The caller has established this exact sample's selected dynamic tab. */
+        fun readConfirmed(surface: ProfileSurface): PersonalFeed? {
             val tree = surface.tree
+            val page = tree.page
             val pager = surface.pager ?: return null
             val list = tree.visible.singleOrNull { entry ->
                 entry.below(pager) && entry.kind == "RecyclerView" && entry.node.enabled &&
@@ -99,7 +103,7 @@ internal class PersonalDynamicTransaction(
     private val runtime: PublicRuntime,
     private val count: Int,
     private val windowId: Int,
-    private val origin: (PageSnapshot) -> Boolean,
+    private val origin: (ProfileSurface) -> Boolean,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
@@ -124,14 +128,24 @@ internal class PersonalDynamicTransaction(
 
     override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
-    override fun confirmsScopedPage(page: PageSnapshot): Boolean =
-        parentMatches(page) || (entry.submitted && sourceMatches(page))
+    override fun confirmsScopedPage(page: PageSnapshot): Boolean {
+        val surface = scopedSurface(page) ?: return false
+        return when (profileTabSelection(surface)) {
+            false -> origin(surface)
+            true -> entry.submitted
+            null -> false
+        }
+    }
+
+    private fun scopedSurface(page: PageSnapshot): ProfileSurface? =
+        if (page.window.windowId == windowId) profileShell(page, requireText = false) else null
 
     // A positive profile identity does not prove that its about tab is selected.
     // An unknown selection is neither a return nor a source.
-    private fun parentMatches(page: PageSnapshot): Boolean =
-        page.window.windowId == windowId && origin(page) &&
-            profileShell(page, requireText = false)?.let(::profileTabSelection) == false
+    private fun parentSurface(page: PageSnapshot): ProfileSurface? =
+        scopedSurface(page)?.takeIf { profileTabSelection(it) == false && origin(it) }
+
+    private fun parentMatches(page: PageSnapshot): Boolean = parentSurface(page) != null
 
     private fun sourceMatches(page: PageSnapshot): Boolean =
         page.window.windowId == windowId && PersonalFeed.matches(page)
@@ -154,14 +168,19 @@ internal class PersonalDynamicTransaction(
         var confirmedEntry: PageSnapshot? = null
         if (plan == null) {
             if (!entry.submitted) {
-                var page = nav.readExistingOrFresh(auth, ::parentMatches) ?: return
+                var accepted: ProfileSurface? = null
+                fun acceptParent(sample: PageSnapshot): Boolean {
+                    accepted = parentSurface(sample)
+                    return accepted != null
+                }
+                var page = nav.readExistingOrFresh(auth, ::acceptParent) ?: return
                 var confirmedParent: PageSnapshot? = null
-                var tab = profileShell(page, requireText = false)?.let(::personalDynamicTab)
+                var tab = accepted?.let(::personalDynamicTab)
                 if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
                     // Recheck the actual parent using the existing navigation confirmation.
-                    page = nav.confirmed(auth, page, ::parentMatches) ?: return
+                    page = nav.confirmed(auth, page, ::acceptParent) ?: return
                     confirmedParent = page
-                    tab = profileShell(page, requireText = false)?.let(::personalDynamicTab)
+                    tab = accepted?.let(::personalDynamicTab)
                 }
                 if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
                     failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
@@ -177,9 +196,8 @@ internal class PersonalDynamicTransaction(
                 }
                 val target = tab.bounds?.takeUnless { tab.selected } ?: return
                 val status = actionConsumer.tap(auth, page, target, entry) { fresh ->
-                    if (parentMatches(fresh)) profileShell(fresh, requireText = false)?.let(::personalDynamicTab)
+                    parentSurface(fresh)?.let(::personalDynamicTab)
                         ?.takeIf { it.count > 10 && !it.selected }?.bounds
-                    else null
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return
             }
@@ -197,17 +215,16 @@ internal class PersonalDynamicTransaction(
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
             confirmedEntry = arrived
         }
-        // The independent entry confirmation already supplied this invocation's page.
-        // Later list observations and post-action/child-result checks remain independent.
+        // A confirmed child return can supply the same current parent evidence.
+        // Post-scroll and other independent observations retain their original contract.
+        val demand = if (detailAuth != null) PageDemand.Current else PageDemand.Independent()
         val page = confirmedEntry?.takeIf { runtime.isPageCurrent(auth, it) }
-            ?: when (val read = runtime.refreshPage()) {
-                is AccessibilityReadResult.Success -> read.value
-                is AccessibilityReadResult.Partial -> read.value
-                is AccessibilityReadResult.Rejected -> null
-            }?.takeIf { runtime.isPageCurrent(auth, it) }
-        if (page == null || !sourceMatches(page)) {
+            ?: pageOrNull(runtime.requestPage(auth, demand))?.takeIf { runtime.isPageCurrent(auth, it) }
+        val surface = page?.let(::scopedSurface)
+        val selectedTab = surface?.let(::profileTabSelection)
+        if (page == null || surface == null || selectedTab != true) {
             time.pause(clock())
-            if (page != null && parentMatches(page)) {
+            if (page != null && surface != null && selectedTab == false && origin(surface)) {
                 // A verified return to the original profile is an interrupted visit,
                 // not an unknown page or a successful reading round.
                 val returned = nav.confirmed(auth, page, ::parentMatches) ?: return
@@ -236,7 +253,7 @@ internal class PersonalDynamicTransaction(
         }
         val current = checkNotNull(plan)
         val elapsed = time.elapsed(clock())
-        val list = feed(page)
+        val list = PersonalFeed.readConfirmed(surface)
         if (elapsed >= current.totalMs || list?.end == true) {
             time.pause(clock())
             ending = true

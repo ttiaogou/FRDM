@@ -1,5 +1,6 @@
 package com.freedom.business.dynamicbrowsing
 
+import com.freedom.runtime.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
@@ -261,6 +262,7 @@ class DynamicFeedTest {
         val first = business.advance(h.lease) as ListStep.Selected
         check(h.refreshCalls == 1)
         check(first.card.slot == 2)
+        check(first.shape == checkNotNull(DynamicFeed.read(first.page)).shape)
         check(!business.acceptReturned(h.lease, first, ChildResult(ChildResult.Status.FAILED, false), h.page))
         check(business.acceptReturned(h.lease, first, ChildResult(ChildResult.Status.COMPLETED, true), h.page))
         check(!business.acceptReturned(h.lease, first, ChildResult(ChildResult.Status.COMPLETED, true), h.page))
@@ -286,10 +288,17 @@ class DynamicFeedTest {
         var onSubmit: ((GestureIntentRequest) -> Unit)? = null
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
-                "currentPage" -> page.takeIf { args[0] === lease && released == 0 }
-                "refreshPage" -> {
-                    refreshCalls++
-                    AccessibilityReadResult.Success((refresh?.invoke() ?: page).also { page = it })
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = page.takeIf { args[0] === lease && released == 0 }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        refreshCalls++
+                        AccessibilityReadResult.Success((refresh?.invoke() ?: page).also { page = it })
+                    }
                 }
                 "isCurrent" -> args[0] === lease && released == 0
                 "isPageCurrent" -> args[0] === lease && args[1] === page && released == 0
@@ -591,7 +600,26 @@ class DynamicFeedTest {
     /** Real root and detail implementations, with a controlled runtime and actual fixture transitions. */
     @Test fun rootAuthorizesVideoChildReturnsAndCompletesRound() {
         val feed = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
+        class CountedChildren(private val original: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+            var traversals = 0
+                private set
+            override val size get() = original.size
+            override fun get(index: Int) = original[index]
+            override fun iterator(): Iterator<NodeSnapshot> {
+                traversals++
+                return original.iterator()
+            }
+        }
+        val counted = CountedChildren(feed.children)
+        NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }.set(feed, counted)
         val first = snapshot(feed)
+        val initialWalks = counted.traversals
+        val expected = checkNotNull(DynamicFeed.read(first))
+        val oneReadWalks = counted.traversals - initialWalks
+        check(oneReadWalks > 0)
+        check(DynamicFeed.read(first) == expected)
+        check(counted.traversals - initialWalks == 2 * oneReadWalks)
+        var selectionStart = 0
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", first.generation, "root-test")
         var sequence = 1L
@@ -612,15 +640,24 @@ class DynamicFeedTest {
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> owns(args[0])
-                "currentPage" -> page.takeIf { owns(args[0]) }
                 "isPageCurrent" -> owns(args[0]) && args[1] === page
-                "refreshPage" -> {
-                    sequence++
-                    page = snapshot(if (inVideo) fixture("video") else if (inNearby) nearbyPage(feed) else feed, sequence, sequence * 600)
-                    AccessibilityReadResult.Success(page)
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = page.takeIf { owns(args[0]) }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        sequence++
+                        page = snapshot(if (inVideo) fixture("video") else if (inNearby) nearbyPage(feed) else feed, sequence, sequence * 600)
+                        AccessibilityReadResult.Success(page)
+                    }
                 }
                 "authorizeChild" -> {
                     check(auth == null && args[0] === lease && args[1] == page.version && !inVideo)
+                    // The real root must not parse the selected sample again before child authorization.
+                    check(counted.traversals - selectionStart == oneReadWalks)
                     val next = args[2] as com.freedom.runtime.api.RuntimeTransaction
                     child = next
                     @Suppress("UNCHECKED_CAST")
@@ -703,6 +740,7 @@ class DynamicFeedTest {
         business.execute(lease)
         check(grants == 0)
         now = 1_000L + plan.actions.first().timing.startOffsetMs
+        selectionStart = counted.traversals
         business.execute(lease)
         check(inVideo && grants == 1 && !released)
         // Root expires while the authorized detail owns the page. It still returns normally.

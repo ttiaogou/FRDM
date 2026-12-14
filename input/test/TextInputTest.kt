@@ -51,7 +51,7 @@ class TextInputTest {
             arrayOf(EditorRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === lease
-                "refreshPage" -> { refreshes++; failure }
+                "requestPage" -> { assertSame(lease, args[0]); refreshes++; failure }
                 else -> throw AssertionError("Failed read must not select or operate editor: " + method.name)
             }
         } as EditorRuntime

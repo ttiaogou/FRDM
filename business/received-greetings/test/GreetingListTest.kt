@@ -323,18 +323,25 @@ class GreetingListTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> owns(args[0])
-                "currentPage" -> evidence.takeIf { owns(args[0]) }
                 "isPageCurrent" -> owns(args[0]) && args[1] === evidence
-                "refreshPage" -> {
-                    sequence++
-                    val root = if (!arrived) screens[index] else messagesPage().let {
-                        if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
-                            "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
-                            null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
-                            enabled = false))
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = evidence.takeIf { owns(args[0]) }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        sequence++
+                        val root = if (!arrived) screens[index] else messagesPage().let {
+                            if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
+                                "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
+                                null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
+                                enabled = false))
+                        }
+                        evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600)
+                        AccessibilityReadResult.Success(evidence)
                     }
-                    evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600)
-                    AccessibilityReadResult.Success(evidence)
                 }
                 "authorizeChild" -> {
                     check(owns(args[0]) && childAuth == null && args[1] == evidence.version && !arrived)
@@ -425,7 +432,7 @@ class GreetingListTest {
             val mode = request.mode as MessageMode.Generated
             val visit = saved.single { (it.replyTaskId ?: it.taskId) == request.taskId }
             check(!mode.includeHistory && entry.expectedContactId == visit.contactId)
-            check(entry.locateSelectedAvatar == null && entry.matchedContactId == null)
+            check(!entry.captureListAvatar && entry.matchedContactId == null)
             check(entry.browsePersonalDynamics == (visit.contactId == null))
             check(mode.unreadCount == visit.unreadCount)
             if (!request.resumeOnly && mode.unreadCount == null)
@@ -436,9 +443,9 @@ class GreetingListTest {
                 override fun resultFor(auth: ChildAuthorization) = final
                 override fun execute(auth: ChildAuthorization): ConversationResult {
                     check(auth === childAuth && entry.sourceMatches(evidence))
-                    val node = checkNotNull(entry.locateSelectedRow(evidence))
-                    val region = checkNotNull(entry.locateEntryRegion(evidence, node))
-                    check(region == GreetingList.read(evidence)?.rows?.single { it.name == entry.peerName }?.targetRegion)
+                    val target = checkNotNull(entry.locateSelected(evidence))
+                    val expected = checkNotNull(GreetingList.read(evidence)?.rows?.single { it.name == entry.peerName })
+                    check(target.row === expected.target && target.region == expected.targetRegion && target.avatar == null)
                     selected += entry.peerName
                     entry.onCapturedIdentity("id-" + entry.peerName.removePrefix("用户").padStart(4, '0'))
                     val prior = request.taskId in data.sent

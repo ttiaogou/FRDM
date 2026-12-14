@@ -1,5 +1,7 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.runtime.api.pageOrNull
+import com.freedom.runtime.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
@@ -81,7 +83,9 @@ class DynamicReadingTest {
         check(empty.kind == ReadingKind.ORDINARY && empty.bottom && empty.commentCount == 0)
         val few = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-few"))))
         check(few.kind == ReadingKind.ORDINARY && few.bottom && few.commentCount == 2)
-        val many = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-many"))))
+        val manySample = snapshot(fixture("detail-many"))
+        val many = checkNotNull(DynamicReadingPage.read(manySample))
+        check(DynamicReadingPage.read(manySample.copy(version = 2)) == many)
         check(many.kind == ReadingKind.ORDINARY && !many.bottom && many.commentCount == 51)
         check(many.images == 9 && many.body.isNotEmpty() && many.body.any { it.text == null })
         val text = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-text"))))
@@ -244,7 +248,9 @@ class DynamicReadingTest {
         val reads: Long get() = sequence
         private var scene = "feed"
         private var evidence: PageSnapshot? = null
+        val originChecks = mutableMapOf<Long, Int>()
         private fun atOrigin(page: PageSnapshot): Boolean {
+            originChecks[page.version] = (originChecks[page.version] ?: 0) + 1
             fun hasHome(n: NodeSnapshot): Boolean =
                 n.viewId == "com.immomo.momo:id/home_page_layout" || n.children.any(::hasHome)
             return hasHome(page.nodes)
@@ -280,21 +286,28 @@ class DynamicReadingTest {
             when (method.name) {
                 "isCurrent" -> active && args[0] === auth
                 "isPageCurrent" -> active && !pendingEntry && args[0] === auth && args[1] === evidence
-                "currentPage" -> evidence.takeIf { active && !pendingEntry && args[0] === auth }
-                "refreshPage" -> {
-                    val raw = fixture(scene)
-                    val partial = partialDetail && scene != "feed" && !foreignPage
-                    val version = ++sequence
-                    val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
-                        window, true, false, emptyList(), false)
-                        else if (scene == "feed") raw else modifyDetail(raw), version,
-                        now + navigationElapsed,
-                        partial = if (partial) ReadRejection.BUDGET_FIELD else null)
-                        .let { if (partial) it.copy(windowRevisionAfterCapture = version,
-                            windowRevisionAtDeliveryCheck = version) else it }
-                    evidence = page
-                    if (partial) AccessibilityReadResult.Partial(page, ReadRejection.BUDGET_FIELD)
-                    else AccessibilityReadResult.Success(page)
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = evidence.takeIf { active && !pendingEntry && args[0] === auth }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        val raw = fixture(scene)
+                        val partial = partialDetail && scene != "feed" && !foreignPage
+                        val version = ++sequence
+                        val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
+                            window, true, false, emptyList(), false)
+                            else if (scene == "feed") raw else modifyDetail(raw), version,
+                            now + navigationElapsed,
+                            partial = if (partial) ReadRejection.BUDGET_FIELD else null)
+                            .let { if (partial) it.copy(windowRevisionAfterCapture = version,
+                                windowRevisionAtDeliveryCheck = version) else it }
+                        evidence = page
+                        if (partial) AccessibilityReadResult.Partial(page, ReadRejection.BUDGET_FIELD)
+                        else AccessibilityReadResult.Success(page)
+                    }
                 }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction" -> {
@@ -390,6 +403,11 @@ class DynamicReadingTest {
         video.advance()
         check(video.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(video.requests.size == 2 && video.requests.all { it.intent is GestureIntent.Tap })
+        // The entered detail sample is classified once in execute and once in
+        // return preparation. Rechecking its side and locating close must not
+        // restart the source classifier or parse the same detail again.
+        check(video.originChecks[2L] == 2)
+        check(video.reads >= 4L)
         val normal = DetailHarness("detail-many")
         normal.advance()
         normal.advance()
@@ -975,7 +993,33 @@ class DynamicReadingTest {
         check(com.freedom.transactions.profile.profileTabSelection(unknownCountShell) == true)
         check(PersonalFeed.matches(unknownCount))
         check(PersonalFeed.read(unknownCount)?.regions?.isNotEmpty() == true)
-        val list = checkNotNull(PersonalFeed.read(profileSnapshot("动态18", true)))
+        val sample = profileSnapshot("动态18", true)
+        class CountedChildren(private val original: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+            var traversals = 0
+                private set
+            override val size get() = original.size
+            override fun get(index: Int) = original[index]
+            override fun iterator(): Iterator<NodeSnapshot> {
+                traversals++
+                return original.iterator()
+            }
+        }
+        val counted = CountedChildren(sample.nodes.children)
+        NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }.set(sample.nodes, counted)
+        val before = counted.traversals
+        val list = checkNotNull(PersonalFeed.read(sample))
+        val singleRead = counted.traversals - before
+        check(singleRead > 0)
+        val prepared = checkNotNull(com.freedom.transactions.profile.profileShell(sample, requireText = false))
+        check(com.freedom.transactions.profile.profileTabSelection(prepared) == true)
+        val reused = checkNotNull(PersonalFeed.readConfirmed(prepared))
+        check(reused.regions == list.regions && reused.scroll == list.scroll &&
+            reused.end == list.end && reused.loading == list.loading)
+        check(counted.traversals - before == 2 * singleRead)
+        val extra = counted.traversals
+        check(PersonalFeed.matches(sample))
+        check(PersonalFeed.read(sample) != null)
+        check(counted.traversals - extra > singleRead)
         check(list.regions.isNotEmpty() && list.scroll != null && !list.end)
         check(list.regions.contains(ScreenBounds(30, 302, 690, 343)))
         val selectedButNotClickable = profileSnapshot("动态18", true, tabClickable = false)
@@ -1171,7 +1215,7 @@ class DynamicReadingTest {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val root = checkNotNull(admitted.get())
-            val initial = checkNotNull(runtime.currentPage(root))
+            val initial = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
             var consumed: PageSnapshot? = null
             val child = DynamicReadingTransaction(runtime, DynamicText(), PersonalFeed::matches,
                 { page ->
@@ -1266,10 +1310,17 @@ class DynamicReadingTest {
             when (method.name) {
                 "isCurrent" -> outcome == null && args[0] === (detailAuth ?: auth)
                 "isPageCurrent" -> !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
-                "currentPage" -> currentPage.takeIf { !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) }
-                "refreshPage" -> {
-                    reads++
-                    AccessibilityReadResult.Success(page().also { currentPage = it })
+                "requestPage" -> {
+                    val demand = args[1] as PageDemand
+                    val existing = currentPage.takeIf { !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) }
+                    if (demand !is PageDemand.Independent && existing != null) {
+                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
+                            ?: AccessibilityReadResult.Success(existing)
+                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else {
+                        reads++
+                        AccessibilityReadResult.Success(page().also { currentPage = it })
+                    }
                 }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction" -> {

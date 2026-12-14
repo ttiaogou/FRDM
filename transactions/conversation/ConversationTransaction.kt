@@ -22,21 +22,24 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
- * recognition. Fresh locators must return the actual selected row and its owned list avatar,
- * never cached coordinates. A supplied list-avatar locator selects pre-entry profile capture;
+ * recognition. The fresh locator supplies the selected row, its owned avatar and entry region
+ * from one sample, never cached coordinates. List-avatar intent selects pre-entry profile capture;
  * otherwise identity is verified from the entered conversation before message work. */
 class ConversationEntry(
     val peerName: String,
     val expectedContactId: String?,
     val sourceMatches: (PageSnapshot) -> Boolean,
-    val locateSelectedRow: (PageSnapshot) -> NodeSnapshot?,
-    val locateSelectedAvatar: ((PageSnapshot) -> NodeSnapshot?)?,
+    val locateSelected: (PageSnapshot) -> Selection?,
+    val captureListAvatar: Boolean,
     /** The caller persists the verified peer binding before message work. */
     val onCapturedIdentity: (String) -> Unit,
     val matchedContactId: String? = null,
-    val browsePersonalDynamics: Boolean = false,
-    val locateEntryRegion: (PageSnapshot, NodeSnapshot) -> ScreenBounds? = { _, node -> node.bounds }
+    val browsePersonalDynamics: Boolean = false
 ) {
+    /** The parent's selected-row facts for this invocation only; not a write grant. */
+    class Selection(val row: NodeSnapshot, val avatar: NodeSnapshot? = null,
+                    val region: ScreenBounds = row.bounds)
+
     /** Provided only by the admitted private-chat factory. Both thresholds belong
      * to its business intent; the child transactions never read configuration. */
     class FollowUps(
@@ -57,24 +60,24 @@ class ConversationEntry(
         require(expectedContactId == null || expectedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
         require(matchedContactId == null || matchedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
         require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
-        require(matchedContactId == null || locateSelectedAvatar != null && !browsePersonalDynamics)
+        require(matchedContactId == null || captureListAvatar && !browsePersonalDynamics)
     }
     internal fun entryBounds(page: PageSnapshot, tree: PageTree): ScreenBounds? {
-        val target = locateSelectedRow(page)
+        val selection = locateSelected(page) ?: return null
         val exact = tree.entries.singleOrNull {
-            it.node === target && tree.usable(it) && it.node.clickable
-        }
-        return exact?.let { entry ->
-            locateEntryRegion(page, entry.node)?.takeIf {
-                entry.node.bounds.contains(it) && tree.window.contains(it)
-            }
+            it.node === selection.row && tree.usable(it) && it.node.clickable
+        } ?: return null
+        return selection.region.takeIf {
+            exact.node.bounds.contains(it) && tree.window.contains(it)
         }
     }
 
     internal fun avatarBounds(page: PageSnapshot): ScreenBounds? {
         val tree = PageTree.read(page, requireText = false) ?: return null
-        val row = locateSelectedRow(page) ?: return null
-        val avatar = locateSelectedAvatar?.invoke(page) ?: return null
+        if (!captureListAvatar) return null
+        val selection = locateSelected(page) ?: return null
+        val row = selection.row
+        val avatar = selection.avatar ?: return null
         return tree.entries.singleOrNull {
             it.node === avatar && tree.usable(it) && it.node.clickable &&
                 it.parents.any { parent -> parent === row } && row.bounds.contains(it.node.bounds)
@@ -87,10 +90,11 @@ internal fun normalizedName(text: String) = Normalizer.normalize(text.trim(), No
 internal class ChatSurface(
     private val page: PageSnapshot,
     val title: String?,
-    val atLatest: Boolean
+    val structure: ChatPageStructure
 ) {
+    val atLatest get() = structure.atLatest
     val windowId get() = page.window.windowId
-    private val messages by lazy { MessageParser.parse(page) }
+    private val messages by lazy { MessageParser.parse(page, structure) }
 
     fun peerAvatar(): ScreenBounds? {
         // Use the parser's exact same-root incoming ownership. Never choose the other side
@@ -155,7 +159,7 @@ internal fun chatSurface(page: PageSnapshot): ChatSurface? {
     val name = structure.title?.let(::normalizedName)?.let {
         if (it.startsWith("与") && it.endsWith("对话")) it.removePrefix("与").removeSuffix("对话").trim() else it
     }?.takeIf { it.isNotBlank() }
-    return ChatSurface(page, name, structure.atLatest)
+    return ChatSurface(page, name, structure)
 }
 
 enum class ConversationOutcome { SENT, ALREADY_COMPLETED, NO_REPLY, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }
@@ -387,7 +391,7 @@ internal class ConversationTransactionImpl(
             authorization = auth
             if (profileAuth == null && messageAuth == null && followUpAuth == null && !nav.active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
-            if (selected.locateSelectedAvatar != null) {
+            if (selected.captureListAvatar) {
                 captureIdentity(auth, selected.sourceMatches, selected::avatarBounds)?.let { return it }
             }
             if (final == null && chatWindow == null) {
@@ -424,7 +428,7 @@ internal class ConversationTransactionImpl(
                     }
                 }
             }
-            if (selected.locateSelectedAvatar == null) {
+            if (!selected.captureListAvatar) {
                 captureIdentity(auth, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
             }
             if (final == null && followUps != null && messageResult == null && messageAuth == null) {
@@ -471,7 +475,7 @@ internal class ConversationTransactionImpl(
                             override fun matches(page: PageSnapshot) = current(page) != null
 
                             override fun prove(page: PageSnapshot) =
-                                current(page)?.let { ConversationProof(scope, true, it.atLatest) }
+                                current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
                         }
                         val child = createMessage(target)
                         val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
@@ -521,14 +525,14 @@ internal class ConversationTransactionImpl(
                 else -> ChildResult.Status.FAILED
             }
             unreturnedFinal?.let {
-                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, it)
+                runtime.completeChild(auth, pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.version ?: 0L, it)
                 return outcome
             }
             if (followUpReceipt?.returnedToParent == false &&
                 nav.confirmed(auth) { sameChat(it) != null || selected.sourceMatches(it) } == null) {
                 val result = ChildResult(status, false, outcome.reason)
                 unreturnedFinal = result
-                runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, result)
+                runtime.completeChild(auth, pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.version ?: 0L, result)
                 return outcome
             }
             val returned = nav.returnToComponent(auth, back, { sameChat(it) != null }, selected.sourceMatches,
@@ -541,7 +545,7 @@ internal class ConversationTransactionImpl(
                         val result = ChildResult(if (status == ChildResult.Status.COMPLETED)
                             ChildResult.Status.UNKNOWN else status, false, "CONVERSATION_RETURN_UNCONFIRMED")
                         unreturnedFinal = result
-                        runtime.completeChild(auth, runtime.currentPage(auth)?.version ?: 0L, result)
+                        runtime.completeChild(auth, pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.version ?: 0L, result)
                     }
                     return outcome
                 }

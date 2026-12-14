@@ -7,6 +7,7 @@ import com.freedom.accessibility.api.EditorTarget
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.input.execution.InputExecution
 import com.freedom.runtime.api.OperationAuthorization
+import com.freedom.runtime.api.PageDemand
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.EditorRuntime
 import java.util.UUID
@@ -108,7 +109,8 @@ class TextInput(
         fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
         if (request.cancelled() || !runtime.isCurrent(request.authorization))
             return reject(EditorOutcome.Reason.CANCELLED)
-        val fresh = runtime.refreshPage()
+        val demand = if (operation is EditorOperation.Replace) PageDemand.Current else PageDemand.Independent()
+        val fresh = runtime.requestPage(request.authorization, demand)
         val page = when (fresh) {
             is AccessibilityReadResult.Success -> fresh.value
             is AccessibilityReadResult.Partial -> fresh.value.takeIf {

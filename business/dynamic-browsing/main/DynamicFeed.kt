@@ -49,10 +49,19 @@ internal data class DynamicFeed(
         return cards.singleOrNull { it.slot == slot }?.safeRegions.orEmpty()
     }
 
+    /** Local structural projection of one sample, never a retained page cache. */
+    internal class HomeScope(
+        private val page: PageSnapshot,
+        val nodes: List<NodeSnapshot>,
+        private val pager: NodeSnapshot
+    ) {
+        fun read(): DynamicFeed? = DynamicFeed.read(page, pager, nodes)
+    }
+
     companion object {
         // The selected main tab and selected dynamic category establish the
         // foreground business, not the usability of their controls.
-        private fun homePager(page: PageSnapshot, requiredLabel: String = "动态"): NodeSnapshot? {
+        fun homeScope(page: PageSnapshot, requiredLabel: String = "动态"): HomeScope? {
             if (!page.window.isActive || page.window.packageName != MOMO) return null
             val nodes = page.nodes.nodes().toList()
             if (page.partialReason != null) {
@@ -86,17 +95,19 @@ internal data class DynamicFeed(
                 val firstTab = tabs.nodes().firstOrNull { it.kind("ActionBar\$Tab") }
                 if (titles.firstOrNull() !== active || firstTab?.nodes()?.any { it === active } != true) return null
             }
-            return home.nodes().singleOrNull { it.id("pagertabcontent") && it.kind("ViewPager") }
+            val pager = home.nodes().singleOrNull { it.id("pagertabcontent") && it.kind("ViewPager") }
+                ?: return null
+            return HomeScope(page, nodes, pager)
         }
 
-        fun matches(page: PageSnapshot): Boolean = homePager(page) != null
+        fun matches(page: PageSnapshot): Boolean = homeScope(page) != null
 
         // Navigation arrival only; nearby's future business owns its own admission.
-        fun nearbySelected(page: PageSnapshot): Boolean = homePager(page, "附近") != null
+        fun nearbySelected(page: PageSnapshot): Boolean = homeScope(page, "附近") != null
 
         fun nearbyControl(page: PageSnapshot): ScreenBounds? {
-            if (!matches(page)) return null
-            val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") } ?: return null
+            val scope = homeScope(page) ?: return null
+            val home = scope.nodes.singleOrNull { it.id("home_page_layout") } ?: return null
             val tabs = home.nodes().singleOrNull { it.id("tablayout_id") && it.usable() } ?: return null
             if (page.partialReason != null && tabs.nodes().any {
                     it.classNameRead != FieldRead.COMPLETE ||
@@ -119,16 +130,17 @@ internal data class DynamicFeed(
         }
 
         /** Operational geometry; absence never revokes the structural page identity. */
-        fun read(page: PageSnapshot): DynamicFeed? {
-            val pager = homePager(page) ?: return null
+        fun read(page: PageSnapshot): DynamicFeed? = homeScope(page)?.read()
+
+        private fun read(page: PageSnapshot, pager: NodeSnapshot, nodes: List<NodeSnapshot>): DynamicFeed? {
             // The outer-list search, card roles and viewport projection actually
             // consume types throughout the pager. They do not consume other branches' classes.
             if (page.partialReason != null && pager.nodes().any { it.classNameRead != FieldRead.COMPLETE }) return null
             val root = page.nodes
             val w = page.window.bounds.takeIf(ScreenBounds::valid) ?: return null
             val visible = pager.bounds.intersect(w) ?: return null
-            val bar = root.nodes().singleOrNull { it.id("appbar_id") && it.visibleRegion() }
-            val bottom = root.nodes().singleOrNull { it.id("maintab_bottom_container") && it.visibleRegion() }
+            val bar = nodes.singleOrNull { it.id("appbar_id") && it.visibleRegion() }
+            val bottom = nodes.singleOrNull { it.id("maintab_bottom_container") && it.visibleRegion() }
             val listSpace = visible.intersect(ScreenBounds(visible.left, bar?.bounds?.bottom ?: visible.top,
                 visible.right, bottom?.bounds?.top ?: visible.bottom)) ?: return null
             // Descendant media may itself use a RecyclerView. Only the outer feed

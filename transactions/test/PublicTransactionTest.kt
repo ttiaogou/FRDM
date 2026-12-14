@@ -58,15 +58,15 @@ class PublicTransactionTest {
     }
 
     @Test fun cachedEntryCannotReplaceAnAlreadyBoundContact() {
-        val match = ConversationEntry("目标", null, { true }, { null }, { null }, {}, "12345678")
+        val match = ConversationEntry("目标", null, { true }, { null }, true, {}, "12345678")
         assertEquals("12345678", match.matchedContactId)
-        val same = ConversationEntry("目标", "12345678", { true }, { null }, { null }, {}, "12345678")
+        val same = ConversationEntry("目标", "12345678", { true }, { null }, true, {}, "12345678")
         assertEquals("12345678", same.matchedContactId)
         assertTrue(runCatching {
-            ConversationEntry("目标", "87654321", { true }, { null }, { null }, {}, "12345678")
+            ConversationEntry("目标", "87654321", { true }, { null }, true, {}, "12345678")
         }.isFailure)
         assertTrue(runCatching {
-            ConversationEntry("目标", null, { true }, { null }, { null }, {}, " ")
+            ConversationEntry("目标", null, { true }, { null }, true, {}, " ")
         }.isFailure)
     }
 
@@ -78,12 +78,29 @@ class PublicTransactionTest {
         val otherRow = node("item_layout", "FrameLayout", ScreenBounds(0, 300, 400, 380), click = true,
             children = listOf(other))
         val source = page(node("", "FrameLayout", children = listOf(row, otherRow)))
-        val entry = ConversationEntry("目标", null, { true }, { row }, { avatar }, {})
+        var locations = 0
+        val entry = ConversationEntry("目标", null, { true }, {
+            locations++
+            ConversationEntry.Selection(row, avatar)
+        }, true, {})
         assertNull(chatSurface(source))
         assertEquals(avatar.bounds, entry.avatarBounds(source))
-        val wrong = ConversationEntry("目标", null, { true }, { row }, { other }, {})
+        assertEquals(1, locations)
+        assertEquals(row.bounds, entry.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        assertEquals(2, locations)
+        val narrow = ScreenBounds(70, 220, 380, 260)
+        val greeting = ConversationEntry("目标", null, { true }, {
+            ConversationEntry.Selection(row, region = narrow)
+        }, false, {})
+        assertEquals(narrow, greeting.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        assertNull(greeting.avatarBounds(source))
+        val outside = ConversationEntry("目标", null, { true }, {
+            ConversationEntry.Selection(row, region = otherRow.bounds)
+        }, false, {})
+        assertNull(outside.entryBounds(source, checkNotNull(PageTree.read(source, requireText = false))))
+        val wrong = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, other) }, true, {})
         assertNull(wrong.avatarBounds(source))
-        val absent = ConversationEntry("目标", null, { true }, { row }, { null }, {})
+        val absent = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row) }, true, {})
         assertNull(absent.avatarBounds(source))
         assertNull(entry.avatarBounds(source.copy(partialReason = ReadRejection.BUDGET_NODES)))
         assertNull(entry.avatarBounds(page(node("", "FrameLayout", children = listOf(otherRow)))))
@@ -252,6 +269,12 @@ class PublicTransactionTest {
             bounds = ScreenBounds(10, 20, 50, 60), textRead = NodeSnapshot.FieldRead.TRUNCATED)
         assertNull(profileSurface(partial(editor, listOf(relevant))))
         assertNotNull(profileSurface(partial(editor, listOf(relevant)), requireText = false))
+        val geometryOnly = checkNotNull(profileShell(partial(editor, listOf(relevant)), requireText = false))
+        assertSame(geometryOnly, profileSurface(geometryOnly, requireText = false))
+        assertNull(profileSurface(geometryOnly))
+        val originalShell = checkNotNull(profileShell(snapshot, requireText = false))
+        assertSame(originalShell, profileSurface(originalShell))
+        assertEquals("12345678", profileId(originalShell).value)
         val editorEntry = surface.tree.entries.single { it.node === editor }
         assertFalse(surface.tree.usable(editorEntry))
         val protected = sampled("password", "EditText", 4, count = 1, truncated = true, password = true, gaps = gap)
@@ -461,7 +484,8 @@ class PublicTransactionTest {
                     arrayOf(PublicRuntime::class.java)) { _, method, args ->
                     when (method.name) {
                         "isCurrent" -> args[0] === auth
-                        "currentPage" -> initial
+                        "requestPage" -> if (args[0] === auth) AccessibilityReadResult.Success(initial)
+                            else AccessibilityReadResult.Rejected(ReadRejection.STALE)
                         "isPageCurrent" -> args[0] === auth && args[1] === initial
                         "gestureCoordinates" -> GestureCoordinateContext(0, 400, 800, 1f, 0)
                         "submitAction" -> {
@@ -528,7 +552,7 @@ class PublicTransactionTest {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val auth = checkNotNull(lease.get())
-            val current = checkNotNull(runtime.currentPage(auth))
+            val current = checkNotNull(pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
             val failures = listOf(
                 AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
                 AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION"),
@@ -539,7 +563,7 @@ class PublicTransactionTest {
             )
             var reads = 0
             val gateway = object : PublicRuntime by runtime {
-                override fun refreshPage(): AccessibilityReadResult<PageSnapshot> = failures[reads++]
+                override fun requestPage(authorization: OperationAuthorization, demand: PageDemand): AccessibilityReadResult<PageSnapshot> = failures[reads++]
             }
             assertNull(Navigation(gateway, TransactionAction(gateway)).read(auth) { error("Partial/rejected read is not a confirmed page") })
             assertEquals(5, reads)
@@ -548,7 +572,7 @@ class PublicTransactionTest {
             assertFalse(issue.faultConfirmed)
             assertFalse(facts.any { it.kind == RuntimeFactKind.PAGE_ISSUE &&
                 it.reason == "PAGE_MATCH_UNCONFIRMED" })
-            assertSame(current, runtime.currentPage(auth))
+            assertSame(current, pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
             assertTrue(runtime.isCurrent(auth))
         }
     }
@@ -605,7 +629,7 @@ class PublicTransactionTest {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
             val auth = checkNotNull(lease.get())
-            val previous = checkNotNull(runtime.currentPage(auth))
+            val previous = checkNotNull(pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
             source.partial = true
             var observed: PageSnapshot? = null
             val result = Navigation(runtime, TransactionAction(runtime)).readFact(auth) { sample ->
@@ -641,11 +665,11 @@ class PublicTransactionTest {
         val other = sampled("other", "TextView", 1, truncated = true, textRead = NodeSnapshot.FieldRead.TRUNCATED)
         val snapshot = page(sampled("root", "FrameLayout", -1, children = listOf(row, other), truncated = true))
             .copy(partialReason = ReadRejection.BUDGET_FIELD, windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
-        val selected = ConversationEntry("目标", null, { true }, { row }, { avatar }, {})
+        val selected = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, avatar) }, true, {})
         assertEquals(avatar.bounds, selected.avatarBounds(snapshot))
         assertNull(PageTree.read(snapshot))
         assertNull(selected.avatarBounds(snapshot.copy(windowRevisionAtDeliveryCheck = 2L)))
-        val foreign = ConversationEntry("目标", null, { true }, { row }, { other }, {})
+        val foreign = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, other) }, true, {})
         assertNull(foreign.avatarBounds(snapshot))
     }
 
@@ -666,7 +690,7 @@ class PublicTransactionTest {
             when (method.name) {
                 "isCurrent" -> owns(args[0])
                 "isPageCurrent" -> owns(args[0]) && args[1] === current
-                "refreshPage" -> {
+                "requestPage" -> {
                     current = samples.getOrNull(reads++)
                     current?.let { AccessibilityReadResult.Success(it) }
                         ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
@@ -985,7 +1009,25 @@ class PublicTransactionTest {
         // Ordinary message changes do not revoke an established same-window target.
         // Neither a different title nor a different window proves a write.
         assertTrue(surface.matchesMessageTarget("目标", 1))
-        val original = checkNotNull(chatSurface(chat(false)))
+        val originalPage = chat(false)
+        class CountedChatChildren(private val backingNodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+            var traversals = 0
+                private set
+            override val size get() = backingNodes.size
+            override fun get(index: Int) = backingNodes[index]
+            override fun iterator(): Iterator<NodeSnapshot> {
+                traversals++
+                return backingNodes.iterator()
+            }
+        }
+        val countedChat = CountedChatChildren(originalPage.nodes.children)
+        NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }
+            .set(originalPage.nodes, countedChat)
+        val beforeChat = countedChat.traversals
+        val original = checkNotNull(chatSurface(originalPage))
+        assertEquals(beforeChat + 1, countedChat.traversals)
+        assertTrue(original.anchors.isNotEmpty())
+        assertEquals(beforeChat + 1, countedChat.traversals)
         assertEquals(ScreenBounds(12, 112, 68, 168), original.peerAvatar())
         fun partialChat(omitBody: Boolean): PageSnapshot {
             val full = chat(false)
@@ -1105,7 +1147,7 @@ class PublicTransactionTest {
                 error("No visual read")
             }
             val conversation = createConversationTransaction(gateway,
-                ConversationEntry("目标", null, { false }, { null }, { null }, {}),
+                ConversationEntry("目标", null, { false }, { null }, true, {}),
                 MessageRequest("resource-count", MessageMode.Fixed("unused")),
                 { error("No message child") }, config)
             val advance = conversation.javaClass.getDeclaredMethod("advanceFollowUps",
@@ -1255,7 +1297,7 @@ class PublicTransactionTest {
             }
             val conversation = config?.let {
                 createConversationTransaction(runtime,
-                    ConversationEntry("目标", null, { false }, { null }, { null }, {}, "12345678"),
+                    ConversationEntry("目标", null, { false }, { null }, true, {}, "12345678"),
                     MessageRequest("record-test", MessageMode.Fixed("unused")),
                     { error("No message child") }, it)
             }
@@ -1279,7 +1321,7 @@ class PublicTransactionTest {
                 entry.reserve()
                 entry.settle(GestureStatus.COMPLETED)
             }
-            val parentPage = checkNotNull(runtime.currentPage(directParent))
+            val parentPage = checkNotNull(pageOrNull(runtime.requestPage(directParent, PageDemand.Existing)))
             val auth = checkNotNull(runtime.authorizeChild(directParent, parentPage.version, child) { owner, result ->
                 assertEquals(child.id, owner.owner)
                 consumed += result

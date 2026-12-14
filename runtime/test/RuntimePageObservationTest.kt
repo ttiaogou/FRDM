@@ -330,7 +330,7 @@ class RuntimePageObservationTest {
             assertTrue(executions.all { it.generation == replacement })
             assertTrue(pages.isNotEmpty())
             assertTrue(pages.all { it.generation == replacement })
-            assertEquals(replacement, checkNotNull(runtime.currentPage(lease)).generation)
+            assertEquals(replacement, checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing))).generation)
             runtime.stop()
             assertFalse(runtime.isRunning())
             assertFalse(runtime.isCurrent(lease))
@@ -373,7 +373,7 @@ class RuntimePageObservationTest {
             assertTrue(facts.filter { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.all { !it.faultConfirmed && it.faultContext == null })
             assertTrue(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.reason == ReadRejection.NO_WINDOW.name })
             source.normalPartial = ReadRejection.BUDGET_NODES
-            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val partial = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
             val recorded = facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.pageSnapshot === partial.value }
             assertEquals(RuntimeFactOutcome.UNKNOWN, recorded.outcome)
@@ -425,7 +425,7 @@ class RuntimePageObservationTest {
                 await { consumer.pages.isNotEmpty() }
                 runtime.requestAdmission(consumer.id) as Admission.Granted
                 armed = true
-                val result = runtime.refreshPage()
+                val result = runtime.observePage()
                 armed = false
                 assertEquals(rejection, result)
                 assertTrue(result is AccessibilityReadResult.Rejected)
@@ -477,7 +477,7 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             armed = true
-            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val partial = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
             armed = false
             assertEquals(ReadRejection.EVIDENCE_UNKNOWN, partial.reason)
             assertEquals(ReadRejection.EVIDENCE_UNKNOWN, partial.value.partialReason)
@@ -492,7 +492,7 @@ class RuntimePageObservationTest {
             assertEquals("NODE_SNAPSHOT", captured.pageReadBoundary)
             assertFalse(captured.faultConfirmed)
             assertTrue(facts.none { it.pageSnapshot?.nodes === truncated && it.reason == ReadRejection.BUDGET_EXCEEDED.name })
-            assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+            assertTrue(runtime.observePage() is AccessibilityReadResult.Success)
             assertTrue(runtime.isCurrent(lease))
         }
     }
@@ -522,7 +522,7 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             armed = true
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.refreshPage())
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.observePage())
             armed = false
             assertFalse(runtime.isPageCurrent(lease, original))
             assertFalse(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
@@ -560,7 +560,7 @@ class RuntimePageObservationTest {
             for ((value, expectedFault) in cases) {
                 rejection = value
                 facts.clear()
-                assertEquals(value, runtime.refreshPage())
+                assertEquals(value, runtime.observePage())
                 val faults = facts.filter { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.faultConfirmed }
                 assertEquals(if (expectedFault) 1 else 0, faults.size)
                 if (expectedFault) {
@@ -570,7 +570,7 @@ class RuntimePageObservationTest {
                     assertNotNull(faults.single().faultContext)
                 }
                 rejection = null
-                assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+                assertTrue(runtime.observePage() is AccessibilityReadResult.Success)
             }
         }
     }
@@ -585,7 +585,7 @@ class RuntimePageObservationTest {
             runtime.start()
             await { consumer.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
-            val original = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val original = (runtime.observePage() as AccessibilityReadResult.Success).value
             val observer = source.subscriptions.last()
             source.state = source.state.copy(windowRevision = original.windowRevision + 1)
             val event = NormalizedAccessibilityEvent(4194304, null, -1, 17, 77,
@@ -620,7 +620,7 @@ class RuntimePageObservationTest {
             assertTrue(facts.filter { it.kind == RuntimeFactKind.UNKNOWN_EVENT }.none { it.faultConfirmed })
 
             // A new target state notification is a fact, even when the window ID is unchanged.
-            val beforeState = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val beforeState = (runtime.observePage() as AccessibilityReadResult.Success).value
             source.state = source.state.copy(windowRevision = beforeState.windowRevision + 1)
             val stateEvent = event.copy(eventType = 32, sourcePackage = source.window.packageName,
                 windowId = source.window.windowId, sequence = 81, invalidationOnly = false,
@@ -637,7 +637,7 @@ class RuntimePageObservationTest {
             assertEquals(3, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
 
             // Same-window content notification is not a proven semantic page change.
-            val beforeContent = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val beforeContent = (runtime.observePage() as AccessibilityReadResult.Success).value
             source.state = source.state.copy(windowRevision = beforeContent.windowRevision + 1)
             val content = stateEvent.copy(eventType = 2048, sequence = 83, windowRevision = source.state.windowRevision)
             observer.onEvent(content)
@@ -645,7 +645,7 @@ class RuntimePageObservationTest {
             await { consumer.pages.last().windowRevision == source.state.windowRevision }
 
             // Another target window's content is a different-window signal, not proof of a popup or a touch.
-            val beforeOther = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val beforeOther = (runtime.observePage() as AccessibilityReadResult.Success).value
             source.state = source.state.copy(windowRevision = beforeOther.windowRevision + 1)
             val other = content.copy(windowId = source.window.windowId + 1, sequence = 84,
                 windowRevision = source.state.windowRevision)
@@ -678,7 +678,7 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
             val original = consumer.pages.last()
             source.state = source.state.copy(windowRevision = 3)
-            val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val current = (runtime.observePage() as AccessibilityReadResult.Success).value
             assertFalse(runtime.isPageCurrent(lease, original))
             assertTrue(runtime.isPageCurrent(lease, current))
             val reads = source.reads.get()
@@ -753,7 +753,7 @@ class RuntimePageObservationTest {
                 override fun admissionRejection(page: PageSnapshot): String? = null
                 override fun execute(lease: OperationLease): Long? {
                     if (!started.compareAndSet(false, true)) return 30_000L
-                    val page = checkNotNull(runtime.currentPage(lease))
+                    val page = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
                     check(page.nodes.text == null)
                     childOwner.set(checkNotNull(runtime.authorizeChild(lease, page.version, child) { _, _ -> }))
                     entered.countDown()
@@ -767,7 +767,7 @@ class RuntimePageObservationTest {
                 await { pages.isNotEmpty() }
                 val auth = checkNotNull(childOwner.get())
                 assertEquals("label", pages.last().nodes.text)
-                assertSame(pages.last(), runtime.currentPage(auth))
+                assertSame(pages.last(), pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
                 assertEquals("Observation must not wait for the driver to finish", 1L, release.count)
                 val reads = source.reads.get()
                 source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
@@ -863,7 +863,7 @@ class RuntimePageObservationTest {
                         if (written.get() == EditorOutcome.Accepted) {
                             check(scheduledRead.await(3, TimeUnit.SECONDS))
                             joining.countDown()
-                            val fresh = runtime.refreshPage()
+                            val fresh = runtime.observePage()
                             refreshed.set(fresh)
                             if (fresh is AccessibilityReadResult.Success) {
                                 readback.set(runtime.operateEditor(lease, fresh.value, resized, EditorOperation.Read))
@@ -971,14 +971,14 @@ class RuntimePageObservationTest {
                 override fun execute(lease: OperationLease): Long? {
                     val original = first.get()
                     if (original == null) {
-                        first.set(checkNotNull(runtime.currentPage(lease)))
+                        first.set(checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing))))
                         source.normalPartial = ReadRejection.BUDGET_NODES
                         source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
                         source.event(revision = source.state.windowRevision)
                         return null
                     }
                     assertTrue(runtime.isCurrent(lease))
-                    assertNull(runtime.currentPage(lease))
+                    assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
                     assertFalse(runtime.isPageCurrent(lease, original))
                     assertNull(runtime.authorizeChild(lease, original.version, object : RuntimeTransaction {
                         override val id = "stale-child"
@@ -1025,8 +1025,8 @@ class RuntimePageObservationTest {
             )) {
                 failure = localFailure
                 countdown.set(2)
-                assertEquals(localFailure, runtime.refreshPage())
-                assertSame(original, runtime.currentPage(lease))
+                assertEquals(localFailure, runtime.observePage())
+                assertSame(original, pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
                 assertTrue(runtime.isPageCurrent(lease, original))
                 assertEquals(published, consumer.pages.size)
             }
@@ -1055,8 +1055,8 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             countdown.set(2)
-            assertEquals(failure, runtime.refreshPage())
-            assertNull(runtime.currentPage(lease))
+            assertEquals(failure, runtime.observePage())
+            assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertFalse(runtime.isPageCurrent(lease, original))
             assertTrue(runtime.isCurrent(lease))
         }
@@ -1089,7 +1089,7 @@ class RuntimePageObservationTest {
                     if (invocations.incrementAndGet() == 1) return 30_000L
                     check(readEntered.await(3, TimeUnit.SECONDS))
                     check(runtime.isCurrent(lease))
-                    check(runtime.currentPage(lease) == null)
+                    check(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)) == null)
                     localStep.countDown()
                     return 30_000L
                 }
@@ -1121,48 +1121,57 @@ class RuntimePageObservationTest {
             val root = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             val reads = source.reads.get()
+            repeat(8) {
+                assertSame(original, pageOrNull(runtime.requestPage(root)))
+                assertSame(original, pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
+            }
+            assertSame(original, pageOrNull(runtime.requestPage(root,
+                PageDemand.Independent(afterVersion = original.version - 1,
+                    notBeforeMillis = original.capturedAtMillis))))
+            assertEquals(reads, source.reads.get())
             val child = runtime.authorizeChild(root, original.version, object : RuntimeTransaction {
                 override val id = "child-reuse"
             }) { _, _ -> }!!
-            assertNull(runtime.currentPage(root))
-            assertSame(original, runtime.currentPage(child))
+            assertNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
+            assertSame(original, pageOrNull(runtime.requestPage(child, PageDemand.Existing)))
             assertTrue(runtime.completeChild(child, original.version, ChildResult(ChildResult.Status.COMPLETED, true)))
-            assertNull(runtime.currentPage(child))
-            assertSame(original, runtime.currentPage(root))
+            assertNull(pageOrNull(runtime.requestPage(child, PageDemand.Existing)))
+            assertSame(original, pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
             assertEquals(reads, source.reads.get())
 
             // A bounded failed observation must not revoke still-current complete
             // evidence, nor grant authority based on the partial result itself.
             source.normalPartial = ReadRejection.BUDGET_NODES
-            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val partial = runtime.requestPage(root, PageDemand.Independent(afterVersion = original.version))
+                as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
             assertFalse(runtime.isPageCurrent(root, partial.value))
-            assertSame(original, runtime.currentPage(root))
+            assertSame(original, pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
             val nextChild = checkNotNull(runtime.authorizeChild(root, original.version,
                 object : RuntimeTransaction {
                     override val id = "child-after-local-budget"
                 }) { _, _ -> })
-            assertNull(runtime.currentPage(root))
-            assertSame(original, runtime.currentPage(nextChild))
+            assertNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
+            assertSame(original, pageOrNull(runtime.requestPage(nextChild, PageDemand.Existing)))
 
             // Once the actual content revision changes, the earlier evidence
             // cannot prove a returned result even though child ownership survives.
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             assertTrue(runtime.isCurrent(nextChild))
-            assertNull(runtime.currentPage(nextChild))
+            assertNull(pageOrNull(runtime.requestPage(nextChild, PageDemand.Existing)))
             assertFalse(runtime.completeChild(nextChild, original.version,
                 ChildResult(ChildResult.Status.COMPLETED, true)))
             assertFalse(runtime.isCurrent(root))
 
             source.normalPartial = null
             source.event(revision = source.state.windowRevision)
-            await { runtime.currentPage(nextChild) != null }
-            val recovered = checkNotNull(runtime.currentPage(nextChild))
+            await { pageOrNull(runtime.requestPage(nextChild, PageDemand.Existing)) != null }
+            val recovered = checkNotNull(pageOrNull(runtime.requestPage(nextChild, PageDemand.Existing)))
             assertTrue(recovered.version > original.version)
             assertTrue(runtime.completeChild(nextChild, recovered.version,
                 ChildResult(ChildResult.Status.COMPLETED, true)))
-            assertNull(runtime.currentPage(nextChild))
-            assertSame(recovered, runtime.currentPage(root))
+            assertNull(pageOrNull(runtime.requestPage(nextChild, PageDemand.Existing)))
+            assertSame(recovered, pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
         }
     }
 
@@ -1185,9 +1194,9 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             countdown.set(2)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.refreshPage())
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.observePage())
             assertFalse(runtime.isPageCurrent(lease, original))
-            assertNull(runtime.currentPage(lease))
+            assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertTrue(runtime.isCurrent(lease))
         }
     }
@@ -1202,21 +1211,21 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             val reads = source.reads.get()
-            assertSame(original, runtime.currentPage(lease))
+            assertSame(original, pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertEquals(reads, source.reads.get())
             source.normalPartial = ReadRejection.BUDGET_NODES
-            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val partial = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
             assertEquals(ReadRejection.BUDGET_NODES, partial.value.partialReason)
             assertEquals(partial.value.windowRevision, checkNotNull(partial.value.windowRevisionAfterCapture))
             assertEquals(partial.value.windowRevision, checkNotNull(partial.value.windowRevisionAtDeliveryCheck))
             assertEquals(true, partial.value.sampledRevisionsUnchanged)
             assertFalse(runtime.isPageCurrent(lease, partial.value))
-            assertSame(original, runtime.currentPage(lease))
+            assertSame(original, pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             source.normalPartial = null
             source.failure = ReadRejection.NO_WINDOW
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW), runtime.refreshPage())
-            assertNull(runtime.currentPage(lease))
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW), runtime.observePage())
+            assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertFalse(runtime.isPageCurrent(lease, original))
             assertTrue(runtime.isCurrent(lease))
         }
@@ -1258,11 +1267,11 @@ class RuntimePageObservationTest {
             runtime.start()
             await { facts.any { it.kind == RuntimeFactKind.PAGE_AVAILABLE } }
             val lease = (runtime.requestAdmission("first") as Admission.Granted).lease
-            val first = checkNotNull(runtime.currentPage(lease))
+            val first = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertEquals(ReadRejection.BUDGET_FIELD, first.partialReason)
             assertTrue(runtime.isPageCurrent(lease, first))
-            val next = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
-            assertSame(next.value, runtime.currentPage(lease))
+            val next = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertSame(next.value, pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertTrue(runtime.isPageCurrent(lease, next.value))
             assertFalse(runtime.isPageCurrent(lease, next.value.copy()))
             assertEquals(true, sampled.viewIdPresence("first-anchor"))
@@ -1271,17 +1280,17 @@ class RuntimePageObservationTest {
             sampled = tree("first-anchor", unknown = true)
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             assertNull(sampled.viewIdPresence("second-anchor"))
-            val unresolved = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val unresolved = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertFalse(runtime.isPageCurrent(lease, unresolved.value))
-            assertNull(runtime.currentPage(lease))
+            assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertTrue(runtime.isCurrent(lease))
 
             sampled = tree("second-anchor")
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            val destination = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val destination = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertFalse(runtime.isCurrent(lease))
             val second = (runtime.requestAdmission("second") as Admission.Granted).lease
-            assertSame(destination.value, runtime.currentPage(second))
+            assertSame(destination.value, pageOrNull(runtime.requestPage(second, PageDemand.Existing)))
             assertTrue(runtime.isPageCurrent(second, destination.value))
         }
     }
@@ -1334,7 +1343,7 @@ class RuntimePageObservationTest {
             runtime.start()
             await { pages.isNotEmpty() }
             val lease = (runtime.requestAdmission("editor-owner") as Admission.Granted).lease
-            val accepted = checkNotNull(runtime.currentPage(lease))
+            val accepted = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertSame(sampled.get(), accepted.nodes)
             assertEquals(ReadRejection.BUDGET_FIELD, accepted.partialReason)
             assertEquals("TREE_TRAVERSAL", accepted.queryStage)
@@ -1354,7 +1363,7 @@ class RuntimePageObservationTest {
             fun refresh(tree: NodeSnapshot): PageSnapshot {
                 sampled.set(tree)
                 source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-                val current = (runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>).value
+                val current = (runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>).value
                 assertTrue(runtime.isPageCurrent(lease, current))
                 return current
             }
@@ -1433,7 +1442,7 @@ class RuntimePageObservationTest {
             runtime.start()
             await { parentPages.isNotEmpty() }
             val root = (runtime.requestAdmission(parent.id) as Admission.Granted).lease
-            val initial = checkNotNull(runtime.currentPage(root))
+            val initial = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
             val child = object : RuntimeTransaction {
                 override val id = "child"
                 override fun confirmsScopedPage(page: PageSnapshot): Boolean =
@@ -1443,20 +1452,20 @@ class RuntimePageObservationTest {
             fun refresh(id: String, unknown: Boolean = false): PageSnapshot {
                 sampled.set(tree(id, unknown))
                 source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-                val read = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+                val read = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
                 assertEquals(ReadRejection.BUDGET_FIELD, read.reason)
                 return read.value
             }
             val confirmed = refresh("child-page")
-            assertSame(confirmed, runtime.currentPage(leaf))
+            assertSame(confirmed, pageOrNull(runtime.requestPage(leaf, PageDemand.Existing)))
             assertTrue(runtime.isPageCurrent(leaf, confirmed))
             assertFalse(runtime.isPageCurrent(leaf, confirmed.copy()))
             assertFalse(runtime.isCurrent(root))
-            assertNull(runtime.currentPage(root))
+            assertNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
 
             val unresolved = refresh("child-page", unknown = true)
             assertFalse(runtime.isPageCurrent(leaf, unresolved))
-            assertNull(runtime.currentPage(leaf))
+            assertNull(pageOrNull(runtime.requestPage(leaf, PageDemand.Existing)))
             assertTrue(runtime.isCurrent(leaf))
             assertNull(runtime.authorizeChild(leaf, unresolved.version, object : RuntimeTransaction {
                 override val id = "unknown"
@@ -1464,7 +1473,7 @@ class RuntimePageObservationTest {
 
             val unrelated = refresh("unrelated")
             assertFalse(runtime.isPageCurrent(leaf, unrelated))
-            assertNull(runtime.currentPage(leaf))
+            assertNull(pageOrNull(runtime.requestPage(leaf, PageDemand.Existing)))
             assertTrue(runtime.isCurrent(leaf))
             val again = refresh("child-page")
             assertTrue(runtime.isPageCurrent(leaf, again))
@@ -1475,7 +1484,7 @@ class RuntimePageObservationTest {
             assertFalse(runtime.isCurrent(leaf))
             assertFalse(runtime.isPageCurrent(leaf, foreign))
             val other = (runtime.requestAdmission(competitor.id) as Admission.Granted).lease
-            assertSame(foreign, runtime.currentPage(other))
+            assertSame(foreign, pageOrNull(runtime.requestPage(other, PageDemand.Existing)))
         }
     }
 
@@ -1508,7 +1517,7 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             partialRead.set(true)
-            val read = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val read = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.NOT_TARGET, read.reason)
             assertEquals("TREE_TRAVERSAL", read.queryStage)
             assertSame(incomplete, read.value.nodes)
@@ -1524,7 +1533,7 @@ class RuntimePageObservationTest {
             assertEquals(reads, source.reads.get())
             // The read-only local fact neither replaces the accepted page nor grants
             // permission for the incomplete sample. The original authority survives.
-            assertSame(original, runtime.currentPage(lease))
+            assertSame(original, pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertTrue(runtime.isPageCurrent(lease, original))
             assertFalse(runtime.isPageCurrent(lease, read.value))
             assertNull(runtime.authorizeChild(lease, read.value.version, object : RuntimeTransaction {
@@ -1548,8 +1557,8 @@ class RuntimePageObservationTest {
             // withdraws the accepted page; a local result is not a permission exception.
             partialRead.set(false)
             source.failure = ReadRejection.NOT_TARGET
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET), runtime.refreshPage())
-            assertNull(runtime.currentPage(lease))
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET), runtime.observePage())
+            assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             assertFalse(runtime.isPageCurrent(lease, original))
             assertTrue(runtime.isCurrent(lease))
         }
@@ -1576,7 +1585,7 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             armed.set(true)
-            val next = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val next = (runtime.observePage() as AccessibilityReadResult.Success).value
             assertEquals("new-content", next.nodes.viewId)
             assertEquals(source.state.windowRevision, next.windowRevision)
             assertEquals(next.windowRevision, checkNotNull(next.windowRevisionAfterCapture))
@@ -1585,7 +1594,7 @@ class RuntimePageObservationTest {
             assertEquals(original.window, next.window)
             assertFalse(runtime.isPageCurrent(lease, original))
             assertTrue(runtime.isPageCurrent(lease, next))
-            assertSame(next, runtime.currentPage(lease))
+            assertSame(next, pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
         }
     }
 
@@ -1616,7 +1625,7 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             countdown.set(2)
-            val read = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val read = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.STALE, read.reason)
             // NodeSnapshot intentionally uses object identity, not structural equality.
             // Verify the exact newly sampled detached tree survives the later signal.
@@ -1659,7 +1668,7 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val original = consumer.pages.last()
             armed.set(true)
-            val result = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            val result = runtime.observePage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.STALE, result.reason)
             assertEquals("POST_READ_CONTENT", result.queryStage)
             val snapshotFact = facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT &&
@@ -1700,7 +1709,7 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val previous = consumer.pages.last()
             armed.set(true)
-            val owner = Thread { result.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            val owner = Thread { result.set(runtime.observePage()) }.apply { isDaemon = true; start() }
             try {
                 assertTrue(entered.await(3, TimeUnit.SECONDS))
                 assertTrue(runtime.isPageCurrent(lease, previous))
@@ -1746,11 +1755,11 @@ class RuntimePageObservationTest {
                 val prior = consumer.pages.last()
                 val reads = source.reads.get()
                 armed.set(true)
-                val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 var joiner: Thread? = null
                 try {
                     assertTrue(entered.await(3, TimeUnit.SECONDS))
-                    val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                    val joining = Thread { second.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                     joiner = joining
                     await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                     assertTrue(joining.isAlive)
@@ -1766,7 +1775,7 @@ class RuntimePageObservationTest {
                     assertTrue(owner.isAlive)
                     assertFalse(runtime.isCurrent(lease))
                     if (stop) runtime.start()
-                    val whileDraining = runtime.refreshPage() as AccessibilityReadResult.Rejected
+                    val whileDraining = runtime.observePage() as AccessibilityReadResult.Rejected
                     assertEquals(if (stop) ReadRejection.BUSY else ReadRejection.STALE, whileDraining.reason)
                     assertEquals(reads, source.reads.get())
                     drain.countDown()
@@ -1811,11 +1820,11 @@ class RuntimePageObservationTest {
             val reads = source.reads.get()
             val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
             armed.set(true)
-            val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
             var joiner: Thread? = null
             try {
                 assertTrue(entered.await(3, TimeUnit.SECONDS))
-                val joining = Thread { shared.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                val joining = Thread { shared.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 joiner = joining
                 await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                 assertTrue(joining.isAlive)
@@ -1881,12 +1890,12 @@ class RuntimePageObservationTest {
                 await { consumer.pages.isNotEmpty() }
                 val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
                 armed.set(true)
-                val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 var joiner: Thread? = null
                 try {
                     assertTrue(entered.await(3, TimeUnit.SECONDS))
                     val capturedRevision = source.state.windowRevision
-                    val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                    val joining = Thread { second.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                     joiner = joining
                     await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                     assertTrue(joining.isAlive)
@@ -1975,11 +1984,11 @@ class RuntimePageObservationTest {
                 await { pages.isNotEmpty() }
                 val lease = (runtime.requestAdmission(original.id) as Admission.Granted).lease
                 source.rootId = "destination"
-                val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 var joiner: Thread? = null
                 try {
                     assertTrue(entered.await(3, TimeUnit.SECONDS))
-                    val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                    val joining = Thread { second.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                     joiner = joining
                     await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                     assertTrue(joining.isAlive)
@@ -2018,7 +2027,7 @@ class RuntimePageObservationTest {
                         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
                         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), second.get())
                     }
-                    assertNull(runtime.currentPage(lease))
+                    assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
                     assertEquals(change != "scope", runtime.isCurrent(lease))
                 } finally {
                     drain.countDown()
@@ -2058,13 +2067,13 @@ class RuntimePageObservationTest {
                 val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
                 val before = pages.last()
                 armed.set(true)
-                val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 var joiner: Thread? = null
                 try {
                     assertTrue(entered.await(3, TimeUnit.SECONDS))
                     val published = pages.last()
                     assertNotSame(before, published)
-                    val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                    val joining = Thread { second.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                     joiner = joining
                     await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                     assertTrue(joining.isAlive)
@@ -2158,12 +2167,12 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(original.id) as Admission.Granted).lease
             val previous = originalPages.last()
             source.rootId = "destination"
-            val owner = Thread { result.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            val owner = Thread { result.set(runtime.observePage()) }.apply { isDaemon = true; start() }
             try {
                 assertTrue(entered.await(3, TimeUnit.SECONDS))
                 val next = candidate.get()
                 assertTrue(runtime.isCurrent(lease))
-                assertNull(runtime.currentPage(lease))
+                assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
                 assertFalse(runtime.isPageCurrent(lease, previous))
                 assertFalse(runtime.isPageCurrent(lease, next))
                 assertNull(runtime.authorizeChild(lease, next.version, object : RuntimeTransaction {
@@ -2183,7 +2192,7 @@ class RuntimePageObservationTest {
                 assertEquals(RuntimeRoundOutcome.COMPLETE, release.roundOutcome)
                 assertEquals(next.version, release.pageVersion)
                 val newLease = (runtime.requestAdmission(destination.id) as Admission.Granted).lease
-                assertSame(next, runtime.currentPage(newLease))
+                assertSame(next, pageOrNull(runtime.requestPage(newLease, PageDemand.Existing)))
                 assertEquals(2, source.reads.get())
             } finally {
                 drain.countDown()
@@ -2242,17 +2251,17 @@ class RuntimePageObservationTest {
             await { originalPages.isNotEmpty() && destinationPages.isNotEmpty() }
             val lease = (runtime.requestAdmission(original.id) as Admission.Granted).lease
             source.rootId = "destination"
-            val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
             var joiner: Thread? = null
             try {
                 assertTrue(entered.await(3, TimeUnit.SECONDS))
                 assertTrue(validBefore.get())
                 val oldCandidate = candidate.get()
                 assertEquals(initial, oldCandidate.generation)
-                assertNull(runtime.currentPage(lease))
+                assertNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
                 assertFalse(runtime.isPageCurrent(lease, oldCandidate))
                 val readsWhileClosing = source.reads.get()
-                val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                val joining = Thread { second.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 joiner = joining
                 await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                 assertTrue(joining.isAlive)
@@ -2266,7 +2275,7 @@ class RuntimePageObservationTest {
 
                 val restarted = runtime.start()
                 assertNotEquals(initial, restarted)
-                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.refreshPage())
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.observePage())
                 assertEquals(readsWhileClosing, source.reads.get())
                 assertTrue(runtime.requestAdmission(destination.id) is Admission.Rejected)
                 assertFalse(destinationPages.any { it === oldCandidate })
@@ -2284,7 +2293,7 @@ class RuntimePageObservationTest {
                 assertFalse(facts.any { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
                     it.reason == "MAIN_PAGE_CHANGED" && it.roundOutcome == RuntimeRoundOutcome.COMPLETE })
                 val nextLease = (runtime.requestAdmission(destination.id) as Admission.Granted).lease
-                assertSame(fresh, runtime.currentPage(nextLease))
+                assertSame(fresh, pageOrNull(runtime.requestPage(nextLease, PageDemand.Existing)))
                 assertFalse(runtime.isCurrent(lease))
             } finally {
                 drain.countDown()
@@ -2318,11 +2327,11 @@ class RuntimePageObservationTest {
             val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
             val previous = consumer.pages.last()
             armed.set(true)
-            val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
             var joiner: Thread? = null
             try {
                 assertTrue(entered.await(3, TimeUnit.SECONDS))
-                val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                val joining = Thread { second.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 joiner = joining
                 await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                 assertTrue("Second caller must join the in-flight observation", joining.isAlive)

@@ -1,5 +1,49 @@
 # Main 检查点
 
+## 页面证据 S07｜消息原生同样本基础扫描（候选 CI_PENDING）
+
+- CI 49199061535 对应 `fbe2c06bce8adf67dd8d76e5896449d7339904d8`：架构、主程序及OCR APK构建通过，业务测试在 :message:compileDebugUnitTestKotlin 失败（MessageParserTest.kt:106–110，size/get/iterator 无法解析），产物发布跳过。根因是局部计数辅助类 original 与外层同名 PageSnapshot 冲突；两个本轮计数辅助类统一改为独立 backingNodes 属性，保留全部原断言及计数方式，生产代码、测试登记、CI门禁不改。修复提交待重新验证；设备 NOT_RUN。
+
+- 继承 S06 固定 `3d6366c02f9e09252c21f6ba09ea5afeaf038d0b` / CI49197765913 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）。S01–S06 工程验证通过；真实物理采集、解析耗时、独立轮询必要性及设备证据仍待 E1。
+- 根因：MomoMessages.chatPageStructure 与 parse 对同一 PageSnapshot 各自基础 scan；ChatSurface 的惰性消息及 MessageTransaction.frame 在已获会话证明后重读。原 ChatPageStructure 携带本次不可变样本的按需原生解析，原 MessageParser.parse 消费精确对象的基础 scan，ConversationProof 传递同一结构证据；其他样本沿原扫描。不使结构读取依赖正文、OCR 或编辑器，保留原行范围、方向、身份、数据所有权、OCR像素绑定与两次独立真实回执；R07原nativeObservation及ready同页派发保护不变。不新增跨样本缓存、模块、管理器、恢复或授权。
+- 原 MessageParserTest / PublicTransactionTest 原位增加根遍历单次/双次正控制、同元数据不同对象重新扫描、正文缺证仍拒绝和真实会话锚点消费；原 MessageTransactionTest worker 夹具消费原结构并保留发送、未知恢复及独立回执断言。未增加测试名或文件，不改工作流或 main。候选 CI_PENDING，设备 NOT_RUN。
+
+## 页面证据 S06｜公共动态详情同样本解析（候选 CI_PENDING）
+
+- 继承 S05 固定 `d1060d0400cd9c75d8d1ff3fd2f7bb10bd7524de` / CI49196762857 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）。S01–S05 工程验证通过，剩余独立轮询必要性、实际采集及解析性能收益、设备证据尚未核销。
+- 根因：详情返回同一快照反复判来源/详情及重解析关闭控件；普通详情、图片评论同一列表重复遍历。原位复用本次返回局部 ReturnEvidence 与 raw listNodes 投影，Navigation 原返回循环增加 internal side 形式，原双谓词调用继续沿唯一循环。仅同一不可变 PageSnapshot 对象复用；不同样本重新识别。保留来源/目的排他、原 PageTree 几何门禁、实际派发复核、独立版本与时间确认、读取预算、OCR/计划及真实动作回执。confirmsScopedPage 仍独立证明来源及详情，不能以单方匹配替代排他。不新增跨样本缓存、管理器、调度或补偿。
+- 原 B03 详情回归原位增强真实视频返回中同样本来源判断次数、至少两次独立返回采样及独立样本解析一致性；保留原各类型、缺证、动作故障和OCR保护。无新增测试名或目录。候选 CI_PENDING，设备 NOT_RUN；main 与工作流不改。
+
+## 页面证据 S05｜资料与个人动态同样本结构（候选 CI_PENDING）
+
+- 继承 S04 固定 `3263289e73cc2ce385b1e78850113654918b8080` / CI49195566603 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）；S01–S04 工程回归通过，设备 NOT_RUN，实际采集及解析性能收益、剩余独立轮询必要性待验收。
+- 根因：个人动态执行先 matches 再 read 重做资料壳/选中标签，父页面确认 origin 与 about 选择重复解析结构，资料确认身份后再次取动态标签。原位复用 ProfileSurface：身份完整文字条件由原判定独立细化，个人动态已确认当前样本通过 readConfirmed 消费原结构，父身份、实际 about/dynamic/unknown、初次导航与实际派发新样本分别保留。局部 accepted 仅存于一次导航调用，无跨样本缓存；没有新权威、依赖、模块或补偿。原时长、计数、区域、回执及返回合同不变。
+- 原回归测试原位增强实际根遍历计数、双次重读正控制、结构复用与新样本独立性、严格文字反例。候选待 CI，不提前核销。main 与工作流不改。
+
+## 页面证据 S04｜公共会话选中入口同样本解析（候选 CI_PENDING）
+
+- 继承 S03 固定 `61a60d077f92fad0cf97cead457fbce1585faacf` / CI49194150867 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）。S01–S03 工程回归通过；剩余独立轮询必要性、实际采集及解析性能收益、设备验收尚未核销。
+- 根因：ConversationEntry 原分别请求 selected row / avatar / entry region，私聊及招呼定位回调重复解析整列表。原位改为一次 locateSelected 返回同样本 Selection(row, avatar, region)，以明确 captureListAvatar 意图替代旧可空头像回调。私聊原 nickname 唯一性、精确 hint、badge、历史任务条件及归属头像保护保留；招呼原 rowKey、changed name 唯一性、历史/新任务 badge 与设置、非独立点击正文区域保留。来源页身份确认与完整行证据不同，保留原 matches；公共 PageTree 几何独立验证、节点同一性、父子归属、窗口内收及实际派发新样本重检均不删，不引入跨样本缓存。旧三个公开定位回调同步退役；App 工厂不变。
+- 原 A03/B02 既有回归原位迁移，增加单次定位消费、原行/头像/区域一致性、跨行区域拒绝，保留异主头像、局部截断及原完整招呼业务回放。无新增目录、依赖、测试名称或门禁；候选待 CI，设备 NOT_RUN，main 与工作流不改。
+
+## 页面证据 S03｜动态首页同样本解析（候选 CI_PENDING）
+
+- 继承 S02 固定 `1bcf6022f99761f0b8db0af81d69b6567dc88c46` / CI49192966304 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）。S01/S02 工程回归通过；独立轮询必要性、实际物理采集和解析耗时收益、设备证据尚未核销。
+- 根因：动态首页 advance 先 matches 再 read，execute 在选择后对同一 page 再 read；父事务返回还重复 matches。原位以 DynamicFeed.HomeScope 局部供应结构、节点投影及列表解析，复用首页节点投影定位上下边栏；Selected 携带原 FeedShape，删除授权前同样本重解析；父返回沿 acceptReturned 唯一原判定。导航控件仍保留原唯一性及遮挡条件，实际独立样本重新识别/定位，所有运行授权检查、计划、时间、手势及子结果语义不变。不引入跨样本缓存或新模块。
+- 原 B03 动态业务回归用例原位增强：真实根执行到子授权之间的根遍历计数等于单次列表解析，双次解析正控制、选中 shape 与原样本一致；原新鲜选中行反证、文本缺失/结构准入及整链回放保留。未新增测试名、目录、依赖或门禁。候选 CI_PENDING，设备 NOT_RUN；main 和工作流不改。
+
+## 页面证据 S02｜附近列表同样本解析（候选 CI_PENDING）
+
+- 继承 S01 固定 `774d79a23aba65eaa5a4b7c16105249a999b9f50` / CI49191864364 SUCCESS（五项必需任务通过，CodeQL 按原配置跳过）；main 362ebfcfc62cf91d056f1915a75ffd06543f12aa，仅正式工作流恢复相对共同父提交不同。本次不修改 main 或工作流。
+- 根因：NearbyPage.target 对每个候选重走 read/listRoot/outerLists/advertisement；原位由一次 ListScope 供应同样本结构、唯一外层列表、局部内容及广告，ListContent.targets 按需使用本次列表的原始一体行索引，保留原候选次序、原始几何唯一性（包括不合格行）、文字字段完整性、广告未知/遮挡与滑动边界。不保留跨样本缓存，不改变准入、选择权、时间或手势参数；实际最终派发仍以新样本重新定位、比较原 Target，广告独立关闭回执及局部缺证 fallback 保留。
+- 原 B03 测试文件既有用例增加根遍历计数、按需批量目标一致性、独立重检和不合格重复几何反例。无新增测试文件、名称或登记。候选尚未实跑 CI；S01 余下普通轮询必要性、真机采集量与解析性能仍待验收，不提前核销。
+
+## 页面证据供应 S01｜候选验证（CI_PENDING，非正式验收）
+
+- 继承 `f67e27e012edeb5319b2df38a5d73680fc5f062c` 全部消息证据成果及原工程验收记录。本候选原位迁移 PageAccess.requestPage、直接生产调用及旧接口回归夹具，运行层内部保留无主调度观察，不开放业务强制无授权采集接口；现有架构检测同步迁移，原测试名称保留。动态详情稳定样本推进保留首个时间基准并消费新的版本，避免重复供应过早样本。
+- 保守保留尚无充分等效证据的部分独立轮询、实际派发复核、导航/发送独立确认、全局修订失效、真实编辑器读写及故障只读取证。S01 尚未实际完整编译或验证，部分普通轮询及不足样本推进的必要性仍待核验，不标记已核销、不宣称实际物理采集收益、设备 NOT_RUN。原固定历史剥离重放脚本不随现行源码接口改写。
+- 用户明确授权向本候选分支推送以执行远端 CI，main 不动，原任务欠证与临时 CI 配置恢复要求保留。
+
 ## 消息证据治理｜P5 工程验收与治理收尾（候选 CI SUCCESS；正式验收欠证）
 
 - 固定候选 `7d530f3df2444c90f38b7a5825d258d6be80f954` / CI [49183176262](https://github.com/ttiaogou/FRDM/actions/runs/49183176262) SUCCESS：架构、全模块测试及具名登记核查、实际编译反证、双APK构建和产物校验五项必需job通过，CodeQL按原配置跳过。main `50006399c5ddb98fcde9d117617c4834c205584d`，候选领先16/落后0（本资料提交前），未合入。此前专项 P1–P4 8095c017 / CI49173033640、R03/R07/R10 9bbfd8ea / CI49177993914、R09 705ccd8a / CI49179981765 均SUCCESS；详细历史及原断言见固定提交。

@@ -1,6 +1,5 @@
 package com.freedom.business.receivedgreetings
 
-import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.conversation.api.VisitRounds
 import com.freedom.conversation.api.VisitRoundCheckpoint
 import com.freedom.conversation.api.Unread
@@ -232,12 +231,6 @@ internal class ReceivedGreetingsBusiness(
         scroll?.takeIf { it.id == actionId }?.drained = true
     }
 
-    private fun fresh() = when (val result = runtime.refreshPage()) {
-        is AccessibilityReadResult.Success -> result.value
-        is AccessibilityReadResult.Partial -> result.value
-        is AccessibilityReadResult.Rejected -> null
-    }
-
     private fun begin(lease: OperationLease): Boolean {
         if (!runtime.isCurrent(lease)) return false
         val work = runCatching {
@@ -359,7 +352,7 @@ internal class ReceivedGreetingsBusiness(
             if (active.receipt == null || !runtime.isCurrent(lease)) active.child.execute(active.authorization)
             val receipt = active.receipt ?: return null
             if (!receipt.returnedToParent || !runtime.isCurrent(lease)) return null
-            val page = fresh() ?: return null
+            val page = pageOrNull(runtime.requestPage(lease)) ?: return null
             if (!GreetingList.matches(page) || !runtime.isPageCurrent(lease, page)) return null
             val outcome = active.child.resultFor(active.authorization)?.outcome ?: return null
             val successful = receipt.status == ChildResult.Status.COMPLETED &&
@@ -402,7 +395,8 @@ internal class ReceivedGreetingsBusiness(
 
         if (!runtime.isCurrent(lease)) return null
         if (ending?.root === lease || work.closing != null || work.reachedLimit) return finish(lease, work)
-        val page = (if (newlyAdmitted) runtime.currentPage(lease) else null) ?: fresh() ?: return null
+        val demand = if (newlyAdmitted) PageDemand.Current else PageDemand.Independent()
+        val page = pageOrNull(runtime.requestPage(lease, demand)) ?: return null
         val list = GreetingList.read(page) ?: return null
         if (!runtime.isPageCurrent(lease, page) || !settleScroll(list, page) || list.loading) return null
         if (work.capacityReached) {
@@ -437,11 +431,12 @@ internal class ReceivedGreetingsBusiness(
                     (existing != null || it.badge == row.badge && it.rejection(work.settings) == null) }
         }
         val entry = ConversationEntry(row.name, visit.contactId, GreetingList::matches,
-            { locate(it)?.target },
-            null,
+            { current -> locate(current)?.let { target ->
+                ConversationEntry.Selection(checkNotNull(target.target), region = checkNotNull(target.targetRegion))
+            } },
+            false,
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
-            browsePersonalDynamics = visit.contactId == null,
-            locateEntryRegion = { current, node -> locate(current)?.takeIf { it.target === node }?.targetRegion })
+            browsePersonalDynamics = visit.contactId == null)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             MessageMode.Generated(visit.unreadCount, false, row.preview.takeIf { visit.unreadCount == null && !changed }),
             resumeOnly = changed)

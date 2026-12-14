@@ -24,7 +24,8 @@ import kotlin.random.Random
 class ConversationProof(
     val scope: ConversationScope,
     val directChat: Boolean,
-    val atLatest: Boolean
+    val atLatest: Boolean,
+    internal val structure: ChatPageStructure? = null
 )
 
 interface MessageTarget {
@@ -482,6 +483,7 @@ internal class MessageTransactionImpl(
         // authority. Independent receipt samples reuse only positively matched incoming pixels.
         var recognitionSource = previous?.observation
         var admitted = previous?.latest.takeIf { receiptSample == null }
+        var lastSampleVersion = previous?.page?.version.takeIf { receiptSample != null }
         repeat(3) { attempt ->
             val number = attempt + 1
             if (!active(auth)) {
@@ -490,7 +492,10 @@ internal class MessageTransactionImpl(
             }
             var page: PageSnapshot? = null
             val rejection = run attemptResult@{
-                val read = runtime.refreshPage()
+                val demand = if (receiptSample == null && attempt == 0) PageDemand.Current
+                    else PageDemand.Independent(lastSampleVersion)
+                val read = runtime.requestPage(auth, demand)
+                pageOrNull(read)?.let { lastSampleVersion = it.version }
                 val current = when (read) {
                     is AccessibilityReadResult.Success -> read.value
                     is AccessibilityReadResult.Partial -> read.value.takeIf { runtime.isPageCurrent(auth, it) }
@@ -505,7 +510,8 @@ internal class MessageTransactionImpl(
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
                 val observed = MessageParser.parse(current, capture, auth, ocr, recognitionSource,
                     onRecognition = fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row) } },
-                    reuseIncomingOnly = receiptSample != null, receiptBoundary = receiptBoundary) { active(auth) }
+                    reuseIncomingOnly = receiptSample != null, receiptBoundary = receiptBoundary,
+                    structure = proof.structure) { active(auth) }
                 if (observed.ocrStatus !in setOf(OcrBatchStatus.STALE, OcrBatchStatus.FAILED) &&
                     observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
                 ) {
@@ -1057,7 +1063,7 @@ internal class MessageTransactionImpl(
     ): MessageResult {
         if (!active(auth)) return result
         val page = try {
-            when (val read = runtime.refreshPage()) {
+            when (val read = runtime.requestPage(auth)) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> read.value
                 is AccessibilityReadResult.Rejected -> null

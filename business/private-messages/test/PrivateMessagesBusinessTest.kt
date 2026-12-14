@@ -384,21 +384,21 @@ class PrivateMessagesBusinessTest {
             runtime.start()
             await("Initial private inbox lease") { lastLease.get() != null }
             val root = checkNotNull(lastLease.get())
-            await("Initial current evidence") { runtime.currentPage(root) != null }
+            await("Initial current evidence") { pageOrNull(runtime.requestPage(root, PageDemand.Existing)) != null }
             val child = object : RuntimeTransaction {
                 override val id = "scripted-unreturned-conversation"
                 override val needsPageText = true
             }
             val consumed = AtomicReference<ChildResult?>()
-            val firstPage = checkNotNull(runtime.currentPage(root))
+            val firstPage = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
             val auth = checkNotNull(runtime.authorizeChild(root, firstPage.version, child) { owner, result ->
                 assertEquals(child.id, owner.owner)
                 consumed.set(result)
             })
             source.display(unreturned)
             await("Observed actual non-inbox evidence") {
-                runtime.refreshPage()
-                runtime.currentPage(auth)?.nodes?.viewId == unreturned.nodes.viewId
+                runtime.requestPage(auth, PageDemand.Independent())
+                pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.nodes?.viewId == unreturned.nodes.viewId
             }
             val terminal = ChildResult(ChildResult.Status.UNKNOWN, false, "LOCAL_TERMINAL_UNRETURNED")
             assertTrue(runtime.completeChild(auth, 0L, terminal))
@@ -410,7 +410,7 @@ class PrivateMessagesBusinessTest {
             await("Real admission rejects the still-unreturned page after root release") {
                 rejectedChildPage.get() > rejectedBeforeRelease
             }
-            repeat(3) { runtime.refreshPage() }
+            repeat(3) { observeUnownedFixture(runtime) }
             assertEquals(1, grants.get())
             assertFalse(runtime.isCurrent(root))
             assertFalse(runtime.isCurrent(auth))
@@ -419,7 +419,7 @@ class PrivateMessagesBusinessTest {
             // The row has not changed; admission is not evidence that the old visit succeeded.
             source.display(original)
             await("Restored inbox gets a fresh root lease") {
-                runtime.refreshPage()
+                observeUnownedFixture(runtime)
                 grants.get() >= 2
             }
             val next = checkNotNull(lastLease.get())
@@ -821,4 +821,13 @@ class PrivateMessagesBusinessTest {
         val i = checkNotNull(Inbox.read(page(row(200), overlay = overlay)))
         assertEquals(ScreenBounds(0, 100, 400, 600), i.scrollRegion)
     }
+}
+
+/** Exercise the runtime's actual internal observation owner after the root has released. */
+@Suppress("UNCHECKED_CAST")
+private fun observeUnownedFixture(runtime: PublicRuntimeImpl): AccessibilityReadResult<PageSnapshot> {
+    val method = PublicRuntimeImpl::class.java.declaredMethods.single {
+        it.name.substringBefore('$') == "observePage" && it.parameterCount == 2
+    }.apply { isAccessible = true }
+    return method.invoke(runtime, null, false) as AccessibilityReadResult<PageSnapshot>
 }

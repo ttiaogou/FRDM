@@ -1,6 +1,5 @@
 package com.freedom.business.nearbybrowse
 
-import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
@@ -13,6 +12,8 @@ import com.freedom.runtime.api.ActionResult
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
+import com.freedom.runtime.api.PageDemand
+import com.freedom.runtime.api.pageOrNull
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
@@ -100,7 +101,7 @@ internal class NearbyBrowseBusiness(
                 active.child.advance(active.auth)
                 return 500L
             }
-            val page = currentList(lease) ?: return null
+            val page = currentList(lease, reuseCurrent = true) ?: return null
             if (active.result?.returnedToParent != true || !NearbyPage.matches(page)) return null
             // A failed but actually returned child ends this visit, not the main business.
             visit = null
@@ -110,6 +111,7 @@ internal class NearbyBrowseBusiness(
 
         if (endingStep != 0 || endingAction != null) return finish(lease)
         val page = currentList(lease, reuseCurrent = newlyAdmitted) ?: return null
+        val scope = NearbyPage.listScope(page) ?: return null
         swipe?.let { action ->
             if (action.status == null || !action.drained || page.version <= action.version) return null
             swipe = null
@@ -118,8 +120,8 @@ internal class NearbyBrowseBusiness(
             preferProfile = true
         }
 
-        val content = NearbyPage.read(page)
-        val ad = if (content != null) content.advertisement else NearbyPage.advertisement(page)
+        val content = scope.read()
+        val ad = if (content != null) content.advertisement else scope.advertisement()
         closing?.let { action ->
             val status = action.status ?: return null
             if (!action.drained || page.version <= action.version) return null
@@ -169,7 +171,7 @@ internal class NearbyBrowseBusiness(
         content ?: return null
         val region = content.scrollRegion
         val target = if (preferProfile || region == null)
-            content.people.mapNotNull { NearbyPage.target(page, it) }.randomOrNull(random)
+            content.targets().randomOrNull(random)
         else null
         if (target != null) {
             val child = createProfile(NearbyPage::matches) { fresh ->
@@ -212,7 +214,9 @@ internal class NearbyBrowseBusiness(
 
     private fun finish(lease: OperationLease): Long? {
         if (!runtime.isCurrent(lease)) return null
-        val page = fresh()?.takeIf { runtime.isPageCurrent(lease, it) } ?: return null
+        val demand = endingAction?.let { PageDemand.Independent(afterVersion = it.version) }
+            ?: PageDemand.Independent()
+        val page = pageOrNull(runtime.requestPage(lease, demand))?.takeIf { runtime.isPageCurrent(lease, it) } ?: return null
         endingAction?.let { action ->
             val status = action.status ?: return null
             if (!action.drained || page.version <= action.version) return null
@@ -250,16 +254,11 @@ internal class NearbyBrowseBusiness(
         }
     }
 
-    private fun fresh() = when (val result = runtime.refreshPage()) {
-        is AccessibilityReadResult.Success -> result.value
-        is AccessibilityReadResult.Partial -> result.value
-        is AccessibilityReadResult.Rejected -> null
-    }
-
     private fun currentList(lease: OperationLease, reuseCurrent: Boolean = false): PageSnapshot? {
         if (!runtime.isCurrent(lease)) return null
-        val page = (if (reuseCurrent) runtime.currentPage(lease) else null)
-            ?: fresh()
-        return page?.takeIf { runtime.isPageCurrent(lease, it) && NearbyPage.matches(it) }
+        val demand = (closing ?: swipe)?.let { PageDemand.Independent(afterVersion = it.version) }
+            ?: if (reuseCurrent) PageDemand.Current else PageDemand.Independent()
+        val page = pageOrNull(runtime.requestPage(lease, demand))
+        return page?.takeIf { runtime.isPageCurrent(lease, it) }
     }
 }

@@ -1126,10 +1126,10 @@ class ModuleBoundariesTest(unittest.TestCase):
         api.write_text(
             "interface RuntimeControl { fun start(); fun stop(); fun isRunning() }\n"
             "interface PageEvidence { fun isPageCurrent() }\n"
-            "interface PageAccess : PageEvidence { fun refreshPage(); fun isCurrent() }\n"
+            "interface PageAccess : PageEvidence { fun requestPage(); fun isCurrent() }\n"
             "interface EditorRuntime : PageAccess { fun operateEditor() }\n"
             "interface CaptureRuntime : PageEvidence { fun capturePage() }\n"
-            "interface PublicRuntime : PageAccess { fun currentPage(); fun authorizeChild(); fun completeChild(); "
+            "interface PublicRuntime : PageAccess { fun authorizeChild(); fun completeChild(); "
             "fun release(); fun submitAction(); fun submitClosingNavigation(); fun reportPageFact(); fun reportWaitFact(); fun gestureCoordinates() }",
             encoding="utf-8",
         )
@@ -1150,6 +1150,10 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("app/src/main/java/com/freedom/ui/Bypass.kt", "val runtime: PublicRuntime"),
             ("input/api/Bypass.kt", "val runtime: CaptureRuntime"),
             ("business/example/Bypass.kt", "runtime.submitClosingNavigation(lease, version, request, destination, locate)"),
+            ("business/example/Bypass.kt", "runtime.refreshPage()"),
+            ("business/example/Bypass.kt", "runtime.currentPage(auth)"),
+            ("business/example/Bypass.kt", "val oldRead = runtime::refreshPage"),
+            ("business/example/Bypass.kt", "runtime.observePage()"),
         ):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)

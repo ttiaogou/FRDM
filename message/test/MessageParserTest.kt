@@ -100,10 +100,37 @@ class MessageParserTest {
                 windowRevisionAfterCapture = original.windowRevision, windowRevisionAtDeliveryCheck = original.windowRevision)
         }
         val good = sample("decoration")
-        assertEquals("名称", MessageParser.chatPageStructure(good)?.title)
-        val messages = MessageParser.parse(good)
+        class CountedChildren(private val backingNodes: List<NodeSnapshot>) : AbstractList<NodeSnapshot>() {
+            var traversals = 0
+                private set
+            override val size get() = backingNodes.size
+            override fun get(index: Int) = backingNodes[index]
+            override fun iterator(): Iterator<NodeSnapshot> {
+                traversals++
+                return backingNodes.iterator()
+            }
+        }
+        val counted = CountedChildren(good.nodes.children)
+        NodeSnapshot::class.java.getDeclaredField("children").apply { isAccessible = true }.set(good.nodes, counted)
+        val start = counted.traversals
+        val structure = checkNotNull(MessageParser.chatPageStructure(good))
+        assertEquals("名称", structure.title)
+        assertEquals(start + 1, counted.traversals)
+        val messages = MessageParser.parse(good, structure)
+        assertEquals(start + 1, counted.traversals)
         assertEquals(ObservationStatus.COMPLETE, messages.status)
         assertEquals("你好", messages.rows.single().textProjection)
+        // Positive control: independent structure and row reads still each scan.
+        val before = counted.traversals
+        assertNotNull(MessageParser.chatPageStructure(good))
+        val independent = MessageParser.parse(good)
+        assertEquals(before + 2, counted.traversals)
+        assertEquals(independent.id, messages.id)
+        assertEquals(independent.rows.map { it.contentRevision }, messages.rows.map { it.contentRevision })
+        // Even identical metadata on another snapshot cannot consume the old scan.
+        val fresh = MessageParser.parse(good.copy(), structure)
+        assertEquals(before + 3, counted.traversals)
+        assertEquals(independent.rows.map { it.contentRevision }, fresh.rows.map { it.contentRevision })
         val classLimited = sample("decoration", classCut = true)
         assertEquals("名称", MessageParser.chatPageStructure(classLimited)?.title)
         assertEquals("你好", MessageParser.parse(classLimited).rows.single().textProjection)
@@ -111,9 +138,12 @@ class MessageParserTest {
         assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(sample("message_tv_layouttextview", classCut = true)).status)
         assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(sample("message_chat_recycler_view", classCut = true)).status)
         val bodyCut = sample("message_tv_layouttextview")
-        assertEquals("名称", MessageParser.chatPageStructure(bodyCut)?.title)
+        val bodyStructure = checkNotNull(MessageParser.chatPageStructure(bodyCut))
+        assertEquals("名称", bodyStructure.title)
         assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(bodyCut).status)
         assertTrue(MessageParser.parse(bodyCut).rows.isEmpty())
+        assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(bodyCut, bodyStructure).status)
+        assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(bodyCut, structure).status)
         assertNull(MessageParser.chatPageStructure(sample("chat_user_name"))?.title)
         assertNull(MessageParser.chatPageStructure(sample("decoration", unknownId = true)))
         assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(

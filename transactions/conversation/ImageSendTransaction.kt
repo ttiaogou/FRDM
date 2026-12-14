@@ -139,7 +139,7 @@ internal class ImageSendTransaction(
     private fun recoverBeforeSend(auth: ChildAuthorization) {
         if (stage !in setOf(Stage.DIRECTORY, Stage.FREEDOM, Stage.SELECT, Stage.SEND) ||
             stage == Stage.SEND && (step.submitted || checkpoint != null)) return
-        val page = runtime.currentPage(auth) ?: return
+        val page = pageOrNull(runtime.requestPage(auth, PageDemand.Existing)) ?: return
         if (original(page) && nav.confirmed(auth, page, ::original) != null) {
             albumWindow = null
             baseline = null // No send was reserved; the next attempt uses the actual new tail.

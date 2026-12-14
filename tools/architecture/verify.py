@@ -136,7 +136,7 @@ def execution_public_symbols(path, source):
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
             "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
             "RuntimeRoundOutcome", "RuntimeFactNature", "RuntimeFact", "RuntimeControl", "PageEvidence",
-            "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime"},
+            "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime", "PageDemand", "pageOrNull"},
         "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
         "ai/api/AiModels.kt": {"AiProvider", "ModelPreset", "AiCatalog", "Personalization", "ModelSettings", "KeyChange",
@@ -959,10 +959,10 @@ def runtime_capability_boundary(root, paths):
     for contract, allowed in {
         "RuntimeControl": {"start", "stop", "isRunning"},
         "PageEvidence": {"isPageCurrent"},
-        "PageAccess": {"refreshPage", "isCurrent"},
+        "PageAccess": {"requestPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
         "CaptureRuntime": {"capturePage"},
-        "PublicRuntime": {"currentPage", "authorizeChild", "completeChild", "release", "submitAction", "submitClosingNavigation", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
+        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "submitClosingNavigation", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
     }.items():
         match = re.search(r"\binterface\s+" + contract + r"\b[^{}]*\{([^{}]*)\}", api, re.S)
         assert match is not None, f"Missing runtime capability: {contract}"
@@ -979,6 +979,7 @@ def runtime_capability_boundary(root, paths):
         if not file.is_file():
             continue
         code = code_without_comments(file.read_text(encoding="utf-8"))
+        assert not re.search(r"(?:\.\s*|::\s*)(?:refreshPage|currentPage|observePage|supplyPage)\b", code), f"Retired or internal page supply bypass: {path}"
         if path != RUNTIME_HOST:
             assert not re.search(r"\bPublicRuntimeImpl\b|com\.freedom\.runtime\.control\.", code), f"Runtime host bypass: {path}"
         if path != RUNTIME_HOST and not path.startswith("app/src/main/"):
@@ -1133,7 +1134,7 @@ def transaction_boundary(root):
         if ownership == "page":
             assert all(imp.startswith("com.freedom.accessibility.api.") or imp == "com.freedom.runtime.api.PageSnapshot"
                 for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Shared page dependency bypass"
-            assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|submitAction|refreshPage|RuntimeTransaction|GestureIntentRequest)\b", source), "Shared page must remain detached evidence"
+            assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|submitAction|refreshPage|currentPage|requestPage|PageDemand|observePage|RuntimeTransaction|GestureIntentRequest)\b", source), "Shared page must remain detached evidence"
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
