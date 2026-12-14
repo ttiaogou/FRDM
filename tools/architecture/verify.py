@@ -1464,7 +1464,7 @@ MODULE_DEPENDENCIES = {
     ":accessibility": (),
     ":gesture": (),
     ":observation": (),
-    ":input": (":accessibility"),
+    ":input": (":accessibility",),
     ":message": (":accessibility", ":ocr"),
     ":ai": (),
     ":conversation": (),
