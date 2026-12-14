@@ -76,8 +76,7 @@ internal class PersonalFeed(
                 it.kind == "TextView" && ((it.id == "loading_more_text" && it.label() == "已加载全部") ||
                     it.label() == "双向关注后可查看更多动态")
             }
-            return PersonalFeed(regions, visible.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
-                ?.takeIf { list.node.scrollable && list.node.canScrollForward != false },
+            return PersonalFeed(regions, visible.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) },
                 end, descendants.any { it.kind == "ProgressBar" })
         }
     }
@@ -176,28 +175,21 @@ internal class PersonalDynamicTransaction(
                 var page = nav.readExistingOrFresh(auth, ::acceptParent) ?: return
                 var confirmedParent: PageSnapshot? = null
                 var tab = accepted?.let(::personalDynamicTab)
-                if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
+                if (tab == null || tab.bounds == null || tab.selected) {
                     // Recheck the actual parent using the existing navigation confirmation.
                     page = nav.confirmed(auth, page, ::acceptParent) ?: return
                     confirmedParent = page
                     tab = accepted?.let(::personalDynamicTab)
                 }
-                if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
+                if (tab == null || tab.bounds == null || tab.selected) {
                     failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
                     ending = true
                     finish(auth, confirmedParent)
                     return
                 }
-                if (tab.count <= 10) {
-                    failureReason = "PERSONAL_DYNAMIC_COUNT_INELIGIBLE"
-                    ending = true
-                    finish(auth, confirmedParent)
-                    return
-                }
-                val target = tab.bounds?.takeUnless { tab.selected } ?: return
-                val status = actionConsumer.tap(auth, page, target, entry) { fresh ->
+                val status = actionConsumer.tap(auth, page, tab.bounds, entry) { fresh ->
                     parentSurface(fresh)?.let(::personalDynamicTab)
-                        ?.takeIf { it.count > 10 && !it.selected }?.bounds
+                        ?.takeUnless { it.selected }?.bounds
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return
             }
