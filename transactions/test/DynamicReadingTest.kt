@@ -1499,7 +1499,8 @@ class DynamicReadingTest {
         check(blocked.outcome == null && blocked.requests.size == 1 && blocked.reads == 3)
         blocked.rejectCompletion = false
         blocked.advance()
-        check(blocked.outcome == failed && blocked.requests.size == 1 && blocked.reads == 5)
+        // The still-current parent supplies the first sample; one fresh confirmation is still required.
+        check(blocked.outcome == failed && blocked.requests.size == 1 && blocked.reads == 4)
     }
 
     @Test fun personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity() {
