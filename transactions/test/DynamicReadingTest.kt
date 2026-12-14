@@ -68,7 +68,7 @@ class DynamicReadingTest {
         bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
         forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable,
         editable: Boolean = this.editable, visible: Boolean = this.visibleToUser,
-        enabled: Boolean = this.enabled
+        enabled: Boolean = this.enabled, clickable: Boolean = this.clickable
     ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visible, clickable, children,
         truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
         focusable, hasClickAction)
@@ -1109,6 +1109,18 @@ class DynamicReadingTest {
                 windowRevisionAfterCapture = original.windowRevision, windowRevisionAtDeliveryCheck = original.windowRevision)
         }
 
+        val original = profileSnapshot("动态18", true)
+        val originalFeed = checkNotNull(PersonalFeed.read(original))
+        val reduced = original.copy(nodes = original.nodes.transform { n ->
+            when {
+                n.className?.endsWith(".ViewGroup") == true && n.bounds == ScreenBounds(0, 186, 720, 286) ->
+                    n.copyNode(children = emptyList())
+                n.bounds == ScreenBounds(0, 156, 720, 957) ||
+                    n.bounds.top == 859 && n.bounds.bottom == 939 -> n.copyNode(clickable = false)
+                else -> n
+            }
+        })
+        check(PersonalFeed.read(reduced)?.regions == originalFeed.regions)
         val cut = sampled(insideList = false, visible = true)
         check(PersonalFeed.matches(cut))
         val titleCut = sampled(insideList = false, visible = true, truncateSelectedTitle = true)
