@@ -468,7 +468,7 @@ class GreetingListTest {
                         if (prior) ConversationOutcome.ALREADY_COMPLETED
                         else if (skipped) ConversationOutcome.NO_REPLY
                         else if (success) ConversationOutcome.SENT else ConversationOutcome.SEND_UNKNOWN,
-                        if (skipped) "UNREAD_NON_TEXT_ONLY" else if (success) "CONFIRMED" else "UNKNOWN", true)
+                        if (skipped) "CURRENT_RANGE_NO_TEXT" else if (success) "CONFIRMED" else "UNKNOWN", true)
                     final = result
                     check(runtime.completeChild(auth, evidence.version, ChildResult(
                         if (success) ChildResult.Status.COMPLETED else ChildResult.Status.UNKNOWN, true)))
