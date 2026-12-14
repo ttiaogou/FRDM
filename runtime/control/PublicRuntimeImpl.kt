@@ -1027,7 +1027,8 @@ class PublicRuntimeImpl(
             is AccessibilityReadResult.Rejected -> return result
         }
         if (authorization == null || delivered is AccessibilityReadResult.Rejected) return delivered
-        if (!ownsLocked(authorization)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        if (delivered is AccessibilityReadResult.Partial && !ownsLocked(authorization))
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
         val evidence = pageOrNull(delivered) ?: return delivered
         if (!demand.acceptsSample(evidence, existing = false))
             return AccessibilityReadResult.Rejected(ReadRejection.STALE)
@@ -1048,7 +1049,7 @@ class PublicRuntimeImpl(
         if (freshEvidenceLocked(evidence, now)) return result
 
         // The accepted observation can outlive its current-use proof during
-        // synchronous notification. Preserve the exact sampled nodes only when
+        // synchronous handoff. Preserve the exact sampled nodes only when
         // a forward content revision is the sole loss of freshness.
         if (page === evidence && now.windowRevision > evidence.windowRevision &&
             capture.sampledStatus?.copy(windowRevision = now.windowRevision) == now &&
@@ -1219,7 +1220,6 @@ class PublicRuntimeImpl(
                     ) {
                         val decision = acceptPage(result.value, nodeScope, capture.first, result)
                         if (decision == null) {
-                            publish(result.value)
                             return synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
                         }
                         if (decision is AccessibilityReadResult.Rejected) return decision
@@ -1232,8 +1232,7 @@ class PublicRuntimeImpl(
                 }
                 is AccessibilityReadResult.Success -> {
                     acceptPage(result.value, nodeScope, capture.first)?.let { return it }
-                    publish(result.value)
-                    // A synchronous handoff or notification may outlive the
+                    // A synchronous handoff may outlive the
                     // sampled page. The owner and joiners have the same contract.
                     synchronized(lock) { validateCompleteDeliveryLocked(inFlight, result) }
                 }
@@ -1439,26 +1438,6 @@ class PublicRuntimeImpl(
         }
     }
 
-    private fun recipientsLocked(): List<RuntimeTransaction> =
-        when {
-            returning != null -> emptyList()
-            children.isNotEmpty() -> listOf(children.last().transaction)
-            lease != null -> listOfNotNull(businesses[lease!!.businessId])
-            else -> businesses.values.toList()
-        }
-
-    private fun isRecipientLocked(transaction: RuntimeTransaction): Boolean = recipientsLocked().any { it === transaction }
-
-    private fun deliverPage(transaction: RuntimeTransaction, next: PageSnapshot) {
-        if (synchronized(lock) { currentEvidenceLocked() === next && isRecipientLocked(transaction) })
-            runCatching { transaction.onPage(next) }
-    }
-
-    private fun publish(next: PageSnapshot) {
-        val recipients = synchronized(lock) { recipientsLocked() }
-        recipients.forEach { deliverPage(it, next) }
-    }
-
     private fun ReadRejection.isReadBudgetLimit() = this in setOf(
         ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
         ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD
@@ -1473,10 +1452,9 @@ class PublicRuntimeImpl(
         pageReadBoundary: String? = null,
         partialEvidence: PageSnapshot? = null
     ) {
-        val recipients = synchronized(lock) {
+        synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
             val failure = Triple(reason, queryStage, pageReadBoundary)
-            val repeated = lastUnavailable?.first == reason
             val repeatedFact = lastUnavailable == failure
             val budgetFault = reason.isReadBudgetLimit()
             // A partial node read has already passed both target-window checks.
@@ -1518,12 +1496,6 @@ class PublicRuntimeImpl(
                 evidence = null, nature = if (platformFault) RuntimeFactNature.FAULT else RuntimeFactNature.NORMAL,
                 queryStage = queryStage, pageReadBoundary = pageReadBoundary
             )
-            if (repeated) return
-            recipientsLocked()
-        }
-        recipients.forEach { transaction ->
-            if (synchronized(lock) { currentRun(expected) && currentEvidenceLocked() == null && isRecipientLocked(transaction) })
-                runCatching { transaction.onPageUnavailable(reason) }
         }
     }
 
@@ -1612,7 +1584,7 @@ class PublicRuntimeImpl(
         child: RuntimeTransaction,
         onResult: (ChildAuthorization, ChildResult) -> Unit
     ): ChildAuthorization? {
-        val (authorization, existing) = synchronized(lock) {
+        return synchronized(lock) {
             val now = accessibility.status()
             if (!running) return null
             reconcileLocked(now)
@@ -1637,10 +1609,8 @@ class PublicRuntimeImpl(
             if (needsPageTextLocked() != textBefore) invalidateLocked()
             lastUnavailable = null
             scheduleLocked(0)
-            authorization to currentEvidenceLocked()
+            authorization
         }
-        existing?.let { deliverPage(child, it) }
-        return authorization
     }
 
     override fun completeChild(
@@ -1671,7 +1641,7 @@ class PublicRuntimeImpl(
             // nor the gate grants a new authorization.
             runCatching { frame.onResult(child, result) }.isSuccess
         }
-        val delivery = synchronized(lock) {
+        synchronized(lock) {
             if (!running || generation != child.generation.value) return false
             reconcileLocked(accessibility.status())
             if (returning !== frame || children.lastOrNull() !== frame) return false
@@ -1693,11 +1663,7 @@ class PublicRuntimeImpl(
             if (needsPageTextLocked() != textBefore) invalidateLocked()
             lastUnavailable = null
             scheduleLocked(0)
-            if (consumed) currentEvidenceLocked()?.let { next ->
-                recipientsLocked().singleOrNull()?.let { it to next }
-            } else null
         }
-        delivery?.let { (transaction, next) -> deliverPage(transaction, next) }
         return consumed
     }
 
@@ -2243,7 +2209,7 @@ class PublicRuntimeImpl(
             }
             val host = gestureHost?.takeIf { it.connection == now.connectionGeneration }
                 ?: return rejectAction(ActionResult.Reason.NOT_AVAILABLE, authorization, request, pageVersion)
-            val owner = recipientsLocked().singleOrNull()
+            val owner = children.lastOrNull()?.transaction ?: businesses[authorization.businessId]
                 ?: return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
             val area = actionArea(request, evidence.window)
                 ?: return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)
