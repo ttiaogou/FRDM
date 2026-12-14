@@ -437,6 +437,8 @@ class PrivateMessagesBusinessTest {
         val initial = inbox(read)
         assertTrue(initial.readBoundary)
         assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(initial) as Decision.Scroll).direction)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(inbox(read, forward = null, backward = null)) as Decision.Scroll).direction)
+        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(inbox(row(200), forward = null, backward = null)) as Decision.Scroll).direction)
         val traversal = Traversal()
         assertEquals(VerticalSwipeDirection.UP, (traversal.next(inbox(row(200))) as Decision.Scroll).direction)
         assertEquals(VerticalSwipeDirection.DOWN,
