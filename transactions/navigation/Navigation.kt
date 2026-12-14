@@ -166,8 +166,18 @@ internal class Navigation(
         destination: (PageSnapshot) -> Boolean,
         preparedControl: (PageSnapshot, PageTree) -> ScreenBounds?,
         freshControl: (PageSnapshot) -> ScreenBounds?
+    ): PageSnapshot? = returnToComponent(auth, step,
+        { transitionSide(it, sourceMatches, destination) }, preparedControl, freshControl)
+
+    /** Consume one caller-owned side projection per sample. The original
+     * confirmation budget, currentness, tree gate and physical guard remain here. */
+    internal fun returnToComponent(
+        auth: OperationAuthorization,
+        step: ActionStep,
+        side: (PageSnapshot) -> Boolean?,
+        preparedControl: (PageSnapshot, PageTree) -> ScreenBounds?,
+        freshControl: (PageSnapshot) -> ScreenBounds?
     ): PageSnapshot? {
-        val side: (PageSnapshot) -> Boolean? = { transitionSide(it, sourceMatches, destination) }
         val destinationOnly: (PageSnapshot) -> Boolean = { side(it) == true }
         val sourceOnly: (PageSnapshot) -> Boolean = { side(it) == false }
         // Initial source preparation can reuse current evidence; arrival and

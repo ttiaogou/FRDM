@@ -512,10 +512,24 @@ internal class DynamicReadingTransaction(
         retireAuxiliary()
         if (!active(auth)) return null
         // Reuse only the independent parent confirmation from this invocation.
+        // The return classifier and close locator consume the same exact sample.
+        // This projection is local to this invocation, not retained across visits.
+        data class ReturnEvidence(val page: PageSnapshot, val side: Boolean?, val close: ScreenBounds?)
+        var prepared: ReturnEvidence? = null
+        fun evidence(page: PageSnapshot): ReturnEvidence {
+            prepared?.takeIf { it.page === page }?.let { return it }
+            val result = if (sourceMatches(page)) ReturnEvidence(page, true, null)
+            else {
+                val surface = DynamicReadingPage.read(page)?.takeIf(::owns)
+                ReturnEvidence(page, if (surface != null) false else null, surface?.close)
+            }
+            prepared = result
+            return result
+        }
         val page = confirmedParent ?: nav.returnToComponent(auth, back,
-            sourceMatches = { !sourceMatches(it) && owns(DynamicReadingPage.read(it)) },
-            destination = sourceMatches,
-            control = { DynamicReadingPage.read(it)?.takeIf(::owns)?.close }) ?: return null
+            side = { evidence(it).side },
+            preparedControl = { sample, _ -> evidence(sample).close },
+            freshControl = { evidence(it).close }) ?: return null
         if (!runtime.isPageCurrent(auth, page)) return null
         val reason = failureReason ?: unconfirmedReason
         val status = when {

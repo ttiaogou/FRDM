@@ -83,7 +83,9 @@ class DynamicReadingTest {
         check(empty.kind == ReadingKind.ORDINARY && empty.bottom && empty.commentCount == 0)
         val few = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-few"))))
         check(few.kind == ReadingKind.ORDINARY && few.bottom && few.commentCount == 2)
-        val many = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-many"))))
+        val manySample = snapshot(fixture("detail-many"))
+        val many = checkNotNull(DynamicReadingPage.read(manySample))
+        check(DynamicReadingPage.read(manySample.copy(version = 2)) == many)
         check(many.kind == ReadingKind.ORDINARY && !many.bottom && many.commentCount == 51)
         check(many.images == 9 && many.body.isNotEmpty() && many.body.any { it.text == null })
         val text = checkNotNull(DynamicReadingPage.read(snapshot(fixture("detail-text"))))
@@ -246,7 +248,9 @@ class DynamicReadingTest {
         val reads: Long get() = sequence
         private var scene = "feed"
         private var evidence: PageSnapshot? = null
+        val originChecks = mutableMapOf<Long, Int>()
         private fun atOrigin(page: PageSnapshot): Boolean {
+            originChecks[page.version] = (originChecks[page.version] ?: 0) + 1
             fun hasHome(n: NodeSnapshot): Boolean =
                 n.viewId == "com.immomo.momo:id/home_page_layout" || n.children.any(::hasHome)
             return hasHome(page.nodes)
@@ -399,6 +403,11 @@ class DynamicReadingTest {
         video.advance()
         check(video.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(video.requests.size == 2 && video.requests.all { it.intent is GestureIntent.Tap })
+        // The entered detail sample is classified once in execute and once in
+        // return preparation. Rechecking its side and locating close must not
+        // restart the source classifier or parse the same detail again.
+        check(video.originChecks[2L] == 2)
+        check(video.reads >= 4L)
         val normal = DetailHarness("detail-many")
         normal.advance()
         normal.advance()
