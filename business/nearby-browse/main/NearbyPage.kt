@@ -101,7 +101,7 @@ internal object NearbyPage {
                 it.classNameRead != FieldRead.COMPLETE ||
                     it.id("tab_title") && it.textRead != FieldRead.COMPLETE
             }) return null
-        val tab = tabs.nodes().singleOrNull { it.kind("ActionBar\$Tab") && it.clickable && it.usable() &&
+        val tab = tabs.nodes().singleOrNull { it.kind("ActionBar\$Tab") && it.usable() &&
             it.nodes().any { title -> title.id("tab_title") && title.text == "动态" && title.visibleToUser }
         } ?: return null
         return tab.bounds.takeIf {
@@ -126,7 +126,7 @@ internal object NearbyPage {
                     it.id("tab_item_tv_label") && it.textRead != FieldRead.COMPLETE
             }) return null
         val control = bottom.nodes().singleOrNull { it.id("maintab_layout_nearby") && it.kind("FrameLayout") &&
-            it.selected && it.clickable && it.usable() &&
+            it.selected && it.usable() &&
             it.nodes().any { label -> label.id("tab_item_tv_label") && label.text == "首页" && label.visibleToUser }
         } ?: return null
         return control.bounds.takeIf {
@@ -225,7 +225,7 @@ internal object NearbyPage {
             window.contains(region) && ad.children.all { region.contains(it.bounds) }
         } ?: return Advertisement(null)
         val close = ad.children[2].takeIf { candidate ->
-            candidate.kind("FrameLayout") && candidate.clickable && candidate.usable() &&
+            candidate.kind("FrameLayout") && candidate.usable() &&
                 candidate.children.singleOrNull()?.let { it.kind("ImageView") && it.visibleToUser } == true &&
                 bounds.contains(candidate.bounds) &&
                 candidate.bounds.left >= ad.children[1].bounds.right
@@ -248,11 +248,11 @@ internal object NearbyPage {
             ?: return null
         val ad = advertisement()
         val people = list.children.mapNotNull { row ->
-            if (!row.kind("FrameLayout") || !row.clickable || !row.usable() ||
+            if (!row.kind("FrameLayout") || !row.usable() ||
                 !viewport.contains(row.bounds) || row.bounds.top <= viewport.top ||
                 row.bounds.bottom >= viewport.bottom) return@mapNotNull null
             val shell = row.children.singleOrNull()?.takeIf {
-                it.kind("ViewGroup") && it.clickable && it.usable()
+                it.kind("ViewGroup") && it.usable()
             } ?: return@mapNotNull null
             val body = shell.children.singleOrNull()?.takeIf {
                 it.kind("FrameLayout") && it.usable() && row.bounds.contains(it.bounds)
@@ -264,10 +264,10 @@ internal object NearbyPage {
                 info?.kind("ViewGroup") != true ||
                 info.nodes().count { it.kind("TextView") && it.visibleToUser } < 2) return@mapNotNull null
             // Preserve the original positive target identity. A partly covered body is
-            // unavailable until its remaining clickable semantics are established.
+            // unavailable; the full body must remain unobstructed.
             body.bounds.takeIf { unobstructed(it, ad) }
         }
-        val scroll = if (list.usable() && list.scrollable && list.canScrollForward != false) {
+        val scroll = if (list.usable()) {
             when {
                 ad == null -> viewport
                 ad.bounds == null -> null
