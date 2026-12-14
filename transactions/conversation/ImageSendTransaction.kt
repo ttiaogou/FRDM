@@ -358,7 +358,7 @@ internal object ImageAlbumPage {
         tree.entries.singleOrNull { it.id == id && it.kind == kind && tree.usable(it) }
 
     fun entry(page: PageSnapshot): ScreenBounds? = PageTree.read(page, requireText = false)?.let {
-        unique(it, "message_btn_selectpic", "ImageView")?.takeIf { e -> e.node.clickable }?.node?.bounds
+        unique(it, "message_btn_selectpic", "ImageView")?.node?.bounds
     }
     fun selector(page: PageSnapshot): ScreenBounds? {
         val tree = PageTree.read(page) ?: return null
