@@ -699,14 +699,12 @@ class RuntimePageObservationTest {
     @Test fun reconciledStatusDoesNotConsumeNewPageWakeup() {
         val source = Source()
         val root = java.util.concurrent.atomic.AtomicReference<OperationLease>()
-        val pages = CopyOnWriteArrayList<PageSnapshot>()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
             runtime.installRuntimeFactSink { facts += it }
             runtime.register(object : RuntimeBusiness {
                 override val id = "wake-reader"
                 override fun admissionRejection(page: PageSnapshot): String? = null
-                override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
                 override fun execute(lease: OperationLease): Long? {
                     root.compareAndSet(null, lease)
                     return 30_000L
@@ -715,16 +713,17 @@ class RuntimePageObservationTest {
             runtime.start()
             await { root.get() != null && facts.any { it.kind == RuntimeFactKind.EXECUTION_ENDED } }
             val lease = checkNotNull(root.get())
-            val original = pages.last()
+            val original = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
             source.state = source.state.copy(windowRevision = original.windowRevision + 1)
             // The business's status check sees the revision before its event is delivered.
             assertTrue(runtime.isCurrent(lease))
             assertFalse(runtime.isPageCurrent(lease, original))
             val reads = source.reads.get()
             source.event(revision = source.state.windowRevision)
-            await { pages.last().windowRevision == source.state.windowRevision }
+            await { pageOrNull(runtime.requestPage(lease, PageDemand.Existing))?.windowRevision == source.state.windowRevision }
             assertTrue(runtime.isCurrent(lease))
-            assertTrue(runtime.isPageCurrent(lease, pages.last()))
+            val recovered = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
+            assertTrue(runtime.isPageCurrent(lease, recovered))
             assertTrue(source.reads.get() > reads)
             val recoveredReads = source.reads.get()
             repeat(3) { source.event(revision = source.state.windowRevision) }
@@ -738,16 +737,18 @@ class RuntimePageObservationTest {
     @Test fun singleBusinessPassiveObservationDoesNotWaitForActiveDriver() {
         val source = Source()
         val childOwner = java.util.concurrent.atomic.AtomicReference<ChildAuthorization>()
-        val pages = CopyOnWriteArrayList<PageSnapshot>()
+        val samples = CopyOnWriteArrayList<PageSnapshot>()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val started = java.util.concurrent.atomic.AtomicBoolean()
         val child = object : RuntimeTransaction {
             override val id = "text-child"
             override val needsPageText = true
-            override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
         }
         PublicRuntimeImpl(source).use { runtime ->
+            runtime.installRuntimeFactSink { fact ->
+                if (fact.kind == RuntimeFactKind.PAGE_SNAPSHOT) fact.pageSnapshot?.let(samples::add)
+            }
             runtime.register(object : RuntimeBusiness {
                 override val id = "only-business"
                 override fun admissionRejection(page: PageSnapshot): String? = null
@@ -764,16 +765,17 @@ class RuntimePageObservationTest {
             runtime.start()
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
-                await { pages.isNotEmpty() }
                 val auth = checkNotNull(childOwner.get())
-                assertEquals("label", pages.last().nodes.text)
-                assertSame(pages.last(), pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
+                await { pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.nodes?.text == "label" }
+                val current = checkNotNull(pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
+                assertEquals("label", current.nodes.text)
+                assertSame(samples.last(), current)
                 assertEquals("Observation must not wait for the driver to finish", 1L, release.count)
                 val reads = source.reads.get()
                 source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
                 assertTrue(runtime.isCurrent(auth))
                 source.event(revision = source.state.windowRevision)
-                await { pages.last().windowRevision == source.state.windowRevision }
+                await { pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.windowRevision == source.state.windowRevision }
                 assertTrue(source.reads.get() > reads)
                 assertEquals(1L, release.count)
                 assertTrue(runtime.isCurrent(auth))
@@ -849,16 +851,19 @@ class RuntimePageObservationTest {
             }
         }
         PublicRuntimeImpl(gateway).use { runtime ->
-            val pages = CopyOnWriteArrayList<PageSnapshot>()
+            val samples = CopyOnWriteArrayList<PageSnapshot>()
+            runtime.installRuntimeFactSink { fact ->
+                if (fact.kind == RuntimeFactKind.PAGE_SNAPSHOT) fact.pageSnapshot?.let(samples::add)
+            }
             val business = object : RuntimeBusiness {
                 override val id = "automatic-input"
                 override fun admissionRejection(page: PageSnapshot): String? = null
-                override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
                 override fun execute(lease: OperationLease): Long? {
                     if (!started.compareAndSet(false, true)) return 1000L
                     inputThread.set(Thread.currentThread())
                     try {
-                        written.set(runtime.operateEditor(lease, pages.last(), editor,
+                        val current = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
+                        written.set(runtime.operateEditor(lease, current, editor,
                             EditorOperation.Replace("", "A")))
                         if (written.get() == EditorOutcome.Accepted) {
                             check(scheduledRead.await(3, TimeUnit.SECONDS))
@@ -889,7 +894,7 @@ class RuntimePageObservationTest {
                 assertEquals(EditorOutcome.Accepted, written.get())
                 val fresh = refreshed.get()
                 assertTrue("Post-write refresh was " + fresh, fresh is AccessibilityReadResult.Success)
-                assertSame(pages.last(), (fresh as AccessibilityReadResult.Success).value)
+                assertSame(samples.last(), (fresh as AccessibilityReadResult.Success).value)
                 assertEquals(2, source.reads.get())
                 val actual = readback.get()
                 assertTrue("Expected editor text, got " + actual, actual is EditorOutcome.Text)
@@ -1854,11 +1859,26 @@ class RuntimePageObservationTest {
             val scopeLost = change == "scope"
             val source = Source()
             val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val deliveryArmed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val installed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val captured = java.util.concurrent.atomic.AtomicLong()
             val entered = CountDownLatch(1)
             val drain = CountDownLatch(1)
             val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
             val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
             val gateway = object : AccessibilityClient by source {
+                override fun status(): AccessibilityStatus {
+                    if (deliveryArmed.get() && Thread.currentThread().stackTrace.any {
+                            it.methodName == "validatePartialDeliveryLocked"
+                        } && deliveryArmed.compareAndSet(true, false)) {
+                        captured.set(source.state.windowRevision)
+                        source.state = if (scopeLost)
+                            source.state.copy(interruptCount = source.state.interruptCount + 1)
+                        else source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    }
+                    return source.status()
+                }
+
                 override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
                     val result = source.activeWindow()
                     // In this case the preceding page is stale, but the new node
@@ -1874,41 +1894,41 @@ class RuntimePageObservationTest {
                     if (!armed.compareAndSet(true, false)) return result
                     if (change != "afterOnly")
                         source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    entered.countDown()
+                    check(drain.await(10, TimeUnit.SECONDS))
+                    deliveryArmed.set(true)
                     return AccessibilityReadResult.Partial((result as AccessibilityReadResult.Success).value,
                         ReadRejection.BUDGET_NODES)
                 }
             }
             PublicRuntimeImpl(gateway).use { runtime ->
-                val consumer = Consumer("reader", unavailable = { reason ->
-                    if (reason == ReadRejection.BUDGET_NODES) {
-                        entered.countDown()
-                        check(drain.await(10, TimeUnit.SECONDS))
-                    }
-                })
+                runtime.installRuntimeFactSink { fact ->
+                    if (fact.kind == RuntimeFactKind.PAGE_AVAILABLE) installed.set(true)
+                }
+                val consumer = Consumer("reader")
                 runtime.register(consumer)
                 runtime.start()
-                await { consumer.pages.isNotEmpty() }
+                await { installed.get() }
                 val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
                 armed.set(true)
                 val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 var joiner: Thread? = null
                 try {
                     assertTrue(entered.await(3, TimeUnit.SECONDS))
-                    val capturedRevision = source.state.windowRevision
                     val joining = Thread { second.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                     joiner = joining
                     await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                     assertTrue(joining.isAlive)
-                    // Change after the partial sample is accepted, while the
-                    // original notification still holds result delivery.
-                    source.state = if (scopeLost)
-                        source.state.copy(interruptCount = source.state.interruptCount + 1)
-                    else source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    // The joiner is waiting on the real capture. Change the platform
+                    // at the existing final partial-delivery status read.
                     drain.countDown()
                     owner.join(3000)
                     joining.join(3000)
                     assertFalse(owner.isAlive)
                     assertFalse(joining.isAlive)
+                    assertFalse(deliveryArmed.get())
+                    val capturedRevision = captured.get()
+                    assertTrue(capturedRevision > 0)
                     if (scopeLost) {
                         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
                         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), second.get())
@@ -2042,54 +2062,70 @@ class RuntimePageObservationTest {
         for (change in listOf("content", "topology", "scope")) {
             val source = Source()
             val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val deliveryArmed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val installed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val sampled = java.util.concurrent.atomic.AtomicReference<PageSnapshot>()
             val entered = CountDownLatch(1)
             val drain = CountDownLatch(1)
             val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
             val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
-            PublicRuntimeImpl(source).use { runtime ->
-                val pages = CopyOnWriteArrayList<PageSnapshot>()
-                val consumer = object : RuntimeBusiness {
-                    override val id = "reader"
-                    override val automatic = false
-                    override fun admissionRejection(page: PageSnapshot): String? = null
-                    override fun execute(lease: OperationLease): Long? = null
-                    override fun onPage(snapshot: PageSnapshot) {
-                        pages += snapshot
-                        if (armed.compareAndSet(true, false)) {
-                            entered.countDown()
-                            check(drain.await(10, TimeUnit.SECONDS))
+            val gateway = object : AccessibilityClient by source {
+                override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                          onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
+                    val result = source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+                    if (armed.compareAndSet(true, false)) {
+                        entered.countDown()
+                        check(drain.await(10, TimeUnit.SECONDS))
+                        deliveryArmed.set(true)
+                    }
+                    return result
+                }
+
+                override fun status(): AccessibilityStatus {
+                    if (deliveryArmed.get() && Thread.currentThread().stackTrace.any {
+                            it.methodName == "validateCompleteDeliveryLocked"
+                        } && deliveryArmed.compareAndSet(true, false)) {
+                        source.state = when (change) {
+                            "content" -> source.state.copy(windowRevision = source.state.windowRevision + 1)
+                            "topology" -> source.state.copy(
+                                windowRevision = source.state.windowRevision + 1,
+                                windowTopologyRevision = source.state.windowTopologyRevision + 1
+                            )
+                            else -> source.state.copy(interruptCount = source.state.interruptCount + 1)
                         }
                     }
+                    return source.status()
                 }
+            }
+            PublicRuntimeImpl(gateway).use { runtime ->
+                runtime.installRuntimeFactSink { fact ->
+                    if (fact.kind == RuntimeFactKind.PAGE_AVAILABLE) installed.set(true)
+                    if (fact.kind == RuntimeFactKind.PAGE_SNAPSHOT && deliveryArmed.get())
+                        fact.pageSnapshot?.let(sampled::set)
+                }
+                val consumer = Consumer("reader")
                 runtime.register(consumer)
                 runtime.start()
-                await { pages.isNotEmpty() }
+                await { installed.get() }
                 val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
-                val before = pages.last()
+                val before = checkNotNull(pageOrNull(runtime.requestPage(lease, PageDemand.Existing)))
                 armed.set(true)
                 val owner = Thread { first.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                 var joiner: Thread? = null
                 try {
                     assertTrue(entered.await(3, TimeUnit.SECONDS))
-                    val published = pages.last()
-                    assertNotSame(before, published)
                     val joining = Thread { second.set(runtime.observePage()) }.apply { isDaemon = true; start() }
                     joiner = joining
                     await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                     assertTrue(joining.isAlive)
-                    source.state = when (change) {
-                        "content" -> source.state.copy(windowRevision = source.state.windowRevision + 1)
-                        "topology" -> source.state.copy(
-                            windowRevision = source.state.windowRevision + 1,
-                            windowTopologyRevision = source.state.windowTopologyRevision + 1
-                        )
-                        else -> source.state.copy(interruptCount = source.state.interruptCount + 1)
-                    }
                     drain.countDown()
                     owner.join(3000)
                     joining.join(3000)
                     assertFalse(owner.isAlive)
                     assertFalse(joining.isAlive)
+                    assertFalse(deliveryArmed.get())
+                    val published = checkNotNull(sampled.get())
+                    assertNotSame(before, published)
                     if (change == "content") {
                         val partial = first.get() as AccessibilityReadResult.Partial<PageSnapshot>
                         assertSame(partial, second.get())
