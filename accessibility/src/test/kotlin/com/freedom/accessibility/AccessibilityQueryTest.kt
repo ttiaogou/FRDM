@@ -343,6 +343,122 @@ class AccessibilityQueryTest {
         assertEquals(1, client.windowReads)
     }
 
+    @Test fun physicalPageReadSharesOnlyMatchingWorkScopeAndTextPolicy() {
+        val client = SampleClient()
+        val source = PageSampleSource(client)
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val first = AtomicReference<PageSampleSource.Read>()
+        val second = AtomicReference<PageSampleSource.Read>()
+        client.afterFirstWindow = {
+            entered.countDown()
+            check(drain.await(10, TimeUnit.SECONDS))
+        }
+        val owner = Thread {
+            first.set(source.read(1, true, client.state, { true }, {}))
+        }.apply { isDaemon = true; start() }
+        var waiter: Thread? = null
+        try {
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val joining = Thread {
+                second.set(source.read(1, true, client.state, { true }, {}))
+            }.apply { isDaemon = true; start() }
+            waiter = joining
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (joining.state != Thread.State.TIMED_WAITING && joining.isAlive &&
+                System.nanoTime() < deadline) Thread.sleep(1)
+            assertEquals(Thread.State.TIMED_WAITING, joining.state)
+            assertEquals(ReadRejection.BUSY,
+                (source.read(1, false, client.state, { true }, {}).result as AccessibilityReadResult.Rejected).reason)
+            assertEquals(ReadRejection.BUSY,
+                (source.read(2, true, client.state, { true }, {}).result as AccessibilityReadResult.Rejected).reason)
+            drain.countDown()
+            owner.join(3000)
+            joining.join(3000)
+            assertFalse(owner.isAlive)
+            assertFalse(joining.isAlive)
+            assertSame(first.get(), second.get())
+            assertEquals(2, client.windowReads)
+            assertEquals(1, client.nodeReads)
+            val result = first.get().result
+            val evidence = checkNotNull(pageOrNull(result))
+            val next = client.state.copy(windowRevision = client.state.windowRevision + 1)
+            val partial = source.validateDelivery(result, first.get().sampledStatus, next)
+                as AccessibilityReadResult.Partial
+            assertSame(evidence.nodes, partial.value.nodes)
+            assertEquals(evidence.version, partial.value.version)
+            assertEquals(ReadRejection.STALE, partial.reason)
+            assertEquals(next.windowRevision, partial.value.windowRevisionAtDeliveryCheck)
+            assertEquals(ReadRejection.STALE, (source.validateDelivery(result, first.get().sampledStatus,
+                next.copy(windowTopologyRevision = next.windowTopologyRevision + 1))
+                as AccessibilityReadResult.Rejected).reason)
+        } finally {
+            drain.countDown()
+            owner.join(5000)
+            waiter?.join(5000)
+        }
+    }
+
+    @Test fun canceledPhysicalPageReadKeepsSlotUntilActualReadReturns() {
+        for (stop in listOf(true, false)) {
+            val client = SampleClient()
+            val source = PageSampleSource(client)
+            val active = java.util.concurrent.atomic.AtomicBoolean(true)
+            val entered = CountDownLatch(1)
+            val drain = CountDownLatch(1)
+            val first = AtomicReference<PageSampleSource.Read>()
+            val second = AtomicReference<PageSampleSource.Read>()
+            client.afterFirstWindow = {
+                entered.countDown()
+                check(drain.await(10, TimeUnit.SECONDS))
+            }
+            val owner = Thread {
+                first.set(source.read(1, true, client.state, { active.get() }, {}))
+            }.apply { isDaemon = true; start() }
+            var waiter: Thread? = null
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                val joining = Thread {
+                    second.set(source.read(1, true, client.state, { active.get() }, {}))
+                }.apply { isDaemon = true; start() }
+                waiter = joining
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                while (joining.state != Thread.State.TIMED_WAITING && joining.isAlive &&
+                    System.nanoTime() < deadline) Thread.sleep(1)
+                assertEquals(Thread.State.TIMED_WAITING, joining.state)
+                if (stop) {
+                    active.set(false)
+                    source.stopRead(1)
+                } else {
+                    client.state = client.state.copy(connectionGeneration = client.state.connectionGeneration + 1)
+                    source.platformChanged(client.state)
+                }
+                joining.join(2000)
+                assertFalse(joining.isAlive)
+                assertEquals(ReadRejection.STALE, (second.get().result as AccessibilityReadResult.Rejected).reason)
+                assertTrue(owner.isAlive)
+                assertEquals(ReadRejection.BUSY,
+                    (source.read(2, true, client.state, { true }, {}).result as AccessibilityReadResult.Rejected).reason)
+                assertEquals(0, client.nodeReads)
+                drain.countDown()
+                owner.join(3000)
+                assertFalse(owner.isAlive)
+                assertEquals(ReadRejection.STALE, (first.get().result as AccessibilityReadResult.Rejected).reason)
+                assertEquals(0, client.nodeReads)
+                client.windowReads = 0
+                client.afterFirstWindow = {}
+                val fresh = source.read(2, true, client.state, { true }, {})
+                assertTrue(fresh.result is AccessibilityReadResult.Success)
+                assertEquals(2L, checkNotNull(pageOrNull(fresh.result)).generation)
+                assertEquals(1, client.nodeReads)
+            } finally {
+                drain.countDown()
+                owner.join(5000)
+                waiter?.join(5000)
+            }
+        }
+    }
+
     @Test fun directChildCoverageIsIndependentOfDescendantAndFieldLimits() {
         val bounds = ScreenBounds(0, 0, 10, 10)
         fun node(

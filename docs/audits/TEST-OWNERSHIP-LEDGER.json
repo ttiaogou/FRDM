@@ -251,6 +251,8 @@
         "pageDemandPreservesIndependentVersionAndTimeBoundaries",
         "actualPageSamplerOwnsSequenceAndPreservesSourceEvidence",
         "actualPageSamplerRejectsScopeLossAndDistinguishesWindowMismatchFromReadFailure",
+        "physicalPageReadSharesOnlyMatchingWorkScopeAndTextPolicy",
+        "canceledPhysicalPageReadKeepsSlotUntilActualReadReturns",
         "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
         "screenshotPhysicalAdmissionIsSharedAndRateLimitedWithoutWaiting",
         "screenshotAbandonmentReleasesLocalRequestWithoutWaitingForCallback",

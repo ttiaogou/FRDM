@@ -7,6 +7,10 @@ import com.freedom.accessibility.service.FreedomAccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
 import java.util.Collections
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 
 data class AccessibilityTarget(
@@ -517,6 +521,16 @@ interface AccessibilityClient {
  * All platform reads use the existing bounded AccessibilityClient entry. */
 class PageSampleSource(private val client: AccessibilityClient) {
     private val version = AtomicLong()
+    private val readLock = Any()
+    private class PhysicalRead(
+        val workSession: Long,
+        val includeText: Boolean,
+        val scope: AccessibilityStatus,
+        val owner: Thread
+    ) {
+        val completion = CompletableFuture<Read>()
+    }
+    private var physicalRead: PhysicalRead? = null
 
     data class Read(
         val result: AccessibilityReadResult<PageSnapshot>,
@@ -542,9 +556,113 @@ class PageSampleSource(private val client: AccessibilityClient) {
         windowRevisionAfterCapture = finishedStatus.windowRevision, queryStage = queryStage
     )
 
+    /** End the logical wait for a stopped work session, not its physical read.
+     * Only the thread that actually sampled can release the slot. */
+    fun stopRead(workSession: Long) = synchronized(readLock) {
+        physicalRead?.takeIf { it.workSession == workSession }?.let {
+            it.completion.complete(Read(AccessibilityReadResult.Rejected(ReadRejection.STALE), it.scope))
+        }
+        Unit
+    }
+
+    /** Actual connection/configuration/topology loss, not ordinary content changes. */
+    fun platformChanged(now: AccessibilityStatus) = synchronized(readLock) {
+        physicalRead?.takeIf { it.scope.copy(windowRevision = now.windowRevision) != now }?.let {
+            it.completion.complete(Read(AccessibilityReadResult.Rejected(now.rejection() ?: ReadRejection.STALE), it.scope))
+        }
+        Unit
+    }
+
+    /** Recheck the factual delivery interval, independently of any business using it. */
+    fun validateDelivery(
+        result: AccessibilityReadResult<PageSnapshot>,
+        sampled: AccessibilityStatus?,
+        now: AccessibilityStatus
+    ): AccessibilityReadResult<PageSnapshot> {
+        if (result is AccessibilityReadResult.Rejected) return result
+        now.rejection()?.let { return AccessibilityReadResult.Rejected(it) }
+        if (sampled?.copy(windowRevision = now.windowRevision) != now)
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        return when (result) {
+            is AccessibilityReadResult.Success -> {
+                val evidence = result.value
+                if (evidence.matchesPlatform(now)) result
+                else if (now.windowRevision > evidence.windowRevision) AccessibilityReadResult.Partial(
+                    evidence.copy(partialReason = ReadRejection.STALE,
+                        windowRevisionAtDeliveryCheck = now.windowRevision,
+                        queryStage = "PAGE_DELIVERY_CONTENT_CHANGED"),
+                    ReadRejection.STALE, queryStage = "PAGE_DELIVERY_CONTENT_CHANGED"
+                )
+                else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            }
+            is AccessibilityReadResult.Partial -> {
+                if (result.value.windowRevisionAtDeliveryCheck == now.windowRevision) result
+                else result.copy(value = result.value.copy(windowRevisionAtDeliveryCheck = now.windowRevision))
+            }
+            is AccessibilityReadResult.Rejected -> result
+        }
+    }
+
+    /** Share one actual read among callers requiring the same text policy and work scope.
+     * Completion covers the physical observation only, never a business callback. */
+    fun read(
+        workSession: Long,
+        includeText: Boolean,
+        before: AccessibilityStatus,
+        workCurrent: () -> Boolean,
+        onWindowObserved: (WindowSnapshot) -> Unit
+    ): Read {
+        fun failure(reason: ReadRejection, stage: String? = null) =
+            Read(AccessibilityReadResult.Rejected(reason, queryStage = stage), before)
+        if (!workCurrent()) return failure(ReadRejection.STALE)
+        before.rejection()?.let {
+            return Read(AccessibilityReadResult.Rejected(it), before, boundary = "CAPTURE_ADMISSION")
+        }
+        val (capture, owner) = synchronized(readLock) {
+            val existing = physicalRead
+            if (existing != null) {
+                if (existing.owner === Thread.currentThread() || existing.workSession != workSession ||
+                    existing.includeText != includeText ||
+                    existing.scope.copy(windowRevision = before.windowRevision) != before)
+                    return failure(ReadRejection.BUSY)
+                existing to false
+            } else {
+                PhysicalRead(workSession, includeText, before, Thread.currentThread()).also { physicalRead = it } to true
+            }
+        }
+        if (!owner) {
+            val shared = try {
+                capture.completion.get(4500L, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                return if (workCurrent()) failure(ReadRejection.BUDGET_TIME, "PAGE_CAPTURE_WAIT_DEADLINE")
+                    else failure(ReadRejection.STALE)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return failure(ReadRejection.STALE)
+            } catch (_: ExecutionException) {
+                return failure(ReadRejection.PLATFORM_ERROR)
+            }
+            if (!workCurrent()) return failure(ReadRejection.STALE)
+            if (shared.result is AccessibilityReadResult.Rejected) return shared
+            val now = client.status()
+            val delivered = validateDelivery(shared.result, shared.sampledStatus, now)
+            return if (delivered === shared.result) shared else shared.copy(result = delivered, finishedStatus = now)
+        }
+        var result = failure(ReadRejection.PLATFORM_ERROR)
+        try {
+            result = sample(workSession, includeText, before, workCurrent, onWindowObserved)
+        } finally {
+            synchronized(readLock) {
+                capture.completion.complete(result)
+                physicalRead = null
+            }
+        }
+        return capture.completion.getNow(result)
+    }
+
     /** onWindowObserved reports a positive platform fact, never a decision.
      * workCurrent represents only the user's actual global work session. */
-    fun read(
+    private fun sample(
         workSession: Long,
         includeText: Boolean,
         before: AccessibilityStatus,

@@ -448,6 +448,7 @@ class PublicRuntimeImpl(
     private fun stopLocked(reason: String) {
         if (running) factLocked(RuntimeFactKind.STOPPED, reason = reason)
         running = false
+        pageSamples.stopRead(generation)
         // Finish the logical wait, not the physical capture. Its original owner
         // alone releases the occupied slot after actual completion.
         capturing?.result?.complete(AccessibilityReadResult.Rejected(ReadRejection.STALE))
@@ -555,6 +556,7 @@ class PublicRuntimeImpl(
     /** Platform scope changes revoke old evidence/lease, ordinary page changes do not. */
     private fun reconcileLocked(now: AccessibilityStatus) {
         val previous = platform
+        if (previous != now) pageSamples.platformChanged(now)
         if (previous?.scope() != now.scope() || now.rejection() != null) {
             capturing?.let { capture ->
                 // Do not cancel a new capture before it has sampled its scope.
@@ -1022,25 +1024,10 @@ class PublicRuntimeImpl(
         val evidence = result.value
         if (freshEvidenceLocked(evidence, now)) return result
 
-        // The accepted observation can outlive its current-use proof during
-        // synchronous handoff. Preserve the exact sampled nodes only when
-        // a forward content revision is the sole loss of freshness.
-        if (page === evidence && now.windowRevision > evidence.windowRevision &&
-            capture.sampledStatus?.copy(windowRevision = now.windowRevision) == now &&
-            now.rejection() == null
-        ) {
-            return AccessibilityReadResult.Partial(
-                evidence.copy(
-                    partialReason = ReadRejection.STALE,
-                    windowRevisionAtDeliveryCheck = now.windowRevision,
-                    queryStage = "PAGE_DELIVERY_CONTENT_CHANGED"
-                ),
-                ReadRejection.STALE, queryStage = "PAGE_DELIVERY_CONTENT_CHANGED"
-            )
-        }
-        // Scope/topology loss, explicit invalidation, replacement, and failed
-        // ownership resolution are not ordinary content changes.
-        return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        // The legacy consumer still requires its accepted identity. The source
+        // alone classifies actual scope/content delivery; it never sees that identity.
+        if (page !== evidence) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        return pageSamples.validateDelivery(result, capture.sampledStatus, now)
     }
 
     private fun validatePartialDeliveryLocked(
@@ -1050,16 +1037,7 @@ class PublicRuntimeImpl(
         if (!currentRun(capture.generation)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
         val now = accessibility.status()
         reconcileLocked(now)
-        now.rejection()?.let { return AccessibilityReadResult.Rejected(it) }
-        // Content revision alone does not invalidate a detached partial fact.
-        // The sampled platform scope and topology must still match.
-        if (capture.sampledStatus?.copy(windowRevision = now.windowRevision) != now)
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
-
-        // Preserve the original read limitation and capture interval independently
-        // of a later content revision. No current-use permission follows from this.
-        return if (result.value.windowRevisionAtDeliveryCheck == now.windowRevision) result
-        else result.copy(value = result.value.copy(windowRevisionAtDeliveryCheck = now.windowRevision))
+        return pageSamples.validateDelivery(result, capture.sampledStatus, now)
     }
 
     private fun capturePageOnce(
