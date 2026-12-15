@@ -8,6 +8,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class AccessibilityEventDispatcherTest {
     private fun event(sequence: Long, type: Int = 32, window: Int = 4) =
@@ -276,4 +278,132 @@ class AccessibilityEventDispatcherTest {
             checkNotNull(replacement).close()
         } finally { release.countDown(); dispatcher.close() }
     }
+
+    private fun factStatus(revision: Long = 1L) = AccessibilityStatus(
+        AccessibilityAuthorization.GRANTED, true, true, 0,
+        AccessibilityTarget("target.app"), 1, 1, true, revision, 1)
+
+    private fun factPage(status: AccessibilityStatus, version: Long): PageSnapshot {
+        val window = WindowSnapshot(4, "target.app", 1, ScreenBounds(0, 0, 720, 1600), true, true)
+        val nodes = NodeSnapshot(null, null, null, null, window.bounds, true, false, emptyList(), false)
+        return PageSnapshot(window, nodes, version, 100, status, status)
+    }
+
+    @Test fun factsUseOneSampleForIndependentObserversAndRefreshOnRevision() {
+        val dispatcher = AccessibilityEventDispatcher()
+        val status = AtomicReference(factStatus())
+        val reads = AtomicInteger()
+        val first = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val second = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        fun request() = dispatcher.requestFact(status::get, {
+            AccessibilityReadResult.Success(factPage(status.get(), reads.incrementAndGet().toLong()))
+        }, { true })
+        dispatcher.open()
+        try {
+            request()
+            assertEquals(0, reads.get())
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { first.add(it) }))
+            request()
+            val a = checkNotNull(first.poll(3, TimeUnit.SECONDS))
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { second.add(it) }))
+            request()
+            assertSame(a, second.poll(3, TimeUnit.SECONDS))
+            assertEquals(1, reads.get())
+            status.set(factStatus(2))
+            request()
+            val b = checkNotNull(first.poll(3, TimeUnit.SECONDS))
+            assertSame(b, second.poll(3, TimeUnit.SECONDS))
+            assertEquals(2, reads.get())
+            assertEquals(2L, (b as AccessibilityReadResult.Success).value.version)
+        } finally { dispatcher.close() }
+    }
+
+    @Test fun factBusyWaitsForPhysicalAvailabilityAndKeepsNewestDemand() {
+        val dispatcher = AccessibilityEventDispatcher()
+        val status = AtomicReference(factStatus())
+        val reads = AtomicInteger()
+        val idle = AtomicBoolean(false)
+        val received = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        fun request() = dispatcher.requestFact(status::get, {
+            reads.incrementAndGet()
+            if (!idle.get()) AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+            else AccessibilityReadResult.Success(factPage(status.get(), 1))
+        }, idle::get)
+        dispatcher.open()
+        try {
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { received.add(it) }))
+            request()
+            assertEquals(ReadRejection.BUSY,
+                (received.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Rejected).reason)
+            status.set(factStatus(2))
+            request()
+            status.set(factStatus(3))
+            request()
+            assertEquals(1, reads.get())
+            idle.set(true)
+            dispatcher.observationAvailable()
+            val page = (received.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Success).value
+            assertEquals(3L, page.finishedStatus.windowRevision)
+            assertEquals(2, reads.get())
+        } finally { dispatcher.close() }
+    }
+
+    @Test fun queuedFactCannotRemainValidAfterRevisionChanges() {
+        val dispatcher = AccessibilityEventDispatcher()
+        val status = AtomicReference(factStatus())
+        val reads = AtomicInteger()
+        val firstEntered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val fast = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val slow = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        fun request() = dispatcher.requestFact(status::get, {
+            AccessibilityReadResult.Success(factPage(status.get(), reads.incrementAndGet().toLong()))
+        }, { true })
+        dispatcher.open()
+        try {
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver {
+                if (firstEntered.count > 0) { firstEntered.countDown(); await(release) }
+                else slow.add(it)
+            }))
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { fast.add(it) }))
+            request()
+            await(firstEntered)
+            checkNotNull(fast.poll(3, TimeUnit.SECONDS))
+            status.set(factStatus(2))
+            request()
+            checkNotNull(fast.poll(3, TimeUnit.SECONDS))
+            status.set(factStatus(3))
+            release.countDown()
+            assertEquals(ReadRejection.STALE,
+                (slow.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Rejected).reason)
+        } finally { release.countDown(); dispatcher.close() }
+    }
+
+    @Test fun closedFactSubscriptionCannotPublishIntoNewSourceEpoch() {
+        val dispatcher = AccessibilityEventDispatcher()
+        val status = AtomicReference(factStatus())
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val old = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val next = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        dispatcher.open()
+        try {
+            val subscription = checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { old.add(it) }))
+            dispatcher.requestFact(status::get, {
+                started.countDown(); await(release)
+                AccessibilityReadResult.Success(factPage(status.get(), 1))
+            }, { true })
+            await(started)
+            subscription.close()
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { next.add(it) }))
+            dispatcher.requestFact(status::get, {
+                AccessibilityReadResult.Success(factPage(status.get(), 2))
+            }, { true })
+            release.countDown()
+            val page = (next.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Success).value
+            assertEquals(2L, page.version)
+            assertTrue(old.isEmpty())
+        } finally { release.countDown(); dispatcher.close() }
+    }
+
 }

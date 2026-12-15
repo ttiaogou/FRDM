@@ -4,7 +4,15 @@ import android.view.accessibility.AccessibilityEvent
 import com.freedom.accessibility.api.AccessibilityObserver
 import com.freedom.accessibility.api.EventDeliveryStats
 import com.freedom.accessibility.api.NormalizedAccessibilityEvent
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.AccessibilityStatus
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.accessibility.api.PageFactObserver
+import com.freedom.accessibility.api.ReadRejection
 import java.util.ArrayDeque
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * One bounded mailbox and one serial worker per subscription. No consumer is called on the
@@ -20,15 +28,35 @@ internal class AccessibilityEventDispatcher(
         require(capacity > 0 && maxSubscribers > 0 && duplicateWindowMillis >= 0)
     }
 
+    private sealed interface Delivery
+
     private data class Pending(
         val event: NormalizedAccessibilityEvent,
         val isCurrent: () -> Boolean
+    ) : Delivery
+
+    private class FactDelivery(
+        val result: AccessibilityReadResult<PageSnapshot>,
+        val scope: AccessibilityStatus,
+        val status: () -> AccessibilityStatus
+    ) : Delivery {
+        fun currentResult(): AccessibilityReadResult<PageSnapshot> =
+            if (scope == status()) result else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+    }
+
+    private data class FactRequest(
+        val epoch: Long,
+        val status: () -> AccessibilityStatus,
+        val read: () -> AccessibilityReadResult<PageSnapshot>,
+        val observationIdle: () -> Boolean
     )
 
     private class Slot(
-        val observer: AccessibilityObserver
+        val observer: AccessibilityObserver? = null,
+        val factObserver: PageFactObserver? = null
     ) {
-        val queue = ArrayDeque<Pending>()
+        val queue = ArrayDeque<Delivery>()
+        var lastOfferedFact: FactDelivery? = null
         var closed = false
         lateinit var worker: Thread
     }
@@ -51,15 +79,126 @@ internal class AccessibilityEventDispatcher(
     private var staleDiscarded = 0L
     private var observerFailures = 0L
 
+    // One physical fact producer, one replaceable request, one current result.
+    // The existing subscriber workers isolate consumers; no business/task state here.
+    private var factEpoch = 0L
+    private var factPending: FactRequest? = null
+    private var factBlocked = false
+    private var factScheduled = false
+    private var latestFact: FactDelivery? = null
+    private val factWorker = ThreadPoolExecutor(0, 1, 1L, TimeUnit.SECONDS,
+        ArrayBlockingQueue<Runnable>(1)) { task ->
+        Thread(task, "freedom-accessibility-facts").apply { isDaemon = true }
+    }
+
+    private fun hasFactSubscribersLocked() = accepting && slots.any { !it.closed && it.factObserver != null }
+
+    fun hasFactSubscribers(): Boolean = synchronized(lock) { hasFactSubscribersLocked() }
+
+    private fun resetFactsLocked() {
+        factEpoch++
+        factPending = null
+        factBlocked = false
+        latestFact = null
+        slots.forEach { it.lastOfferedFact = null }
+    }
+
+    /** Signals demand from the platform source, never from a business query loop. */
+    fun requestFact(
+        status: () -> AccessibilityStatus,
+        read: () -> AccessibilityReadResult<PageSnapshot>,
+        observationIdle: () -> Boolean
+    ) = synchronized(lock) {
+        if (!hasFactSubscribersLocked()) return@synchronized
+        factPending = FactRequest(factEpoch, status, read, observationIdle)
+        scheduleFactLocked()
+    }
+
+    /** The actual observation lane releases its physical occupation. Not a timer or retry queue. */
+    fun observationAvailable() = synchronized(lock) {
+        if (factBlocked) {
+            factBlocked = false
+            scheduleFactLocked()
+        }
+    }
+
+    private fun scheduleFactLocked() {
+        if (factScheduled || factBlocked || factPending == null || !hasFactSubscribersLocked()) return
+        factScheduled = true
+        factWorker.execute(::produceFacts)
+    }
+
+    private fun offerFactLocked(fact: FactDelivery) {
+        for (slot in slots) {
+            if (slot.closed || slot.factObserver == null || slot.lastOfferedFact === fact) continue
+            slot.lastOfferedFact = fact
+            slot.queue.clear()
+            slot.queue.addLast(fact)
+        }
+        lock.notifyAll()
+    }
+
+    private fun produceFacts() {
+        while (true) {
+            val request = synchronized(lock) {
+                if (factBlocked || !hasFactSubscribersLocked() || factPending == null) {
+                    factScheduled = false
+                    return
+                }
+                checkNotNull(factPending).also { factPending = null }
+            }
+            val before = request.status()
+            val retained = synchronized(lock) {
+                latestFact?.takeIf { request.epoch == factEpoch && it.scope == before }
+            }
+            if (retained != null) {
+                synchronized(lock) {
+                    if (request.epoch == factEpoch && hasFactSubscribersLocked()) offerFactLocked(retained)
+                }
+                continue
+            }
+            val read = try { request.read() }
+                catch (_: RuntimeException) { AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR) }
+            val after = request.status()
+            val page = when (read) {
+                is AccessibilityReadResult.Success -> read.value
+                is AccessibilityReadResult.Partial -> read.value
+                is AccessibilityReadResult.Rejected -> null
+            }
+            val usable = page?.isCurrent(after) == true
+            val result = if (page != null && !usable || page == null && before != after)
+                AccessibilityReadResult.Rejected(ReadRejection.STALE) else read
+            val delivery = FactDelivery(result, after, request.status)
+            val busy = read is AccessibilityReadResult.Rejected && read.reason == ReadRejection.BUSY
+            synchronized(lock) {
+                if (request.epoch == factEpoch && hasFactSubscribersLocked()) {
+                    latestFact = delivery.takeIf { usable }
+                    offerFactLocked(delivery)
+                    if (busy) {
+                        // Preserve only the newest demand. Resume on actual lane drain,
+                        // including the race where it drained before BUSY was processed.
+                        if (factPending == null) factPending = request
+                        factBlocked = true
+                    }
+                }
+            }
+            if (busy && request.observationIdle()) observationAvailable()
+        }
+    }
+
     fun open() =
         synchronized(lock) {
             accepting = true
         }
 
-    fun subscribe(observer: AccessibilityObserver): AutoCloseable? =
+    fun subscribe(observer: AccessibilityObserver): AutoCloseable? = subscribe(Slot(observer = observer))
+
+    fun subscribePageFacts(observer: PageFactObserver): AutoCloseable? =
+        subscribe(Slot(factObserver = observer))
+
+    private fun subscribe(slot: Slot): AutoCloseable? =
         synchronized(lock) {
             if (!accepting || slots.size >= maxSubscribers) return@synchronized null
-            val slot = Slot(observer)
             slot.worker = Thread({ drain(slot) }, "freedom-accessibility-subscriber").apply { isDaemon = true }
             slots.add(slot)
             try {
@@ -76,6 +215,8 @@ internal class AccessibilityEventDispatcher(
             if (!slot.closed) {
                 slot.closed = true
                 slot.queue.clear()
+                slot.lastOfferedFact = null
+                if (slot.factObserver != null && !hasFactSubscribersLocked()) resetFactsLocked()
                 lock.notifyAll()
                 slot.worker.interrupt()
             }
@@ -90,6 +231,7 @@ internal class AccessibilityEventDispatcher(
 
     fun discardPending() =
         synchronized(lock) {
+            resetFactsLocked()
             for (slot in slots) {
                 staleDiscarded += slot.queue.size.toLong()
                 slot.queue.clear()
@@ -116,8 +258,8 @@ internal class AccessibilityEventDispatcher(
             val content = isContent(event)
             val previousDrops = overflowContent + overflowWindow
             for (slot in slots) {
-                if (slot.closed) continue
-                val pending = slot.queue.peekLast()?.event
+                if (slot.closed || slot.observer == null) continue
+                val pending = (slot.queue.peekLast() as? Pending)?.event
                 if (content && pending != null && isContent(pending) &&
                     key(pending) == key(event) &&
                     event.eventTimeMillis - pending.eventTimeMillis in 0..duplicateWindowMillis
@@ -131,7 +273,7 @@ internal class AccessibilityEventDispatcher(
                     val iterator = slot.queue.iterator()
                     var evicted = false
                     while (iterator.hasNext()) {
-                        if (isContent(iterator.next().event)) {
+                        if (isContent((iterator.next() as Pending).event)) {
                             iterator.remove()
                             overflowContent++
                             evicted = true
@@ -163,17 +305,26 @@ internal class AccessibilityEventDispatcher(
                     if (slot.closed) null else slot.queue.removeFirst()
                 } ?: return
                 try {
-                    if (synchronized(lock) { slot.closed } || !next.isCurrent()) {
+                    if (synchronized(lock) { slot.closed }) {
+                        synchronized(lock) { staleDiscarded++ }
+                        continue
+                    }
+                    if (next is FactDelivery) {
+                        checkNotNull(slot.factObserver).onFact(next.currentResult())
+                        continue
+                    }
+                    val pending = next as Pending
+                    if (!pending.isCurrent()) {
                         synchronized(lock) { staleDiscarded++ }
                         continue
                     }
                     // Keep topology delivery intact. Only annotate indistinguishable adjacent
                     // invalidation notifications after the previous delivery actually succeeded.
-                    val event = next.event
+                    val event = pending.event
                     val repeated = event.invalidationOnly && previous?.copy(
                         sequence = event.sequence, windowRevision = event.windowRevision
                     ) == event
-                    slot.observer.onEvent(if (repeated) event.copy(repeatedObservation = true) else event)
+                    checkNotNull(slot.observer).onEvent(if (repeated) event.copy(repeatedObservation = true) else event)
                     previous = event
                 } catch (_: Exception) {
                     previous = null
@@ -187,6 +338,8 @@ internal class AccessibilityEventDispatcher(
                 slot.closed = true
                 slot.queue.clear()
                 slots.remove(slot)
+                slot.lastOfferedFact = null
+                if (slot.factObserver != null && !hasFactSubscribersLocked()) resetFactsLocked()
                 lock.notifyAll()
             }
         }

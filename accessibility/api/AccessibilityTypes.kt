@@ -330,6 +330,12 @@ interface AccessibilityObserver {
     fun onEvent(event: NormalizedAccessibilityEvent)
 }
 
+/** Passive current-page facts; unavailable/partial evidence retains its actual meaning.
+ * Delivery is off-main. Consumers must still check currentness at use. */
+fun interface PageFactObserver {
+    fun onFact(result: AccessibilityReadResult<PageSnapshot>)
+}
+
 /** Detached target selected from a fresh authorized page; no live node is retained. */
 data class EditorTarget(
     val viewId: String,
@@ -406,6 +412,11 @@ interface AccessibilityClient {
     fun status(): AccessibilityStatus
 
     fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable>
+
+    /** First sample and subsequent changes, without consumer-initiated collection.
+     * Closing ends this subscription; no historical page is replayed. */
+    fun subscribePageFacts(observer: PageFactObserver): AccessibilityReadResult<AutoCloseable> =
+        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
 
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
 

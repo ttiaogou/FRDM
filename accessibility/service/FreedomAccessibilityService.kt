@@ -19,11 +19,11 @@ import java.util.concurrent.atomic.AtomicLong
 class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         private val connection = AccessibilityConnection<FreedomAccessibilityService>()
-        private val queryAdmission = QueryAdmission()
         private val pageVersion = AtomicLong()
 
         // Process-wide capacity also covers retiring callbacks from a replaced service.
         private val dispatcher = AccessibilityEventDispatcher()
+        private val queryAdmission = QueryAdmission(onObservationAvailable = dispatcher::observationAvailable)
         private val diagnostics = AccessibilityDiagnostics()
 
         @Volatile private var gestureHostFactory: ((AccessibilityService, Long) -> AutoCloseable)? = null
@@ -131,7 +131,18 @@ class FreedomAccessibilityService : AccessibilityService() {
         } catch (_: RuntimeException) {
             // Configuration remains pending rather than reporting successful initialization.
             report(AccessibilityDiagnosticKind.CONFIGURATION_FAILED, ReadRejection.PLATFORM_ERROR)
+        } finally {
+            requestPageFact()
         }
+    }
+
+    private fun requestPageFact() {
+        if (connection.snapshot().owner !== this || !dispatcher.hasFactSubscribers()) return
+        val client = Client(this)
+        dispatcher.requestFact(client::status, {
+            if (connection.snapshot().owner === this) client.readPage(includeText = true)
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        }, queryAdmission::observationIdle)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -161,7 +172,10 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (classification == AccessibilityConnection.EventScope.REJECTED) {
             if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                 type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-            ) windowRevision.incrementAndGet()
+            ) {
+                windowRevision.incrementAndGet()
+                requestPageFact()
+            }
             return
         }
 
@@ -178,13 +192,17 @@ class FreedomAccessibilityService : AccessibilityService() {
         }?.let {
             report(AccessibilityDiagnosticKind.EVENT_OVERFLOW, stats = { it })
         }
+        requestPageFact()
     }
 
     override fun onInterrupt() {
         connection.interrupt(this)
         windowTopologyRevision.incrementAndGet()
         windowRevision.incrementAndGet()
-        if (connection.snapshot().owner === this) report(AccessibilityDiagnosticKind.INTERRUPTED)
+        if (connection.snapshot().owner === this) {
+            report(AccessibilityDiagnosticKind.INTERRUPTED)
+            requestPageFact()
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -250,13 +268,22 @@ class FreedomAccessibilityService : AccessibilityService() {
             return status()
         }
 
-        override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> {
+        override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+            subscribeChecked { dispatcher.subscribe(observer) }
+
+        override fun subscribePageFacts(observer: PageFactObserver): AccessibilityReadResult<AutoCloseable> {
+            val result = subscribeChecked { dispatcher.subscribePageFacts(observer) }
+            if (result is AccessibilityReadResult.Success) connection.snapshot().owner?.requestPageFact()
+            return result
+        }
+
+        private fun subscribeChecked(register: () -> AutoCloseable?): AccessibilityReadResult<AutoCloseable> {
             val scope = connection.snapshot()
             scope.rejection(authorization(context))?.let {
                 if (it != ReadRejection.NOT_CONFIGURED) return AccessibilityReadResult.Rejected(it)
             }
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
-            val subscription = dispatcher.subscribe(observer)
+            val subscription = register()
                 ?: return AccessibilityReadResult.Rejected(ReadRejection.SUBSCRIBER_LIMIT)
             val now = connection.snapshot()
             if (now.owner !== service ||

@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicReference
  * A caller deadline never releases an unfinished physical query or permits a retry queue. */
 internal class QueryAdmission(
     private val waitMillis: Long = 1500L,
-    private val clock: () -> Long = System::nanoTime
+    private val clock: () -> Long = System::nanoTime,
+    private val onObservationAvailable: () -> Unit = {}
 ) {
     private enum class WaitState { WAITING, TIMED_OUT, ABANDONED }
 
@@ -46,6 +47,12 @@ internal class QueryAdmission(
 
     init {
         require(waitMillis > 0)
+    }
+
+    fun observationIdle(): Boolean = observation.occupied.get() == null
+
+    private fun release(lane: QueryLane, invocation: BusinessQuery) {
+        if (lane.occupied.compareAndSet(invocation, null) && lane === observation) onObservationAvailable()
     }
 
     fun <T> run(
@@ -102,13 +109,13 @@ internal class QueryAdmission(
                 }
             } finally {
                 // Only this physical invocation can release its lane's slot.
-                lane.occupied.compareAndSet(invocation, null)
+                release(lane, invocation)
             }
         }
         try {
             lane.worker.execute(task)
         } catch (failure: RuntimeException) {
-            lane.occupied.compareAndSet(invocation, null)
+            release(lane, invocation)
             throw failure
         }
         return try {

@@ -15,7 +15,11 @@
         "canceledRunningObserverKeepsCapacityUntilItsWorkerExits",
         "observerExceptionIsCountedAndDoesNotEndDelivery",
         "noSubscriberHistoryAndConfigurationDiscardRemainBounded",
-        "retiringSubscriptionStillCountsAgainstCapacityAcrossReconnect"
+        "retiringSubscriptionStillCountsAgainstCapacityAcrossReconnect",
+        "factsUseOneSampleForIndependentObserversAndRefreshOnRevision",
+        "factBusyWaitsForPhysicalAvailabilityAndKeepsNewestDemand",
+        "queuedFactCannotRemainValidAfterRevisionChanges",
+        "closedFactSubscriptionCannotPublishIntoNewSourceEpoch"
       ]
     },
     {

@@ -298,6 +298,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         for path, source in (
             (home, "val access = AccessibilityAccess.client(context)"),
             (home, "val access: AccessibilityClient = client"),
+            (home, "val observer: PageFactObserver = receiver"),
             (home, "val nodes = access.nodeSnapshot(window)"),
             ("business/example/Bypass.kt", "val access = AccessibilityAccess.controls(context)"),
             ("transactions/Other.kt", "val access: AccessibilityControl = controls"),

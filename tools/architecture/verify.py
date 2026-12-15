@@ -128,7 +128,7 @@ def execution_public_symbols(path, source):
         "accessibility/api/AccessibilityTypes.kt": {"AccessibilityTarget", "AccessibilityAuthorization", "AccessibilityStatus",
             "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "PageSnapshot", "EventDeliveryStats",
             "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
-            "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
+            "AccessibilityObserver", "PageFactObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
             "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
             "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScreenshot", "AccessibilityFaultNodes"},
         "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
@@ -551,7 +551,7 @@ def accessibility_entrypoints(root, paths):
         transaction_consumer = path.startswith("transactions/") and not path.startswith("transactions/page/")
         if not path.startswith("accessibility/"):
             if path not in fact_consumers and not transaction_consumer:
-                assert not re.search(r"\bAccessibilityClient\b", source), f"Platform client role bypass: {path}"
+                assert not re.search(r"\b(?:AccessibilityClient|PageFactObserver)\b", source), f"Platform client role bypass: {path}"
             if path != APP_HOST and path not in controls:
                 assert not re.search(r"\bAccessibilityAccess\b", source), f"Platform factory bypass: {path}"
             if path not in controls:
@@ -660,7 +660,7 @@ def accessibility(root):
     api = code_without_comments((root / ACC_API).read_text(encoding="utf-8"))
     for name, allowed in {
         "AccessibilityControl": {"status", "setTarget", "accessibilitySettingsComponent", "accessibilitySettingsIntent"},
-        "AccessibilityClient": {"status", "subscribe", "eventStats", "activeWindow", "readPage", "nodeSnapshot",
+        "AccessibilityClient": {"status", "subscribe", "subscribePageFacts", "eventStats", "activeWindow", "readPage", "nodeSnapshot",
                                 "validateActionWindow", "accessEditor", "captureWindow"},
     }.items():
         match = re.search(r"\binterface\s+" + name + r"\s*\{([^{}]*)\}", api, re.S)

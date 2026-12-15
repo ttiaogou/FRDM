@@ -724,7 +724,8 @@ class AccessibilityQueryTest {
     }
 
     @Test fun deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult() {
-        val admission = QueryAdmission(waitMillis = 150)
+        val available = CountDownLatch(1)
+        val admission = QueryAdmission(waitMillis = 150, onObservationAvailable = { available.countDown() })
         val entered = CountDownLatch(1)
         val drain = CountDownLatch(1)
         val physicalEnded = CountDownLatch(1)
@@ -749,6 +750,8 @@ class AccessibilityQueryTest {
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
                 result.get())
             assertEquals(1L, physicalEnded.count)
+            assertEquals(1L, available.count)
+            assertFalse(admission.observationIdle())
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
                 queryStage = "TIMED_OUT_SLOT_OCCUPIED"),
                 admission.run<Int> { error("No second physical query") })
@@ -765,6 +768,8 @@ class AccessibilityQueryTest {
             caller.join(3000)
         }
         assertTrue(physicalEnded.await(3, TimeUnit.SECONDS))
+        assertTrue(available.await(3, TimeUnit.SECONDS))
+        assertTrue(admission.observationIdle())
         assertEquals(false, lateAllowed.get())
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
         var fresh: AccessibilityReadResult<Int>
