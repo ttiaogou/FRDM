@@ -57,7 +57,16 @@ internal class NearbyBrowseBusiness(
     private fun current(live: () -> Boolean, page: PageSnapshot) =
         active(live) && page.isCurrent(accessibility.status())
 
-    private fun readPage(): PageSnapshot? {
+    private fun factPage(fact: AccessibilityReadResult<PageSnapshot>): PageSnapshot? = when (fact) {
+        is AccessibilityReadResult.Success -> fact.value
+        is AccessibilityReadResult.Partial -> fact.value.takeIf {
+            it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
+        }
+        is AccessibilityReadResult.Rejected -> null
+    }
+
+    // Only explicit independent result/confirmation evidence uses physical sampling.
+    private fun readIndependentPage(): PageSnapshot? {
         val page = when (val read = accessibility.readPage(includeText = true)) {
             is AccessibilityReadResult.Success -> read.value
             is AccessibilityReadResult.Partial -> read.value.takeIf {
@@ -125,21 +134,33 @@ internal class NearbyBrowseBusiness(
         val lock = Any()
         val wake = ArrayBlockingQueue<Unit>(1)
         var worker: Thread? = null
-        var latest: PageSnapshot? = null
+        var latest: AccessibilityReadResult<PageSnapshot>? = null
         fun current() = enabled.get() && live()
 
         fun launchLocked() {
             if (!current() || worker != null) return
             val first = latest ?: return
             latest = null
-            if (!first.isCurrent(accessibility.status()) || admissionRejection(first) != null) return
+            val page = factPage(first) ?: return
+            if (!page.isCurrent(accessibility.status()) || admissionRejection(page) != null) return
             wake.clear()
             val next = Thread({
                 try {
-                    var entry: PageSnapshot? = first
+                    var observed = first
                     while (current()) {
-                        val candidate = entry
-                        if (candidate != null) {
+                        synchronized(lock) {
+                            latest?.let { observed = it; latest = null }
+                        }
+                        if (observed is AccessibilityReadResult.Rejected &&
+                            (observed as AccessibilityReadResult.Rejected).let {
+                                it.reason == ReadRejection.NOT_TARGET && it.queryStage == "ROOT_IDENTITY"
+                            } && scope != null) {
+                            stopRound("ROUND_DEFERRED")
+                            break
+                        }
+                        val entry = factPage(observed)
+                        if (scope == null) {
+                            val candidate = entry ?: break
                             if (!candidate.isCurrent(accessibility.status())) break
                             // A prior cancelled physical action must actually drain.
                             // Waiting here never requests nodes or admits a new task.
@@ -150,7 +171,6 @@ internal class NearbyBrowseBusiness(
                         }
                         readDeferred = false
                         val delay = execute(entry, ::current)
-                        entry = null
                         if (!current() || scope == null) break
                         if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
                         else if (readDeferred) wake.poll(500L, TimeUnit.MILLISECONDS)
@@ -178,14 +198,7 @@ internal class NearbyBrowseBusiness(
         val result = accessibility.subscribePageFacts(PageFactObserver { fact ->
             synchronized(lock) {
                 if (!current()) return@synchronized
-                latest = when (fact) {
-                    is AccessibilityReadResult.Success -> fact.value
-                    is AccessibilityReadResult.Partial -> fact.value.takeIf {
-                        it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() &&
-                            it.sampledRevisionsUnchanged
-                    }
-                    is AccessibilityReadResult.Rejected -> null
-                }
+                latest = fact
                 if (worker == null) launchLocked() else wake.offer(Unit)
             }
         })
@@ -221,7 +234,7 @@ internal class NearbyBrowseBusiness(
                 report("ROUND_STARTED")
                 deadline = clock() + random.nextLong(600L, 801L) * 1_000L
             }
-            val next = drive(live, first)
+            val next = drive(live, first ?: entry)
             if (scope != null && !active(live)) stopRound()
             return if (scope != null) next ?: 500L else null
         } catch (_: InterruptedException) {
@@ -258,8 +271,12 @@ internal class NearbyBrowseBusiness(
             return random.nextLong(500, 701)
         }
 
-        if (endingAction != null) return finish(live)
-        val page = first ?: currentList(live) ?: return null
+        if (endingAction != null) return finish(live, first)
+        val supplied = first?.takeIf { current(live, it) }
+        val action = swipe ?: closing
+        val needsProof = action != null && action.status != null && actionConsumer.isDrained() &&
+            (supplied == null || supplied.version <= action.version)
+        val page = (if (needsProof) currentList(live) else supplied) ?: return null
         val scope = NearbyPage.listScope(page) ?: run {
             if (NearbyPage.dynamicSelected(page) || page.partialReason == null) {
                 stopRound("ROUND_DEFERRED")
@@ -297,7 +314,7 @@ internal class NearbyBrowseBusiness(
         // Only an unresolved physical action or an active child delays the original deadline.
         if (clock() >= deadline) {
             preferProfile = false
-            return finish(live)
+            return finish(live, page)
         }
 
         val close = ad?.close
@@ -347,9 +364,13 @@ internal class NearbyBrowseBusiness(
         return random.nextLong(500, 701)
     }
 
-    private fun finish(live: () -> Boolean): Long? {
+    private fun finish(live: () -> Boolean, supplied: PageSnapshot?): Long? {
         if (!active(live) || !actionConsumer.isDrained()) return null
-        val page = currentList(live) ?: return null
+        val current = supplied?.takeIf { current(live, it) }
+        val pending = endingAction
+        val needsProof = pending != null && pending.status != null &&
+            (current == null || current.version <= pending.version)
+        val page = (if (needsProof) currentList(live) else current) ?: return null
         endingAction?.let { action ->
             val status = action.status ?: return null
             if (page.version <= action.version) return null
@@ -386,5 +407,5 @@ internal class NearbyBrowseBusiness(
     }
 
     private fun currentList(live: () -> Boolean): PageSnapshot? =
-        readPage()?.takeIf { current(live, it) }
+        readIndependentPage()?.takeIf { current(live, it) }
 }

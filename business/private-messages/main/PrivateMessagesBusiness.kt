@@ -155,6 +155,10 @@ internal class Traversal {
         return true
     }
 
+    fun needsConfirmation(page: PageSnapshot?): Boolean = mark?.let {
+        page == null || page.version <= it.version || page.capturedAtMillis - it.millis < 500L
+    } == true
+
     fun reposition() {
         phase = Phase.SEEK_READ_BOUNDARY
         resetCoverage()
@@ -322,21 +326,33 @@ internal class PrivateMessagesBusiness(
         val lock = Any()
         val wake = ArrayBlockingQueue<Unit>(1)
         var worker: Thread? = null
-        var latest: PageSnapshot? = null
+        var latest: AccessibilityReadResult<PageSnapshot>? = null
         fun current() = enabled.get() && live()
 
         fun launchLocked() {
             if (!current() || worker != null) return
             val first = latest ?: return
             latest = null
-            if (!first.isCurrent(accessibility.status()) || admissionRejection(first) != null) return
+            val page = factPage(first) ?: return
+            if (!page.isCurrent(accessibility.status()) || admissionRejection(page) != null) return
             wake.clear()
             val next = Thread({
                 try {
-                    var entry: PageSnapshot? = first
+                    var observed = first
                     while (current()) {
-                        val candidate = entry
-                        if (candidate != null) {
+                        synchronized(lock) {
+                            latest?.let { observed = it; latest = null }
+                        }
+                        if (observed is AccessibilityReadResult.Rejected &&
+                            (observed as AccessibilityReadResult.Rejected).let {
+                                it.reason == ReadRejection.NOT_TARGET && it.queryStage == "ROOT_IDENTITY"
+                            } && round != null) {
+                            stopRound("ROUND_DEFERRED")
+                            break
+                        }
+                        val entry = factPage(observed)
+                        if (round == null) {
+                            val candidate = entry ?: break
                             if (!candidate.isCurrent(accessibility.status())) break
                             // A prior cancelled physical action must actually drain.
                             // Waiting here never requests nodes or admits a new task.
@@ -347,7 +363,6 @@ internal class PrivateMessagesBusiness(
                         }
                         readDeferred = false
                         val delay = execute(entry, ::current)
-                        entry = null
                         if (!current() || round == null) break
                         if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
                         else if (readDeferred) wake.poll(500L, TimeUnit.MILLISECONDS)
@@ -375,14 +390,7 @@ internal class PrivateMessagesBusiness(
         val result = accessibility.subscribePageFacts(PageFactObserver { fact ->
             synchronized(lock) {
                 if (!current()) return@synchronized
-                latest = when (fact) {
-                    is AccessibilityReadResult.Success -> fact.value
-                    is AccessibilityReadResult.Partial -> fact.value.takeIf {
-                        it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() &&
-                            it.sampledRevisionsUnchanged
-                    }
-                    is AccessibilityReadResult.Rejected -> null
-                }
+                latest = fact
                 if (worker == null) launchLocked() else wake.offer(Unit)
             }
         })
@@ -426,7 +434,7 @@ internal class PrivateMessagesBusiness(
                 traversal = Traversal()
                 return if (drive(live, first)) 500L else if (round != null) 500L else 30_000L
             }
-            val again = drive(live)
+            val again = drive(live, entry)
             if (!active(live) && round != null) stopRound()
             return if (again || round != null) 500L else if (completed != null) 30_000L else null
         } finally {
@@ -449,7 +457,16 @@ internal class PrivateMessagesBusiness(
     private fun current(live: () -> Boolean, page: PageSnapshot) =
         active(live) && page.isCurrent(accessibility.status())
 
-    private fun readPage(): PageSnapshot? {
+    private fun factPage(fact: AccessibilityReadResult<PageSnapshot>): PageSnapshot? = when (fact) {
+        is AccessibilityReadResult.Success -> fact.value
+        is AccessibilityReadResult.Partial -> fact.value.takeIf {
+            it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
+        }
+        is AccessibilityReadResult.Rejected -> null
+    }
+
+    // Only explicit independent result/confirmation evidence uses physical sampling.
+    private fun readIndependentPage(): PageSnapshot? {
         val page = when (val read = accessibility.readPage(includeText = true)) {
             is AccessibilityReadResult.Success -> read.value
             is AccessibilityReadResult.Partial -> read.value.takeIf {
@@ -517,6 +534,10 @@ internal class PrivateMessagesBusiness(
         val status: GestureStatus? get() = action.status
         private var unchangedVersion: Long? = null
         private var unchangedAt = 0L
+
+        fun needsConfirmation(page: PageSnapshot?): Boolean =
+            page == null || page.version <= pageVersion ||
+                unchangedVersion?.let { page.version <= it || page.capturedAtMillis - unchangedAt < 500L } == true
 
         /** Called after the exact physical request drains and a fresh page is read. */
         fun check(inbox: Inbox): Decision? {
@@ -618,7 +639,7 @@ internal class PrivateMessagesBusiness(
                 }
                 val receipt = checkNotNull(visiting.receipt)
                 if (!active(live)) return false
-                val page = readPage()
+                val page = readIndependentPage()
                 if (page == null || !Inbox.matches(page) || !current(live, page)) {
                     if (!receipt.returnedToParent || page != null && current(live, page) && page.partialReason == null) {
                         // No inbox proof: defer this round and retain the durable visit.
@@ -640,7 +661,12 @@ internal class PrivateMessagesBusiness(
                 return true
             }
 
-            val page = first ?: readPage() ?: return false
+            val supplied = first?.takeIf { current(live, it) }
+            val scroll = pending
+            val needsProof = if (scroll != null)
+                scroll.status != null && actionConsumer.isDrained() && scroll.needsConfirmation(supplied)
+            else traversal.needsConfirmation(supplied)
+            val page = (if (needsProof) readIndependentPage() else supplied) ?: return false
             if (!current(live, page)) return false
             val inbox = list(page) ?: run {
                 // A known other tab is a real departure, not a partial or unknown tree.

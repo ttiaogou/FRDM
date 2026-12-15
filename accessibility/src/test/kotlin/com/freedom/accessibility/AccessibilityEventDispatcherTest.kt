@@ -406,4 +406,32 @@ class AccessibilityEventDispatcherTest {
         } finally { release.countDown(); dispatcher.close() }
     }
 
+    @Test fun independentCurrentReadReplacesOlderFactWithoutAnotherPhysicalSample() {
+        val dispatcher = AccessibilityEventDispatcher()
+        val status = AtomicReference(factStatus())
+        val received = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val reads = AtomicInteger()
+        fun request() = dispatcher.requestFact(status::get, {
+            reads.incrementAndGet()
+            AccessibilityReadResult.Success(factPage(status.get(), 1))
+        }, { true })
+        dispatcher.open()
+        try {
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { received.add(it) }))
+            request()
+            assertEquals(1L, (received.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Success).value.version)
+            val epoch = checkNotNull(dispatcher.readEpoch())
+            val fresh = AccessibilityReadResult.Success(factPage(status.get(), 3))
+            dispatcher.publishRead(epoch, fresh, status::get)
+            assertSame(fresh, received.poll(3, TimeUnit.SECONDS))
+            dispatcher.publishRead(epoch, AccessibilityReadResult.Success(factPage(status.get(), 2)), status::get)
+            val next = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { next.add(it) }))
+            request()
+            assertSame(fresh, next.poll(3, TimeUnit.SECONDS))
+            assertEquals(1, reads.get())
+            assertTrue(received.isEmpty())
+        } finally { dispatcher.close() }
+    }
+
 }

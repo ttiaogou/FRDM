@@ -55,11 +55,13 @@ class NearbyPageTest {
     private class NearbyHarness(private val page: () -> PageSnapshot,
                                 val requests: MutableList<GestureIntentRequest>) {
         private val listeners = mutableMapOf<String, GestureListener>()
+        var reads = 0
         val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> page().finishedStatus
                 "readPage" -> page().let { p ->
+                    reads++
                     p.partialReason?.let { AccessibilityReadResult.Partial(p, it) }
                         ?: AccessibilityReadResult.Success(p)
                 }
@@ -369,7 +371,9 @@ class NearbyPageTest {
         business.execute(snapshot) { true }
         check(grants == 0 && requests.size == 1)
         host.drained(close.id)
+        val readsBefore = host.reads
         business.execute(snapshot) { true }
+        check(host.reads == readsBefore) // Supplied post-action version is sufficient.
         check(grants == 1 && requests.size == 1)
         check(facts == listOf("NEARBY_AD_STILL_PRESENT_AFTER_CLOSE"))
         check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))

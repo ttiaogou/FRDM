@@ -332,7 +332,7 @@ class DynamicFeedTest {
         check(h.reads == 0) // Entry is supplied; no physical read to discover it.
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
         val first = business.advance(h.live, h.page) as ListStep.Selected
-        check(h.reads == 1)
+        check(h.reads == 0) // Scheduled decision consumes the supplied fact.
         check(first.card.slot == 2)
         check(first.shape == checkNotNull(DynamicFeed.read(first.page)).shape)
         check(!business.acceptReturned(h.live, first, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false), h.page))
@@ -362,6 +362,10 @@ class DynamicFeedTest {
             if (reason == "ROUND_COMPLETE") completed++
         }
         var refresh: (() -> PageSnapshot)? = null
+        fun fact(): PageSnapshot {
+            refresh?.invoke()?.let { page = it }
+            return page
+        }
         var reads = 0
         var onSubmit: ((GestureIntentRequest) -> Unit)? = null
         private val listeners = mutableMapOf<String, GestureListener>()
@@ -460,7 +464,9 @@ class DynamicFeedTest {
         h.page = snapshot(root, 2, 2_000)
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs
         // No changed geometry or second stable snapshot is needed for a new legal slot.
+        val readsBefore = h.reads
         check(business.advance(h.live, h.page) is ListStep.Selected)
+        check(h.reads == readsBefore)
         check(h.requests.size == 1 && h.completed == 0)
     }
 
@@ -698,12 +704,12 @@ class DynamicFeedTest {
             h.receipt(request.id, GestureStatus.COMPLETED)
         }
         // A successful physical receipt without arrival must not release the root.
-        business.execute(h.page, h.live)
+        business.execute(h.fact(), h.live)
         check(h.requests.size == 1 && h.completed == 0)
         check(!DynamicFeed.nearbySelected(h.page))
         nearby = true
         h.page = checkNotNull(h.refresh).invoke()
-        business.execute(h.page, h.live)
+        business.execute(h.fact(), h.live)
         check(h.completed == 1 && h.requests.size == 1)
         check(business.admissionRejection(h.page) != null)
         check(business.admissionRejection(snapshot(root)) == null)
@@ -779,14 +785,14 @@ class DynamicFeedTest {
             })
         check(business.admissionRejection(snapshot(fixture("video"))) != null)
         check(business.admissionRejection(first) == null)
-        business.execute(h.page, h.live)
+        business.execute(h.fact(), h.live)
         check(childCalls == 0)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
         selectionStart = counted.traversals
-        business.execute(h.page, h.live)
+        business.execute(h.fact(), h.live)
         check(inVideo && childCalls == 1 && h.completed == 0)
         h.now = 1_000L + plan.totalMs + 60_000L
-        repeat(32) { if (h.completed == 0) business.execute(h.page, h.live) }
+        repeat(32) { if (h.completed == 0) business.execute(h.fact(), h.live) }
         check(h.completed == 1 && childCalls == 1 && returns == 1 && taps == 2 && navigationTaps == 1)
         check(business.admissionRejection(h.page) == "DYNAMIC_HOME_UNCONFIRMED")
     }

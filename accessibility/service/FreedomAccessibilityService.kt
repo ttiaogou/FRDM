@@ -140,7 +140,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (connection.snapshot().owner !== this || !dispatcher.hasFactSubscribers()) return
         val client = Client(this)
         dispatcher.requestFact(client::status, {
-            if (connection.snapshot().owner === this) client.readPage(includeText = true)
+            if (connection.snapshot().owner === this) client.capturePage(includeText = true)
             else AccessibilityReadResult.Rejected(ReadRejection.STALE)
         }, queryAdmission::observationIdle)
     }
@@ -419,6 +419,13 @@ class FreedomAccessibilityService : AccessibilityService() {
             read(topologyOnly = true, queryOperation = QueryOperation.ACTIVE_WINDOW) { it.activeWindow() }
 
         override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
+            val epoch = if (includeText) dispatcher.readEpoch() else null
+            val result = capturePage(includeText)
+            if (epoch != null) dispatcher.publishRead(epoch, result, ::status)
+            return result
+        }
+
+        fun capturePage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
             val before = status()
             var window: WindowSnapshot? = null
             var version = 0L

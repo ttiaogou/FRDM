@@ -355,23 +355,24 @@ class GreetingListTest {
         var released: GreetingRoundOutcome? = null
         val saved get() = data.saved
         private val live = { released == null }
+        private fun nextFact(): PageSnapshot {
+            sequence++
+            val root = if (!arrived) screens[index] else messagesPage().let {
+                if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
+                    "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
+                    null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
+                    enabled = false))
+            }
+            val current = status()
+            evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600,
+                sampledStatus = current, finishedStatus = current)
+            return evidence
+        }
         private val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> status()
-                "readPage" -> {
-                    sequence++
-                    val root = if (!arrived) screens[index] else messagesPage().let {
-                        if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
-                            "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
-                            null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
-                            enabled = false))
-                    }
-                    val current = status()
-                    evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600,
-                        sampledStatus = current, finishedStatus = current)
-                    AccessibilityReadResult.Success(evidence)
-                }
+                "readPage" -> AccessibilityReadResult.Success(nextFact())
                 "validateActionWindow" -> AccessibilityReadResult.Success(null)
                 else -> error("Unexpected greeting platform call: ${method.name}")
             }
@@ -459,7 +460,7 @@ class GreetingListTest {
             }
         }
 
-        fun step() { check(released == null); business.execute(evidence, live) }
+        fun step() { check(released == null); business.execute(nextFact(), live) }
 
         fun run() {
             check(business.admissionRejection(evidence) == null)

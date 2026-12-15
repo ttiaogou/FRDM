@@ -40,6 +40,11 @@ internal class AccessibilityEventDispatcher(
         val scope: AccessibilityStatus,
         val status: () -> AccessibilityStatus
     ) : Delivery {
+        val version: Long? get() = when (result) {
+            is AccessibilityReadResult.Success -> result.value.version
+            is AccessibilityReadResult.Partial -> result.value.version
+            is AccessibilityReadResult.Rejected -> null
+        }
         fun currentResult(): AccessibilityReadResult<PageSnapshot> =
             if (scope == status()) result else AccessibilityReadResult.Rejected(ReadRejection.STALE)
     }
@@ -138,6 +143,31 @@ internal class AccessibilityEventDispatcher(
         lock.notifyAll()
     }
 
+    // Independently required full-text reads are also actual facts. Publish through
+    // the same source rather than leaving its subscribers on an older sample.
+    fun readEpoch(): Long? = synchronized(lock) {
+        factEpoch.takeIf { hasFactSubscribersLocked() }
+    }
+
+    fun publishRead(epoch: Long, result: AccessibilityReadResult<PageSnapshot>,
+                    status: () -> AccessibilityStatus) {
+        val page = when (result) {
+            is AccessibilityReadResult.Success -> result.value
+            is AccessibilityReadResult.Partial -> result.value
+            is AccessibilityReadResult.Rejected -> return
+        }
+        val now = status()
+        if (!page.isCurrent(now)) return
+        synchronized(lock) {
+            if (epoch != factEpoch || !hasFactSubscribersLocked()) return@synchronized
+            val old = latestFact
+            if (old?.version?.let { it >= page.version } == true) return@synchronized
+            val delivery = FactDelivery(result, now, status)
+            latestFact = delivery
+            offerFactLocked(delivery)
+        }
+    }
+
     private fun produceFacts() {
         while (true) {
             val request = synchronized(lock) {
@@ -153,7 +183,8 @@ internal class AccessibilityEventDispatcher(
             }
             if (retained != null) {
                 synchronized(lock) {
-                    if (request.epoch == factEpoch && hasFactSubscribersLocked()) offerFactLocked(retained)
+                    if (request.epoch == factEpoch && hasFactSubscribersLocked() && latestFact === retained)
+                        offerFactLocked(retained)
                 }
                 continue
             }
@@ -172,9 +203,14 @@ internal class AccessibilityEventDispatcher(
             val busy = read is AccessibilityReadResult.Rejected && read.reason == ReadRejection.BUSY
             synchronized(lock) {
                 if (request.epoch == factEpoch && hasFactSubscribersLocked()) {
-                    latestFact = delivery.takeIf { usable }
-                    offerFactLocked(delivery)
-                    if (busy) {
+                    val old = latestFact
+                    val newer = old != null && old.scope == after &&
+                        (page == null || (old.version ?: -1L) >= page.version)
+                    if (!newer) {
+                        latestFact = delivery.takeIf { usable }
+                        offerFactLocked(delivery)
+                    }
+                    if (busy && !newer) {
                         // Preserve only the newest demand. Resume on actual lane drain,
                         // including the race where it drained before BUSY was processed.
                         if (factPending == null) factPending = request

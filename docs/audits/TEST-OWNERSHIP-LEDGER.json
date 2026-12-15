@@ -19,7 +19,8 @@
         "factsUseOneSampleForIndependentObserversAndRefreshOnRevision",
         "factBusyWaitsForPhysicalAvailabilityAndKeepsNewestDemand",
         "queuedFactCannotRemainValidAfterRevisionChanges",
-        "closedFactSubscriptionCannotPublishIntoNewSourceEpoch"
+        "closedFactSubscriptionCannotPublishIntoNewSourceEpoch",
+        "independentCurrentReadReplacesOlderFactWithoutAnotherPhysicalSample"
       ]
     },
     {

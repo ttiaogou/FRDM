@@ -77,7 +77,16 @@ internal class DynamicBrowsingBusiness(
     private fun current(live: () -> Boolean, page: PageSnapshot) =
         active(live) && page.isCurrent(accessibility.status())
 
-    private fun readPage(): PageSnapshot? {
+    private fun factPage(fact: AccessibilityReadResult<PageSnapshot>): PageSnapshot? = when (fact) {
+        is AccessibilityReadResult.Success -> fact.value
+        is AccessibilityReadResult.Partial -> fact.value.takeIf {
+            it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
+        }
+        is AccessibilityReadResult.Rejected -> null
+    }
+
+    // Only explicit independent result/confirmation evidence uses physical sampling.
+    private fun readIndependentPage(): PageSnapshot? {
         val page = when (val read = accessibility.readPage(includeText = true)) {
             is AccessibilityReadResult.Success -> read.value
             is AccessibilityReadResult.Partial -> read.value.takeIf {
@@ -139,7 +148,11 @@ internal class DynamicBrowsingBusiness(
     }
 
     internal fun advance(live: () -> Boolean, entry: PageSnapshot? = null): ListStep {
-        val page = (if (scope == null) entry else readPage()) ?: return ListStep.Waiting
+        val supplied = entry?.takeIf { it.isCurrent(accessibility.status()) }
+        val action = pending
+        val needsProof = scope != null && action != null && action.action.status != null &&
+            actionConsumer.isDrained() && (supplied == null || supplied.version <= action.version)
+        val page = (if (needsProof) readIndependentPage() else supplied) ?: return ListStep.Waiting
         return advancePage(live, page)
     }
 
@@ -258,21 +271,33 @@ internal class DynamicBrowsingBusiness(
         val lock = Any()
         val wake = ArrayBlockingQueue<Unit>(1)
         var worker: Thread? = null
-        var latest: PageSnapshot? = null
+        var latest: AccessibilityReadResult<PageSnapshot>? = null
         fun current() = enabled.get() && live()
 
         fun launchLocked() {
             if (!current() || worker != null) return
             val first = latest ?: return
             latest = null
-            if (!first.isCurrent(accessibility.status()) || admissionRejection(first) != null) return
+            val page = factPage(first) ?: return
+            if (!page.isCurrent(accessibility.status()) || admissionRejection(page) != null) return
             wake.clear()
             val next = Thread({
                 try {
-                    var entry: PageSnapshot? = first
+                    var observed = first
                     while (current()) {
-                        val candidate = entry
-                        if (candidate != null) {
+                        synchronized(lock) {
+                            latest?.let { observed = it; latest = null }
+                        }
+                        if (observed is AccessibilityReadResult.Rejected &&
+                            (observed as AccessibilityReadResult.Rejected).let {
+                                it.reason == ReadRejection.NOT_TARGET && it.queryStage == "ROOT_IDENTITY"
+                            } && scope != null) {
+                            stopRound("ROUND_DEFERRED")
+                            break
+                        }
+                        val entry = factPage(observed)
+                        if (scope == null) {
+                            val candidate = entry ?: break
                             if (!candidate.isCurrent(accessibility.status())) break
                             // A prior cancelled physical action must actually drain.
                             // Waiting here never requests nodes or admits a new task.
@@ -283,7 +308,6 @@ internal class DynamicBrowsingBusiness(
                         }
                         readDeferred = false
                         val delay = execute(entry, ::current)
-                        entry = null
                         if (!current() || scope == null) break
                         if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
                         else if (readDeferred) wake.poll(500L, TimeUnit.MILLISECONDS)
@@ -311,14 +335,7 @@ internal class DynamicBrowsingBusiness(
         val result = accessibility.subscribePageFacts(PageFactObserver { fact ->
             synchronized(lock) {
                 if (!current()) return@synchronized
-                latest = when (fact) {
-                    is AccessibilityReadResult.Success -> fact.value
-                    is AccessibilityReadResult.Partial -> fact.value.takeIf {
-                        it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() &&
-                            it.sampledRevisionsUnchanged
-                    }
-                    is AccessibilityReadResult.Rejected -> null
-                }
+                latest = fact
                 if (worker == null) launchLocked() else wake.offer(Unit)
             }
         })
@@ -357,7 +374,7 @@ internal class DynamicBrowsingBusiness(
                     stopRound("ROUND_DEFERRED")
                     return null
                 }
-                val page = readPage() ?: return 500L
+                val page = readIndependentPage() ?: return 500L
                 if (!acceptReturned(live, visiting.chosen, result, page)) {
                     if (current(live, page) && page.partialReason == null && !DynamicFeed.matches(page)) {
                         stopRound("ROUND_DEFERRED")
