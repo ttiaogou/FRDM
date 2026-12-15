@@ -418,6 +418,7 @@ class GreetingListTest {
         }
         val business = ReceivedGreetingsBusiness(platform, gesture, data, { settings },
             { _, entry, request -> child(entry, request) },
+            factClock = { evidence.capturedAtMillis },
             observe = { reason, _, _ ->
                 if (reason == "ROUND_COMPLETE" || reason == "ROUND_DEFERRED") {
                     check(arrived && returnActionId != null)
@@ -729,6 +730,17 @@ class GreetingListTest {
         val unrelated = first.copy(nodes = NodeSnapshot("android.widget.FrameLayout", null, null, null,
             first.window.bounds, true, false, emptyList(), false))
         check(business.admissionRejection(unrelated) != null)
+        // Missing entry evidence is not departure; a selected foreign root is.
+        check(!business.departureConfirmed(unrelated))
+        val otherTab = NodeSnapshot("android.widget.FrameLayout",
+            "com.immomo.momo:id/maintab_layout_nearby", null, null, first.window.bounds,
+            true, false, emptyList(), false, selected = true)
+        val rootNav = NodeSnapshot("android.widget.FrameLayout",
+            "com.immomo.momo:id/maintab_bottom_container", null, null, first.window.bounds,
+            true, false, listOf(otherTab), false)
+        check(business.departureConfirmed(first.copy(nodes = rootNav)))
+        check(!business.departureConfirmed(first.copy(nodes = rootNav,
+            finishedStatus = first.finishedStatus.copy(windowRevision = first.finishedStatus.windowRevision + 1))))
         val subscription = business.start { true }
         try {
             receiver.onFact(AccessibilityReadResult.Success(unrelated))

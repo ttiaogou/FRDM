@@ -1291,7 +1291,7 @@ class DynamicReadingTest {
                 return page.partialReason?.let { AccessibilityReadResult.Partial(page, it) } ?: AccessibilityReadResult.Success(page)
             }
             override fun status() = state
-            override fun requirePageFact(afterVersion: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
+            override fun requirePageFact(afterVersion: Long, notBeforeMillis: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
             override fun subscribe(observer: com.freedom.accessibility.api.AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
             override fun eventStats(): AccessibilityReadResult<com.freedom.accessibility.api.EventDeliveryStats> = error("not used")

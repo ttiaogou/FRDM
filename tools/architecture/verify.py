@@ -183,12 +183,13 @@ def execution_public_symbols(path, source):
         "business/received-greetings/main/GreetingConfiguration.kt": {"GreetingSetting", "GreetingSettings", "GreetingConfiguration"},
         "business/received-greetings/main/ReceivedGreetingsBusiness.kt": {"createReceivedGreetingsBusiness"},
         "transactions/page/MessageInbox.kt": {"messageInboxWorkspace"},
+        "transactions/page/PageTree.kt": {"selectedMainTab"},
         "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
         "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt": {"createDynamicBrowsingBusiness"},
         "business/nearby-browse/main/NearbyBrowseBusiness.kt": {"createNearbyBrowseBusiness"},
         "transactions/action/TransactionAction.kt": {"ActionStep", "TransactionAction"},
         "transactions/navigation/Navigation.kt": {"ComponentReturn", "createComponentReturn"},
-        "transactions/profile/ProfileTransaction.kt": {"ProfileVisitTransaction", "createProfileVisitTransaction"},
+        "transactions/profile/ProfileTransaction.kt": {"ProfileVisitTransaction", "createProfileVisitTransaction", "profilePagePresent"},
         "transactions/conversation/ConversationTransaction.kt": {"ConversationEntry", "ConversationOutcome", "ConversationResult",
                                                                   "ConversationTransaction", "createConversationTransaction"},
         "transactions/message/MessageTransaction.kt": {"ConversationProof", "MessageTarget", "MessageMode", "MessageRequest",
@@ -1141,7 +1142,8 @@ def private_messages_boundary(root):
                 "com.freedom.conversation.api.", "com.freedom.transactions.conversation.",
                 "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.page.messageInboxWorkspace" or (
                     path.name == "PrivateMessagesBusiness.kt" and imp in {
-                        "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction"
+                        "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction",
+                        "com.freedom.transactions.page.selectedMainTab"
                     }), f"Private messages implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
     assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
@@ -1317,7 +1319,8 @@ def dynamic_browsing_boundary(root):
                     "com.freedom.transactions.navigation.createComponentReturn"
                 } or imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrPluginException"} or (
                     path.name == "DynamicBrowsingBusiness.kt" and imp in {
-                        "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction"
+                        "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction",
+                        "com.freedom.transactions.page.selectedMainTab"
                     }), f"Dynamic browsing implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
         # Actual dynamic text capture belongs to the shared transaction, not the list.
@@ -1374,7 +1377,7 @@ def received_greetings_boundary(root, paths):
             assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
         else:
             assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
-                       or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.page.messageInboxWorkspace",
+                       or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.page.messageInboxWorkspace", "com.freedom.transactions.page.selectedMainTab",
                                 "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction",
                                 "android.os.Looper", "java.util.concurrent.atomic.AtomicBoolean",
                                 "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"} for i in imports), "Greeting main business dependency"
@@ -1412,7 +1415,7 @@ def nearby_browse_boundary(root):
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imported in re.findall(r"^import\s+([\w.]+)", source, re.M):
             assert imported.startswith(("com.freedom.accessibility.api.",
-                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction", "java.util.UUID", "kotlin.random.Random", "android.os.Looper", "java.util.concurrent.atomic.AtomicBoolean", "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"})), f"Nearby dependency bypass: {path}: {imported}"
+                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "com.freedom.transactions.profile.profilePagePresent", "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction", "com.freedom.transactions.page.selectedMainTab", "java.util.UUID", "kotlin.random.Random", "android.os.Looper", "java.util.concurrent.atomic.AtomicBoolean", "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"})), f"Nearby dependency bypass: {path}: {imported}"
         if path.name == "NearbyPage.kt":
             assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
     assert (module / "test/NearbyPageTest.kt").is_file(), "Missing nearby admission protection"

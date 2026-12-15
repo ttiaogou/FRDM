@@ -18,6 +18,7 @@ import com.freedom.accessibility.api.*
 import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
+import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.conversation.ConversationResult
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.UUID
@@ -320,13 +321,24 @@ internal class PrivateMessagesBusiness(
     private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
     private val busy = AtomicBoolean(false)
     private var requestedAfter = -1L
+    private var requestedNotBefore = -1L
     private var roundIdentity: String? = null
     @Volatile private var completed: CompletedInbox? = null
     @Volatile private var round: AccessibilityStatus? = null
 
+    /** Positive departure, not absence of an entry or a child-page fingerprint. */
+    internal fun departureConfirmed(page: PageSnapshot): Boolean {
+        if (!page.isCurrent(accessibility.status())) return false
+        if (selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true) return true
+        var reason = ""
+        Inbox.matches(page) { reason = it }
+        return reason == "INBOX_OTHER_TAB_CONFIRMED"
+    }
+
     /** Passive entry facts; only a matching, current fact can start a local task worker. */
     fun start(live: () -> Boolean): AutoCloseable {
         val enabled = AtomicBoolean(true)
+        val departed = AtomicBoolean(false)
         val lock = Any()
         val wake = ArrayBlockingQueue<Unit>(1)
         var worker: Thread? = null
@@ -340,6 +352,7 @@ internal class PrivateMessagesBusiness(
             val page = factPage(first) ?: return
             if (!page.isCurrent(accessibility.status()) || admissionRejection(page) != null) return
             wake.clear()
+            departed.set(false)
             val next = Thread({
                 try {
                     var observed = first
@@ -347,10 +360,7 @@ internal class PrivateMessagesBusiness(
                         synchronized(lock) {
                             latest?.let { observed = it; latest = null }
                         }
-                        if (observed is AccessibilityReadResult.Rejected &&
-                            (observed as AccessibilityReadResult.Rejected).let {
-                                it.reason == ReadRejection.NOT_TARGET && it.queryStage == "ROOT_IDENTITY"
-                            } && round != null) {
+                        if (departed.get()) {
                             stopRound("ROUND_DEFERRED")
                             break
                         }
@@ -365,10 +375,17 @@ internal class PrivateMessagesBusiness(
                                 continue
                             }
                         }
-                        val delay = execute(entry, ::current)
+                        val delay = execute(entry) { current() && !departed.get() }
                         if (!current() || round == null) break
-                        if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
-                        else wake.take()
+                        if (delay != null) {
+                            // Preserve the original business due time. Only a confirmed
+                            // departure (or user stop) interrupts the local timed wait.
+                            val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))
+                            while (current() && !departed.get()) {
+                                val left = due - System.nanoTime()
+                                if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
+                            }
+                        } else if (!departed.get()) wake.take()
                     }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -376,7 +393,9 @@ internal class PrivateMessagesBusiness(
                     report("BUSINESS_WORKER_EXCEPTION", FactNature.FAULT)
                 } finally {
                     try {
-                        if (round != null) execute { false }
+                        if (round != null) {
+                            if (departed.get()) stopRound("ROUND_DEFERRED") else execute { false }
+                        }
                     } finally {
                         synchronized(lock) {
                             worker = null
@@ -393,6 +412,15 @@ internal class PrivateMessagesBusiness(
             synchronized(lock) {
                 if (!current()) return@synchronized
                 latest = fact
+                val departure = (round != null || completed != null) && when (fact) {
+                    is AccessibilityReadResult.Rejected ->
+                        fact.reason == ReadRejection.NOT_TARGET && fact.queryStage == "ROOT_IDENTITY"
+                    else -> factPage(fact)?.let(::departureConfirmed) == true
+                }
+                if (departure) {
+                    completed = null
+                    if (round != null) departed.set(true)
+                }
                 if (worker == null) launchLocked() else wake.offer(Unit)
             }
         })
@@ -431,6 +459,7 @@ internal class PrivateMessagesBusiness(
                 val rejection = admissionRejection(first)
                 if (rejection != null) return if (rejection == "ADMISSION_IDLE") 30_000L else null
                 requestedAfter = -1L
+                requestedNotBefore = -1L
                 round = first.finishedStatus
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED")
@@ -470,10 +499,11 @@ internal class PrivateMessagesBusiness(
 
     // Express only a missing version. The source owns collection and delivers
     // through the existing subscription; the same checkpoint cannot poll it.
-    private fun requireFact(afterVersion: Long) {
-        if (afterVersion <= requestedAfter) return
-        requestedAfter = afterVersion
-        accessibility.requirePageFact(afterVersion)
+    private fun requireFact(afterVersion: Long, notBeforeMillis: Long = -1L) {
+        if (afterVersion <= requestedAfter && notBeforeMillis <= requestedNotBefore) return
+        requestedAfter = maxOf(requestedAfter, afterVersion)
+        requestedNotBefore = maxOf(requestedNotBefore, notBeforeMillis)
+        accessibility.requirePageFact(requestedAfter, requestedNotBefore)
     }
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
@@ -529,7 +559,7 @@ internal class PrivateMessagesBusiness(
         private var unchangedAt = 0L
 
         fun needsConfirmation(page: PageSnapshot?): Boolean =
-            page == null || page.version <= pageVersion ||
+            page == null || !action.hasResultFact(page, pageVersion) ||
                 unchangedVersion?.let { page.version <= it || page.capturedAtMillis - unchangedAt < 500L } == true
 
         fun confirmationAfter(page: PageSnapshot?): Long? {
@@ -540,7 +570,7 @@ internal class PrivateMessagesBusiness(
         /** Called after the exact physical request drains and a fresh page is read. */
         fun check(inbox: Inbox): Decision? {
             val page = inbox.page
-            if (page.version <= pageVersion) return Decision.Wait("SCROLL_RESULT_PENDING")
+            if (!action.hasResultFact(page, pageVersion)) return Decision.Wait("SCROLL_RESULT_PENDING")
             val edge = if (direction == VerticalSwipeDirection.UP) inbox.bottom else inbox.top
             if (status == GestureStatus.NOT_DISPATCHED || position != inbox.position || edge) return null
             if (unchangedVersion == null) {
@@ -629,6 +659,10 @@ internal class PrivateMessagesBusiness(
         try {
             if (!active(live)) return false
             val visiting = flight
+            if (visiting != null && first?.let(::departureConfirmed) == true) {
+                stopRound("ROUND_DEFERRED")
+                return false
+            }
             if (visiting != null) {
                 if (visiting.receipt == null) {
                     val result = visiting.child.execute { active(live) }
@@ -643,7 +677,7 @@ internal class PrivateMessagesBusiness(
                     return false
                 }
                 if (page == null || !Inbox.matches(page) || !current(live, page)) {
-                    if (!receipt.returnedToParent || page != null && current(live, page) && page.partialReason == null) {
+                    if (!receipt.returnedToParent || page?.let(::departureConfirmed) == true) {
                         // No inbox proof: defer this round and retain the durable visit.
                         stopRound("ROUND_DEFERRED")
                     }
@@ -670,16 +704,13 @@ internal class PrivateMessagesBusiness(
             else traversal.needsConfirmation(supplied)
             if (needsProof) {
                 val after = if (scroll != null) scroll.confirmationAfter(supplied) else traversal.confirmationAfter(supplied)
-                after?.let(::requireFact)
+                after?.let { requireFact(it, scroll?.action?.resultNotBeforeMillis ?: -1L) }
                 return false
             }
             val page = supplied ?: return false
             if (!current(live, page)) return false
             val inbox = list(page) ?: run {
-                // A known other tab is a real departure, not a partial or unknown tree.
-                var reason = ""
-                Inbox.matches(page) { reason = it }
-                if (reason == "INBOX_OTHER_TAB_CONFIRMED" || page.partialReason == null && !Inbox.matches(page)) {
+                if (departureConfirmed(page)) {
                     stopRound("ROUND_DEFERRED")
                 }
                 return false

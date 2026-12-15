@@ -420,7 +420,7 @@ interface AccessibilityClient {
 
     /** Express a need for a newer actual fact. No synchronous read or result;
      * the existing source supplies it to subscribers, coalescing overlapping demand. */
-    fun requirePageFact(afterVersion: Long)
+    fun requirePageFact(afterVersion: Long, notBeforeMillis: Long = -1L)
 
     /** Consume the same supplied fact on a worker. Independent evidence additionally
      * requires a sample captured no earlier than this call, not a dispatch-time tree. */

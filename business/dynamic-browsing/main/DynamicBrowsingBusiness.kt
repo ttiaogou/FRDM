@@ -11,6 +11,7 @@ import com.freedom.accessibility.api.*
 import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
+import com.freedom.transactions.page.selectedMainTab
 import java.util.concurrent.atomic.AtomicBoolean
 import android.os.Looper
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
@@ -55,13 +56,15 @@ internal class DynamicBrowsingBusiness(
     private val observe: ((String, String, String?) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val createDetail: (String, (PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
-        { _, source, locate -> createDynamicDetailTransaction(accessibility, gesture, null, null, source, locate) }
+        { _, source, locate -> createDynamicDetailTransaction(accessibility, gesture, null, null, source, locate) },
+    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val busy = AtomicBoolean(false)
     private var requestedAfter = -1L
+    private var requestedNotBefore = -1L
     private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
-    private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
+    private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock)
 
     private fun usable(status: AccessibilityStatus) =
         status.authorization == AccessibilityAuthorization.GRANTED && status.bound &&
@@ -87,10 +90,11 @@ internal class DynamicBrowsingBusiness(
 
     // Express only a missing version. The source owns collection and delivers
     // through the existing subscription; the same checkpoint cannot poll it.
-    private fun requireFact(afterVersion: Long) {
-        if (afterVersion <= requestedAfter) return
-        requestedAfter = afterVersion
-        accessibility.requirePageFact(afterVersion)
+    private fun requireFact(afterVersion: Long, notBeforeMillis: Long = -1L) {
+        if (afterVersion <= requestedAfter && notBeforeMillis <= requestedNotBefore) return
+        requestedAfter = maxOf(requestedAfter, afterVersion)
+        requestedNotBefore = maxOf(requestedNotBefore, notBeforeMillis)
+        accessibility.requirePageFact(requestedAfter, requestedNotBefore)
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
@@ -100,7 +104,7 @@ internal class DynamicBrowsingBusiness(
     private var plan: ListReadingPlan? = null
     private var started = 0L
     private var index = 0
-    private var ending = false
+    @Volatile private var ending = false
     private var exitNavigation = createComponentReturn(accessibility, gesture, { roundIdentity }, observeAction)
     private var selection: ListStep.Selected? = null
 
@@ -140,9 +144,10 @@ internal class DynamicBrowsingBusiness(
         val supplied = entry?.takeIf { it.isCurrent(accessibility.status()) }
         val action = pending
         val needsProof = scope != null && action != null && action.action.status != null &&
-            actionConsumer.isDrained() && (supplied == null || supplied.version <= action.version)
+            actionConsumer.isDrained() && (supplied == null || !action.action.hasResultFact(supplied, action.version))
         if (needsProof) {
-            requireFact(checkNotNull(action).version)
+            val checkpoint = checkNotNull(action)
+            requireFact(maxOf(checkpoint.version, supplied?.version ?: -1L), checkpoint.action.resultNotBeforeMillis)
             return ListStep.Waiting
         }
         val page = supplied ?: return ListStep.Waiting
@@ -152,7 +157,7 @@ internal class DynamicBrowsingBusiness(
     private fun advancePage(live: () -> Boolean, page: PageSnapshot): ListStep {
         if (!live() || !page.isCurrent(accessibility.status())) return ListStep.Waiting
         val home = DynamicFeed.homeScope(page) ?: run {
-            if (scope != null && (DynamicFeed.nearbySelected(page) || page.partialReason == null)) {
+            if (scope != null && departureConfirmed(page)) {
                 stopRound("ROUND_DEFERRED")
             }
             return ListStep.Waiting
@@ -160,6 +165,7 @@ internal class DynamicBrowsingBusiness(
         if (scope == null) {
             if (!actionConsumer.isDrained() || admissionRejection(page) != null) return ListStep.Waiting
             requestedAfter = -1L
+            requestedNotBefore = -1L
             scope = page.finishedStatus
             roundIdentity = UUID.randomUUID().toString()
             report("ROUND_STARTED")
@@ -175,7 +181,7 @@ internal class DynamicBrowsingBusiness(
         val current = checkNotNull(plan)
         pending?.let { action ->
             val status = action.action.status ?: return ListStep.Waiting
-            if (!actionConsumer.isDrained() || page.version <= action.version) return ListStep.Waiting
+            if (!actionConsumer.isDrained() || !action.action.hasResultFact(page, action.version)) return ListStep.Waiting
             // A settled, dispatched action occupies its scheduled slot, not a successful
             // reading result. The next decision uses the current page, without requiring
             // movement or a second stable viewport observation of the previous action.
@@ -259,9 +265,18 @@ internal class DynamicBrowsingBusiness(
         return 500L
     }
 
+    /** Positive departure, not absence of an entry or a child-page fingerprint. */
+    internal fun departureConfirmed(page: PageSnapshot): Boolean {
+        if (!page.isCurrent(accessibility.status())) return false
+        if (DynamicFeed.nearbySelected(page)) return !ending
+        return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true ||
+            DynamicFeed.homeScope(page, "AI小陌") != null
+    }
+
     /** Passive entry facts; only a matching, current fact can start a local task worker. */
     fun start(live: () -> Boolean): AutoCloseable {
         val enabled = AtomicBoolean(true)
+        val departed = AtomicBoolean(false)
         val lock = Any()
         val wake = ArrayBlockingQueue<Unit>(1)
         var worker: Thread? = null
@@ -275,6 +290,7 @@ internal class DynamicBrowsingBusiness(
             val page = factPage(first) ?: return
             if (!page.isCurrent(accessibility.status()) || admissionRejection(page) != null) return
             wake.clear()
+            departed.set(false)
             val next = Thread({
                 try {
                     var observed = first
@@ -282,10 +298,7 @@ internal class DynamicBrowsingBusiness(
                         synchronized(lock) {
                             latest?.let { observed = it; latest = null }
                         }
-                        if (observed is AccessibilityReadResult.Rejected &&
-                            (observed as AccessibilityReadResult.Rejected).let {
-                                it.reason == ReadRejection.NOT_TARGET && it.queryStage == "ROOT_IDENTITY"
-                            } && scope != null) {
+                        if (departed.get()) {
                             stopRound("ROUND_DEFERRED")
                             break
                         }
@@ -300,10 +313,17 @@ internal class DynamicBrowsingBusiness(
                                 continue
                             }
                         }
-                        val delay = execute(entry, ::current)
+                        val delay = execute(entry) { current() && !departed.get() }
                         if (!current() || scope == null) break
-                        if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
-                        else wake.take()
+                        if (delay != null) {
+                            // Preserve the original business due time. Only a confirmed
+                            // departure (or user stop) interrupts the local timed wait.
+                            val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))
+                            while (current() && !departed.get()) {
+                                val left = due - System.nanoTime()
+                                if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
+                            }
+                        } else if (!departed.get()) wake.take()
                     }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -311,7 +331,9 @@ internal class DynamicBrowsingBusiness(
                     report("BUSINESS_WORKER_EXCEPTION", "FAULT")
                 } finally {
                     try {
-                        if (scope != null) execute { false }
+                        if (scope != null) {
+                            if (departed.get()) stopRound("ROUND_DEFERRED") else execute { false }
+                        }
                     } finally {
                         synchronized(lock) {
                             worker = null
@@ -328,6 +350,14 @@ internal class DynamicBrowsingBusiness(
             synchronized(lock) {
                 if (!current()) return@synchronized
                 latest = fact
+                val departure = (scope != null) && when (fact) {
+                    is AccessibilityReadResult.Rejected ->
+                        fact.reason == ReadRejection.NOT_TARGET && fact.queryStage == "ROOT_IDENTITY"
+                    else -> factPage(fact)?.let(::departureConfirmed) == true
+                }
+                if (departure) {
+                    if (scope != null) departed.set(true)
+                }
                 if (worker == null) launchLocked() else wake.offer(Unit)
             }
         })
@@ -355,6 +385,10 @@ internal class DynamicBrowsingBusiness(
             if (!usable(accessibility.status())) return null
             if (scope == null && !actionConsumer.isDrained()) return 500L
             val visiting = flight
+            if ((visiting != null || ending) && entry?.let(::departureConfirmed) == true) {
+                stopRound("ROUND_DEFERRED")
+                return null
+            }
             if (visiting != null) {
                 if (visiting.result == null) {
                     val step = visiting.child.execute { active(live) }
@@ -372,7 +406,7 @@ internal class DynamicBrowsingBusiness(
                     return 500L
                 }
                 if (!acceptReturned(live, visiting.chosen, result, page)) {
-                    if (current(live, page) && page.partialReason == null && !DynamicFeed.matches(page)) {
+                    if (departureConfirmed(page)) {
                         stopRound("ROUND_DEFERRED")
                         return null
                     }

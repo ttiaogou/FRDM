@@ -690,7 +690,7 @@ class PrivateMessagesBusinessTest {
         })
 
     private fun scrollReceipt(pending: PrivateMessagesBusiness.Pending, page: PageSnapshot,
-                              status: GestureStatus) {
+                              status: GestureStatus, drainedAt: Long = page.capturedAtMillis) {
         val platform = object : AccessibilityClient by unused(AccessibilityClient::class.java) {
             override fun status() = page.finishedStatus
         }
@@ -706,7 +706,7 @@ class PrivateMessagesBusinessTest {
             override fun cancel(id: String): Boolean = error("Unexpected cancel")
             override fun close() = Unit
         }
-        val action = TransactionAction(platform, gesture)
+        val action = TransactionAction(platform, gesture, factClock = { drainedAt })
         val request = GestureIntentRequest(pending.actionId,
             GestureIntent.VerticalSwipe(ScreenRect(0, 100, 400, 750), pending.direction, 520L),
             GestureExecutionContext(GestureCoordinateContext(0, 400, 800, 1f, 0)), "private-list-scroll")
@@ -726,6 +726,18 @@ class PrivateMessagesBusinessTest {
             pending.check(inbox(row(200), version = 3, time = 2400)))
         assertNull(pending.check(inbox(row(200, "已变化"), version = 4, time = 3000)))
         assertNull(pending.check(inbox(row(200), version = 4, time = 3000, forward = false)))
+    }
+
+    @Test fun newerVersionCapturedBeforePhysicalDrainCannotSettleScroll() {
+        val first = inbox(row(200), version = 1, time = 1000)
+        val pending = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
+        scrollReceipt(pending, first.page, GestureStatus.COMPLETED, drainedAt = 1800)
+        val beforeDrain = inbox(row(200, "已变化"), version = 2, time = 1600)
+        assertTrue(pending.needsConfirmation(beforeDrain.page))
+        assertEquals(Decision.Wait("SCROLL_RESULT_PENDING"), pending.check(beforeDrain))
+        val afterDrain = inbox(row(200, "已变化"), version = 3, time = 1900)
+        assertFalse(pending.needsConfirmation(afterDrain.page))
+        assertNull(pending.check(afterDrain))
     }
 
     @Test fun drainedScrollNoProgressConfirmsFaultOnlyForCompletedReceipt() {
@@ -779,6 +791,17 @@ class PrivateMessagesBusinessTest {
         val unrelated = first.copy(nodes = NodeSnapshot("android.widget.FrameLayout", null, null, null,
             first.window.bounds, true, false, emptyList(), false))
         check(business.admissionRejection(unrelated) != null)
+        // Missing entry evidence is not departure; a selected foreign root is.
+        check(!business.departureConfirmed(unrelated))
+        val otherTab = NodeSnapshot("android.widget.FrameLayout",
+            "com.immomo.momo:id/maintab_layout_nearby", null, null, first.window.bounds,
+            true, false, emptyList(), false, selected = true)
+        val rootNav = NodeSnapshot("android.widget.FrameLayout",
+            "com.immomo.momo:id/maintab_bottom_container", null, null, first.window.bounds,
+            true, false, listOf(otherTab), false)
+        check(business.departureConfirmed(first.copy(nodes = rootNav)))
+        check(!business.departureConfirmed(first.copy(nodes = rootNav,
+            finishedStatus = first.finishedStatus.copy(windowRevision = first.finishedStatus.windowRevision + 1))))
         val subscription = business.start { true }
         try {
             receiver.onFact(AccessibilityReadResult.Success(unrelated))

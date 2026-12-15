@@ -716,7 +716,8 @@
         "listAvatarBelongsToItsOwnCompleteSelectedRow",
         "drainedScrollNoProgressConfirmsFaultOnlyForCompletedReceipt",
         "successfulBatchYieldsRetainedVisitUntilNextRound",
-        "passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches"
+        "passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches",
+        "newerVersionCapturedBeforePhysicalDrainCannotSettleScroll"
       ]
     },
     {
@@ -759,7 +760,8 @@
         "incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires",
         "nearbyNavigationUsesCurrentUnobstructedTab",
         "selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget",
-        "passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches"
+        "passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches",
+        "unknownPageKeepsRoundButSelectedOtherCategoryEndsItAndFreshEntryRestarts"
       ]
     },
     {

@@ -358,7 +358,7 @@ class NearbyPageTest {
             }
         }, Random(1), { now }, observe = { reason, nature, _ ->
             if (nature == "ANOMALY") facts += reason
-        })
+        }, factClock = { snapshot.capturedAtMillis })
         business.execute(snapshot) { true }
         val close = requests.single()
         check(close.description == "nearby-ad-close" && close.intent is GestureIntent.Tap)
@@ -399,7 +399,7 @@ class NearbyPageTest {
             val requests = mutableListOf<GestureIntentRequest>()
             val host = NearbyHarness({ snapshot }, requests)
             val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No profile target") },
-                Random(42), { 0L })
+                Random(42), { 0L }, factClock = { snapshot.capturedAtMillis })
             business.execute(snapshot) { true }
             if (closeEnabled) {
                 val close = requests.single()
@@ -429,7 +429,7 @@ class NearbyPageTest {
             val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No visit after expiry") },
                 Random(42), { now }, observe = { reason, nature, _ ->
                     if (nature == "ANOMALY") facts += reason
-                })
+                }, factClock = { snapshot.capturedAtMillis })
             business.execute(snapshot) { true }
             val close = requests.single()
             now = 800_000L
@@ -508,7 +508,7 @@ class NearbyPageTest {
         }, Random(1), { now }, observe = { reason, nature, _ ->
             if (nature == "ANOMALY") endingFacts++
             if (reason.startsWith("ROUND_")) roundFacts += reason
-        })
+        }, factClock = { snapshot.capturedAtMillis })
         business.execute(snapshot) { true }
         val beforeVisitRequests = if (listEnabled) 1 else 0
         if (listEnabled) {
@@ -598,7 +598,7 @@ class NearbyPageTest {
         val seed = 42
         val budget = Random(seed).nextLong(600L, 801L) * 1_000L
         val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No valid profile target") },
-            Random(seed), { now })
+            Random(seed), { now }, factClock = { snapshot.capturedAtMillis })
         business.execute(snapshot) { true }
         check(requests.size == 1 && requests.last().intent is GestureIntent.VerticalSwipe)
         host.receipt(requests.last().id, GestureStatus.CANCELLED)
@@ -630,7 +630,7 @@ class NearbyPageTest {
         val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No new visit after deadline") },
             Random(seed), { now }, observe = { _, nature, _ ->
                 if (nature == "ANOMALY") facts++
-            })
+            }, factClock = { snapshot.capturedAtMillis })
         business.execute(snapshot) { true }
         now = budget - 1L
         business.execute(snapshot) { true }
@@ -798,6 +798,17 @@ class NearbyPageTest {
         val unrelated = first.copy(nodes = NodeSnapshot("android.widget.FrameLayout", null, null, null,
             first.window.bounds, true, false, emptyList(), false))
         check(business.admissionRejection(unrelated) != null)
+        // Missing entry evidence is not departure; a selected foreign root is.
+        check(!business.departureConfirmed(unrelated))
+        val otherTab = NodeSnapshot("android.widget.FrameLayout",
+            "com.immomo.momo:id/maintab_layout_chat", null, null, first.window.bounds,
+            true, false, emptyList(), false, selected = true)
+        val rootNav = NodeSnapshot("android.widget.FrameLayout",
+            "com.immomo.momo:id/maintab_bottom_container", null, null, first.window.bounds,
+            true, false, listOf(otherTab), false)
+        check(business.departureConfirmed(first.copy(nodes = rootNav)))
+        check(!business.departureConfirmed(first.copy(nodes = rootNav,
+            finishedStatus = first.finishedStatus.copy(windowRevision = first.finishedStatus.windowRevision + 1))))
         val subscription = business.start { true }
         try {
             receiver.onFact(AccessibilityReadResult.Success(unrelated))

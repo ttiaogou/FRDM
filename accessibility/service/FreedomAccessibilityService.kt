@@ -277,8 +277,8 @@ class FreedomAccessibilityService : AccessibilityService() {
             return result
         }
 
-        override fun requirePageFact(afterVersion: Long) {
-            connection.snapshot().owner?.requestPageFact(afterVersion)
+        override fun requirePageFact(afterVersion: Long, notBeforeMillis: Long) {
+            connection.snapshot().owner?.requestPageFact(afterVersion, notBeforeMillis)
         }
 
         override fun receivePageFact(afterVersion: Long, independent: Boolean): AccessibilityReadResult<PageSnapshot> {

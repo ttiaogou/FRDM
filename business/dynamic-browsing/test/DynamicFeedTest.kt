@@ -202,7 +202,7 @@ class DynamicFeedTest {
         val h = FeedHarness(missingBoth)
         val seed = seedFor(ListReadingAction.SWIPE)
         val swipePlan = homePlan(seed)
-        val scrollBusiness = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val scrollBusiness = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(scrollBusiness.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + swipePlan.actions.first().timing.startOffsetMs
         check(scrollBusiness.advance(h.live, h.page) == ListStep.Scrolling)
@@ -327,7 +327,7 @@ class DynamicFeedTest {
         val h = FeedHarness(snapshot(fixture("mixed-ad")))
         val seed = seedFor(ListReadingAction.CLICK, ListReadingAction.CLICK)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         check(h.reads == 0) // Entry is supplied; no physical read to discover it.
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
@@ -426,7 +426,7 @@ class DynamicFeedTest {
         val h = FeedHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.admissionRejection(h.page) == null)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
@@ -460,7 +460,7 @@ class DynamicFeedTest {
         val h = FeedHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
         check(business.advance(h.live, h.page) == ListStep.Scrolling)
@@ -481,7 +481,7 @@ class DynamicFeedTest {
         val h = FeedHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
         check(business.advance(h.live, h.page) == ListStep.Scrolling)
@@ -509,7 +509,7 @@ class DynamicFeedTest {
         val h = FeedHarness(snapshot(unavailable))
         val seed = seedFor(ListReadingAction.SWIPE)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
         check(business.advance(h.live, h.page) == ListStep.Waiting)
@@ -531,7 +531,7 @@ class DynamicFeedTest {
         val h = FeedHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
         val selected = business.advance(h.live, h.page) as ListStep.Selected
@@ -559,7 +559,7 @@ class DynamicFeedTest {
             check(feed.cards.isEmpty() && feed.scrollRegion != null)
             val seed = seedFor(ListReadingAction.CLICK, ListReadingAction.CLICK)
             val plan = homePlan(seed)
-            val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+            val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
             check(business.advance(h.live, h.page) == ListStep.Waiting)
             h.now = 1_000L + plan.actions.first().timing.startOffsetMs
             check(business.advance(h.live, h.page) == ListStep.Scrolling)
@@ -583,7 +583,7 @@ class DynamicFeedTest {
             } == true
         }
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.totalMs - 1500L
         // The due click is impossible; a swipe needs the original 1800ms allowance.
@@ -603,7 +603,7 @@ class DynamicFeedTest {
         check(initial.shape != final.shape && !initial.loading && !final.loading)
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
         check(business.advance(h.live, h.page) == ListStep.Scrolling)
@@ -637,7 +637,7 @@ class DynamicFeedTest {
         val h = FeedHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
         check(business.advance(h.live, h.page) == ListStep.Scrolling)
@@ -682,6 +682,29 @@ class DynamicFeedTest {
         check(!DynamicFeed.nearbySelected(snapshot(nearbyPage(root), partial = ReadRejection.BUDGET_NODES)))
     }
 
+    @Test fun unknownPageKeepsRoundButSelectedOtherCategoryEndsItAndFreshEntryRestarts() {
+        val root = fixture("feed")
+        val h = FeedHarness(snapshot(root))
+        val facts = mutableListOf<String>()
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now },
+            factClock = { h.page.capturedAtMillis }, random = Random(seedFor(ListReadingAction.SWIPE)),
+            observe = { reason, _, _ -> facts += reason })
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
+        check(facts == listOf("ROUND_STARTED"))
+        val unknown = NodeSnapshot("android.widget.FrameLayout", null, null, null,
+            h.page.window.bounds, true, false, emptyList(), false)
+        h.page = snapshot(unknown, 2, 1600)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
+        check(facts == listOf("ROUND_STARTED"))
+        h.page = snapshot(nearbyPage(root), 3, 2200)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
+        check(facts == listOf("ROUND_STARTED", "ROUND_DEFERRED"))
+        h.page = snapshot(root, 4, 2800)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
+        check(facts == listOf("ROUND_STARTED", "ROUND_DEFERRED", "ROUND_STARTED"))
+        check(h.requests.isEmpty())
+    }
+
     @Test fun completedVisitDoesNotImmediatelyReadmit() {
         val root = fixture("feed").transform {
             if (it.isList()) it.copyNode(children = emptyList(), enabled = false) else it
@@ -689,7 +712,7 @@ class DynamicFeedTest {
         val h = FeedHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed), observe = h.observe)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.page = snapshot(root, 2, 1_600)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
@@ -771,7 +794,7 @@ class DynamicFeedTest {
         val ocr = unused(OcrRecognition::class.java)
         val seed = seedFor(ListReadingAction.CLICK)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed),
+        val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, factClock = { h.page.capturedAtMillis }, random = Random(seed),
             observe = h.observe, createDetail = { _, source, locate ->
                 check(!inVideo)
                 check(counted.traversals - selectionStart == oneReadWalks)
@@ -833,6 +856,17 @@ class DynamicFeedTest {
         val unrelated = first.copy(nodes = NodeSnapshot("android.widget.FrameLayout", null, null, null,
             first.window.bounds, true, false, emptyList(), false))
         check(business.admissionRejection(unrelated) != null)
+        // Missing entry evidence is not departure; a selected foreign root is.
+        check(!business.departureConfirmed(unrelated))
+        val otherTab = NodeSnapshot("android.widget.FrameLayout",
+            "com.immomo.momo:id/maintab_layout_chat", null, null, first.window.bounds,
+            true, false, emptyList(), false, selected = true)
+        val rootNav = NodeSnapshot("android.widget.FrameLayout",
+            "com.immomo.momo:id/maintab_bottom_container", null, null, first.window.bounds,
+            true, false, listOf(otherTab), false)
+        check(business.departureConfirmed(first.copy(nodes = rootNav)))
+        check(!business.departureConfirmed(first.copy(nodes = rootNav,
+            finishedStatus = first.finishedStatus.copy(windowRevision = first.finishedStatus.windowRevision + 1))))
         val subscription = business.start { true }
         try {
             receiver.onFact(AccessibilityReadResult.Success(unrelated))

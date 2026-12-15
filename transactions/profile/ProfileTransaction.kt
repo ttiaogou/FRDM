@@ -60,6 +60,9 @@ private fun profileTextAvailable(tree: PageTree): Boolean =
             (it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE)
     }
 
+/** Read-only evidence that the current sample still shows a profile surface. */
+fun profilePagePresent(page: PageSnapshot): Boolean = profileShell(page, requireText = false) != null
+
 internal fun profileSurface(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? =
     profileShell(page, requireText = false)?.let { profileSurface(it, requireText) }
 

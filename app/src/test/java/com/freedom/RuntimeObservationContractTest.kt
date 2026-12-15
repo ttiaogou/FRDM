@@ -638,7 +638,7 @@ class RuntimeObservationContractTest {
                         }
                     }
                 }
-                override fun requirePageFact(afterVersion: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
+                override fun requirePageFact(afterVersion: Long, notBeforeMillis: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
                 override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                     AccessibilityReadResult.Success(AutoCloseable {})
                 override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")

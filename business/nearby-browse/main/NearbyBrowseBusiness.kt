@@ -4,6 +4,7 @@ import com.freedom.accessibility.api.*
 import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
+import com.freedom.transactions.page.selectedMainTab
 import java.util.concurrent.atomic.AtomicBoolean
 import android.os.Looper
 import com.freedom.core.accessibility.api.ScreenRect
@@ -13,6 +14,7 @@ import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.transactions.profile.ProfileVisitTransaction
+import com.freedom.transactions.profile.profilePagePresent
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -35,13 +37,15 @@ internal class NearbyBrowseBusiness(
     private val random: Random = Random.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val observe: ((String, String, String?) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
+    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val busy = AtomicBoolean(false)
     private var requestedAfter = -1L
+    private var requestedNotBefore = -1L
     private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
-    private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
+    private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock)
 
     private fun usable(status: AccessibilityStatus) =
         status.authorization == AccessibilityAuthorization.GRANTED && status.bound &&
@@ -67,10 +71,11 @@ internal class NearbyBrowseBusiness(
 
     // Express only a missing version. The source owns collection and delivers
     // through the existing subscription; the same checkpoint cannot poll it.
-    private fun requireFact(afterVersion: Long) {
-        if (afterVersion <= requestedAfter) return
-        requestedAfter = afterVersion
-        accessibility.requirePageFact(afterVersion)
+    private fun requireFact(afterVersion: Long, notBeforeMillis: Long = -1L) {
+        if (afterVersion <= requestedAfter && notBeforeMillis <= requestedNotBefore) return
+        requestedAfter = maxOf(requestedAfter, afterVersion)
+        requestedNotBefore = maxOf(requestedNotBefore, notBeforeMillis)
+        accessibility.requirePageFact(requestedAfter, requestedNotBefore)
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
@@ -86,7 +91,7 @@ internal class NearbyBrowseBusiness(
     }
 
     private var deadline = 0L
-    private var endingAction: PendingAction? = null
+    @Volatile private var endingAction: PendingAction? = null
     private var closing: PendingAction? = null
     private var closeAttempted = false
     private var swipe: PendingAction? = null
@@ -117,9 +122,17 @@ internal class NearbyBrowseBusiness(
         closeAttempted = false
     }
 
+    /** Positive departure, not absence of an entry or a child-page fingerprint. */
+    internal fun departureConfirmed(page: PageSnapshot): Boolean {
+        if (!page.isCurrent(accessibility.status())) return false
+        if (NearbyPage.dynamicSelected(page)) return endingAction == null
+        return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true || NearbyPage.otherCategorySelected(page)
+    }
+
     /** Passive entry facts; only a matching, current fact can start a local task worker. */
     fun start(live: () -> Boolean): AutoCloseable {
         val enabled = AtomicBoolean(true)
+        val departed = AtomicBoolean(false)
         val lock = Any()
         val wake = ArrayBlockingQueue<Unit>(1)
         var worker: Thread? = null
@@ -133,6 +146,7 @@ internal class NearbyBrowseBusiness(
             val page = factPage(first) ?: return
             if (!page.isCurrent(accessibility.status()) || admissionRejection(page) != null) return
             wake.clear()
+            departed.set(false)
             val next = Thread({
                 try {
                     var observed = first
@@ -140,10 +154,7 @@ internal class NearbyBrowseBusiness(
                         synchronized(lock) {
                             latest?.let { observed = it; latest = null }
                         }
-                        if (observed is AccessibilityReadResult.Rejected &&
-                            (observed as AccessibilityReadResult.Rejected).let {
-                                it.reason == ReadRejection.NOT_TARGET && it.queryStage == "ROOT_IDENTITY"
-                            } && scope != null) {
+                        if (departed.get()) {
                             stopRound("ROUND_DEFERRED")
                             break
                         }
@@ -158,10 +169,17 @@ internal class NearbyBrowseBusiness(
                                 continue
                             }
                         }
-                        val delay = execute(entry, ::current)
+                        val delay = execute(entry) { current() && !departed.get() }
                         if (!current() || scope == null) break
-                        if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
-                        else wake.take()
+                        if (delay != null) {
+                            // Preserve the original business due time. Only a confirmed
+                            // departure (or user stop) interrupts the local timed wait.
+                            val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))
+                            while (current() && !departed.get()) {
+                                val left = due - System.nanoTime()
+                                if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
+                            }
+                        } else if (!departed.get()) wake.take()
                     }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -169,7 +187,9 @@ internal class NearbyBrowseBusiness(
                     report("BUSINESS_WORKER_EXCEPTION", "FAULT")
                 } finally {
                     try {
-                        if (scope != null) execute { false }
+                        if (scope != null) {
+                            if (departed.get()) stopRound("ROUND_DEFERRED") else execute { false }
+                        }
                     } finally {
                         synchronized(lock) {
                             worker = null
@@ -186,6 +206,14 @@ internal class NearbyBrowseBusiness(
             synchronized(lock) {
                 if (!current()) return@synchronized
                 latest = fact
+                val departure = (scope != null) && when (fact) {
+                    is AccessibilityReadResult.Rejected ->
+                        fact.reason == ReadRejection.NOT_TARGET && fact.queryStage == "ROOT_IDENTITY"
+                    else -> factPage(fact)?.let(::departureConfirmed) == true
+                }
+                if (departure) {
+                    if (scope != null) departed.set(true)
+                }
                 if (worker == null) launchLocked() else wake.offer(Unit)
             }
         })
@@ -217,6 +245,7 @@ internal class NearbyBrowseBusiness(
                 first = entry?.takeIf { it.isCurrent(accessibility.status()) } ?: return null
                 if (admissionRejection(first) != null) return null
                 requestedAfter = -1L
+                requestedNotBefore = -1L
                 scope = first.finishedStatus
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED")
@@ -237,6 +266,10 @@ internal class NearbyBrowseBusiness(
     private fun drive(live: () -> Boolean, first: PageSnapshot?): Long? {
         if (!active(live)) return null
         val active = visit
+        if ((active != null || endingAction != null) && first?.let(::departureConfirmed) == true) {
+            stopRound("ROUND_DEFERRED")
+            return null
+        }
         if (active != null) {
             if (active.result == null) {
                 val result = active.child.execute { active(live) }
@@ -254,7 +287,7 @@ internal class NearbyBrowseBusiness(
                 return null
             }
             if (!NearbyPage.matches(page)) {
-                if (page.partialReason == null) { stopRound("ROUND_DEFERRED") }
+                if (departureConfirmed(page) || profilePagePresent(page)) { stopRound("ROUND_DEFERRED") }
                 return null
             }
             // A failed but actually returned child ends this visit, not the main business.
@@ -267,20 +300,21 @@ internal class NearbyBrowseBusiness(
         val supplied = first?.takeIf { current(live, it) }
         val action = swipe ?: closing
         val needsProof = action != null && action.status != null && actionConsumer.isDrained() &&
-            (supplied == null || supplied.version <= action.version)
+            (supplied == null || !action.action.hasResultFact(supplied, action.version))
         if (needsProof) {
-            requireFact(checkNotNull(action).version)
+            val checkpoint = checkNotNull(action)
+            requireFact(maxOf(checkpoint.version, supplied?.version ?: -1L), checkpoint.action.resultNotBeforeMillis)
             return null
         }
         val page = supplied ?: return null
         val scope = NearbyPage.listScope(page) ?: run {
-            if (NearbyPage.dynamicSelected(page) || page.partialReason == null) {
+            if (departureConfirmed(page)) {
                 stopRound("ROUND_DEFERRED")
             }
             return null
         }
         swipe?.let { action ->
-            if (action.status == null || !actionConsumer.isDrained() || page.version <= action.version) return null
+            if (action.status == null || !actionConsumer.isDrained() || !action.action.hasResultFact(page, action.version)) return null
             swipe = null
             // The attempt is settled, not necessarily dispatched or successful.
             // Re-evaluate current targets; no historical swipe result grants or denies a visit.
@@ -291,7 +325,7 @@ internal class NearbyBrowseBusiness(
         val ad = if (content != null) content.advertisement else scope.advertisement()
         closing?.let { action ->
             val status = action.status ?: return null
-            if (!actionConsumer.isDrained() || page.version <= action.version) return null
+            if (!actionConsumer.isDrained() || !action.action.hasResultFact(page, action.version)) return null
             closing = null
             when {
                 status == GestureStatus.NOT_DISPATCHED ->
@@ -365,15 +399,16 @@ internal class NearbyBrowseBusiness(
         val current = supplied?.takeIf { current(live, it) }
         val pending = endingAction
         val needsProof = pending != null && pending.status != null &&
-            (current == null || current.version <= pending.version)
+            (current == null || !pending.action.hasResultFact(current, pending.version))
         if (needsProof) {
-            requireFact(checkNotNull(pending).version)
+            val checkpoint = checkNotNull(pending)
+            requireFact(maxOf(checkpoint.version, current?.version ?: -1L), checkpoint.action.resultNotBeforeMillis)
             return null
         }
         val page = current ?: return null
         endingAction?.let { action ->
             val status = action.status ?: return null
-            if (page.version <= action.version) return null
+            if (!action.action.hasResultFact(page, action.version)) return null
             if (status == GestureStatus.COMPLETED && NearbyPage.dynamicSelected(page)) {
                 endingAction = null
                 stopRound("ROUND_COMPLETE")
@@ -386,7 +421,7 @@ internal class NearbyBrowseBusiness(
             }
             if (status == GestureStatus.COMPLETED || !NearbyPage.matches(page)) {
                 // Do not infer arrival or departure from missing partial evidence.
-                if (NearbyPage.dynamicSelected(page) || page.partialReason == null)
+                if (NearbyPage.dynamicSelected(page) || NearbyPage.matches(page) || departureConfirmed(page))
                     stopRound("ROUND_DEFERRED")
                 return null
             }

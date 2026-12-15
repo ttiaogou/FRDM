@@ -34,7 +34,17 @@ class ActionStep {
     var receipt: GestureResult? = null
         private set
 
+    @Volatile private var drainedAtMillis = -1L
+    val resultNotBeforeMillis: Long get() =
+        if (status == GestureStatus.NOT_DISPATCHED) -1L else drainedAtMillis
+
+    fun hasResultFact(page: PageSnapshot, sourceVersion: Long): Boolean =
+        page.version > sourceVersion && page.capturedAtMillis >= resultNotBeforeMillis
+
+    internal fun markDrained(atMillis: Long) { drainedAtMillis = atMillis }
+
     internal fun reserve() {
+        drainedAtMillis = -1L
         submitted = true
         status = null
         rejection = null
@@ -60,6 +70,7 @@ class ActionStep {
 
     /** Reset only the local checkpoint after independent return evidence. */
     internal fun reset() {
+        drainedAtMillis = -1L
         submitted = false
         status = null
         rejection = null
@@ -74,7 +85,8 @@ class TransactionAction(
     private val gesture: GestureApi,
     private val observeWait: ((WaitFact) -> Unit)? = null,
     private val origin: () -> String? = { null },
-    private val observeAction: ((Fact) -> Unit)? = null
+    private val observeAction: ((Fact) -> Unit)? = null,
+    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     /** Read-only evidence of this exact request. Origin is captured before submission. */
     data class Fact(
@@ -291,7 +303,12 @@ class TransactionAction(
                         } }
                     override fun onDrained(id: String) {
                         if (id != p.id) return
-                        synchronized(this@TransactionAction) { undrained.remove(p) }
+                        synchronized(this@TransactionAction) {
+                            if (p in undrained) {
+                                p.step.markDrained(factClock())
+                                undrained.remove(p)
+                            }
+                        }
                         emit("ACTION_CHANNEL_RELEASED")
                     }
                 })

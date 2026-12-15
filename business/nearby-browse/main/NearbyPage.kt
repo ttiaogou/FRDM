@@ -53,6 +53,7 @@ internal object NearbyPage {
     }
 
     fun dynamicSelected(page: PageSnapshot): Boolean = homeCategory(page, "动态") != null
+    fun otherCategorySelected(page: PageSnapshot): Boolean = homeCategory(page, "AI小陌") != null
 
     fun listScope(page: PageSnapshot): ListScope? {
         val home = homeCategory(page, "附近") ?: return null

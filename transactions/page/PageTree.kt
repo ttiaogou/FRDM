@@ -109,3 +109,14 @@ internal class PageTree private constructor(
         }
     }
 }
+
+/** Positive selected root navigation evidence only; no business matching or task ownership.
+ * Missing/ambiguous root navigation, including an ordinary child page, is unknown. */
+fun selectedMainTab(page: PageSnapshot): String? {
+    val tree = PageTree.read(page, requireText = false) ?: return null
+    val container = tree.visible.singleOrNull { it.id == "maintab_bottom_container" } ?: return null
+    return tree.visible.singleOrNull {
+        it.below(container) && it.id.startsWith("maintab_layout_") &&
+            it.kind == "FrameLayout" && it.node.selected && tree.window.contains(it.node.bounds)
+    }?.id
+}
