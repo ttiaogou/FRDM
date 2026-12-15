@@ -1,6 +1,5 @@
 package com.freedom.observation.event
 
-import com.freedom.observation.api.ObservationFaultBounds
 import java.security.MessageDigest
 
 enum class ObservationLevel { DEBUG, INFO, WARN, ERROR, FATAL }
@@ -295,8 +294,6 @@ data class ObservationRecord(
             unverified: Boolean,
             status: String? = null,
             started: Boolean = false,
-            readReason: String? = null,
-            queryStage: String? = null,
             nature: ObservationNature = ObservationNature.NORMAL
         ): ObservationRecord {
             val result = when (status) {
@@ -329,10 +326,7 @@ data class ObservationRecord(
                         "wait_reason" to "INPUT_STARTED")
                     status == null -> mapOf("wait_phase" to "PROGRESSED", "wait_stage" to "SEGMENT_CONFIRMED")
                     else -> mapOf("wait_phase" to "ENDED", "wait_end_reason" to status)
-                } + listOfNotNull(
-                    readReason?.let { "read_reason" to it },
-                    queryStage?.let { "query_stage" to it }
-                ).toMap(),
+                },
                 nonSensitiveContentConfirmed = true,
                 faultClass = if (nature == ObservationNature.FAULT) ObservationFailureClass.UNKNOWN else null,
                 nonFaultNature = nature.takeIf { it != ObservationNature.FAULT }
@@ -465,151 +459,6 @@ data class ObservationRecord(
             )
         }
 
-        fun fromRuntime(
-            kind: String,
-            outcome: String,
-            reason: String?,
-            correlation: ObservationCorrelation,
-            attributes: Map<String, String>,
-            nature: ObservationNature,
-            gestureStatus: String?,
-            businessId: String? = null,
-            roundOutcome: String? = null,
-            childResultStatus: String? = null,
-            waitObject: String? = null,
-            waitLimitMs: Long? = null,
-            gestureKind: String? = null,
-            gestureDirection: String? = null,
-            gestureBounds: ObservationFaultBounds? = null,
-            gestureDurationMs: Long? = null,
-            gestureReason: String? = null,
-            generatedGestureStart: Pair<Float, Float>? = null,
-            generatedGestureEnd: Pair<Float, Float>? = null,
-            queryStage: String? = null
-        ): ObservationRecord {
-            val cycle = if (kind != "PAGE_SNAPSHOT" && businessId != null && correlation.taskId != null) {
-                val phase = when (kind) {
-                    "ADMISSION" -> if (outcome == "SUCCESS") ObservationCyclePhase.START else ObservationCyclePhase.STEP
-                    "OWNERSHIP_RELEASED" -> when (roundOutcome) {
-                        "COMPLETE" -> ObservationCyclePhase.COMPLETE
-                        "DEFERRED" -> ObservationCyclePhase.DEFERRED
-                        else -> ObservationCyclePhase.ABORT
-                    }
-                    else -> ObservationCyclePhase.STEP
-                }
-                ObservationCycle(businessId, correlation.taskId, phase)
-            } else null
-            val fields = buildMap {
-                putAll(attributes)
-                // Intent belongs to the request or submission, not the physical receipt.
-                // Keep the original action identity and the independent actual geometry.
-                if (kind == "ACTION_REQUESTED" || kind == "ACTION_SUBMISSION") {
-                    gestureKind?.let { put("gesture_kind", it) }
-                    gestureDirection?.let { put("gesture_direction", it) }
-                    gestureBounds?.let { put("requested_gesture_bounds", with(it) { "$left,$top,$right,$bottom" }) }
-                    gestureDurationMs?.let { put("requested_gesture_duration_ms", it.toString()) }
-                }
-                gestureStatus?.let { put("gesture_status", it) }
-                // ACTION_RESULT already carries its authoritative reason at the event root.
-                // Keep a distinct physical reason when supplied; never repeat an identical value.
-                gestureReason?.takeUnless { kind == "ACTION_RESULT" && it == reason }
-                    ?.let { put("gesture_reason", it) }
-                generatedGestureStart?.let { put("generated_gesture_start_px", "${it.first},${it.second}") }
-                generatedGestureEnd?.let { put("generated_gesture_end_px", "${it.first},${it.second}") }
-                // Horizontal displacement is exactly derivable from these two endpoints.
-                // Do not spend another source attribute on the same geometry.
-                childResultStatus?.let { put("child_result_status", it) }
-                // The source owns reservation, dispatch, callback and result facts.
-                // These labels never create another deadline or infer business progress.
-                if ((correlation.actionId != null || correlation.requestId != null) && correlation.transactionId != null) {
-                    when (kind) {
-                        "ACTION_REQUESTED" -> {
-                            put("wait_phase", "STARTED")
-                            put("wait_object", "GESTURE_RESULT")
-                            put("wait_reason", "ACTION_RESERVED")
-                        }
-                        "ACTION_DISPATCHED" -> {
-                            put("wait_phase", "CHANGED")
-                            put("wait_stage", "PLATFORM_DISPATCHED")
-                        }
-                        "ACTION_RECEIPT_WAIT_STARTED" -> {
-                            put("wait_phase", "CHANGED")
-                            put("wait_stage", "PLATFORM_CALLBACK_WAIT")
-                        }
-                        "WAIT_STARTED" -> {
-                            put("wait_phase", "STARTED")
-                            waitObject?.let { put("wait_object", it) }
-                            reason?.let { put("wait_reason", it) }
-                        }
-                        "WAIT_ENDED" -> {
-                            put("wait_phase", "ENDED")
-                            reason?.let { put("wait_end_reason", it) }
-                        }
-                        "ACTION_RESULT" -> {
-                            put("wait_phase", "ENDED")
-                            put("wait_end_reason", reason?.takeIf { it.isNotBlank() } ?: outcome)
-                        }
-                        "ACTION_SUBMISSION" -> if (reason == "ENGINE_REJECTED") {
-                            put("wait_phase", "ENDED")
-                            put("wait_end_reason", "ENGINE_REJECTED")
-                        }
-                    }
-                    waitLimitMs?.let { put("wait_limit_ms", it.toString()) }
-                }
-                // Archive semantics are derived solely from the original authority fact,
-                // never from an inferred failure, recovery, or a later live owner.
-                when (kind) {
-                    "PAGE_AVAILABLE" -> {
-                        put("fault_series", "PAGE_SUPPLY")
-                        put("fault_boundary", "SERIES_RECOVERED")
-                    }
-                    "PAGE_UNAVAILABLE" -> if (nature == ObservationNature.FAULT) put("fault_series", "PAGE_SUPPLY")
-                    "CHILD_RESULT_CONSUMED" -> put("fault_boundary", "TRANSACTION_ENDED")
-                    "ACTION_CHANNEL_RELEASED" -> put("fault_boundary", "ACTION_ENDED")
-                    "STOPPED" -> put("fault_boundary", "RUN_ENDED")
-                }
-            }
-            return ObservationRecord(
-                if (outcome == "FAILURE" || outcome == "UNKNOWN") ObservationLevel.WARN else ObservationLevel.INFO,
-                "runtime.foundation", kind,
-                when (cycle?.phase) {
-                    ObservationCyclePhase.ABORT -> ObservationResult.CANCELLED
-                    ObservationCyclePhase.DEFERRED -> ObservationResult.UNKNOWN
-                    else -> ObservationResult.valueOf(outcome)
-                },
-                reason = reason, correlation = correlation, attributes = fields,
-                stage = queryStage,
-                nonSensitiveContentConfirmed = true, cycle = cycle,
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT },
-                nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }
-            )
-        }
-
-        fun fromAccessibility(
-            kind: String,
-            reason: String?,
-            correlation: ObservationCorrelation,
-            attributes: Map<String, String>,
-            faultConfirmed: Boolean
-        ): ObservationRecord {
-            val failure = kind == "CONFIGURATION_FAILED" || kind == "SCREENSHOT_REJECTED" ||
-                kind == "QUERY_REJECTED" && reason in setOf("PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT")
-            val warning = failure || kind in setOf("QUERY_REJECTED", "QUERY_PARTIAL", "EVENT_OVERFLOW")
-            return ObservationRecord(
-                if (warning) ObservationLevel.WARN else ObservationLevel.INFO,
-                "accessibility.foundation", kind,
-                if (failure) ObservationResult.FAILURE else if (warning) ObservationResult.UNKNOWN
-                else ObservationResult.SUCCESS,
-                reason = reason, correlation = correlation,
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
-                nonFaultNature = when {
-                    kind == "EVENT_OVERFLOW" || kind == "CONFIGURATION_FAILED" ||
-                        kind == "QUERY_REJECTED" && failure -> ObservationNature.ANOMALY
-                    else -> null
-                },
-                attributes = attributes, nonSensitiveContentConfirmed = true
-            )
-        }
     }
 }
 

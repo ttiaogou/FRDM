@@ -289,9 +289,6 @@ class Observation internal constructor(
                 "transactions.dynamic", "message.transaction" -> record.eventType in setOf("PAGE_ISSUE", "FRAME_EVIDENCE") &&
                     (correlation.transactionId != null || correlation.taskId != null)
                 "transactions.action" -> record.eventType == "ACTION_RESULT" && correlation.actionId != null
-                "runtime.foundation" -> nature == ObservationNature.ANOMALY &&
-                    record.eventType in setOf("PAGE_ISSUE", "ACTION_RESULT") &&
-                    (correlation.transactionId != null || correlation.taskId != null || correlation.pageIdentity != null)
                 else -> false
             }
         }?.let { ObservationFaultRequest(it) }

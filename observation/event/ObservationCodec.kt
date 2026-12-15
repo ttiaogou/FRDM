@@ -245,8 +245,7 @@ internal object ObservationCodec {
         val metricName = when (record.component) {
             "ocr.host" -> "ocr_reported_duration"
             "ai.generation" -> "ai_attempt_duration"
-            "runtime.foundation", "conversation.storage", "accessibility.foundation",
-            "input.execution", "message.transaction", "app.lifecycle", "app.ui", "app.floating",
+            "conversation.storage", "input.execution", "message.transaction", "app.lifecycle", "app.ui", "app.floating",
             "business.private-messages", "business.received-greetings", "business.dynamic-browsing",
             "business.nearby-browse", "transactions.conversation", "transactions.profile", "transactions.dynamic", "transactions.action" -> null
             else -> return ObservationRejectReason.INVALID_INPUT
@@ -274,7 +273,7 @@ internal object ObservationCodec {
                 it.kind != record.component.removePrefix("business.") ||
                     it.id != record.correlation.taskId
             } == true) return ObservationRejectReason.INVALID_INPUT
-        if (record.component != "runtime.foundation" && !businessCycle && record.cycle?.phase?.let {
+        if (!businessCycle && record.cycle?.phase?.let {
                 it != ObservationCyclePhase.STEP
             } == true) return ObservationRejectReason.INVALID_INPUT
         if (record.exception != null || record.incident != null ||

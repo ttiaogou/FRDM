@@ -10,10 +10,7 @@ import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationFailureClass
 import java.util.concurrent.atomic.AtomicLong
 import com.freedom.accessibility.api.AccessibilityFaultScreenshot
-import com.freedom.accessibility.api.AccessibilityFaultContext
-import com.freedom.accessibility.api.readFaultScreenshot
 import com.freedom.accessibility.api.AccessibilityFaultNodes
-import com.freedom.accessibility.api.readFaultNodes
 import com.freedom.observation.api.ObservationFaultBounds
 import com.freedom.observation.api.ObservationFaultNode
 import com.freedom.observation.api.ObservationFaultImage
@@ -310,7 +307,6 @@ class FreedomApplication : Application() {
                 val occurredAt = System.nanoTime()
                 val record = ObservationRecord.fromInput(requestId, expectedLength, result.confirmedUtf16Length,
                     result.attemptedSegments, result.lastWriteUnverified, result.status.name,
-                    readReason = result.readReason?.name, queryStage = result.queryStage,
                     nature = result.nature.toObservationNature()).withRoundOrigin(origin)
                 observation.submit(
                     record, occurredAtNanos = occurredAt, runtimeHandoff = true
@@ -512,49 +508,6 @@ class FreedomApplication : Application() {
                 engine.close()
             }
         }
-        val observation = observationOwner
-        // Only the process host knows observation. The runtime remains removable/portable.
-        observation?.installSceneSource(nodeReader = { _, _ ->
-            platform.readFaultNodes().toObservationScene()
-        }) { _, at ->
-            platform.readFaultScreenshot(AccessibilityFaultContext(occurredAtNanos = at))
-                .toObservationScene(null)
-        }
-        AccessibilityAccess.installDiagnosticSink(
-            onConnectionChanged = {
-                FloatingWindowService.feedbackChanged()
-                onAccessibilityConnectionChanged?.invoke()
-            },
-            sink = observation?.let { source ->
-                { fact ->
-                    val attributes = mutableMapOf(
-                        "configuration_generation" to fact.configurationGeneration.toString(),
-                        "count" to fact.count.toString()
-                    )
-                    fact.queryOperation?.let { attributes["query_operation"] = it }
-                    fact.queryStage?.let { attributes["query_stage"] = it }
-                    fact.capturePurpose?.let { attributes["capture_purpose"] = it.name }
-                    fact.captureStage?.let { attributes["screenshot_stage"] = it.name }
-                    fact.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
-                    fact.requestedWindowId?.let { attributes["requested_window"] = "window-$it" }
-                    fact.eventStats?.let {
-                        attributes["coalesced"] = it.coalesced.toString()
-                        attributes["overflow_content"] = it.overflowContent.toString()
-                        attributes["overflow_window"] = it.overflowWindow.toString()
-                        attributes["stale_discarded"] = it.staleDiscarded.toString()
-                        attributes["observer_failures"] = it.observerFailures.toString()
-                    }
-                    source.submit(
-                        ObservationRecord.fromAccessibility(
-                            kind = fact.kind.name, reason = fact.reason?.name,
-                            correlation = ObservationCorrelation(generation = fact.connectionGeneration),
-                            attributes = attributes, faultConfirmed = fact.faultConfirmed
-                        ), runtimeHandoff = true
-                    )
-                    Unit
-                }
-            }
-        )
     }
 
 
