@@ -19,8 +19,6 @@ import com.freedom.observation.api.ObservationExportResult
 import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.event.*
-import com.freedom.runtime.api.*
-import com.freedom.runtime.control.PublicRuntimeImpl
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -339,9 +337,11 @@ class RuntimeObservationContractTest {
             Int::class.javaObjectType, AccessibilityReadResult.Rejected::class.java
         ).apply { isAccessible = true }
         try {
-            assertValidated(observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
-                ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId, transactionId = leaf),
-                emptyMap(), ObservationNature.NORMAL, null, businessId = "private-messages"), runtimeHandoff = true))
+            assertValidated(observation.submit(ObservationRecord(
+                ObservationLevel.INFO, "business.private-messages", "ROUND_STARTED", ObservationResult.SUCCESS,
+                correlation = ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId),
+                cycle = ObservationCycle("private-messages", rootId, ObservationCyclePhase.START),
+                nonSensitiveContentConfirmed = true), runtimeHandoff = true))
             val completed = executor.submit<InputResult> {
                 (enter.invoke(input, "editor", "", text, null, started, progress, cancelled) as InputResult)
                     .also { result ->
@@ -530,9 +530,11 @@ class RuntimeObservationContractTest {
             val rootId = "a".repeat(64)
             val leaf = "b".repeat(64)
             val scope = "private-messages/7/$rootId/$leaf"
-            assertValidated(probe.observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
-                ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId, transactionId = leaf),
-                emptyMap(), ObservationNature.NORMAL, null, businessId = "private-messages"), runtimeHandoff = true))
+            assertValidated(probe.observation.submit(ObservationRecord(
+                ObservationLevel.INFO, "business.private-messages", "ROUND_STARTED", ObservationResult.SUCCESS,
+                correlation = ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId),
+                cycle = ObservationCycle("private-messages", rootId, ObservationCyclePhase.START),
+                nonSensitiveContentConfirmed = true), runtimeHandoff = true))
             fun request(id: String) = AiRequest(id, "task-$id", listOf(AiMessage(AiRole.USER, "今天开心吗")), setOf(0),
                 diagnosticScope = { scope }) { active.get() }
             val generated = probe.executor.submit<AiResult> { model.generate(request("success")) }
@@ -609,10 +611,31 @@ class RuntimeObservationContractTest {
                 return node("root", bounds, "android.widget.FrameLayout",
                     listOf(toolbar, list) + if (hasEditor) listOf(composer) else emptyList())
             }
+            val writes = mutableListOf<String>()
+            var typed = ""
+            var sends = 0
             val source = object : AccessibilityClient {
+                private val version = AtomicLong()
                 @Volatile private var displayed = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
                     AccessibilityTarget(window.packageName), 1, 1, true, 1) to chat(false)
                 override fun status() = displayed.first
+                override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
+                    val (status, nodes) = displayed
+                    return AccessibilityReadResult.Success(PageSnapshot(window, nodes,
+                        version.incrementAndGet(), System.nanoTime() / 1_000_000L, status, status))
+                }
+                override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
+                                          guard: EditorDispatchGuard): EditorOutcome = guard.execute {
+                    when (operation) {
+                        EditorOperation.Read -> EditorOutcome.Text(typed)
+                        is EditorOperation.Replace -> {
+                            check(typed == operation.expected)
+                            typed = operation.replacement
+                            writes += typed
+                            EditorOutcome.Accepted
+                        }
+                    }
+                }
                 override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                     AccessibilityReadResult.Success(AutoCloseable {})
                 override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
@@ -622,7 +645,7 @@ class RuntimeObservationContractTest {
                     AccessibilityReadResult.Success(displayed.second)
                 override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
                                                   includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
-                    error("No physical dispatch in JVM fixture")
+                    AccessibilityReadResult.Success(displayed.second.takeIf { includeText != null })
                 fun display(nodes: NodeSnapshot) {
                     val current = displayed.first
                     // Publish the simulated content and its revision together.
@@ -650,113 +673,69 @@ class RuntimeObservationContractTest {
             val target = object : MessageTarget {
                 override val scope = proof.scope
                 override fun matches(page: PageSnapshot) = page.window.windowId == window.windowId
-                override fun prove(page: PageSnapshot) = proof.takeIf { matches(page) }
+                override fun prove(page: PageSnapshot) = proof.takeIf { matches(page) }?.let {
+                    ConversationProof(it.scope, it.directChat, it.atLatest,
+                        com.freedom.message.api.MessageParser.chatPageStructure(page))
+                }
             }
             val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
                 arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Native rows must not invoke OCR") } as OcrRecognition
-            PublicRuntimeImpl(source).use { runtime ->
-                val lease = AtomicReference<OperationLease?>()
-                val admitted = CountDownLatch(1)
-                assertTrue(runtime.register(object : RuntimeBusiness {
-                    override val id = "private-messages"
-                    // Match the real private-message parent text requirement across child handoffs.
-                    override val needsPageText = true
-                    override fun admissionRejection(page: PageSnapshot): String? = null
-                    override fun execute(auth: OperationLease): Long? {
-                        lease.compareAndSet(null, auth)
-                        admitted.countDown()
-                        return null
-                    }
-                }))
-                runtime.start()
-                assertTrue(admitted.await(5, TimeUnit.SECONDS))
-                val parent = checkNotNull(lease.get())
-                assertValidated(probe.observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
-                    ObservationCorrelation(runId = "run-"+parent.generation.value,
-                        generation = parent.generation.value, taskId = parent.rootTaskId),
-                    emptyMap(), ObservationNature.NORMAL, null, businessId = parent.businessId), runtimeHandoff = true))
+            run {
+                val generation = 7L
+                val round = "direct-round"
+                val live = { true }
+                assertValidated(probe.observation.submit(ObservationRecord(
+                    ObservationLevel.INFO, "business.private-messages", "ROUND_STARTED", ObservationResult.SUCCESS,
+                    correlation = ObservationCorrelation(runId = "run-$generation", generation = generation, taskId = round),
+                    cycle = ObservationCycle("private-messages", round, ObservationCyclePhase.START),
+                    nonSensitiveContentConfirmed = true), runtimeHandoff = true))
                 val messageFacts = ConcurrentLinkedQueue<MessageFact>()
-                val consumed = ConcurrentLinkedQueue<Pair<ChildResult, MessageResult>>()
-                val writes = mutableListOf<String>()
-                var typed = ""
-                var sends = 0
-                lateinit var transaction: MessageTransaction
-                val actions = object : PublicRuntime by runtime {
-                    override fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot) =
-                        GestureCoordinateContext(0, 1000, 1000, 1f, 0)
-                    override fun submitAction(authorization: OperationAuthorization, pageVersion: Long,
-                                              request: GestureIntentRequest,
-                                              expectedDraft: Pair<EditorTarget, String>?,
-                                              locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
-                        check(runtime.isCurrent(authorization) && typed == "回")
-                        val fresh = checkNotNull(pageOrNull(runtime.requestPage(authorization, PageDemand.Existing)))
-                        assertNotNull(locateTarget(fresh))
-                        assertEquals(typed, expectedDraft?.second)
+                val consumed = ConcurrentLinkedQueue<MessageResult>()
+                val actions = object : GestureApi {
+                    override fun coordinates() = GestureCoordinateContext(0, 1000, 1000, 1f, 0)
+                    override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard,
+                                        listener: GestureListener): Boolean {
+                        check(typed == "回")
+                        val tap = (request.intent as GestureIntent.Tap).targetBounds
+                        check(guard.dispatchIfAllowed(request, tap, 0) { markAttempted -> markAttempted(); true })
                         sends++
                         typed = ""
                         source.display(chat(true))
-                        transaction.onActionResult(RuntimeActionReceipt(authorization, pageVersion,
-                            GestureResult(request.id, GestureStatus.COMPLETED)))
-                        return ActionResult.Submitted(request.id)
+                        listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                        listener.onDrained(request.id)
+                        return true
                     }
+                    override fun cancel(id: String) = false
+                    override fun close() = Unit
                 }
-                val editorRuntime = object : EditorRuntime by runtime {
-                    override fun operateEditor(authorization: OperationAuthorization, evidence: PageSnapshot,
-                                               target: EditorTarget, operation: EditorOperation): EditorOutcome {
-                        check(runtime.isPageCurrent(authorization, evidence))
-                        return when (operation) {
-                            EditorOperation.Read -> EditorOutcome.Text(typed)
-                            is EditorOperation.Replace -> {
-                                check(typed == operation.expected)
-                                typed = operation.replacement
-                                writes += typed
-                                EditorOutcome.Accepted
-                            }
-                        }
-                    }
-                }
-                fun invoke(taskId: String): Pair<ChildAuthorization, MessageResult> {
-                    transaction = createMessageTransaction(actions, runtime, TextInput(editorRuntime),
-                        AiReplyGenerator { error("Fixed draft must not generate") }, data, ocr, target) { fact ->
-                        messageFacts.add(fact)
-                        probe.submit(ObservationRecord.fromMessage(fact.outcome?.name, fact.reason,
-                            ObservationCorrelation(runId = "run-"+fact.generation, generation = fact.generation,
-                                taskId = fact.taskDigest, transactionId = fact.transactionId,
-                                pageIdentity = fact.pageVersion?.let { "page-$it" },
-                                windowIdentity = fact.windowId?.let { "window-$it" }),
-                            fact.framePhase, fact.frameAttempt, fact.receiptSample, fact.rowIndex,
-                            fact.normalProgressEvidence)
-                            .withRoundOrigin(parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)),
-                            pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
-                    }
-                    val read = runtime.requestPage(parent, PageDemand.Independent())
-                    check(read is AccessibilityReadResult.Success) {
-                        when (read) {
-                            is AccessibilityReadResult.Partial -> "Expected complete page: ${read.reason}, stage=${read.queryStage}, revision=${read.value.windowRevision}"
-                            is AccessibilityReadResult.Rejected -> "Expected complete page: ${read.reason}, stage=${read.queryStage}"
-                            else -> "Expected complete page"
-                        }
-                    }
-                    val page = read.value
-                    val auth = checkNotNull(runtime.authorizeChild(parent, page.version, transaction) { owner, result ->
-                        consumed.add(result to checkNotNull(transaction.resultFor(owner)))
-                    })
-                    // The production worker is used as in the existing MessageTransactionTest;
-                    // only the Android Looper check is outside this JVM fixture.
+                fun invoke(taskId: String): MessageResult {
+                    val transaction = createMessageTransaction(generation, source, actions, TextInput(source),
+                        AiReplyGenerator { error("Fixed draft must not generate") }, data, ocr, target,
+                        observe = { fact ->
+                            messageFacts.add(fact)
+                            probe.submit(ObservationRecord.fromMessage(fact.outcome?.name, fact.reason,
+                                ObservationCorrelation(runId = "run-"+fact.generation, generation = fact.generation,
+                                    taskId = fact.taskDigest, transactionId = fact.transactionId,
+                                    pageIdentity = fact.pageVersion?.let { "page-$it" },
+                                    windowIdentity = fact.windowId?.let { "window-$it" }),
+                                fact.framePhase, fact.frameAttempt, fact.receiptSample, fact.rowIndex,
+                                fact.normalProgressEvidence)
+                                .withRoundOrigin(parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)),
+                                pause = fact.reason == "FRAME_MESSAGES_ALIGNED")
+                        }, diagnosticRoundScope = "direct/private-messages/$generation/$round")
+                    // Same existing worker fixture as MessageTransactionTest; no Android Looper in JVM.
                     val worker = transaction.javaClass.getDeclaredMethod("executeWorker",
-                        ChildAuthorization::class.java, MessageRequest::class.java).apply { isAccessible = true }
-                    return auth to (worker.invoke(transaction, auth, MessageRequest(taskId, MessageMode.Fixed("回"))) as MessageResult)
+                        Function0::class.java, MessageRequest::class.java).apply { isAccessible = true }
+                    return (worker.invoke(transaction, live, MessageRequest(taskId, MessageMode.Fixed("回"))) as MessageResult)
+                        .also { consumed.add(it) }
                 }
-                val sent = probe.executor.submit<Pair<ChildAuthorization, MessageResult>> { invoke("message-send") }
+                val sent = probe.executor.submit<MessageResult> { invoke("message-send") }
                 probe.awaitBlocked()
-                val (auth, result) = sent.get(10, TimeUnit.SECONDS)
+                val result = sent.get(10, TimeUnit.SECONDS)
                 assertEquals(MessageOutcome.SENT, result.outcome)
                 assertEquals(1, result.confirmedSegments)
                 assertTrue(result.returnedToParent)
-                assertFalse(runtime.isCurrent(auth))
-                assertTrue(runtime.isCurrent(parent))
-                assertEquals(ChildResult.Status.COMPLETED, consumed.single().first.status)
-                assertEquals(MessageOutcome.SENT, consumed.single().second.outcome)
+                assertSame(result, consumed.single())
                 assertEquals(listOf("回"), writes)
                 assertEquals(1, sends)
                 assertEquals(TaskState.COMPLETED, data.task(scope, "message-send")!!.state)
@@ -764,14 +743,13 @@ class RuntimeObservationContractTest {
                 assertTrue(messageFacts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
 
                 source.display(chat(true, hasEditor = false))
-                val (refusedAuth, refused) = probe.executor.submit<Pair<ChildAuthorization, MessageResult>> {
+                val refused = probe.executor.submit<MessageResult> {
                     invoke("message-no-composer")
                 }.get(10, TimeUnit.SECONDS)
                 assertEquals(MessageOutcome.RETRYABLE, refused.outcome)
                 assertEquals("COMPOSER_UNAVAILABLE", refused.reason)
                 assertTrue(refused.returnedToParent)
-                assertFalse(runtime.isCurrent(refusedAuth))
-                assertEquals(ChildResult.Status.FAILED, consumed.last().first.status)
+                assertSame(refused, consumed.last())
                 assertEquals(1, sends)
                 assertNull(data.task(scope, "message-no-composer"))
                 probe.assertStillBlocked()
