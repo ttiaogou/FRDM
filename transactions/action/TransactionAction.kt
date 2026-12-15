@@ -12,7 +12,6 @@ import com.freedom.gesture.api.GestureListener
 import com.freedom.gesture.api.GestureRequestGuard
 import com.freedom.gesture.api.GestureResult
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.transactions.page.isLocalTreeLimitation
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit

@@ -208,6 +208,8 @@ class MessageTransactionTest {
             @Volatile var unavailable = false
             @Volatile var shown = initial.nodes
 
+            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> =
+                error("Generation must not directly read a page; scriptedSource owns refresh samples")
             override fun status() = state
             override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})

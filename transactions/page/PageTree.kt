@@ -6,14 +6,6 @@ import com.freedom.accessibility.api.PageSnapshot
 /** Detached current-page tree, never a live platform node. */
 internal const val MOMO = "com.immomo.momo"
 
-internal fun ReadRejection.isLocalTreeLimitation() = when (this) {
-    ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_NODES,
-    ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD,
-    ReadRejection.BUDGET_TIME, ReadRejection.NODE_UNAVAILABLE,
-    ReadRejection.NOT_TARGET -> true
-    else -> false
-}
-
 internal fun ScreenBounds.valid() = left < right && top < bottom
 
 internal fun ScreenBounds.contains(other: ScreenBounds) =

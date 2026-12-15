@@ -6,7 +6,6 @@ import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.PageTree
-import com.freedom.transactions.page.isLocalTreeLimitation
 import kotlin.random.Random
 
 /** Navigation owns page transition evidence and verified return decisions.
