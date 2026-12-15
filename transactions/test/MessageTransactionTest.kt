@@ -264,7 +264,7 @@ class MessageTransactionTest {
             assertTrue(request.isCurrent())
             assertEquals("stored text", request.messages.single().text)
             assertEquals(setOf(0), request.replyTargetIndices)
-            assertEquals(transaction.id, request.diagnosticScope?.invoke())
+            assertEquals("transaction/1/${messageHash(transaction.id)}", request.diagnosticScope?.invoke())
 
             // A changed page or a temporarily absent target invalidates UI evidence,
             // not the still-owned generation request.

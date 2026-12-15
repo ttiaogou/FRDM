@@ -1,6 +1,7 @@
 # Main 检查点
 
 ## S05 集中工程验证（CI修复中，未核销）
+- 远端090cf829d0e8d1524bea83f7e1659f8e7bb2b45d；CI49462195223：架构、App/OCR APK构建成功，原公共事务编译与App OCR失败已解决；公共事务92项仅1失败，MessageTransactionTest.kt:267 ComparisonFailure。现行独立消息事务诊断身份为 transaction/用户运行代次/事务哈希，原测试仍期待裸id；仅该断言改为现行精确身份，其他生成有效性、失效页面、停止与frame保护原样保留。无生产、门禁、登记或工作流改动，发布及CodeQL跳过，新候选未执行，真机未验。
 - 远端39c4a307af9cc7ade7084857eb62937c15ae226c已推送；CI49460260642：Group1成功，App/OCR APK构建成功，Groups2–3失败（公共事务测试编译6条诊断、App 41项中1项OCR失败），发布与CodeQL跳过。两处真实根因：PublicTransactionTest两处尾随lambda误绑定observeAction而非observeWait，改命名参数不改断言；OcrPreviewScreensContractTest原四段trace把连接代次当用户运行代次，改为真实五段trace及独立direct scope，保留页/轮次/事务/性能关联、无效scope和管理调用不归属保护，旧trace不猜测身份。仅两测试文件及台账检查点，无生产/门禁/登记修改。新候选尚未运行，完整CI、发布及真机未验。
 - 继承 S04 只读验收基线 ba1fb928ac91da021ca5c2c0e2dcda601e7f779f：远端 b0aae7fa，候选领先8提交、无分叉、21文件变化，runtime目录不存在；26 Kotlin/3 Python测试源登记相符，S02八文件275具名用例登记相符，26 Kotlin测试源未见旧中央接口符号。静态核对不是全套执行或逐断言等效证明。
 - S04明确缺口：附近/动态/招呼的现有JUnit JVM测试调用直接execute入口，Android Looper方法无实际环境。仅三个原测试类及其模块testImplementation引入Mockito 5.14.2，逐测试线程局部模拟Looper.getMainLooper/myLooper，关闭静态mock；仍执行真实生产execute与物理guard、回执、数据断言，不改生产、不启用全局returnDefaultValues、不跳过用例。新增测试依赖能否解析及静态mock实际运行待CI。
