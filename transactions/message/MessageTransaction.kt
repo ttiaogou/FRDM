@@ -1,12 +1,15 @@
 package com.freedom.transactions.message
 
 import android.os.Looper
+import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.gesture.api.GestureApi
 import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
 import com.freedom.message.api.*
@@ -322,7 +325,8 @@ interface MessageTransaction : RuntimeTransaction {
 
 fun createMessageTransaction(
     runtime: PublicRuntime,
-    capture: CaptureRuntime,
+    accessibility: AccessibilityClient,
+    gestureTool: GestureApi,
     input: TextInput,
     ai: AiReplyGenerator,
     data: ConversationReplies,
@@ -330,11 +334,12 @@ fun createMessageTransaction(
     target: MessageTarget,
     uiSink: ((MessageFact) -> Unit)? = null,
     observe: ((MessageFact) -> Unit)? = null
-): MessageTransaction = MessageTransactionImpl(runtime, capture, input, ai, data, ocr, target, uiSink, observe = observe)
+): MessageTransaction = MessageTransactionImpl(runtime, accessibility, gestureTool, input, ai, data, ocr, target, uiSink, observe = observe)
 
 internal class MessageTransactionImpl(
     private val runtime: PublicRuntime,
-    private val capture: CaptureRuntime,
+    private val accessibility: AccessibilityClient,
+    private val gestureTool: GestureApi,
     private val input: TextInput,
     private val ai: AiReplyGenerator,
     private val data: ConversationReplies,
@@ -351,7 +356,7 @@ internal class MessageTransactionImpl(
 
     private val running = AtomicBoolean(false)
 
-    private val actionConsumer = TransactionAction(runtime)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool)
 
     private class Handoff(
         val auth: ChildAuthorization,
@@ -359,8 +364,6 @@ internal class MessageTransactionImpl(
     )
 
     @Volatile private var handoff: Handoff? = null
-
-    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean =
         if (handoff == null) target.matches(page) else target.parentMatches(page)
@@ -397,6 +400,9 @@ internal class MessageTransactionImpl(
             auth.owner == id &&
             target.scope == scope &&
             runtime.isCurrent(auth)
+
+    private fun pageCurrent(auth: ChildAuthorization, page: PageSnapshot) =
+        active(auth) && page.isCurrent(accessibility.status())
 
     private fun pause() {
         samplingPause(Random.nextLong(500, 701))
@@ -453,8 +459,8 @@ internal class MessageTransactionImpl(
             }
             ::report
         } else null
-        // Reuse the actual frame only while the runtime still owns that exact snapshot.
-        if (receiptSample == null && previous != null && active(auth) && runtime.isPageCurrent(auth, previous.page)) {
+        // Reuse the actual frame only while its platform facts and this task remain current.
+        if (receiptSample == null && previous != null && active(auth) && pageCurrent(auth, previous.page)) {
             fact?.invoke("FRAME_REUSED", 0, previous.page, null)
             return previous
         }
@@ -473,23 +479,23 @@ internal class MessageTransactionImpl(
             }
             var page: PageSnapshot? = null
             val rejection = run attemptResult@{
-                val demand = if (receiptSample == null && attempt == 0) PageDemand.Current
-                    else PageDemand.Independent(lastSampleVersion)
-                val read = runtime.requestPage(auth, demand)
-                pageOrNull(read)?.let { lastSampleVersion = it.version }
+                val read = accessibility.readPage(includeText = true)
                 val current = when (read) {
                     is AccessibilityReadResult.Success -> read.value
-                    is AccessibilityReadResult.Partial -> read.value.takeIf { runtime.isPageCurrent(auth, it) }
+                    is AccessibilityReadResult.Partial -> read.value.takeIf { pageCurrent(auth, it) }
                         ?: return@attemptResult "FRAME_PARTIAL_" + read.reason.name
                     is AccessibilityReadResult.Rejected -> return@attemptResult "FRAME_READ_" + read.reason.name
                 }
                 page = current
+                val independent = lastSampleVersion?.let { current.version > it } ?: true
+                if (independent) lastSampleVersion = current.version
                 val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
                 if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
                 if (proof.scope != scope) return@attemptResult "BIND_SCOPE_MISMATCH"
                 if (!proof.directChat) return@attemptResult "BIND_NOT_DIRECT_CHAT"
-                if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
-                val observed = MessageParser.parse(current, capture, auth, ocr, recognitionSource,
+                if (!independent || !pageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
+                val observed = MessageParser.parse(current, accessibility, ocr, recognitionScope = auth,
+                    diagnosticScope = { auth.diagnosticWaitScope }, previous = recognitionSource,
                     onRecognition = fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row) } },
                     reuseIncomingOnly = receiptSample != null, receiptBoundary = receiptBoundary,
                     structure = proof.structure) { active(auth) }
@@ -498,7 +504,7 @@ internal class MessageTransactionImpl(
                 ) {
                     recognitionSource = observed
                 }
-                if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
+                if (!pageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
                 var bindRejection = "FRAME_BIND_REJECTED"
                 val raw = bindObservation(
                     observed, proof, scope,
@@ -506,7 +512,7 @@ internal class MessageTransactionImpl(
                 ) { bindRejection = it } ?: return@attemptResult bindRejection
                 val currentRange = if (freshIntake) currentReplyRange(raw,
                     proof.structure?.atStart == true && raw.size == observed.rows.size) else null
-                if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_ALIGN"
+                if (!pageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_ALIGN"
                 // Initial intake and independent receipt samples have no admitted
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.
@@ -524,7 +530,7 @@ internal class MessageTransactionImpl(
                     evidence.rows.any { it.stableMessageId == null } || evidence.rows.isEmpty() -> "FRAME_CURRENT_ONLY"
                     else -> "FRAME_MESSAGES_ALIGNED"
                 }, number, current, null)
-                if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
+                if (!pageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
                 fact?.invoke("FRAME_READY", number, current, null)
                 return Frame(current, evidence, observed, currentRange)
             }
@@ -631,7 +637,7 @@ internal class MessageTransactionImpl(
                         freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
                         initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
                 ) {
-                    if (!active(auth) || !runtime.isPageCurrent(auth, initial.page))
+                    if (!active(auth) || !pageCurrent(auth, initial.page))
                         return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
                     return@execution MessageResult(MessageOutcome.NO_REPLY,
                         if (initial.replySettled) "REPLY_RANGE_SETTLED" else "CURRENT_RANGE_NO_TEXT")
@@ -810,14 +816,15 @@ internal class MessageTransactionImpl(
                     val prefix = text.take(segment.verifiedInputPrefix)
                     val verifiedPrefix = if (prefix.isEmpty()) "" else {
                         when {
-                            input.matches(auth, before.page, editor, prefix) -> prefix
-                            input.matches(auth, before.page, editor, "") -> ""
+                            input.matches(before.page, editor, prefix) { !active(auth) } -> prefix
+                            input.matches(before.page, editor, "") { !active(auth) } -> ""
                             else -> return@execution failKnown("INPUT_CONTENT_CONFLICT")
                         }
                     }
                     val entered = input.enter(
-                        auth, text, expectedPrefix = verifiedPrefix,
-                        seed = segment.inputSeed, isCancelled = { !active(auth) }
+                        text, expectedPrefix = verifiedPrefix,
+                        seed = segment.inputSeed, diagnosticScope = auth.diagnosticWaitScope,
+                        isCancelled = { !active(auth) }
                     ) { page ->
                         if (target.matches(page)) MomoComposer.resolve(page)?.editor else null
                     }
@@ -830,7 +837,7 @@ internal class MessageTransactionImpl(
                         return@execution failKnown("CONVERSATION_CHANGED")
                     val controls = MomoComposer.resolve(ready.page) ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                     val button = controls.send ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
-                    val coordinates = runtime.gestureCoordinates(auth, ready.page) ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
+                    val coordinates = gestureTool.coordinates() ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
                     val rect = ScreenRect(button.left, button.top, button.right, button.bottom)
                     val action = UUID.randomUUID().toString()
                     val intent = GestureIntentRequest(
@@ -838,16 +845,16 @@ internal class MessageTransactionImpl(
                         GestureExecutionContext(coordinates), "message-send"
                     )
                     // Final locator re-proves the occurrence boundary and editor/button.
-                    // No OCR or persistence inside the runtime's action guard.
+                    // No OCR or persistence inside the actual request's action guard.
                     val raw = ready.observation.nativeObservation
                     val targetIds = task.request.replyTargets.mapTo(HashSet()) { it.messageId }
                     val targetRows = ready.rows.filter { it.stableMessageId in targetIds }.mapTo(HashSet()) { it.rowIndex }
-                    if (!input.matches(auth, ready.page, controls.editor, text))
+                    if (!input.matches(ready.page, controls.editor, text, isCancelled = { !active(auth) }))
                         return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                     // Persist the pre-dispatch baseline before any platform submission.
                     dispatched = true
                     val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, ready.baseline)
-                    if (!active(auth) || !input.matches(auth, ready.page, controls.editor, text)) {
+                    if (!active(auth) || !input.matches(ready.page, controls.editor, text, isCancelled = { !active(auth) })) {
                         data.confirmNotDispatched(ticket);
                         dispatched = false;
                         claim = null
@@ -855,14 +862,16 @@ internal class MessageTransactionImpl(
                     }
                     val step = ActionStep()
                     val gesture = try {
-                        actionConsumer.submit(auth, ready.page, intent, step, controls.editor to text) { fresh ->
+                        actionConsumer.submit({ active(auth) }, ready.page, intent, step,
+                            verifyDraft = { fresh -> input.matches(fresh, controls.editor, text, isCancelled = { !active(auth) }) }
+                        ) { fresh ->
                             val proof = target.prove(fresh)
                             if (proof == null || proof.scope != scope || !proof.directChat || !proof.atLatest) null
                             else {
                                 val current = MomoComposer.resolve(fresh)
                                 if (current != null && current.editor == controls.editor &&
                                     (fresh === ready.page || sendBoundaryCurrent(raw, MessageParser.parse(fresh), targetRows,
-                                        fresh.windowRevision == ready.page.windowRevision))
+                                        fresh.sampledStatus.windowRevision == ready.page.sampledStatus.windowRevision))
                                 ) current.send else null
                             }
                         }
@@ -874,7 +883,11 @@ internal class MessageTransactionImpl(
                         data.confirmNotDispatched(ticket)
                         dispatched = false
                         claim = null
-                        val reason = step.rejection?.let { "SUBMISSION_" + it.name } ?: "NOT_DISPATCHED"
+                        val reason = when (step.rejection) {
+                            ActionStep.Reason.SUBMISSION_REJECTED -> "SUBMISSION_REJECTED"
+                            null -> "NOT_DISPATCHED"
+                            else -> "SUBMISSION_" + step.rejection!!.name
+                        }
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
                     val verified = verifySend(auth, ticket, "AFTER_SEND", ready)
@@ -980,7 +993,7 @@ internal class MessageTransactionImpl(
             val wrapped = if (possible != null && possible.rawText?.let(::messageHash) != ticket.textHash)
                 fresh?.wrappedText(possible)?.let { mapOf(possible.rowIndex to it) }.orEmpty() else emptyMap()
             val candidate = if (fresh != null && controls != null && possible != null &&
-                fresh.independentlyObserved(possible) && input.matches(auth, fresh.page, controls.editor, "")
+                fresh.independentlyObserved(possible) && input.matches(fresh.page, controls.editor, "", isCancelled = { !active(auth) })
             ) newOutgoing(baseline, fresh.rows, ticket.textHash, wrapped) else null
             if (candidate != null && fresh != null &&
                 prior?.stableMessageId == candidate.stableMessageId &&
@@ -1060,7 +1073,7 @@ internal class MessageTransactionImpl(
     ): MessageResult {
         if (!active(auth)) return result
         val page = try {
-            when (val read = runtime.requestPage(auth)) {
+            when (val read = accessibility.readPage(includeText = true)) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> read.value
                 is AccessibilityReadResult.Rejected -> null
@@ -1068,7 +1081,7 @@ internal class MessageTransactionImpl(
         } catch (_: Exception) {
             null
         } ?: return result
-        if (!target.parentMatches(page) || !runtime.isPageCurrent(auth, page)) return result
+        if (!target.parentMatches(page) || !pageCurrent(auth, page)) return result
         val status = when (result.outcome) {
             MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY -> ChildResult.Status.COMPLETED
             MessageOutcome.SEND_UNKNOWN -> ChildResult.Status.UNKNOWN

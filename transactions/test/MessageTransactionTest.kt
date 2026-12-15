@@ -1,6 +1,12 @@
 package com.freedom.transactions.message
 
 import com.freedom.accessibility.api.*
+import com.freedom.accessibility.api.PageSnapshot
+import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.GestureListener
+import com.freedom.gesture.api.GestureRequestGuard
+import com.freedom.gesture.api.GestureResult
+import com.freedom.gesture.api.GestureStatus
 import com.freedom.ai.api.AiMessage
 import com.freedom.ai.api.AiReplyGenerator
 import com.freedom.ai.api.AiRole
@@ -150,9 +156,12 @@ class MessageTransactionTest {
             false, editable, enabled, password)
     private fun composer(children: List<NodeSnapshot>) = node("editor_layout", ScreenBounds(0, 900, 1000, 1000),
         "android.widget.LinearLayout", children)
-    private fun page(children: List<NodeSnapshot>) = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
-        WindowSnapshot(1, "com.immomo.momo", 1, window, true, true), 1000,
-        node("root", window, "android.widget.FrameLayout", children), 1)
+    private fun page(children: List<NodeSnapshot>): PageSnapshot {
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("com.immomo.momo"), 1, 1, true, windowRevision = 1)
+        return PageSnapshot(WindowSnapshot(1, "com.immomo.momo", 1, window, true, true),
+            node("root", window, "android.widget.FrameLayout", children), 1, 1000, status, status)
+    }
     private fun input(password: Boolean = false) = node("message_ed_msgeditor", editor,
         "android.widget.EditText", editable = true, password = password)
     private fun send(label: String? = null, enabled: Boolean = true, bounds: ScreenBounds = button) =
@@ -191,7 +200,7 @@ class MessageTransactionTest {
                 contentDescriptionRead = field, childGaps = gaps)
         }
         return page.copy(nodes = sampled(page.nodes, -1), partialReason = ReadRejection.BUDGET_FIELD,
-            windowRevisionAfterCapture = page.windowRevision, windowRevisionAtDeliveryCheck = page.windowRevision)
+            finishedStatus = page.sampledStatus)
     }
 
     @Test fun generationUsesCurrentAuthorizationNotCurrentConversationPage() {
@@ -234,8 +243,8 @@ class MessageTransactionTest {
             val samplingWaits = mutableListOf<Long>()
             val facts = mutableListOf<MessageFact>()
             var frameTesting = false
-            val scriptedRuntime = object : PublicRuntime by runtime {
-                override fun requestPage(authorization: OperationAuthorization, demand: PageDemand): AccessibilityReadResult<PageSnapshot> = reads.removeFirst()
+            val scriptedSource = object : AccessibilityClient by source {
+                override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> = reads.removeFirst()
             }
             val target = object : MessageTarget {
                 override val scope = ConversationScope("momo", "peer")
@@ -250,7 +259,7 @@ class MessageTransactionTest {
                 }
             }
             val transaction = MessageTransactionImpl(
-                scriptedRuntime, runtime, TextInput(runtime), AiReplyGenerator { error("not used") },
+                runtime, scriptedSource, unused(GestureApi::class.java), TextInput(scriptedSource), AiReplyGenerator { error("not used") },
                 unused(ConversationReplies::class.java), unused(OcrRecognition::class.java), target,
                 samplingPause = { delay ->
                     assertTrue(delay in 500L..700L)
@@ -266,7 +275,7 @@ class MessageTransactionTest {
             val current = checkNotNull(pageOrNull(runtime.requestPage(parent, PageDemand.Existing)))
             val auth = checkNotNull(runtime.authorizeChild(parent,
                 current.version, transaction) { _, _ -> })
-            val before = (runtime.requestPage(auth, PageDemand.Independent()) as AccessibilityReadResult.Success).value
+            val before = initial.copy(version = 2, sampledStatus = source.state, finishedStatus = source.state)
             val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")), setOf(0))
             assertTrue(request.isCurrent())
             assertEquals("stored text", request.messages.single().text)
@@ -479,6 +488,15 @@ class MessageTransactionTest {
             @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
                 AccessibilityTarget(initial.window.packageName), 1, 1, true, 1)
             @Volatile var shown = initial
+            private val version = java.util.concurrent.atomic.AtomicLong()
+            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
+                val status = state
+                val snapshot = shown.copy(version = version.incrementAndGet(),
+                    capturedAtMillis = System.nanoTime() / 1_000_000L, sampledStatus = status, finishedStatus = status)
+                return snapshot.partialReason?.let {
+                    AccessibilityReadResult.Partial(snapshot, it, queryStage = "TREE_TRAVERSAL")
+                } ?: AccessibilityReadResult.Success(snapshot)
+            }
             var editorAccess: ((EditorOperation, EditorDispatchGuard) -> EditorOutcome)? = null
             override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
                                       guard: EditorDispatchGuard): EditorOutcome =
@@ -498,7 +516,7 @@ class MessageTransactionTest {
             }
             override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
                 includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
-                error("physical dispatch is not used in JVM test")
+                AccessibilityReadResult.Success(shown.nodes.takeIf { includeText != null })
             fun display(snapshot: PageSnapshot) {
                 shown = snapshot
                 state = state.copy(windowRevision = state.windowRevision + 1)
@@ -529,51 +547,29 @@ class MessageTransactionTest {
             var modelCalls = 0
             var revisionDuringReuse = false
             lateinit var transaction: MessageTransactionImpl
-            val actions = object : PublicRuntime by runtime {
-                override fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot) =
-                    com.freedom.core.accessibility.gesture.GestureCoordinateContext(0, 1000, 1000, 1f, 0)
-                override fun submitAction(authorization: OperationAuthorization, pageVersion: Long,
-                                          request: com.freedom.core.accessibility.gesture.GestureIntentRequest,
-                                          expectedDraft: Pair<EditorTarget, String>?,
-                                          locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
-                    check(runtime.isCurrent(authorization) && typed == if (interleaved && sends == 1) "续" else "回")
-                    val current = checkNotNull(pageOrNull(runtime.requestPage(authorization, PageDemand.Existing)))
-                    val actual = checkNotNull(locateTarget(current))
-                    val target = (request.intent as com.freedom.core.accessibility.gesture.GestureIntent.Tap).targetBounds
-                    assertEquals(ScreenBounds(target.left, target.top, target.right, target.bottom), actual)
-                    assertEquals(MomoComposer.resolve(current)?.editor, expectedDraft?.first)
-                    assertEquals(typed, expectedDraft?.second)
-                    if (submissionMode == "BUSY") return ActionResult.Rejected(ActionResult.Reason.ACTION_CHANNEL_BUSY)
+            val actions = object : GestureApi {
+                override fun coordinates() = com.freedom.core.accessibility.gesture.GestureCoordinateContext(0, 1000, 1000, 1f, 0)
+                override fun submit(request: com.freedom.core.accessibility.gesture.GestureIntentRequest,
+                                    guard: GestureRequestGuard, listener: GestureListener): Boolean {
+                    check(typed == if (interleaved && sends == 1) "续" else "回")
+                    val tap = (request.intent as com.freedom.core.accessibility.gesture.GestureIntent.Tap).targetBounds
+                    if (submissionMode == "BUSY") return false
+                    // The real transaction guard must re-read the actual target and draft before dispatch.
+                    check(guard.dispatchIfAllowed(request, tap, 0) { markAttempted -> markAttempted(); true })
                     if (submissionMode == "UNKNOWN_UNCONFIRMED") {
-                        transaction.onActionResult(RuntimeActionReceipt(authorization, pageVersion,
-                            com.freedom.gesture.api.GestureResult(request.id, com.freedom.gesture.api.GestureStatus.UNKNOWN)))
-                        return ActionResult.SubmissionUnknown(request.id)
+                        listener.onResult(GestureResult(request.id, GestureStatus.UNKNOWN))
+                        return true
                     }
                     sends++
                     typed = ""
                     source.display(chat(true, sent = true, continued = interleaved && sends == 2))
-                    transaction.onActionResult(RuntimeActionReceipt(authorization, pageVersion,
-                        com.freedom.gesture.api.GestureResult(request.id,
-                            if (submissionMode == "UNKNOWN_CONFIRMED") com.freedom.gesture.api.GestureStatus.UNKNOWN
-                            else com.freedom.gesture.api.GestureStatus.COMPLETED)))
-                    return if (submissionMode == "UNKNOWN_CONFIRMED") ActionResult.SubmissionUnknown(request.id)
-                        else ActionResult.Submitted(request.id)
+                    listener.onResult(GestureResult(request.id,
+                        if (submissionMode == "UNKNOWN_CONFIRMED") GestureStatus.UNKNOWN else GestureStatus.COMPLETED))
+                    listener.onDrained(request.id)
+                    return true
                 }
-            }
-            val editorRuntime = object : EditorRuntime by runtime {
-                override fun operateEditor(authorization: OperationAuthorization, evidence: PageSnapshot,
-                                           target: EditorTarget, operation: EditorOperation): EditorOutcome {
-                    check(runtime.isPageCurrent(authorization, evidence))
-                    return when (operation) {
-                        EditorOperation.Read -> EditorOutcome.Text(typed)
-                        is EditorOperation.Replace -> {
-                            check(typed == operation.expected)
-                            typed = operation.replacement
-                            writes += typed
-                            EditorOutcome.Accepted
-                        }
-                    }
-                }
+                override fun cancel(id: String) = false
+                override fun close() = Unit
             }
             var actualEditorCalls = 0
             source.editorAccess = { operation, guard ->
@@ -646,8 +642,8 @@ class MessageTransactionTest {
                         return result
                     }
                 }
-                transaction = MessageTransactionImpl(actions, runtime,
-                    TextInput(if (partialFields || fixedMode) runtime else editorRuntime),
+                transaction = MessageTransactionImpl(runtime, source, actions,
+                    TextInput(source),
                     AiReplyGenerator { request ->
                         modelCalls++
                         check(generateFirst && !fixedMode && (modelCalls == 1 || interleaved && modelCalls == 2)) {
@@ -679,13 +675,13 @@ class MessageTransactionTest {
                 // A detached stale observation is not authority for the next child.
                 val sampled = runtime.requestPage(parent, PageDemand.Independent())
                 val fresh = if (sampled is AccessibilityReadResult.Partial && sampled.reason == ReadRejection.STALE) {
-                    assertTrue(sampled.value.windowRevision < source.state.windowRevision)
+                    assertTrue(sampled.value.sampledStatus.windowRevision < source.state.windowRevision)
                     runtime.requestPage(parent, PageDemand.Independent())
                 } else sampled
                 assertTrue("Expected a complete current page before child authorization: $fresh",
                     fresh is AccessibilityReadResult.Success)
                 val current = (fresh as AccessibilityReadResult.Success).value
-                assertEquals(source.state.windowRevision, current.windowRevision)
+                assertEquals(source.state.windowRevision, current.sampledStatus.windowRevision)
                 assertTrue(runtime.isPageCurrent(parent, current))
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
                     consumed += result to checkNotNull(transaction.resultFor(owner))
@@ -706,7 +702,7 @@ class MessageTransactionTest {
                     when (submissionMode) {
                         "BUSY" -> {
                             assertEquals(MessageOutcome.RETRYABLE, result.outcome)
-                            assertEquals("SUBMISSION_ACTION_CHANNEL_BUSY", result.reason)
+                            assertEquals("SUBMISSION_REJECTED", result.reason)
                             assertEquals(0, sends)
                             assertEquals(TaskState.FAILED, task.state)
                             assertEquals(SegmentState.PREPARED, task.segments.single().state)
@@ -1034,7 +1030,7 @@ class MessageTransactionTest {
         assertNull(unknownLabel.send)
         assertNull(MomoComposer.resolve(fieldSample(full, "unrelated_caption", unknownId = "unrelated_caption")))
         assertNull(MomoComposer.resolve(fieldSample(full, "unrelated_caption", missingChildId = "unrelated_caption")))
-        assertNull(MomoComposer.resolve(sampled.copy(windowRevisionAtDeliveryCheck = sampled.windowRevision + 1)))
+        assertNull(MomoComposer.resolve(sampled.copy(finishedStatus = sampled.finishedStatus.copy(windowRevision = sampled.sampledStatus.windowRevision + 1))))
         assertNull(MomoComposer.resolve(fieldSample(
             page(listOf(composer(listOf(input(), input(), send())), other)), "unrelated_caption")))
     }
