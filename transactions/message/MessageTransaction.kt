@@ -825,6 +825,10 @@ internal class MessageTransactionImpl(
                 }
                 var expected = initial
                 for (segment in segments) {
+                    // A confirmed send may still await physical drain. Do not edit the
+                    // next segment until that request is released; the confirmed prefix
+                    // remains durable and only the known-undispatched remainder is deferred.
+                    if (!actionConsumer.isDrained()) return@execution failKnown("ACTION_DRAIN_PENDING")
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
                     val before = frame(live, taskId, "BEFORE_INPUT", previous = expected) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")

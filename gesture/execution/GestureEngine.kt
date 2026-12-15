@@ -166,7 +166,7 @@ internal class GestureEngine(
                                     entry,
                                     if (cancelled || result == GestureCompletion.CANCELLED) GestureStatus.CANCELLED
                                     else GestureStatus.COMPLETED,
-                                    if (cancelled) "caller_cancelled;platform=${result.name}" else result.name
+                                    if (cancelled) "caller_cancelled:platform-${result.name}" else result.name
                                 )
                             }
                         }

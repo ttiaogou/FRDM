@@ -817,6 +817,20 @@ class GestureStandaloneTest {
             assertEquals("denied", drained.poll(8, TimeUnit.SECONDS))
             assertTrue(calls.isEmpty())
             assertTrue(limits.isEmpty())
+            assertTrue(engine.submit(request("caller-cancelled"), requestGuard, listener()))
+            val callerCancelled = nextCall()
+            assertEquals("caller-cancelled", callerCancelled.first)
+            assertEquals("caller-cancelled" to expected.getValue("caller-cancelled"), limits.poll(8, TimeUnit.SECONDS))
+            assertTrue(engine.cancel("caller-cancelled"))
+            callerCancelled.second.onResult(GestureCompletion.COMPLETED)
+            val cancelledByCaller = nextResult()
+            assertEquals("caller-cancelled", cancelledByCaller.id)
+            assertEquals(GestureStatus.CANCELLED, cancelledByCaller.status)
+            assertEquals("caller_cancelled:platform-COMPLETED", cancelledByCaller.reason)
+            assertFalse(cancelledByCaller.faultConfirmed)
+            assertEquals("caller-cancelled", drained.poll(8, TimeUnit.SECONDS))
+            assertTrue(results.isEmpty())
+            assertTrue(drained.isEmpty())
         } finally { engine.close() }
     }
     

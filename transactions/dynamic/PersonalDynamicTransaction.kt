@@ -211,6 +211,7 @@ internal class PersonalDynamicTransaction(
         if (ending) { finish(live); return }
         var confirmedEntry: PageSnapshot? = null
         if (plan == null) {
+            if (!actionConsumer.isDrained()) return
             if (!entry.submitted) {
                 var accepted: ProfileSurface? = null
                 fun acceptParent(sample: PageSnapshot): Boolean {
@@ -238,6 +239,7 @@ internal class PersonalDynamicTransaction(
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return
             }
+            if (!actionConsumer.isDrained()) return
             val arrived = nav.settledTransition({ active(live) }, ::parentMatches, ::sourceMatches) ?: return
             actionConsumer.retire(entry)
             if (parentMatches(arrived)) {

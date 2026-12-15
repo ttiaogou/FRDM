@@ -413,6 +413,7 @@ internal class ConversationTransactionImpl(
         try {
             completed?.let { return it }
             if (!active(live)) return cancel("STOPPED")
+            if (!actionConsumer.isDrained()) return retry("ACTION_DRAIN_PENDING")
             if (selected.captureListAvatar) {
                 captureIdentity(live, selected.sourceMatches, selected::avatarBounds)?.let { return it }
             }
@@ -433,6 +434,7 @@ internal class ConversationTransactionImpl(
                         if (status == GestureStatus.NOT_DISPATCHED) final = retry("ENTRY_NOT_DISPATCHED")
                     }
                 }
+                if (!actionConsumer.isDrained()) return retry("ACTION_DRAIN_PENDING")
                 if (final == null) {
                     // Receipt status is not the destination. A verified unchanged source
                     // hands back a deferred visit instead of reserving a child forever.

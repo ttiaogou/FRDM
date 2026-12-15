@@ -341,6 +341,7 @@ internal class ProfileTransaction(
         try {
             completed?.let { return it }
             if (!active(live)) return cancel()
+            if (!actionConsumer.isDrained()) return ProfileResult(ProfileOutcome.RETRYABLE)
             if (readout == null) {
                 if (!entry.submitted) {
                     val source = nav.readExistingOrFresh({ active(live) }, accept = origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -355,6 +356,7 @@ internal class ProfileTransaction(
                         if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
                     }
                 }
+                if (!actionConsumer.isDrained()) return ProfileResult(ProfileOutcome.RETRYABLE)
                 if (readout == null) {
                     // Only the reserved avatar action plus two fresh exclusive page observations
                     // may establish arrival. An unknown receipt alone neither proves nor denies it.
@@ -406,6 +408,7 @@ internal class ProfileTransaction(
                     }
                 }
             }
+            if (!actionConsumer.isDrained()) return ProfileResult(ProfileOutcome.RETRYABLE)
             if (browseDynamics && !dynamicDone && readout?.outcome == ProfileOutcome.CAPTURED) {
                 fun sameProfile(surface: ProfileSurface): Boolean {
                     if (surface.tree.page.window.windowId != profileWindow) return false
