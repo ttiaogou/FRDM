@@ -766,7 +766,7 @@ def observation(root):
     assert "ObservationRecord.fromMessage(" in message_archive and "publishFloating(" not in message_archive, "Message archive must preserve typed source facts"
     message_source = code_without_comments((root / "transactions/message/MessageTransaction.kt").read_text(encoding="utf-8"))
     assert "uiSink.takeIf { messageProgressEvidence(outcome, reason) }" in message_source and "if (visual == null && observe == null) return" in message_source, "Message UI must not construct non-progress archive facts"
-    assert "framePhase = phase.takeIf { observe != null }" in message_source and "pageVersion = if (observe != null) page?.version else null" in message_source, "Message frame archive fields must follow the actual archive consumer"
+    assert "framePhase = phase.takeIf { observe != null }" in message_source and "windowId = if (observe != null) page?.windowId else null" in message_source, "Message frame archive fields must follow the actual archive consumer"
     input_source = code_without_comments((root / "input/api/TextInput.kt").read_text(encoding="utf-8"))
     input_execution = code_without_comments((root / "input/execution/InputExecution.kt").read_text(encoding="utf-8"))
     assert "onStarted = onStarted?.let" in input_source and "onSegmentConfirmed = onSegmentConfirmed?.let" in input_source, "Text input must not install empty diagnostic callbacks"

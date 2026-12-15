@@ -178,10 +178,15 @@ object MessageParser {
         ocr: OcrRecognition, recognitionScope: Any, diagnosticScope: () -> String,
         previous: MessageObservation? = null, onRecognition: ((Int, String) -> Unit)? = null,
         reuseIncomingOnly: Boolean = false, receiptBoundary: MessageObservation? = null,
+        reuseOnly: Boolean = false,
         callerCurrent: () -> Boolean
     ): MessageObservation = MessageVisualOcr.complete(native.inRecognitionScope(recognitionScope),
         image, sourceBounds, windowIsolated, ocr, diagnosticScope, previous, callerCurrent,
-        onRecognition, reuseIncomingOnly, receiptBoundary)
+        onRecognition, reuseIncomingOnly, receiptBoundary, reuseOnly)
+
+    /** Exact crop evidence already obtained by this transaction, never a message ID. */
+    fun sameVerifiedCrop(prior: MessageRow, fresh: MessageRow): Boolean =
+        fresh.recognitionReused && prior.cropDigest != null && prior.cropDigest == fresh.cropDigest
 
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
     fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean,

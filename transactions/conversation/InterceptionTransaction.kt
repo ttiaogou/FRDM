@@ -289,16 +289,20 @@ internal object InterceptionPage {
             if (parents.size >= 64 || ++count > 5000 || node.packageName?.toString() != MOMO ||
                 node.windowId != page.windowId) return false
             if (node.protectedText()) return true
-            val parent = parents.lastOrNull()
-            val entry = Entry(node, parents)
-            if (entry.kind == "ImageButton" && node.viewIdResourceName.isNullOrBlank() && node.isClickable &&
-                tree.usable(entry) && parent != null && parent.isVisibleToUser && parent.isEnabled) {
+            // Only anonymous ImageButtons can be the return control. Do not read
+            // bounds, parent geometry, enabled or clickability of unrelated nodes.
+            if (node.className?.toString()?.substringAfterLast('.') == "ImageButton" &&
+                node.viewIdResourceName.isNullOrBlank()) {
                 val b = node.bounds
-                if (parent.bounds.contains(b) && root.contains(b) &&
+                if (b.valid() && root.contains(b) &&
                     b.right <= root.left + (root.right - root.left) / 3 &&
-                    b.bottom <= root.top + (root.bottom - root.top) / 5) {
-                    if (found != null) return false
-                    found = b
+                    b.bottom <= root.top + (root.bottom - root.top) / 5 &&
+                    node.isClickable && tree.usable(Entry(node, parents))) {
+                    val parent = parents.lastOrNull()
+                    if (parent != null && parent.isVisibleToUser && parent.isEnabled && parent.bounds.contains(b)) {
+                        if (found != null) return false
+                        found = b
+                    }
                 }
             }
             for (i in 0 until node.childCount) {

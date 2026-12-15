@@ -128,15 +128,31 @@ fun dynamicObstacles(root: AccessibilityNodeInfo, list: AccessibilityNodeInfo, v
         DynamicNodes(root).use { nodes ->
             val listPath = nodes.path(list)
             val outside = mutableListOf<Rect>()
+            var remaining = listOf(viewport)
             var count = 0
             fun visit(node: AccessibilityNodeInfo, depth: Int) {
-                if (node == list) return
+                if (remaining.isEmpty() || node == list) return
                 if (depth >= 64 || ++count > 5000) throw DynamicNodes.Unavailable()
                 if (node.visibleRegion() && node.control() && listPath.none { it == node }) {
-                    node.bounds.intersection(viewport)?.let(outside::add)
+                    val cut = node.bounds.intersection(viewport)
+                    if (cut != null && remaining.any { it.intersection(cut) != null }) {
+                        outside.add(cut)
+                        remaining = remaining.flatMap { it.subtract(cut) }
+                    }
                     return
                 }
-                nodes.children(node).forEach { visit(it, depth + 1) }
+                // Read each branch only while some action area remains available.
+                // Ancestor geometry alone is not proof that descendants cannot overlap.
+                if (node.childCount >= 5000) throw DynamicNodes.Unavailable()
+                for (i in 0 until node.childCount) {
+                    if (remaining.isEmpty()) break
+                    val child = node.getChild(i) ?: throw DynamicNodes.Unavailable()
+                    try {
+                        if (child.packageName?.toString() != root.packageName?.toString() ||
+                            child.windowId != root.windowId) throw DynamicNodes.Unavailable()
+                        visit(child, depth + 1)
+                    } finally { if (listPath.none { it === child }) child.recycle() }
+                }
             }
             visit(root, 0)
             outside

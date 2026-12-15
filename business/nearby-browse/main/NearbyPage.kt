@@ -43,7 +43,13 @@ internal class NearbyRead(private val root: AccessibilityNodeInfo) : AutoCloseab
         fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
             if (depth >= 64 || ++count > 5000) throw Unavailable()
             yield(node)
-            if (!node.protected() && descend(node)) for (child in children(node)) yieldAll(visit(child, depth + 1))
+            if (!node.protected() && descend(node)) {
+                if (node.childCount > 5000) throw Unavailable()
+                for (i in 0 until node.childCount) {
+                    val child = accept(node.getChild(i) ?: throw Unavailable())
+                    yieldAll(visit(child, depth + 1))
+                }
+            }
         }
         return visit(scope, 0)
     }
@@ -132,6 +138,7 @@ internal object NearbyPage {
             val candidates = if (only == null) people else people.filter { it == only }
             if (candidates.isEmpty()) emptyList() else {
                 val bodies = reader.children(list).mapNotNull {
+                    if (candidates.none { candidate -> it.bounds.contains(candidate) }) return@mapNotNull null
                     val shell = reader.children(it).singleOrNull() ?: return@mapNotNull null
                     reader.children(shell).singleOrNull()
                 }.groupBy { it.bounds }
@@ -161,8 +168,12 @@ internal object NearbyPage {
             NearbyPage.advertisement(root, window, list, reader)
         } catch (_: NearbyRead.Unavailable) { Advertisement(null) }
 
-        fun read(): ListContent? = try { NearbyPage.read(window, list, reader, ::advertisement) }
+        fun read(ad: Advertisement? = advertisement(), only: Rect? = null): ListContent? =
+            try { NearbyPage.read(window, list, reader, ad, only) }
             catch (_: NearbyRead.Unavailable) { null }
+
+        fun scrollRegion(ad: Advertisement? = advertisement()): Rect? =
+            NearbyPage.scrollRegion(window, list, ad)
 
         override fun close() = reader.close()
     }
@@ -172,23 +183,47 @@ internal object NearbyPage {
     /** Advertisement detection only scans branches outside the known people list. */
     private fun advertisement(root: AccessibilityNodeInfo, window: Rect, list: AccessibilityNodeInfo,
                               read: NearbyRead): Advertisement? {
-        val outside = read.walk(root) { it != list }.filter { it != list && it.isVisibleToUser }.toList()
         val adLabels = setOf("帮我找", "还没有找合适的？", "小陌按你的偏好找人")
-        val labels = outside.filter { it.kind("TextView") && !it.protected() && it.text?.toString() in adLabels }
-        val candidates = outside.filter { it.kind("FrameLayout") && it.isClickable && it.childCount == 3 }.mapNotNull { node ->
+        var label: AccessibilityNodeInfo? = null
+        var hasLabel = false
+        var structural = false
+        val candidates = ArrayList<Pair<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>>()
+        // Keep only the relevant label and plausible three-child containers.
+        // A second primary label is already sufficient to reject a close action.
+        for (node in read.walk(root) { it != list }) {
+            if (node == list || !node.isVisibleToUser) continue
+            if (node.kind("TextView") && !node.protected()) {
+                val text = node.text?.toString()
+                if (text in adLabels) hasLabel = true
+                if (text == "帮我找") {
+                    if (label != null) return Advertisement(null)
+                    label = node
+                }
+            }
+            if (!node.kind("FrameLayout") || !node.isClickable || node.childCount != 3) continue
             val children = read.children(node)
-            if (children[0].kind("ImageView") && children[1].kind("ViewGroup")) node to children else null
+            if (!children[0].kind("ImageView") || !children[1].kind("ViewGroup")) continue
+            candidates.add(node to children)
+            if (!structural && children[0].bounds == node.bounds && children[2].kind("FrameLayout") &&
+                children[2].bounds.left >= children[1].bounds.right &&
+                read.children(children[2]).singleOrNull()?.kind("ImageView") == true) structural = true
         }
-        if (labels.isEmpty() && candidates.none { (candidate, children) ->
-                children[0].bounds == candidate.bounds && children[2].kind("FrameLayout") &&
-                    read.children(children[2]).singleOrNull()?.kind("ImageView") == true &&
-                    children[2].bounds.left >= children[1].bounds.right
-            }) return null
-        val label = labels.singleOrNull { it.text?.toString() == "帮我找" } ?: return Advertisement(null)
+        if (!hasLabel && !structural) return null
+        val primary = label ?: return Advertisement(null)
         val (ad, children) = candidates.singleOrNull { (_, nodes) ->
-            val fields = read.walk(nodes[1]).filter { !it.protected() }.toList()
-            fields.any { it == label } && fields.any { it.text?.toString() == "还没有找合适的？" } &&
-                fields.any { it.text?.toString() == "小陌按你的偏好找人" }
+            var primaryFound = false
+            var secondary = false
+            var detail = false
+            for (field in read.walk(nodes[1])) {
+                if (field.protected()) continue
+                if (field == primary) primaryFound = true
+                when (field.text?.toString()) {
+                    "还没有找合适的？" -> secondary = true
+                    "小陌按你的偏好找人" -> detail = true
+                }
+                if (primaryFound && secondary && detail) break
+            }
+            primaryFound && secondary && detail
         } ?: return Advertisement(null)
         val bounds = ad.bounds.takeIf { it.valid() && window.contains(it) && children.all { child -> it.contains(child.bounds) } }
             ?: return Advertisement(null)
@@ -202,37 +237,43 @@ internal object NearbyPage {
 
     internal data class Target(val bounds: Rect, val labels: List<String>)
     fun target(page: AccessibilityNodeInfo, bounds: Rect): Target? =
-        listScope(page)?.use { it.read()?.targets(bounds)?.singleOrNull() }
+        listScope(page)?.use { it.read(only = bounds)?.targets(bounds)?.singleOrNull() }
 
     fun scrollRegion(page: AccessibilityNodeInfo): Rect? =
-        listScope(page)?.use { it.read()?.scrollRegion }
+        listScope(page)?.use { it.scrollRegion() }
+
+    private fun scrollRegion(window: Rect, list: AccessibilityNodeInfo, ad: Advertisement?): Rect? {
+        val viewport = list.bounds.takeIf { it.valid() && list.isVisibleToUser && window.contains(it) } ?: return null
+        if (!list.usable()) return null
+        return when {
+            ad == null -> viewport
+            ad.bounds == null -> null
+            else -> viewport.subtract(ad.bounds).maxByOrNull { it.width().toLong() * it.height() }
+        }
+    }
 
     /** Positive one-body structure, without reading names or special-entry labels. */
     private fun read(window: Rect, list: AccessibilityNodeInfo, read: NearbyRead,
-                     advertisement: () -> Advertisement?): ListContent? {
+                     ad: Advertisement?, only: Rect? = null): ListContent? {
         val viewport = list.bounds.takeIf { it.valid() && list.isVisibleToUser && window.contains(it) } ?: return null
-        val ad = advertisement()
         val people = read.children(list).mapNotNull { row ->
+            if (only != null && !row.bounds.contains(only)) return@mapNotNull null
             if (!row.kind("FrameLayout") || !row.usable() || !viewport.contains(row.bounds) ||
                 row.bounds.top <= viewport.top || row.bounds.bottom >= viewport.bottom) return@mapNotNull null
             val shell = read.children(row).singleOrNull()?.takeIf { it.kind("ViewGroup") && it.usable() } ?: return@mapNotNull null
             val body = read.children(shell).singleOrNull()?.takeIf {
                 it.kind("FrameLayout") && it.usable() && row.bounds.contains(it.bounds)
             } ?: return@mapNotNull null
+            if (only != null && body.bounds != only) return@mapNotNull null
             val children = read.children(body)
             if (children.size != 2) return@mapNotNull null
             val avatar = children[0]
             val info = children[1]
             if (!avatar.kind("FrameLayout") || read.walk(avatar).none { it.kind("ImageView") && it.isVisibleToUser } ||
-                !info.kind("ViewGroup") || read.walk(info).count { it.kind("TextView") && it.isVisibleToUser } < 2)
+                !info.kind("ViewGroup") || read.walk(info).filter { it.kind("TextView") && it.isVisibleToUser }.take(2).count() < 2)
                 return@mapNotNull null
             body.bounds.takeIf { unobstructed(it, ad) }
         }
-        val scroll = if (list.usable()) when {
-            ad == null -> viewport
-            ad.bounds == null -> null
-            else -> viewport.subtract(ad.bounds).maxByOrNull { it.width().toLong() * it.height() }
-        } else null
-        return ListContent(viewport, people, ad, scroll, list, read)
+        return ListContent(viewport, people, ad, scrollRegion(window, list, ad), list, read)
     }
 }

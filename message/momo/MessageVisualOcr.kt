@@ -39,7 +39,8 @@ internal object MessageVisualOcr {
         callerCurrent: () -> Boolean,
         onRecognition: ((Int, String) -> Unit)?,
         reuseIncomingOnly: Boolean = false,
-        receiptBoundary: MessageObservation? = null
+        receiptBoundary: MessageObservation? = null,
+        reuseOnly: Boolean = false
     ): MessageObservation {
         fun fact(row: Int, reason: String) {
             onRecognition?.let { sink -> runCatching { sink(row, reason) } }
@@ -55,7 +56,7 @@ internal object MessageVisualOcr {
 
         if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
         if (candidates.isEmpty()) return native
-        val deadline = SystemClock.elapsedRealtime() + BATCH_MS
+        val deadline = SystemClock.elapsedRealtime() + if (reuseOnly) 2_000L else BATCH_MS
         val list = native.listBounds ?: return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         if (image == null || !contains(sourceBounds, list))
             return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
@@ -117,7 +118,8 @@ internal object MessageVisualOcr {
                         onFact = onRecognition?.let { { reason: String -> fact(row.rowIndex, reason) } },
                         reuseIncomingOnly = reuseIncomingOnly && row.rowIndex !in oldPrefix,
                         onReuse = { recognitionReused = true }) {
-                        ContentSeparation.project(pixels, recognize(full), ::recognize)
+                        if (reuseOnly) ContentSeparation.failed(OcrFailure.STALE)
+                        else ContentSeparation.project(pixels, recognize(full), ::recognize)
                     }
                 } catch (
                     _: Exception

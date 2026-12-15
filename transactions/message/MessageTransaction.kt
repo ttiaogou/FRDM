@@ -215,30 +215,38 @@ internal fun sendBoundaryCurrent(
     fresh: MessageObservation,
     targetRows: Set<Int>
 ): Boolean {
-    fun usable(sample: MessageObservation) = sample.chatCandidate && sample.listBounds != null &&
+    fun usable(sample: MessageObservation) = sample.ocrStatus != OcrBatchStatus.STALE &&
+        sample.chatCandidate && sample.listBounds != null &&
         sample.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) &&
         (sample.rows.isEmpty() || sample.structurallyProvenSuffix.isNotEmpty())
     if (!usable(ready) || !usable(fresh)) return false
     val old = ready.structurallyProvenSuffix
     val current = fresh.structurallyProvenSuffix
     fun facts(row: MessageRow) = listOf(row.direction, row.directionEvidence, row.kind,
-        row.contentRevision, row.rawText, row.status, row.quality, row.structureConfirmed, row.ocrRegion != null)
+        row.contentRevision, row.rawText, row.status, row.quality, row.structureConfirmed,
+        row.ocrRegion != null, row.projectionStatus, row.textProjection)
     fun nativeVerified(row: MessageRow) = row.quality == ContentQuality.VERIFIED &&
         row.ocrRegion == null && !row.rawText.isNullOrBlank()
+    fun proved(a: MessageRow, b: MessageRow) =
+        nativeVerified(a) && nativeVerified(b) ||
+            a.quality == ContentQuality.VERIFIED && b.quality == ContentQuality.VERIFIED &&
+            !a.rawText.isNullOrBlank() && MessageParser.sameVerifiedCrop(a, b)
+    fun same(a: MessageRow, b: MessageRow) =
+        facts(a) == facts(b) && (a.ocrRegion == null && b.ocrRegion == null ||
+            MessageParser.sameVerifiedCrop(a, b))
     val oldFacts = old.map(::facts)
     val currentFacts = current.map(::facts)
     if (ready.listBounds == fresh.listBounds && ready.status == fresh.status &&
-        oldFacts == currentFacts && old.all(::nativeVerified) && current.all(::nativeVerified)) return true
+        oldFacts == currentFacts && old.zip(current).all { (a, b) -> proved(a, b) }) return true
     if (old.isEmpty()) return current.isEmpty()
-    if (!nativeVerified(old.last())) return false
     val tail = oldFacts.last()
     if (oldFacts.count { it == tail } != 1 || currentFacts.count { it == tail } != 1) return false
     val count = currentFacts.indexOf(tail) + 1
     if (count > old.size) return false
     val retained = old.takeLast(count)
     val observed = current.take(count)
-    val retainedFacts = oldFacts.takeLast(count)
-    fun exact(i: Int) = retainedFacts[i] == currentFacts[i]
+    if (!proved(old.last(), observed.last())) return false
+    fun exact(i: Int) = same(retained[i], observed[i])
     fun nativeAnchor(i: Int) = exact(i) && nativeVerified(retained[i]) && nativeVerified(observed[i])
     // Only a positively bracketed, native, unrelated incoming text correction
     // can differ inside the necessary tail. Never treat a target revision,
@@ -253,9 +261,11 @@ internal fun sendBoundaryCurrent(
                 nativeVerified(a) && nativeVerified(b) && nativeAnchor(i - 1) && nativeAnchor(i + 1))
         }) return false
     if (current.drop(count).any { it.direction != MessageDirection.INCOMING }) return false
-    return retained.none {
-        (it.direction == MessageDirection.OUTGOING || it.rowIndex in targetRows) && !nativeVerified(it)
-    }
+    return retained.indices.none { i ->
+        val row = retained[i]
+        (row.direction == MessageDirection.OUTGOING || row.rowIndex in targetRows) &&
+            !proved(row, observed[i])
+    } && targetRows.all { index -> retained.any { it.rowIndex == index } }
 }
 
 /** Map the parser's positively admitted message rows.
@@ -449,7 +459,8 @@ internal class MessageTransactionImpl(
     private fun observeMessages(
         live: () -> Boolean, page: AccessibilityNodeInfo, previous: MessageObservation?,
         onRecognition: ((Int, String) -> Unit)?, reuseIncomingOnly: Boolean,
-        receiptBoundary: MessageObservation?
+        receiptBoundary: MessageObservation?,
+        reuseOnly: Boolean = false
     ): MessageObservation? {
         val native = MessageParser.parse(page)
         if (native.structurallyProvenSuffix.none { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null } ||
@@ -478,7 +489,7 @@ internal class MessageTransactionImpl(
         }
         fun complete(image: Bitmap?, source: Rect, isolated: Boolean) =
             MessageParser.complete(native, image, source, isolated, ocr, this, { diagnosticScope },
-                previous, onRecognition, reuseIncomingOnly, receiptBoundary, ::current)
+                previous, onRecognition, reuseIncomingOnly, receiptBoundary, reuseOnly, ::current)
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds, false)
         if (!sameContent()) return null
         val isolated = Build.VERSION.SDK_INT >= 34
@@ -968,8 +979,9 @@ internal class MessageTransactionImpl(
                         GestureExecutionContext(coordinates), "message-send"
                     )
                     // Final locator re-proves the occurrence boundary and editor/button.
-                    // No OCR or persistence inside the actual request's action guard.
-                    val raw = ready.observation.nativeObservation
+                    // No recognition or persistence inside the action guard. Reuse only
+                    // exact current pixels of the already recognized rows when necessary.
+                    val boundary = ready.observation
                     val targetIds = task.request.replyTargets.mapTo(HashSet()) { it.messageId }
                     val targetRows = ready.rows.filter { it.stableMessageId in targetIds }.mapTo(HashSet()) { it.rowIndex }
                     // Persist the pre-dispatch baseline before any platform submission.
@@ -985,18 +997,18 @@ internal class MessageTransactionImpl(
                     val gesture = try {
                         actionConsumer.submit({ active(live) }, ready.page, intent, step,
                             verifyDraft = { fresh -> MomoComposer.resolve(fresh)?.use {
-                                input.matches(it.editor, text) { !active(live) }
+                                input.matches(it.editor, text) { !targetCurrent(live, fresh.windowId) }
                             } == true }
                         ) { fresh ->
                             val proof = target.prove(fresh)
                             if (proof == null || proof.scope != scope || !proof.directChat || !proof.atLatest) null
                             else {
-                                MomoComposer.resolve(fresh)?.use { current ->
-                                    // No revision gate or OCR at the physical guard: accept only
-                                    // a positively re-proved native occurrence boundary.
-                                    if (sendBoundaryCurrent(raw, MessageParser.parse(fresh), targetRows))
-                                        current.send else null
-                                }
+                                val sample = if (boundary.nativeObservation.structurallyProvenSuffix.any {
+                                        it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null
+                                    }) observeMessages(live, fresh, boundary, null, false, null, reuseOnly = true)
+                                    else MessageParser.parse(fresh)
+                                if (sample == null || !sendBoundaryCurrent(boundary, sample, targetRows)) null
+                                else MomoComposer.resolve(fresh)?.use { it.send }
                             }
                         }
                     } finally {

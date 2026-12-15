@@ -255,8 +255,7 @@ internal class NearbyBrowseBusiness(
                 preferProfile = true
             }
 
-            val content = scope.read()
-            val ad = if (content != null) content.advertisement else scope.advertisement()
+            val ad = scope.advertisement()
             closing?.let { action ->
                 val status = action.status ?: return null
                 if (!actionConsumer.isDrained()) return null
@@ -296,10 +295,9 @@ internal class NearbyBrowseBusiness(
                 return random.nextLong(500, 701)
             }
 
-            content ?: return null
-            val region = content.scrollRegion
+            val region = scope.scrollRegion(ad)
             val target = if (preferProfile || region == null)
-                content.targets().randomOrNull(random)
+                scope.read(ad)?.targets()?.randomOrNull(random)
             else null
             if (target != null) {
                 val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
