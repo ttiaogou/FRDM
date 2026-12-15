@@ -1,107 +1,99 @@
 package com.freedom.transactions.message
 
-import com.freedom.accessibility.api.EditorTarget
-import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.accessibility.api.NodeSnapshot.FieldRead
-import com.freedom.accessibility.api.ReadRejection
-import com.freedom.accessibility.api.ScreenBounds
-import com.freedom.accessibility.api.PageSnapshot
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 
-/** Only composer control selection; chat/message recognition remains in MessageParser. */
+/** Only composer control selection; chat/message recognition remains in MessageParser.
+ * The input owner checks the selected native editor's actual text. */
+@Suppress("DEPRECATION")
 internal object MomoComposer {
-    private const val EDITOR = "com.immomo.momo:id/message_ed_msgeditor"
-    private const val LAYOUT = "com.immomo.momo:id/editor_layout"
-    private const val SEND = "com.immomo.momo:id/message_btn_sendtext"
+    private const val MOMO = "com.immomo.momo"
+    private const val EDITOR = "$MOMO:id/message_ed_msgeditor"
+    private const val LAYOUT = "$MOMO:id/editor_layout"
+    private const val SEND = "$MOMO:id/message_btn_sendtext"
 
+    /** The caller owns this selected native editor until close. No page snapshot is retained. */
     internal class Controls(
-        val editor: EditorTarget,
-        val send: ScreenBounds?
-    )
+        val editor: AccessibilityNodeInfo,
+        val send: Rect?
+    ) : AutoCloseable {
+        override fun close() { editor.recycle() }
+    }
 
-    fun resolve(page: PageSnapshot): Controls? {
-        if (page.window.packageName != "com.immomo.momo" || !page.window.isActive) return null
-        val partial = page.partialReason != null
-        if (partial && (page.partialReason != ReadRejection.BUDGET_FIELD ||
-                page.sampledRevisionsUnchanged != true)
-        ) return null
-        val nodes = ArrayList<Pair<NodeSnapshot, NodeSnapshot?>>()
-        var invalid = false
-        var fieldOmitted = false
+    fun resolve(root: AccessibilityNodeInfo): Controls? {
+        if (root.packageName?.toString() != MOMO) return null
+        val window = root.window ?: return null
+        val bounds = try {
+            if (!window.isActive || window.id != root.windowId) return null
+            Rect().also { window.getBoundsInScreen(it) }
+        } finally { window.recycle() }
+        if (bounds.isEmpty) return null
 
-        fun scan(
-            node: NodeSnapshot,
-            parent: NodeSnapshot?,
-            sensitive: Boolean
-        ) {
-            if (!partial && node.truncated) {
-                invalid = true
-                return
-            }
-            if (partial) {
-                // All IDs and child slots must be known to establish uniqueness.
-                // Class is needed only on the actual editor and send candidates.
-                if (node.directChildrenComplete != true || node.childGaps.isNotEmpty() ||
-                    node.viewIdRead != FieldRead.COMPLETE
-                ) invalid = true
-                if (node.classNameRead == FieldRead.TRUNCATED ||
-                    node.textRead == FieldRead.TRUNCATED ||
-                    node.contentDescriptionRead == FieldRead.TRUNCATED
-                ) fieldOmitted = true
-            }
-            val excluded = sensitive || node.password
-            if (!excluded) nodes += node to parent
-            if (!partial && excluded) return
-            node.children.forEach { scan(it, node, excluded || node.editable) }
+        fun usable(node: AccessibilityNodeInfo) =
+            node.packageName?.toString() == MOMO && node.windowId == root.windowId &&
+                node.isVisibleToUser && node.isEnabled && inside(bounds, node.bounds())
+
+        val editors = root.findAccessibilityNodeInfosByViewId(EDITOR)
+        var retained: AccessibilityNodeInfo? = null
+        try {
+            val editor = editors.singleOrNull() ?: return null
+            val editorBounds = editor.bounds()
+            if (!usable(editor) || !editor.isEditable || editor.isPassword ||
+                editor.className?.toString() != "android.widget.EditText") return null
+            val parent = editor.parent ?: return null
+            try {
+                val parentBounds = parent.bounds()
+                if (parent.viewIdResourceName != LAYOUT || !parent.isVisibleToUser ||
+                    !inside(parentBounds, editorBounds) || !withinRoot(parent, root)) return null
+
+                val buttons = root.findAccessibilityNodeInfosByViewId(SEND)
+                val send = try {
+                    val button = buttons.singleOrNull()
+                    button?.let {
+                        val owner = it.parent
+                        val sameParent = try { owner == parent } finally { owner?.recycle() }
+                        val buttonBounds = it.bounds()
+                        buttonBounds.takeIf { box ->
+                            sameParent && usable(it) && it.isClickable && !it.isEditable && !it.isPassword &&
+                                it.className?.toString() == "android.widget.Button" &&
+                                inside(parentBounds, box) &&
+                                (editorBounds.right <= box.left || box.right <= editorBounds.left ||
+                                    editorBounds.bottom <= box.top || box.bottom <= editorBounds.top) &&
+                                listOfNotNull(it.text, it.contentDescription).joinToString(" ").trim().let { label ->
+                                    label.isBlank() || label.contains("发送") || label.contains("send", ignoreCase = true)
+                                }
+                        }
+                    }
+                } finally { buttons.forEach { it.recycle() } }
+
+                retained = editor
+                return Controls(editor, send)
+            } finally { parent.recycle() }
+        } finally {
+            editors.forEach { if (it !== retained) it.recycle() }
         }
-        scan(page.nodes, null, false)
-        if (invalid || partial && !fieldOmitted) return null
+    }
 
-        fun inside(
-            a: ScreenBounds,
-            b: ScreenBounds
-        ) = a.left <= b.left &&
-            a.top <= b.top &&
-            a.right >= b.right &&
-            a.bottom >= b.bottom &&
-            b.left < b.right &&
-            b.top < b.bottom
+    private fun AccessibilityNodeInfo.bounds() = Rect().also { getBoundsInScreen(it) }
 
-        fun usable(n: NodeSnapshot) = n.visibleToUser && n.enabled && inside(page.window.bounds, n.bounds)
-        val editor = nodes.filter { it.first.viewId == EDITOR }.singleOrNull() ?: return null
-        val n = editor.first
-        val parent = editor.second ?: return null
-        if (!usable(n) ||
-            !n.editable ||
-            n.password ||
-            n.className != "android.widget.EditText" ||
-            partial && n.classNameRead != FieldRead.COMPLETE ||
-            parent.viewId != LAYOUT ||
-            !parent.visibleToUser ||
-            !inside(parent.bounds, n.bounds)
-        ) return null
-        val candidates = nodes.filter { it.first.viewId == SEND }
-        val send = candidates
-            .singleOrNull()
-            ?.takeIf { (button, owner) ->
-                val label = listOfNotNull(button.text, button.contentDescription).joinToString(" ").trim()
-                owner === parent &&
-                    usable(button) &&
-                    button.clickable &&
-                    button.className == "android.widget.Button" &&
-                    (!partial || button.classNameRead == FieldRead.COMPLETE) &&
-                    !button.editable &&
-                    inside(parent.bounds, button.bounds) &&
-                    (!partial || button.textRead == FieldRead.COMPLETE &&
-                        button.contentDescriptionRead == FieldRead.COMPLETE) &&
-                    (label.isBlank() || label.contains("发送") || label.contains("send", ignoreCase = true)) &&
-                    (
-                        n.bounds.right <= button.bounds.left ||
-                            button.bounds.right <= n.bounds.left ||
-                            n.bounds.bottom <= button.bounds.top ||
-                            button.bounds.bottom <= n.bounds.top
-                    )
-            }?.first
-            ?.bounds
-        return Controls(EditorTarget(EDITOR, "android.widget.EditText", n.bounds), send)
+    private fun inside(outer: Rect, inner: Rect) =
+        !inner.isEmpty && outer.contains(inner)
+
+    /** Prove the actual ancestry, excluding protected/editor subtrees. The initial parent is borrowed. */
+    private fun withinRoot(parent: AccessibilityNodeInfo, root: AccessibilityNodeInfo): Boolean {
+        var node = parent
+        var owned = false
+        try {
+            repeat(32) {
+                if (node.packageName?.toString() != MOMO || node.windowId != root.windowId ||
+                    node.isPassword || node.isEditable) return false
+                if (node == root) return true
+                val next = node.parent ?: return false
+                if (owned) node.recycle()
+                node = next
+                owned = true
+            }
+            return false
+        } finally { if (owned) node.recycle() }
     }
 }
