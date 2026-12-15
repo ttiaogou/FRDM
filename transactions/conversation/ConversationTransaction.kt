@@ -193,8 +193,9 @@ fun createConversationTransaction(
     createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(accessibility, gestureTool, null, null, source, locate) },
     observe: ((ConversationTransaction.Fact) -> Unit)? = null,
-    observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null
-): ConversationTransaction = ConversationTransactionImpl(accessibility, gestureTool, selected, request, createMessage, createDetail, followUps, observe, observeProfile)
+    observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null
+): ConversationTransaction = ConversationTransactionImpl(accessibility, gestureTool, selected, request, createMessage, createDetail, followUps, observe, observeProfile, observeAction)
 
 internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }
 
@@ -231,13 +232,14 @@ internal class ConversationTransactionImpl(
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
     private val followUps: ConversationEntry.FollowUps? = null,
     private val observe: ((ConversationTransaction.Fact) -> Unit)? = null,
-    private val observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null
+    private val observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
+    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) : ConversationTransaction {
     private val id = "conversation-" + UUID.randomUUID()
     private val connection = accessibility.status()
 
 
-    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { id }, observeAction = observeAction)
     private val nav = Navigation(accessibility, actionConsumer)
 
     private fun active(live: () -> Boolean): Boolean {
@@ -283,15 +285,20 @@ internal class ConversationTransactionImpl(
     ): ConversationResult? {
         if (final == null && (contactId == null || profile != null)) {
             if (profile == null) {
-                nav.readExistingOrFresh({ active(live) }, accept = source) ?: return retry("SOURCE_NOT_CONFIRMED")
                 val child = ProfileTransaction(
-                    accessibility, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observe = observeProfile
+                    accessibility, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observe = observeProfile, observeAction = observeAction
                 )
                 profile = child
             }
             val child = checkNotNull(profile)
             val result = child.execute { active(live) }
-            if (!result.returnedToParent || !active(live)) return retry("PROFILE_" + result.outcome.name)
+            if (!active(live)) return cancel("STOPPED")
+            if (!result.returnedToParent) {
+                if (!result.finished) return retry("PROFILE_" + result.outcome.name)
+                return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_RETURN_UNCONFIRMED",
+                    finished = true, returnReason = result.dynamicResult?.reason ?: "PROFILE_RETURN_UNCONFIRMED")
+                    .also { completed = it }
+            }
             contactId = result.takeIf { it.outcome == ProfileOutcome.CAPTURED }?.contactId
             profile = null
             val captured = contactId
@@ -344,15 +351,15 @@ internal class ConversationTransactionImpl(
                 followUpChild = when (action) {
                     PrivateFollowUpAction.IMAGE -> ImageSendTransaction(accessibility, gestureTool, config.readImageStatus,
                         progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
-                        { config.data.releasePrivateImage(scope, it) }, parentPage)
-                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(accessibility, gestureTool, parentPage)
+                        { config.data.releasePrivateImage(scope, it) }, parentPage, observeAction = observeAction)
+                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(accessibility, gestureTool, parentPage, observeAction = observeAction)
                 }
             }
             val child = checkNotNull(followUpChild)
             val receipt = child.executeWorker(live)
             if (!receipt.finished || !live()) return retry("FOLLOW_UP_IN_PROGRESS")
             followUpReceipt = receipt
-            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED) {
+            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
                 followUpChild = null
                 // Keep a false terminal receipt until this parent finishes its own handoff.
                 if (receipt.returnedToParent) followUpReceipt = null
@@ -499,7 +506,20 @@ internal class ConversationTransactionImpl(
                     val child = checkNotNull(message)
                     // Consume the direct result only after the actual same-page return is proved.
                     val result = child.execute({ active(live) }, messageRequest)
-                    if (!result.returnedToParent || !active(live)) return retry("MESSAGE_RETURN_PENDING")
+                    if (!active(live)) return cancel("STOPPED")
+                    if (!result.returnedToParent) {
+                        if (!result.finished) return retry("MESSAGE_RETURN_PENDING")
+                        val outcome = when (result.outcome) {
+                            MessageOutcome.SEND_UNKNOWN -> ConversationOutcome.SEND_UNKNOWN
+                            MessageOutcome.SENT -> ConversationOutcome.SENT
+                            MessageOutcome.ALREADY_COMPLETED -> ConversationOutcome.ALREADY_COMPLETED
+                            MessageOutcome.NO_REPLY -> ConversationOutcome.NO_REPLY
+                            MessageOutcome.CANCELLED -> ConversationOutcome.CANCELLED
+                            else -> ConversationOutcome.FAILED
+                        }
+                        return ConversationResult(outcome, result.reason, finished = true,
+                            returnReason = "MESSAGE_RETURN_UNCONFIRMED").also { completed = it }
+                    }
                     messageResult = result
                     message = null
                 }

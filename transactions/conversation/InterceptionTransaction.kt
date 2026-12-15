@@ -16,10 +16,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class InterceptionTransaction(
     private val accessibility: AccessibilityClient,
     private val gestureTool: GestureApi,
-    private val parentMatches: (PageSnapshot) -> Boolean
+    private val parentMatches: (PageSnapshot) -> Boolean,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) : PrivateFollowUpTransaction {
     private val connection = accessibility.status()
-    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
+    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { actionOrigin }, observeAction = observeAction)
     private val nav = Navigation(accessibility, actionConsumer)
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, CONTROL, ENABLE, DISMISS, BACK, DONE }
@@ -105,8 +107,12 @@ internal class InterceptionTransaction(
     override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
         if (!busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
-            if (!active(live)) return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
             returned?.let { return it }
+            if (!active(live)) {
+                actionConsumer.retire(step)
+                return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
+                    .also { returned = it }
+            }
             terminal?.let { return resumeReturn(live, it) }
             // Reconcile only an observed original chat or a proven local component.
             // A missing component alone is never a navigation instruction.
@@ -191,7 +197,9 @@ internal class InterceptionTransaction(
             return pending("INTERCEPTION_PROGRESS")
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+            actionConsumer.retire(step)
             return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
+                .also { returned = it }
         } finally {
             busy.set(false)
         }

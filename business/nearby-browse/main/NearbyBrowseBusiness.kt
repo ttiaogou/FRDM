@@ -1,119 +1,239 @@
 package com.freedom.business.nearbybrowse
 
-import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.*
+import com.freedom.gesture.api.GestureApi
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
+import java.util.concurrent.atomic.AtomicBoolean
+import android.os.Looper
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.runtime.api.RuntimeFactNature
-import com.freedom.runtime.api.ActionResult
-import com.freedom.runtime.api.ChildAuthorization
-import com.freedom.runtime.api.ChildResult
-import com.freedom.runtime.api.OperationLease
-import com.freedom.runtime.api.PageDemand
-import com.freedom.runtime.api.pageOrNull
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.PublicRuntime
-import com.freedom.runtime.api.RuntimeActionReceipt
-import com.freedom.runtime.api.RuntimeBusiness
 import com.freedom.transactions.profile.ProfileVisitTransaction
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 fun createNearbyBrowseBusiness(
-    runtime: PublicRuntime,
-    createProfile: ((PageSnapshot) -> Boolean, (PageSnapshot) -> ScreenBounds?) -> ProfileVisitTransaction
-): RuntimeBusiness = NearbyBrowseBusiness(runtime, createProfile)
+    accessibility: AccessibilityClient,
+    gesture: GestureApi,
+    createProfile: (String, (PageSnapshot) -> Boolean, (PageSnapshot) -> ScreenBounds?) -> ProfileVisitTransaction,
+    live: () -> Boolean,
+    observe: ((String, String, String?) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null
+): AutoCloseable = NearbyBrowseBusiness(accessibility, gesture, createProfile, observe = observe, observeAction = observeAction).start(live)
 
-/** Prefer one swipe, then one authorized profile visit and verified return, using current available actions. */
+/** Owns the original list, advertisement, profile visit and local budget. */
 internal class NearbyBrowseBusiness(
-    private val runtime: PublicRuntime,
-    private val createProfile: ((PageSnapshot) -> Boolean, (PageSnapshot) -> ScreenBounds?) -> ProfileVisitTransaction,
+    private val accessibility: AccessibilityClient,
+    private val gesture: GestureApi,
+    private val createProfile: (String, (PageSnapshot) -> Boolean, (PageSnapshot) -> ScreenBounds?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
-) : RuntimeBusiness {
-    override val id = "nearby-browse"
-    override val needsPageText = true
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val observe: ((String, String, String?) -> Unit)? = null,
+    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
+) {
+    private val busy = AtomicBoolean(false)
+    private var readDeferred = false
+    private var roundIdentity: String? = null
+    @Volatile private var scope: AccessibilityStatus? = null
+    private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
 
-    private class PendingAction(val owner: OperationLease, val version: Long, val id: String) {
-        @Volatile var status: GestureStatus? = null
-        @Volatile var drained = false
+    private fun usable(status: AccessibilityStatus) =
+        status.authorization == AccessibilityAuthorization.GRANTED && status.bound &&
+            status.initialized && status.configurationApplied
+
+    private fun active(live: () -> Boolean) = live() && !Thread.currentThread().isInterrupted &&
+        scope?.let { old ->
+            val now = accessibility.status()
+            usable(now) && old.copy(windowRevision = now.windowRevision,
+                windowTopologyRevision = now.windowTopologyRevision) == now
+        } == true
+
+    private fun current(live: () -> Boolean, page: PageSnapshot) =
+        active(live) && page.isCurrent(accessibility.status())
+
+    private fun readPage(): PageSnapshot? {
+        val page = when (val read = accessibility.readPage(includeText = true)) {
+            is AccessibilityReadResult.Success -> read.value
+            is AccessibilityReadResult.Partial -> read.value.takeIf {
+                it.partialReason == read.reason && read.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
+            }.also { if (it == null && read.reason == ReadRejection.STALE) readDeferred = true }
+            is AccessibilityReadResult.Rejected -> {
+                readDeferred = read.reason == ReadRejection.BUSY || read.reason == ReadRejection.STALE
+                if (read.reason == ReadRejection.NOT_TARGET && read.queryStage == "ROOT_IDENTITY" &&
+                    scope != null) stopRound("ROUND_DEFERRED")
+                null
+            }
+        } ?: return null
+        val current = page.isCurrent(accessibility.status())
+        if (!current) readDeferred = true
+        return page.takeIf { current }
     }
 
-    private class Visit(val root: OperationLease, val auth: ChildAuthorization, val child: ProfileVisitTransaction) {
-        @Volatile var result: ChildResult? = null
+    private fun report(reason: String, nature: String = "NORMAL") {
+        observe?.let { sink -> runCatching { sink(reason, nature, roundIdentity) } }
     }
 
-    private var owner: OperationLease? = null
+    private class PendingAction(val version: Long, val action: ActionStep = ActionStep()) {
+        val status: GestureStatus? get() = action.status
+    }
+
+    private class Visit(val child: ProfileVisitTransaction) {
+        var result: ProfileVisitTransaction.Result? = null
+    }
+
     private var deadline = 0L
     private var endingStep = 0
-    @Volatile private var endingAction: PendingAction? = null
-    @Volatile private var closing: PendingAction? = null
+    private var endingAction: PendingAction? = null
+    private var closing: PendingAction? = null
     private var closeAttempted = false
-    @Volatile private var swipe: PendingAction? = null
+    private var swipe: PendingAction? = null
     private var preferProfile = false
     private var visit: Visit? = null
 
-    override fun admissionRejection(page: PageSnapshot): String? = when {
+    fun admissionRejection(page: PageSnapshot): String? = when {
         NearbyPage.matches(page) -> null
         NearbyPage.dynamicSelected(page) -> "NEARBY_HOME_UNCONFIRMED"
         page.partialReason != null &&
             (page.sampledRevisionsUnchanged != true ||
                 page.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout") != false) ->
-            RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+            "ADMISSION_EVIDENCE_UNKNOWN"
         else -> "NEARBY_HOME_UNCONFIRMED"
     }
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) {
-        val action = endingAction ?: closing ?: swipe ?: return
-        if (receipt.authorization === action.owner && receipt.pageVersion == action.version &&
-            receipt.result.id == action.id) {
-            action.status = receipt.result.status
-            if (receipt.result.status != GestureStatus.UNKNOWN) action.drained = true
+    private fun stopRound(reason: String = "ROUND_ABORTED") {
+        if (roundIdentity != null) report(reason)
+        roundIdentity = null
+        scope = null
+        visit?.child?.execute { false }
+        visit = null
+        listOfNotNull(endingAction, closing, swipe).forEach { actionConsumer.retire(it.action) }
+        endingAction = null
+        closing = null
+        swipe = null
+        endingStep = 0
+        preferProfile = false
+        closeAttempted = false
+    }
+
+    /** Independent subscription and worker; no node relay or cross-business wakeup. */
+    fun start(live: () -> Boolean): AutoCloseable {
+        val enabled = AtomicBoolean(true)
+        val wake = ArrayBlockingQueue<Unit>(1)
+        fun current() = enabled.get() && live()
+        val worker = Thread({
+            var subscription: AutoCloseable? = null
+            var connection: Long? = null
+            try {
+                while (current()) {
+                    val status = accessibility.status()
+                    if (subscription == null || connection != status.connectionGeneration) {
+                        subscription?.close()
+                        subscription = null
+                        val result = accessibility.subscribe(object : AccessibilityObserver {
+                            override fun onEvent(event: NormalizedAccessibilityEvent) {
+                                if (current()) wake.offer(Unit)
+                            }
+                        })
+                        if (result !is AccessibilityReadResult.Success) {
+                            wake.poll(500L, TimeUnit.MILLISECONDS)
+                            continue
+                        }
+                        subscription = result.value
+                        connection = status.connectionGeneration
+                    }
+                    readDeferred = false
+                    val delay = execute(::current)
+                    if (!current()) break
+                    if (delay != null && scope != null) Thread.sleep(delay.coerceAtLeast(1L))
+                    else if (delay != null || readDeferred)
+                        wake.poll(delay?.coerceAtLeast(1L) ?: 500L, TimeUnit.MILLISECONDS)
+                    else wake.take()
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: RuntimeException) {
+                report("BUSINESS_WORKER_EXCEPTION", "FAULT")
+            } finally {
+                subscription?.close()
+                execute { false }
+            }
+        }, "nearby-browse-worker").apply { isDaemon = true }
+        worker.start()
+        return AutoCloseable {
+            enabled.set(false)
+            worker.interrupt()
         }
     }
 
-    override fun onActionChannelReleased(actionId: String) {
-        (endingAction ?: closing ?: swipe)?.takeIf { it.id == actionId }?.drained = true
+    fun execute(live: () -> Boolean): Long? {
+        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
+        try {
+            if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
+            if (scope != null && !active(live)) stopRound()
+            if (!usable(accessibility.status())) return null
+            var first: PageSnapshot? = null
+            if (scope == null) {
+                if (!actionConsumer.isDrained()) return 500L
+                first = readPage() ?: return null
+                if (admissionRejection(first) != null) return null
+                scope = first.finishedStatus
+                roundIdentity = UUID.randomUUID().toString()
+                report("ROUND_STARTED")
+                deadline = clock() + random.nextLong(600L, 801L) * 1_000L
+            }
+            val next = drive(live, first)
+            if (scope != null && !active(live)) stopRound()
+            return if (scope != null) next ?: 500L else null
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            stopRound()
+            return null
+        } finally {
+            busy.set(false)
+        }
     }
 
-    override fun execute(lease: OperationLease): Long? {
-        if (lease.businessId != id || Thread.currentThread().isInterrupted) return null
-        val newlyAdmitted = owner !== lease
-        if (newlyAdmitted) {
-            if (!runtime.isCurrent(lease)) return null
-            owner = lease
-            deadline = clock() + random.nextLong(600L, 801L) * 1_000L
-            endingStep = 0
-            endingAction = null
-            closing = null
-            closeAttempted = false
-            swipe = null
-            visit = null
-            preferProfile = false
-        }
+    private fun drive(live: () -> Boolean, first: PageSnapshot?): Long? {
+        if (!active(live)) return null
         val active = visit
         if (active != null) {
-            if (active.root !== lease) return null
             if (active.result == null) {
-                active.child.advance(active.auth)
-                return 500L
+                val result = active.child.execute { active(live) }
+                if (!result.finished) return 500L
+                active.result = result
             }
-            val page = currentList(lease, reuseCurrent = true) ?: return null
-            if (active.result?.returnedToParent != true || !NearbyPage.matches(page)) return null
+            val receipt = checkNotNull(active.result)
+            if (!receipt.returnedToParent) {
+                stopRound("ROUND_DEFERRED")
+                return null
+            }
+            val page = currentList(live) ?: return null
+            if (!NearbyPage.matches(page)) {
+                if (page.partialReason == null) { stopRound("ROUND_DEFERRED") }
+                return null
+            }
             // A failed but actually returned child ends this visit, not the main business.
             visit = null
             preferProfile = false
             return random.nextLong(500, 701)
         }
 
-        if (endingStep != 0 || endingAction != null) return finish(lease)
-        val page = currentList(lease, reuseCurrent = newlyAdmitted) ?: return null
-        val scope = NearbyPage.listScope(page) ?: return null
+        if (endingStep != 0 || endingAction != null) return finish(live)
+        val page = first ?: currentList(live) ?: return null
+        val scope = NearbyPage.listScope(page) ?: run {
+            if (NearbyPage.dynamicSelected(page) || page.partialReason == null) {
+                stopRound("ROUND_DEFERRED")
+            }
+            return null
+        }
         swipe?.let { action ->
-            if (action.status == null || !action.drained || page.version <= action.version) return null
+            if (action.status == null || !actionConsumer.isDrained() || page.version <= action.version) return null
             swipe = null
             // The attempt is settled, not necessarily dispatched or successful.
             // Re-evaluate current targets; no historical swipe result grants or denies a visit.
@@ -124,15 +244,15 @@ internal class NearbyBrowseBusiness(
         val ad = if (content != null) content.advertisement else scope.advertisement()
         closing?.let { action ->
             val status = action.status ?: return null
-            if (!action.drained || page.version <= action.version) return null
+            if (!actionConsumer.isDrained() || page.version <= action.version) return null
             closing = null
             when {
                 status == GestureStatus.NOT_DISPATCHED ->
-                    runtime.reportPageFact(lease, "NEARBY_AD_CLOSE_NOT_DISPATCHED", RuntimeFactNature.ANOMALY)
+                    report("NEARBY_AD_CLOSE_NOT_DISPATCHED", "ANOMALY")
                 ad != null && ad.bounds == null ->
-                    runtime.reportPageFact(lease, "NEARBY_AD_CLOSE_UNCONFIRMED", RuntimeFactNature.ANOMALY)
+                    report("NEARBY_AD_CLOSE_UNCONFIRMED", "ANOMALY")
                 ad != null ->
-                    runtime.reportPageFact(lease, "NEARBY_AD_STILL_PRESENT_AFTER_CLOSE", RuntimeFactNature.ANOMALY)
+                    report("NEARBY_AD_STILL_PRESENT_AFTER_CLOSE", "ANOMALY")
                 // The current complete page no longer contains the known component.
                 // Its observed absence is not a successful physical receipt.
                 else -> Unit
@@ -143,29 +263,22 @@ internal class NearbyBrowseBusiness(
         // Only an unresolved physical action or an active child delays the original deadline.
         if (clock() >= deadline) {
             preferProfile = false
-            return finish(lease)
+            return finish(live)
         }
 
         val close = ad?.close
         if (close != null && !closeAttempted) {
-            val coordinates = runtime.gestureCoordinates(lease, page) ?: return null
+            val coordinates = gesture.coordinates() ?: return null
             val actionId = UUID.randomUUID().toString()
             val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
             closeAttempted = true
-            closing = PendingAction(lease, page.version, actionId)
+            val checkpoint = PendingAction(page.version)
+            closing = checkpoint
             val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                 GestureExecutionContext(coordinates), "nearby-ad-close")
-            val result = runtime.submitAction(lease, page.version, request) { fresh ->
-                NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close
-            }
-            return when (result) {
-                is ActionResult.Submitted -> random.nextLong(500, 701)
-                is ActionResult.SubmissionUnknown -> null
-                is ActionResult.Rejected -> {
-                    closing = null
-                    null
-                }
-            }
+            actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
+                awaitReceipt = false) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
+            return random.nextLong(500, 701)
         }
 
         content ?: return null
@@ -174,91 +287,73 @@ internal class NearbyBrowseBusiness(
             content.targets().randomOrNull(random)
         else null
         if (target != null) {
-            val child = createProfile(NearbyPage::matches) { fresh ->
+            val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
                 target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
             }
-            var holder: Visit? = null
-            val auth = runtime.authorizeChild(lease, page.version, child) { returned, result ->
-                val current = checkNotNull(holder)
-                check(returned === current.auth && result.returnedToParent)
-                current.result = result
-            } ?: return null
-            visit = Visit(lease, auth, child).also { holder = it }
-            child.advance(auth)
+            val started = Visit(child)
+            visit = started
+            val result = child.execute { active(live) }
+            if (result.finished) started.result = result
             return 500L
         }
 
         if (region == null) return null
-        val coordinates = runtime.gestureCoordinates(lease, page) ?: return null
+        val coordinates = gesture.coordinates() ?: return null
         val id = UUID.randomUUID().toString()
-        swipe = PendingAction(lease, page.version, id)
+        val checkpoint = PendingAction(page.version)
+        swipe = checkpoint
         val request = GestureIntentRequest(
             id, GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "nearby-list-scroll"
         )
-        val submitted = runtime.submitAction(lease, page.version, request) { fresh ->
-            NearbyPage.read(fresh)?.scrollRegion
-        }
-        return when (submitted) {
-            is ActionResult.Submitted -> random.nextLong(500, 701)
-            is ActionResult.SubmissionUnknown -> null
-            is ActionResult.Rejected -> {
-                swipe = null
-                // No action was reserved; choose again on the next fresh page.
-                preferProfile = true
-                null
-            }
-        }
+        val submitted = actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
+            awaitReceipt = false) { fresh -> NearbyPage.read(fresh)?.scrollRegion }
+        if (submitted == GestureStatus.NOT_DISPATCHED) preferProfile = true
+        return random.nextLong(500, 701)
     }
 
-    private fun finish(lease: OperationLease): Long? {
-        if (!runtime.isCurrent(lease)) return null
-        val demand = endingAction?.let { PageDemand.Independent(afterVersion = it.version) }
-            ?: PageDemand.Independent()
-        val page = pageOrNull(runtime.requestPage(lease, demand))?.takeIf { runtime.isPageCurrent(lease, it) } ?: return null
+    private fun finish(live: () -> Boolean): Long? {
+        if (!active(live) || !actionConsumer.isDrained()) return null
+        val page = currentList(live) ?: return null
         endingAction?.let { action ->
             val status = action.status ?: return null
-            if (!action.drained || page.version <= action.version) return null
-            endingAction = null
-            if (status == GestureStatus.COMPLETED) endingStep++
-            else if (status != GestureStatus.NOT_DISPATCHED) {
-                // No blind replay of an action whose physical outcome is uncertain.
-                runtime.release(lease, com.freedom.runtime.api.RuntimeRoundOutcome.DEFERRED)
+            if (page.version <= action.version) return null
+            if (status == GestureStatus.NOT_DISPATCHED) endingAction = null
+            else if (status != GestureStatus.COMPLETED) {
+                stopRound("ROUND_DEFERRED")
+                return null
+            } else if (endingStep == 0 && NearbyPage.dynamicSelected(page)) {
+                endingAction = null
+                endingStep = 1
+            } else if (endingStep == 1 && NearbyPage.dynamicSelected(page)) {
+                // The original destination contract is dynamic selected. Do not claim that
+                // the double tap physically changed content; it has its own settled receipt.
+                endingAction = null
+                stopRound("ROUND_COMPLETE")
+                return null
+            } else {
+                if (page.partialReason == null) { stopRound("ROUND_DEFERRED") }
                 return null
             }
         }
-        if (endingStep >= 2) return null // runtime confirms destination and closes the root.
         val target = if (endingStep == 0) NearbyPage.dynamicControl(page) else NearbyPage.homeControl(page)
         if (target == null) return null
-        val coordinate = runtime.gestureCoordinates(lease, page) ?: return null
+        val coordinate = gesture.coordinates() ?: return null
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
         val intent = if (endingStep == 0) GestureIntent.Tap(rect, rect, 90L)
             else GestureIntent.DoubleTap(rect, rect, 90L, 150L)
         val actionId = UUID.randomUUID().toString()
-        endingAction = PendingAction(lease, page.version, actionId)
+        val checkpoint = PendingAction(page.version)
+        endingAction = checkpoint
         val request = GestureIntentRequest(actionId, intent, GestureExecutionContext(coordinate),
             if (endingStep == 0) "nearby-close-dynamic" else "nearby-close-home")
-        val result = runtime.submitClosingNavigation(
-            lease, page.version, request, "dynamic-browsing",
-            if (intent is GestureIntent.Tap) NearbyPage::dynamicControl else NearbyPage::homeControl,
-            NearbyPage::homeControl
-        )
-        return when (result) {
-            is ActionResult.Submitted -> random.nextLong(500, 701)
-            is ActionResult.SubmissionUnknown -> null
-            is ActionResult.Rejected -> {
-                endingAction = null
-                null
-            }
-        }
+        val locator = if (endingStep == 0) NearbyPage::dynamicControl else NearbyPage::homeControl
+        actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
+            awaitReceipt = false, locateTarget = locator)
+        return random.nextLong(500, 701)
     }
 
-    private fun currentList(lease: OperationLease, reuseCurrent: Boolean = false): PageSnapshot? {
-        if (!runtime.isCurrent(lease)) return null
-        val demand = (closing ?: swipe)?.let { PageDemand.Independent(afterVersion = it.version) }
-            ?: if (reuseCurrent) PageDemand.Current else PageDemand.Independent()
-        val page = pageOrNull(runtime.requestPage(lease, demand))
-        return page?.takeIf { runtime.isPageCurrent(lease, it) }
-    }
+    private fun currentList(live: () -> Boolean): PageSnapshot? =
+        readPage()?.takeIf { current(live, it) }
 }

@@ -113,13 +113,14 @@ internal class PersonalDynamicTransaction(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     navigationPause: (Long) -> Unit = { Thread.sleep(it) },
-    private val observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null
+    private val observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) {
     private val id = "personal-dynamic-" + UUID.randomUUID()
     private val connection = accessibility.status()
     private val busy = AtomicBoolean(false)
     private var completed: ProfileVisitTransaction.VisitResult? = null
-    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { id }, observeAction = observeAction)
     private val nav = Navigation(accessibility, actionConsumer, navigationPause)
     private val entry = ActionStep()
     private val back = ActionStep()
@@ -129,6 +130,7 @@ internal class PersonalDynamicTransaction(
     private var scroll: ActionStep? = null
     private var child: DynamicDetailTransaction? = null
     private var childResult: DynamicDetailTransaction.Result? = null
+    private var childDue = 0L
     private var ending = false
     private var failureReason: String? = null
 
@@ -189,9 +191,20 @@ internal class PersonalDynamicTransaction(
     private fun advance(live: () -> Boolean) {
         val detail = child
         if (detail != null) {
-            if (childResult == null) childResult = detail.execute { active(live) }.result
+            if (childResult == null && clock() >= childDue) {
+                val step = detail.execute { active(live) }
+                childResult = step.result
+                childDue = clock() + (step.nextDelayMillis ?: 0L)
+            }
             val returned = childResult ?: return
-            if (!returned.returnedToParent || !active(live)) return
+            if (!active(live)) return
+            if (!returned.returnedToParent) {
+                completed = ProfileVisitTransaction.VisitResult(
+                    if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
+                        ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
+                    false, returned.reason)
+                return
+            }
             // Consume the returned visit only after the live parent list is confirmed below.
         }
         if (!active(live)) return
@@ -269,7 +282,7 @@ internal class PersonalDynamicTransaction(
         time.resume(clock())
         scroll?.let {
             // A fresh current page is required after the already reserved physical action.
-            if (it.status == null && it.submitted) return
+            if (!actionConsumer.isDrained() || it.status == null && it.submitted) return
             if (it.status != GestureStatus.NOT_DISPATCHED) index++
             actionConsumer.retire(it)
             scroll = null
@@ -300,7 +313,9 @@ internal class PersonalDynamicTransaction(
             val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
             time.pause(clock())
             child = detail
-            childResult = detail.execute { active(live) }.result
+            val step = detail.execute { active(live) }
+            childResult = step.result
+            childDue = clock() + (step.nextDelayMillis ?: 0L)
             return
         }
         val region = scrollRegion ?: return

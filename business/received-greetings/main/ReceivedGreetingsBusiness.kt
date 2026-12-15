@@ -13,9 +13,8 @@ import com.freedom.gesture.api.GestureStatus
 import android.os.Looper
 import com.freedom.accessibility.api.*
 import com.freedom.gesture.api.GestureApi
-import com.freedom.gesture.api.GestureListener
-import com.freedom.gesture.api.GestureRequestGuard
-import com.freedom.gesture.api.GestureResult
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.conversation.ConversationResult
 import java.util.concurrent.atomic.AtomicBoolean
 import com.freedom.transactions.conversation.ConversationEntry
@@ -26,6 +25,8 @@ import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.navigation.createComponentReturn
 import com.freedom.transactions.page.messageInboxWorkspace
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /** Sole process construction entry. Configuration is read only when a new root starts. */
 fun createReceivedGreetingsBusiness(
@@ -33,10 +34,12 @@ fun createReceivedGreetingsBusiness(
     gesture: GestureApi,
     visits: VisitRounds,
     configuration: GreetingConfiguration,
-    createConversation: (ConversationEntry, MessageRequest) -> ConversationTransaction,
-    observe: ((String, String) -> Unit)? = null
-): (() -> Boolean) -> Long? = ReceivedGreetingsBusiness(accessibility, gesture, visits,
-    configuration::read, createConversation, observe)::execute
+    createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
+    live: () -> Boolean,
+    observe: ((String, String, String?) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null
+): AutoCloseable = ReceivedGreetingsBusiness(accessibility, gesture, visits,
+    configuration::read, createConversation, observe, observeAction).start(live)
 
 /** Preserve the durable closing payload values exactly. */
 internal enum class GreetingRoundOutcome { COMPLETE, DEFERRED }
@@ -154,14 +157,18 @@ internal class ReceivedGreetingsBusiness(
     private val gesture: GestureApi,
     private val visits: VisitRounds,
     private val configuration: () -> GreetingSettings?,
-    private val createConversation: (ConversationEntry, MessageRequest) -> ConversationTransaction,
-    private val observe: ((String, String) -> Unit)? = null
+    private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
+    private val observe: ((String, String, String?) -> Unit)? = null,
+    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) {
     private val id = "received-greetings"
+    private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
     private val busy = AtomicBoolean(false)
+    private var readDeferred = false
+    private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
     private var round: GreetingRound? = null
-    private var returnNavigation = createComponentReturn(accessibility, gesture)
+    private var returnNavigation = createComponentReturn(accessibility, gesture, { roundIdentity }, observeAction)
 
     private fun usable(status: AccessibilityStatus) =
         status.authorization == AccessibilityAuthorization.GRANTED && status.bound &&
@@ -183,14 +190,21 @@ internal class ReceivedGreetingsBusiness(
             is AccessibilityReadResult.Success -> read.value
             is AccessibilityReadResult.Partial -> read.value.takeIf {
                 it.partialReason == read.reason && read.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
+            }.also { if (it == null && read.reason == ReadRejection.STALE) readDeferred = true }
+            is AccessibilityReadResult.Rejected -> {
+                readDeferred = read.reason == ReadRejection.BUSY || read.reason == ReadRejection.STALE
+                if (read.reason == ReadRejection.NOT_TARGET && read.queryStage == "ROOT_IDENTITY" &&
+                    scope != null) stopRound("ROUND_DEFERRED")
+                null
             }
-            is AccessibilityReadResult.Rejected -> null
         } ?: return null
-        return page.takeIf { it.isCurrent(accessibility.status()) }
+        val current = page.isCurrent(accessibility.status())
+        if (!current) readDeferred = true
+        return page.takeIf { current }
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
-        observe?.let { sink -> runCatching { sink(reason, nature) } }
+        observe?.let { sink -> runCatching { sink(reason, nature, roundIdentity) } }
     }
 
     private class Ending(
@@ -221,8 +235,8 @@ internal class ReceivedGreetingsBusiness(
         val id: String,
         val position: List<Pair<String, com.freedom.accessibility.api.ScreenBounds>>
     ) {
-        @Volatile var status: GestureStatus? = null
-        @Volatile var drained = false
+        val action = ActionStep()
+        val status: GestureStatus? get() = action.status
         var stableVersion: Long? = null
         var stableAt = 0L
     }
@@ -247,11 +261,14 @@ internal class ReceivedGreetingsBusiness(
         return committed
     }
 
-    private fun stopRound() {
+    private fun stopRound(reason: String = "ROUND_ABORTED") {
+        if (roundIdentity != null) report(reason)
+        roundIdentity = null
         scope = null
         flight?.child?.execute { false }
         flight = null
-        scroll?.let { if (!it.drained) gesture.cancel(it.id) else scroll = null }
+        scroll?.let { actionConsumer.retire(it.action) }
+        if (actionConsumer.isDrained()) scroll = null
         // Cancel only this navigation's local request. Durable checkpoint is retained.
         returnNavigation.returnTo({ false }, { false }, { false }) { null }
         round = null
@@ -273,7 +290,9 @@ internal class ReceivedGreetingsBusiness(
         }.getOrNull() ?: return false
         scope = first.finishedStatus
         round = work
-        returnNavigation = createComponentReturn(accessibility, gesture)
+        roundIdentity = work.checkpoint.roundId
+        report("ROUND_STARTED")
+        returnNavigation = createComponentReturn(accessibility, gesture, { roundIdentity }, observeAction)
         ending = null
         flight = null
         scroll = null
@@ -282,7 +301,7 @@ internal class ReceivedGreetingsBusiness(
     }
 
     private fun finish(live: () -> Boolean, work: GreetingRound): Long? {
-        if (!active(live) || scroll?.drained == false) return null
+        if (!active(live) || !actionConsumer.isDrained()) return null
         if (ending == null) {
             val outstanding = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull() ?: return null
             val outcome = work.closing ?: if (work.deferred || outstanding.isNotEmpty())
@@ -307,6 +326,7 @@ internal class ReceivedGreetingsBusiness(
             val end = checkNotNull(ending)
             if (close(end)) {
                 report("ROUND_" + end.outcome.name)
+                roundIdentity = null
                 scope = null
                 round = null
                 ending = null
@@ -329,7 +349,7 @@ internal class ReceivedGreetingsBusiness(
 
     private fun settleScroll(list: GreetingList, page: PageSnapshot): Boolean {
         val pending = scroll ?: return true
-        if (!pending.drained || pending.status == null || page.version <= pending.version || list.loading) return false
+        if (!actionConsumer.isDrained() || pending.status == null || page.version <= pending.version || list.loading) return false
         if (pending.status == GestureStatus.NOT_DISPATCHED || list.forward == false ||
             pending.position != list.position) {
             scroll = null
@@ -364,55 +384,61 @@ internal class ReceivedGreetingsBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        val worker = Thread.currentThread()
-        var firstDispatch: AccessibilityStatus? = null
-        val accepted = try {
-            gesture.submit(request, GestureRequestGuard { actual, trajectory, segment, dispatch ->
-                if (actual !== request || scroll !== pending || worker.isInterrupted || !active(live))
-                    return@GestureRequestGuard false
-                val area = ScreenBounds(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
-                val before = accessibility.status()
-                if (!samePlatform(page.finishedStatus, before)) return@GestureRequestGuard false
-                val checked = if (segment == 0) {
-                    val fresh = readPage() ?: return@GestureRequestGuard false
-                    if (fresh.window != page.window || !samePlatform(page.finishedStatus, fresh.finishedStatus))
-                        return@GestureRequestGuard false
-                    val target = GreetingList.read(fresh)?.let(::scrollTarget)
-                        ?: return@GestureRequestGuard false
-                    if (target.intersect(area) != area) return@GestureRequestGuard false
-                    fresh.finishedStatus
-                } else {
-                    if (firstDispatch?.windowTopologyRevision != before.windowTopologyRevision)
-                        return@GestureRequestGuard false
-                    before
-                }
-                if (accessibility.validateActionWindow(page.window, area, includeText = null)
-                    !is AccessibilityReadResult.Success) return@GestureRequestGuard false
-                val after = accessibility.status()
-                val unchanged = if (segment == 0) checked == after
-                    else checked.copy(windowRevision = after.windowRevision) == after
-                if (!unchanged || scroll !== pending || worker.isInterrupted || !active(live))
-                    return@GestureRequestGuard false
-                if (segment == 0) firstDispatch = after
-                dispatch {}
-            }, object : GestureListener {
-                override fun onResult(result: GestureResult) {
-                    if (result.id == pending.id) pending.status = result.status
-                }
-                override fun onDrained(id: String) {
-                    if (id == pending.id) pending.drained = true
-                }
-            })
-        } catch (_: RuntimeException) {
-            report("GREETINGS_SCROLL_SUBMISSION_UNCONFIRMED", "ANOMALY")
-            gesture.cancel(action)
-            return null
-        }
-        if (!accepted) {
-            if (pending.status == null) pending.status = GestureStatus.NOT_DISPATCHED
-            pending.drained = true
+        actionConsumer.submit({ active(live) }, page, request, pending.action,
+            awaitReceipt = false) { fresh ->
+            GreetingList.read(fresh)?.let(::scrollTarget)
         }
         return 500L
+    }
+
+    /** Independent subscription and worker; no node relay or cross-business wakeup. */
+    fun start(live: () -> Boolean): AutoCloseable {
+        val enabled = AtomicBoolean(true)
+        val wake = ArrayBlockingQueue<Unit>(1)
+        fun current() = enabled.get() && live()
+        val worker = Thread({
+            var subscription: AutoCloseable? = null
+            var connection: Long? = null
+            try {
+                while (current()) {
+                    val status = accessibility.status()
+                    if (subscription == null || connection != status.connectionGeneration) {
+                        subscription?.close()
+                        subscription = null
+                        val result = accessibility.subscribe(object : AccessibilityObserver {
+                            override fun onEvent(event: NormalizedAccessibilityEvent) {
+                                if (current()) wake.offer(Unit)
+                            }
+                        })
+                        if (result !is AccessibilityReadResult.Success) {
+                            wake.poll(500L, TimeUnit.MILLISECONDS)
+                            continue
+                        }
+                        subscription = result.value
+                        connection = status.connectionGeneration
+                    }
+                    readDeferred = false
+                    val delay = execute(::current)
+                    if (!current()) break
+                    if (delay != null && scope != null) Thread.sleep(delay.coerceAtLeast(1L))
+                    else if (delay != null || readDeferred)
+                        wake.poll(delay?.coerceAtLeast(1L) ?: 500L, TimeUnit.MILLISECONDS)
+                    else wake.take()
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: RuntimeException) {
+                report("BUSINESS_WORKER_EXCEPTION", "FAULT")
+            } finally {
+                subscription?.close()
+                execute { false }
+            }
+        }, "received-greetings-worker").apply { isDaemon = true }
+        worker.start()
+        return AutoCloseable {
+            enabled.set(false)
+            worker.interrupt()
+        }
     }
 
     fun execute(live: () -> Boolean): Long? {
@@ -425,7 +451,7 @@ internal class ReceivedGreetingsBusiness(
             if (scope != null && !active(live)) stopRound()
             if (!usable(accessibility.status())) return null
             if (scope == null) {
-                if (scroll?.drained == false) return 500L
+                if (!actionConsumer.isDrained()) return 500L
                 val first = readPage() ?: return null
                 if (admissionRejection(first) != null || !begin(live, first)) return null
                 val delay = drive(live, first)
@@ -453,12 +479,17 @@ internal class ReceivedGreetingsBusiness(
             if (!active(live)) return null
             if (!receipt.returnedToParent) {
                 // Keep the durable visit. No return proof means no counting or sibling action.
-                stopRound()
-                report("ROUND_DEFERRED")
+                stopRound("ROUND_DEFERRED")
                 return null
             }
             val page = readPage() ?: return null
-            if (!GreetingList.matches(page) || !current(live, page)) return null
+            if (!current(live, page)) return null
+            if (!GreetingList.matches(page)) {
+                if (GreetingList.excludes(page)) {
+                    stopRound("ROUND_DEFERRED")
+                }
+                return null
+            }
             val outcome = receipt.outcome
             val successful = outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY)
             if (successful) {
@@ -503,8 +534,7 @@ internal class ReceivedGreetingsBusiness(
         if (!current(live, page)) return null
         val list = GreetingList.read(page) ?: run {
             if (GreetingList.excludes(page)) {
-                stopRound()
-                report("ROUND_DEFERRED")
+                stopRound("ROUND_DEFERRED")
             }
             return null
         }
@@ -550,7 +580,7 @@ internal class ReceivedGreetingsBusiness(
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             MessageMode.Generated(includeHistory = false),
             resumeOnly = changed)
-        val child = createConversation(entry, request)
+        val child = createConversation(checkNotNull(roundIdentity), entry, request)
         if (!current(live, page)) {
             // No child has been invoked; preserve the original never-opened intent rule.
             if (existing == null) runCatching { visits.clearVisit(visit) }

@@ -24,11 +24,12 @@ internal class ImageSendTransaction(
     private val restoredCheckpoint: String?,
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
-    private val parentMatches: (PageSnapshot) -> Boolean
+    private val parentMatches: (PageSnapshot) -> Boolean,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) : PrivateFollowUpTransaction {
     private val id = UUID.randomUUID().toString()
     private val connection = accessibility.status()
-    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { "image-send-$id" }, observeAction = observeAction)
     private val nav = Navigation(accessibility, actionConsumer)
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, DIRECTORY, FREEDOM, SELECT, SEND, VERIFY, RETRY_OPEN, RETRY_CONFIRM, DONE }
@@ -158,8 +159,13 @@ internal class ImageSendTransaction(
     override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
         if (!busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
-            if (!active(live)) return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
             returned?.let { return it }
+            if (!active(live)) {
+                actionConsumer.retire(step)
+                sendAttempt?.let(actionConsumer::retire)
+                return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
+                    .also { returned = it }
+            }
             terminal?.let { return resumeReturn(live, it) }
             // A prior failed release or failed reservation occurred before any possible
             // dispatch if this exact step is not submitted. Finish that data operation first.
@@ -338,7 +344,10 @@ internal class ImageSendTransaction(
                     PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+            actionConsumer.retire(step)
+            sendAttempt?.let(actionConsumer::retire)
             return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
+                .also { returned = it }
         } finally {
             busy.set(false)
         }

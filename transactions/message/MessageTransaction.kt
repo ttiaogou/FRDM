@@ -75,7 +75,8 @@ class MessageResult(
     val outcome: MessageOutcome,
     val reason: String,
     val confirmedSegments: Int = 0,
-    val returnedToParent: Boolean = false
+    val returnedToParent: Boolean = false,
+    val finished: Boolean = returnedToParent || outcome == MessageOutcome.CANCELLED
 )
 
 private val MESSAGE_FRAME_PROGRESS_EVIDENCE = setOf(
@@ -335,8 +336,10 @@ fun createMessageTransaction(
     ocr: OcrRecognition,
     target: MessageTarget,
     uiSink: ((MessageFact) -> Unit)? = null,
-    observe: ((MessageFact) -> Unit)? = null
-): MessageTransaction = MessageTransactionImpl(sessionGeneration, accessibility, gestureTool, input, ai, data, ocr, target, uiSink, observe = observe)
+    observe: ((MessageFact) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    diagnosticRoundScope: String? = null
+): MessageTransaction = MessageTransactionImpl(sessionGeneration, accessibility, gestureTool, input, ai, data, ocr, target, uiSink, observe = observe, observeAction = observeAction, diagnosticRoundScope = diagnosticRoundScope)
 
 internal class MessageTransactionImpl(
     private val sessionGeneration: Long,
@@ -349,17 +352,20 @@ internal class MessageTransactionImpl(
     private val target: MessageTarget,
     private val uiSink: ((MessageFact) -> Unit)? = null,
     private val samplingPause: (Long) -> Unit = { Thread.sleep(it) },
-    private val observe: ((MessageFact) -> Unit)? = null
+    private val observe: ((MessageFact) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    diagnosticRoundScope: String? = null
 ) : MessageTransaction {
     val id = "message-" + UUID.randomUUID()
-    private val diagnosticScope = id
+    private val diagnosticScope = diagnosticRoundScope?.let { "$it/${messageHash(id)}" }
+        ?: "transaction/$sessionGeneration/${messageHash(id)}"
     private val connection = accessibility.status()
     private val scope = target.scope
 
 
     private val running = AtomicBoolean(false)
 
-    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { messageHash(id) }, observeAction = observeAction)
 
     // A computed outcome may await a fresh proof of the same parent page, never another send.
     @Volatile private var completed: MessageResult? = null
@@ -560,11 +566,14 @@ internal class MessageTransactionImpl(
     }
 
     private fun executeWorker(live: () -> Boolean, request: MessageRequest): MessageResult {
-        if (!active(live)) return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD")
         if (!running.compareAndSet(false, true)) return MessageResult(MessageOutcome.IN_PROGRESS, "INVOCATION_BUSY")
         completed?.let { saved ->
             return try { confirmReturn(live, saved).also { completed = it } }
             finally { running.set(false) }
+        }
+        if (!active(live)) {
+            running.set(false)
+            return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD").also { completed = it }
         }
         var claim: String? = null
         var taskId = request.taskId
@@ -1054,7 +1063,7 @@ internal class MessageTransactionImpl(
 
     /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
     private fun confirmReturn(live: () -> Boolean, result: MessageResult): MessageResult {
-        if (result.returnedToParent || !active(live) || !actionConsumer.isDrained()) return result
+        if (result.finished || !active(live) || !actionConsumer.isDrained()) return result
         val page = try {
             when (val read = accessibility.readPage(includeText = true)) {
                 is AccessibilityReadResult.Success -> read.value
@@ -1064,7 +1073,11 @@ internal class MessageTransactionImpl(
         } catch (_: Exception) {
             null
         } ?: return result
-        if (!target.parentMatches(page) || !pageCurrent(live, page)) return result
+        if (!pageCurrent(live, page)) return result
+        if (!target.parentMatches(page)) {
+            if (page.partialReason != null) return result
+            return MessageResult(result.outcome, result.reason, result.confirmedSegments, finished = true)
+        }
         return MessageResult(result.outcome, result.reason, result.confirmedSegments, true)
     }
 }

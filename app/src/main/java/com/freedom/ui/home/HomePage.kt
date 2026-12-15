@@ -76,7 +76,7 @@ class HomePage(
     private val defaultTarget = "com.immomo.momo"
     private val selectedPackage get() = accessibility.status().target?.packageName ?: defaultTarget
     private val targetName get() = if (selectedPackage == defaultTarget) "陌陌" else selectedPackage
-    private val runtime get() = (context.applicationContext as FreedomApplication).runtime
+    private val application get() = context.applicationContext as FreedomApplication
     private var runControl: ImageView? = null
 
     fun refreshConnectionState() {
@@ -496,8 +496,8 @@ class HomePage(
                 background = runButtonBackground(context, 28f)
                 scaleType = ImageView.ScaleType.CENTER
                 setOnClickListener {
-                    if (runtime.isRunning()) {
-                        runtime.stop()
+                    if (application.isRunning()) {
+                        application.stop()
                     } else {
                         startSelectedTarget()
                     }
@@ -509,7 +509,7 @@ class HomePage(
             addView(control, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(56)))
         }
 
-    /** Explicit foreground user action only; target page admission stays in the runtime. */
+    /** Explicit foreground user action only; each business identifies its own actual entry. */
     private fun startSelectedTarget() {
         val target = selectedPackage
         val launch = context.packageManager.getLaunchIntentForPackage(target)
@@ -521,15 +521,15 @@ class HomePage(
         if (accessibility.status().target == null) {
             accessibility.setTarget(AccessibilityTarget(target))
         }
-        runtime.start()
+        application.start()
         try {
             context.startActivity(launch)
         } catch (_: ActivityNotFoundException) {
-            runtime.stop()
+            application.stop()
             onUiEvent("target.launch", false, "TARGET_ACTIVITY_UNAVAILABLE")
             return
         } catch (_: SecurityException) {
-            runtime.stop()
+            application.stop()
             onUiEvent("target.launch", false, "TARGET_LAUNCH_DENIED")
             return
         }

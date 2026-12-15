@@ -253,7 +253,8 @@ interface ProfileVisitTransaction {
         val outcome: Outcome,
         val contactId: String? = null,
         val returnedToParent: Boolean = false,
-        val dynamicResult: VisitResult? = null
+        val dynamicResult: VisitResult? = null,
+        val finished: Boolean = returnedToParent || outcome == Outcome.CANCELLED
     ) {
         /** Identity and optional browsing outcome are independent facts. */
         fun completion(): VisitResult {
@@ -276,8 +277,9 @@ fun createProfileVisitTransaction(
     origin: (PageSnapshot) -> Boolean,
     locate: (PageSnapshot) -> ScreenBounds?,
     createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
-    observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null
-): ProfileVisitTransaction = ProfileTransaction(accessibility, gestureTool, origin, locate, browseDynamics = true, createDetail = createDetail, observe = observe)
+    observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null
+): ProfileVisitTransaction = ProfileTransaction(accessibility, gestureTool, origin, locate, browseDynamics = true, createDetail = createDetail, observe = observe, observeAction = observeAction)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
@@ -290,14 +292,15 @@ internal class ProfileTransaction(
     private val browseDynamics: Boolean = false,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(accessibility, gestureTool, null, null, source, locate) },
-    private val observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null
+    private val observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
+    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) : ProfileVisitTransaction {
     private val id = "profile-" + UUID.randomUUID()
     private val connection = accessibility.status()
     private var completed: ProfileResult? = null
 
 
-    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { id }, observeAction = observeAction)
     private val nav = Navigation(accessibility, actionConsumer)
 
     private fun active(live: () -> Boolean): Boolean {
@@ -421,7 +424,7 @@ internal class ProfileTransaction(
                         dynamicDone = true
                     } else {
                         val child = PersonalDynamicTransaction(
-                            accessibility, gestureTool, count, profileWindow!!, ::sameProfile, createDetail, observe = observe
+                            accessibility, gestureTool, count, profileWindow!!, ::sameProfile, createDetail, observe = observe, observeAction = observeAction
                         )
                         dynamic = child
                     }
@@ -429,8 +432,13 @@ internal class ProfileTransaction(
                 val child = dynamic
                 if (child != null) {
                     if (dynamicResult == null) dynamicResult = child.execute { active(live) }
-                    if (dynamicResult?.returnedToParent != true || !active(live))
-                        return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val receipt = dynamicResult ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    if (!active(live)) return cancel()
+                    if (!receipt.returnedToParent) {
+                        val captured = checkNotNull(readout)
+                        return ProfileResult(captured.outcome, captured.contactId,
+                            dynamicResult = receipt, finished = true).also { completed = it }
+                    }
                     if (nav.readExistingOrFresh({ active(live) }) {
                             profileShell(it, requireText = false)?.let(::sameProfile) == true
                         } == null
@@ -452,7 +460,7 @@ internal class ProfileTransaction(
             )
                 ?: return result
             if (!returned.isCurrent(accessibility.status()) || !actionConsumer.isDrained() || !active(live)) return result
-            return result.copy(returnedToParent = true).also { completed = it }
+            return result.copy(returnedToParent = true, finished = true).also { completed = it }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return cancel()

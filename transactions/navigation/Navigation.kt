@@ -216,6 +216,7 @@ internal class Navigation(
         freshControl: (PageSnapshot) -> ScreenBounds?,
         existing: PageSnapshot? = null
     ): PageSnapshot? {
+        if (!actionConsumer.isDrained()) return null
         val destinationOnly: (PageSnapshot) -> Boolean = { side(it) == true }
         val sourceOnly: (PageSnapshot) -> Boolean = { side(it) == false }
         // Unsubmitted returns can reuse either current side as the first sample.
@@ -254,6 +255,7 @@ internal class Navigation(
         }
         if (status == GestureStatus.NOT_DISPATCHED) return null
         // Even completed physical gestures are not a return receipt.
+        if (!actionConsumer.isDrained()) return null
         return confirmed(current, accept = destinationOnly)?.also {
             actionConsumer.clearReturnCheckpoint(step)
         }
@@ -271,11 +273,15 @@ interface ComponentReturn {
     ): PageSnapshot?
 }
 
-fun createComponentReturn(accessibility: AccessibilityClient, gesture: GestureApi): ComponentReturn =
-    ComponentReturnImpl(accessibility, gesture)
+fun createComponentReturn(accessibility: AccessibilityClient, gesture: GestureApi,
+                          origin: () -> String? = { null },
+                          observeAction: ((TransactionAction.Fact) -> Unit)? = null): ComponentReturn =
+    ComponentReturnImpl(accessibility, gesture, origin, observeAction)
 
-internal class ComponentReturnImpl(accessibility: AccessibilityClient, gesture: GestureApi) : ComponentReturn {
-    private val actionConsumer = TransactionAction(accessibility, gesture)
+internal class ComponentReturnImpl(accessibility: AccessibilityClient, gesture: GestureApi,
+                                   origin: () -> String? = { null },
+                                   observeAction: ((TransactionAction.Fact) -> Unit)? = null) : ComponentReturn {
+    private val actionConsumer = TransactionAction(accessibility, gesture, origin = origin, observeAction = observeAction)
     private val navigation = Navigation(accessibility, actionConsumer)
     private val step = ActionStep()
 

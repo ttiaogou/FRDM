@@ -47,8 +47,10 @@ fun createDynamicDetailTransaction(
     sourceMatches: (PageSnapshot) -> Boolean,
     // null = target changed; empty = current target temporarily unavailable.
     locateRegions: (PageSnapshot) -> List<ScreenBounds>?,
-    observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null
-): DynamicDetailTransaction = DynamicReadingTransaction(accessibility, gestureTool, DynamicText(capture, ocr), sourceMatches, locateRegions, observe = observe)
+    observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    diagnosticRoundScope: String? = null
+): DynamicDetailTransaction = DynamicReadingTransaction(accessibility, gestureTool, DynamicText(capture, ocr), sourceMatches, locateRegions, observe = observe, observeAction = observeAction, diagnosticRoundScope = diagnosticRoundScope)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
@@ -60,9 +62,12 @@ internal class DynamicReadingTransaction(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     navigationPause: (Long) -> Unit = { Thread.sleep(it) },
-    private val observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null
+    private val observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    diagnosticRoundScope: String? = null
 ) : DynamicDetailTransaction {
     private val id = "dynamic-detail-" + UUID.randomUUID()
+    private val diagnosticScope = diagnosticRoundScope?.let { "$it/$id" } ?: id
     private val connection = accessibility.status()
     private val running = AtomicBoolean(false)
     private var completed: DynamicDetailTransaction.Result? = null
@@ -79,7 +84,7 @@ internal class DynamicReadingTransaction(
         var stableVersion = 0L
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
-    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { id }, observeAction = observeAction)
     private val nav = Navigation(accessibility, actionConsumer, navigationPause)
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
@@ -131,14 +136,15 @@ internal class DynamicReadingTransaction(
     override fun execute(live: () -> Boolean): DynamicDetailTransaction.Step {
         if (!running.compareAndSet(false, true)) return DynamicDetailTransaction.Step(null)
         try {
+            completed?.let { return DynamicDetailTransaction.Step(null, it) }
             if (!active(live)) {
                 retirePending()
                 actionConsumer.retire(back)
                 retireAuxiliary()
                 return DynamicDetailTransaction.Step(null,
-                    DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED"))
+                    DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED")
+                        .also { completed = it })
             }
-            completed?.let { return DynamicDetailTransaction.Step(null, it) }
             val delay = advance(live)
             return DynamicDetailTransaction.Step(delay, completed)
         } catch (_: InterruptedException) {
@@ -147,7 +153,8 @@ internal class DynamicReadingTransaction(
             actionConsumer.retire(back)
             retireAuxiliary()
             return DynamicDetailTransaction.Step(null,
-                DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED"))
+                DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
+                    .also { completed = it })
         } finally {
             running.set(false)
         }
@@ -157,6 +164,7 @@ internal class DynamicReadingTransaction(
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         // The exact action receipt must be available before reading its result page.
         // The tool owns its physical timeout; this visit does not block on that wait.
+        if (pending != null && !actionConsumer.isDrained()) return 250L
         if (pending?.action?.let { it.status == null } == true) return null
         val page = nav.readCurrentOnce { active(live) } ?: return null
         val atSource = sourceMatches(page)
@@ -423,7 +431,7 @@ internal class DynamicReadingTransaction(
             val originalDeadline = deadline
             val task = text.start(page, surface.body, surface.comments, native, originalDeadline - clock(),
                 current = { clock() < originalDeadline && active(live) },
-                diagnosticScope = { id }
+                diagnosticScope = { diagnosticScope }
             ) { reason ->
                 report(reason,
                     if (reason in setOf("DYNAMIC_OCR_REQUEST_CANCELLED", "DYNAMIC_OCR_BUSY_DEFERRED"))

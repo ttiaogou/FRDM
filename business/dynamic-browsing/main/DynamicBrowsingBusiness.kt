@@ -6,20 +6,13 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.runtime.api.ActionResult
 import com.freedom.ocr.OcrRecognition
-import com.freedom.runtime.api.CaptureRuntime
-import com.freedom.runtime.api.ChildAuthorization
-import com.freedom.runtime.api.ChildResult
-import com.freedom.runtime.api.OperationLease
-import com.freedom.runtime.api.PageDemand
-import com.freedom.runtime.api.pageOrNull
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.PublicRuntime
-import com.freedom.runtime.api.RuntimeActionReceipt
-import com.freedom.runtime.api.RuntimeBusiness
-import com.freedom.runtime.api.RuntimeRoundOutcome
-import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.*
+import com.freedom.gesture.api.GestureApi
+import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.TransactionAction
+import java.util.concurrent.atomic.AtomicBoolean
+import android.os.Looper
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import com.freedom.transactions.navigation.createComponentReturn
@@ -27,6 +20,8 @@ import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ListReadingPlan
 import com.freedom.reading.ReadingPolicy
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 private const val LIST_SWIPE_MS = 1800L
@@ -39,102 +34,141 @@ internal sealed interface ListStep {
     data object Waiting : ListStep
 }
 
-/** Root feed selection and direct child authorization. Registered through the process host's existing runtime. */
+/** Each business owns the direct detail invocation and its own reading budget. */
 fun createDynamicBrowsingBusiness(
-    runtime: PublicRuntime,
-    capture: CaptureRuntime,
-    ocr: OcrRecognition
-): RuntimeBusiness = DynamicBrowsingBusiness(runtime) { source, locate ->
-    createDynamicDetailTransaction(runtime, capture, ocr, source, locate)
-}
+    accessibility: AccessibilityClient,
+    gesture: GestureApi,
+    ocr: OcrRecognition,
+    live: () -> Boolean,
+    observe: ((String, String, String?) -> Unit)? = null,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    createDetail: (String, (PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
+        { _, source, locate -> createDynamicDetailTransaction(accessibility, gesture, accessibility, ocr, source, locate) }
+): AutoCloseable = DynamicBrowsingBusiness(accessibility, gesture, observe = observe,
+    observeAction = observeAction, createDetail = createDetail).start(live)
 
 internal class DynamicBrowsingBusiness(
-    private val runtime: PublicRuntime,
+    private val accessibility: AccessibilityClient,
+    private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
-        { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
-) : RuntimeBusiness {
-    override val id = "dynamic-browsing"
-    override val needsPageText = true
-    private var owner: OperationLease? = null
+    private val observe: ((String, String, String?) -> Unit)? = null,
+    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    private val createDetail: (String, (PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
+        { _, source, locate -> createDynamicDetailTransaction(accessibility, gesture, null, null, source, locate) }
+) {
+    private val busy = AtomicBoolean(false)
+    private var readDeferred = false
+    private var roundIdentity: String? = null
+    @Volatile private var scope: AccessibilityStatus? = null
+    private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
+
+    private fun usable(status: AccessibilityStatus) =
+        status.authorization == AccessibilityAuthorization.GRANTED && status.bound &&
+            status.initialized && status.configurationApplied
+
+    private fun active(live: () -> Boolean) = live() && !Thread.currentThread().isInterrupted &&
+        scope?.let { old ->
+            val now = accessibility.status()
+            usable(now) && old.copy(windowRevision = now.windowRevision,
+                windowTopologyRevision = now.windowTopologyRevision) == now
+        } == true
+
+    private fun current(live: () -> Boolean, page: PageSnapshot) =
+        active(live) && page.isCurrent(accessibility.status())
+
+    private fun readPage(): PageSnapshot? {
+        val page = when (val read = accessibility.readPage(includeText = true)) {
+            is AccessibilityReadResult.Success -> read.value
+            is AccessibilityReadResult.Partial -> read.value.takeIf {
+                it.partialReason == read.reason && read.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
+            }.also { if (it == null && read.reason == ReadRejection.STALE) readDeferred = true }
+            is AccessibilityReadResult.Rejected -> {
+                readDeferred = read.reason == ReadRejection.BUSY || read.reason == ReadRejection.STALE
+                if (read.reason == ReadRejection.NOT_TARGET && read.queryStage == "ROOT_IDENTITY" &&
+                    scope != null) stopRound("ROUND_DEFERRED")
+                null
+            }
+        } ?: return null
+        val current = page.isCurrent(accessibility.status())
+        if (!current) readDeferred = true
+        return page.takeIf { current }
+    }
+
+    private fun report(reason: String, nature: String = "NORMAL") {
+        observe?.let { sink -> runCatching { sink(reason, nature, roundIdentity) } }
+    }
+
     private var plan: ListReadingPlan? = null
     private var started = 0L
     private var index = 0
-    @Volatile private var ending: OperationLease? = null
-    @Volatile private var exitNavigation = createComponentReturn(runtime)
+    private var ending = false
+    private var exitNavigation = createComponentReturn(accessibility, gesture, { roundIdentity }, observeAction)
     private var selection: ListStep.Selected? = null
 
-    private class Flight(val root: OperationLease, val owner: ChildAuthorization,
-                         val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
-        @Volatile var result: ChildResult? = null
+    private class Flight(val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
+        var result: DynamicDetailTransaction.Result? = null
     }
     private var flight: Flight? = null
 
-    private class Pending(val owner: OperationLease, val version: Long, val actionId: String) {
-        var status: GestureStatus? = null
-        var drained = false
-    }
+    private class Pending(val version: Long, val action: ActionStep = ActionStep())
     private var pending: Pending? = null
 
-    override fun admissionRejection(page: PageSnapshot): String? = when {
+    fun admissionRejection(page: PageSnapshot): String? = when {
         DynamicFeed.matches(page) -> null
         DynamicFeed.nearbySelected(page) -> "DYNAMIC_HOME_UNCONFIRMED"
         page.partialReason != null &&
             (page.sampledRevisionsUnchanged != true ||
                 page.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout") != false) ->
-            RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+            "ADMISSION_EVIDENCE_UNKNOWN"
         else -> "DYNAMIC_HOME_UNCONFIRMED"
     }
 
-    override fun roundOutcomeOnHandoff(
-        lease: OperationLease,
-        destination: PageSnapshot,
-        isDestinationCurrent: () -> Boolean
-    ): RuntimeRoundOutcome? =
-        if (ending === lease && DynamicFeed.nearbySelected(destination) &&
-            isDestinationCurrent()) RuntimeRoundOutcome.COMPLETE else null
+    private fun stopRound(reason: String = "ROUND_ABORTED") {
+        if (roundIdentity != null) report(reason)
+        roundIdentity = null
+        scope = null
+        flight?.child?.execute { false }
+        flight = null
+        pending?.let { actionConsumer.retire(it.action) }
+        if (actionConsumer.isDrained()) pending = null
+        exitNavigation.returnTo({ false }, { false }, { false }) { null }
+        plan = null
+        selection = null
+        ending = false
+    }
 
-    @Synchronized override fun onActionResult(receipt: RuntimeActionReceipt) {
-        exitNavigation.onActionResult(receipt)
-        val action = pending ?: return
-        if (receipt.authorization === action.owner && receipt.pageVersion == action.version &&
-            receipt.result.id == action.actionId) {
-            action.status = receipt.result.status
-            if (receipt.result.status != GestureStatus.UNKNOWN) action.drained = true
+    internal fun advance(live: () -> Boolean): ListStep {
+        val page = readPage() ?: return ListStep.Waiting
+        return advance(live, page)
+    }
+
+    private fun advance(live: () -> Boolean, page: PageSnapshot): ListStep {
+        if (!live() || !page.isCurrent(accessibility.status())) return ListStep.Waiting
+        val home = DynamicFeed.homeScope(page) ?: run {
+            if (scope != null && (DynamicFeed.nearbySelected(page) || page.partialReason == null)) {
+                stopRound("ROUND_DEFERRED")
+            }
+            return ListStep.Waiting
         }
-    }
-
-    @Synchronized override fun onActionChannelReleased(actionId: String) {
-        pending?.takeIf { it.actionId == actionId }?.drained = true
-    }
-
-    /** Runs only under an issued root authorization; the selected card is not clicked here. */
-    internal fun advance(lease: OperationLease): ListStep {
-        if (lease.businessId != id || !runtime.isCurrent(lease)) return ListStep.Waiting
-        val demand = pending?.let { PageDemand.Independent(afterVersion = it.version) }
-            ?: if (owner !== lease) PageDemand.Current else PageDemand.Independent()
-        val page = pageOrNull(runtime.requestPage(lease, demand)) ?: return ListStep.Waiting
-        return advance(lease, page)
-    }
-
-    @Synchronized private fun advance(lease: OperationLease, page: PageSnapshot): ListStep {
-        if (!runtime.isCurrent(lease) || !runtime.isPageCurrent(lease, page)) return ListStep.Waiting
-        val scope = DynamicFeed.homeScope(page) ?: return ListStep.Waiting
-        if (owner !== lease) {
-            owner = lease
-            ending = null
-            exitNavigation = createComponentReturn(runtime)
+        if (scope == null) {
+            if (!actionConsumer.isDrained() || admissionRejection(page) != null) return ListStep.Waiting
+            scope = page.finishedStatus
+            roundIdentity = UUID.randomUUID().toString()
+            report("ROUND_STARTED")
+            ending = false
+            exitNavigation = createComponentReturn(accessibility, gesture, { roundIdentity }, observeAction)
             plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
             started = clock()
             index = 0
             pending = null
             selection = null
         }
+        if (!current(live, page)) return ListStep.Waiting
         val current = checkNotNull(plan)
         pending?.let { action ->
-            val status = action.status ?: return ListStep.Waiting
-            if (!action.drained || page.version <= action.version) return ListStep.Waiting
+            val status = action.action.status ?: return ListStep.Waiting
+            if (!actionConsumer.isDrained() || page.version <= action.version) return ListStep.Waiting
             // A settled, dispatched action occupies its scheduled slot, not a successful
             // reading result. The next decision uses the current page, without requiring
             // movement or a second stable viewport observation of the previous action.
@@ -145,10 +179,10 @@ internal class DynamicBrowsingBusiness(
         val elapsed = (clock() - started).coerceAtLeast(0L)
         // The root budget includes detail visits. No new reading action starts at expiry.
         if (elapsed >= current.totalMs) {
-            ending = lease
+            ending = true
             return ListStep.Finishing
         }
-        val feed = scope.read() ?: return ListStep.Waiting
+        val feed = home.read() ?: return ListStep.Waiting
         if (feed.loading) return ListStep.Waiting
         while (index + 1 < current.actions.size &&
             elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
@@ -169,42 +203,36 @@ internal class DynamicBrowsingBusiness(
             return ListStep.Selected(page, card, feed.shape).also { selection = it }
         }
         val region = scrollRegion ?: return ListStep.Waiting
-        val coordinates = runtime.gestureCoordinates(lease, page) ?: return ListStep.Waiting
+        val coordinates = gesture.coordinates() ?: return ListStep.Waiting
         val actionId = UUID.randomUUID().toString()
-        pending = Pending(lease, page.version, actionId)
+        val checkpoint = Pending(page.version)
+        pending = checkpoint
         val request = GestureIntentRequest(
             actionId,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-list-scroll"
         )
-        val result = runtime.submitAction(lease, page.version, request) { fresh ->
+        val result = actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
+            awaitReceipt = false) { fresh ->
             DynamicFeed.read(fresh)?.let(::scrollTarget)
         }
-        return when (result) {
-            is ActionResult.Submitted -> ListStep.Scrolling
-            is ActionResult.SubmissionUnknown -> ListStep.Waiting
-            is ActionResult.Rejected -> {
-                pending = null
-                ListStep.Waiting
-            }
-        }
+        return if (result == GestureStatus.NOT_DISPATCHED) ListStep.Waiting else ListStep.Scrolling
     }
 
     /** A verified returned visit occupies its scheduled slot, not a successful-read count. */
-    @Synchronized internal fun acceptReturned(lease: OperationLease, chosen: ListStep.Selected,
-                                               result: ChildResult, page: PageSnapshot): Boolean {
-        if (owner !== lease || selection !== chosen || !runtime.isCurrent(lease) ||
-            !runtime.isPageCurrent(lease, page) || !result.returnedToParent ||
+    internal fun acceptReturned(live: () -> Boolean, chosen: ListStep.Selected,
+                                result: DynamicDetailTransaction.Result, page: PageSnapshot): Boolean {
+        if (selection !== chosen || !current(live, page) || !result.returnedToParent ||
             !DynamicFeed.matches(page)) return false
         index++
         selection = null
         return true
     }
 
-    /** Use the existing runtime wakeup, never a second scheduler. */
-    @Synchronized private fun nextWake(lease: OperationLease): Long? {
-        if (owner !== lease || pending != null) return null
+    private fun nextWake(): Long? {
+        if (scope == null) return null
+        if (pending != null) return 500L
         val current = plan ?: return null
         val elapsed = (clock() - started).coerceAtLeast(0L)
         val remaining = current.totalMs - elapsed
@@ -213,56 +241,120 @@ internal class DynamicBrowsingBusiness(
         return minOf(remaining, if (due > elapsed) due - elapsed else 500L)
     }
 
-    /** The existing navigation owns dispatch/receipt/arrival, not the next business. */
-    private fun finish(lease: OperationLease): Long? {
-        val arrived = exitNavigation.returnTo(
-            lease, DynamicFeed::matches, DynamicFeed::nearbySelected, DynamicFeed::nearbyControl
-        )
-        // A registered destination may already have caused the runtime's normal handoff.
-        // Until nearby is registered, release only after the actual destination is confirmed.
-        if (arrived != null && runtime.isPageCurrent(lease, arrived)) {
-            runtime.release(lease, RuntimeRoundOutcome.COMPLETE)
+    private fun finish(live: () -> Boolean): Long? {
+        if (!actionConsumer.isDrained()) return 500L
+        val arrived = exitNavigation.returnTo({ active(live) }, DynamicFeed::matches,
+            DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
+        if (arrived != null && current(live, arrived)) {
+            stopRound("ROUND_COMPLETE")
+            return null
         }
-        return null
+        return 500L
     }
 
-    override fun execute(lease: OperationLease): Long? {
-        if (lease.businessId != id || Thread.currentThread().isInterrupted) return null
-        val active = flight
-        if (active != null && active.root !== lease) {
-            if (!runtime.isCurrent(lease)) return null
-            flight = null
-        } else if (active != null) {
-            if (active.result == null || !runtime.isCurrent(lease)) return active.child.execute(active.owner)
-            val result = active.result ?: return null
-            val page = pageOrNull(runtime.requestPage(lease)) ?: return null
-            if (!acceptReturned(lease, active.chosen, result, page)) return null
-            flight = null
-            return nextWake(lease) ?: 1L
-        }
-        if (ending === lease) return finish(lease)
-        return when (val next = advance(lease)) {
-            ListStep.Scrolling -> 500L
-            ListStep.Finishing -> finish(lease)
-            ListStep.Waiting -> nextWake(lease)
-            is ListStep.Selected -> {
-                val child = createDetail(
-                    DynamicFeed::matches,
-                    { page ->
-                        val current = DynamicFeed.read(page)
-                        if (current == null) emptyList()
-                        else current.regionsFor(next.card, next.shape)
+    /** Independent subscription and worker; no node relay or cross-business wakeup. */
+    fun start(live: () -> Boolean): AutoCloseable {
+        val enabled = AtomicBoolean(true)
+        val wake = ArrayBlockingQueue<Unit>(1)
+        fun current() = enabled.get() && live()
+        val worker = Thread({
+            var subscription: AutoCloseable? = null
+            var connection: Long? = null
+            try {
+                while (current()) {
+                    val status = accessibility.status()
+                    if (subscription == null || connection != status.connectionGeneration) {
+                        subscription?.close()
+                        subscription = null
+                        val result = accessibility.subscribe(object : AccessibilityObserver {
+                            override fun onEvent(event: NormalizedAccessibilityEvent) {
+                                if (current()) wake.offer(Unit)
+                            }
+                        })
+                        if (result !is AccessibilityReadResult.Success) {
+                            wake.poll(500L, TimeUnit.MILLISECONDS)
+                            continue
+                        }
+                        subscription = result.value
+                        connection = status.connectionGeneration
                     }
-                )
-                var holder: Flight? = null
-                val auth = runtime.authorizeChild(lease, next.page.version, child) { owner, result ->
-                    val current = checkNotNull(holder)
-                    check(owner === current.owner && result.returnedToParent)
-                    current.result = result
-                } ?: return null
-                flight = Flight(lease, auth, next, child).also { holder = it }
-                child.execute(auth)
+                    readDeferred = false
+                    val delay = execute(::current)
+                    if (!current()) break
+                    if (delay != null && scope != null) Thread.sleep(delay.coerceAtLeast(1L))
+                    else if (delay != null || readDeferred)
+                        wake.poll(delay?.coerceAtLeast(1L) ?: 500L, TimeUnit.MILLISECONDS)
+                    else wake.take()
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: RuntimeException) {
+                report("BUSINESS_WORKER_EXCEPTION", "FAULT")
+            } finally {
+                subscription?.close()
+                execute { false }
             }
+        }, "dynamic-browsing-worker").apply { isDaemon = true }
+        worker.start()
+        return AutoCloseable {
+            enabled.set(false)
+            worker.interrupt()
+        }
+    }
+
+    fun execute(live: () -> Boolean): Long? {
+        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
+        try {
+            if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
+            if (scope != null && !active(live)) stopRound()
+            if (!usable(accessibility.status())) return null
+            if (scope == null && !actionConsumer.isDrained()) return 500L
+            val visiting = flight
+            if (visiting != null) {
+                if (visiting.result == null) {
+                    val step = visiting.child.execute { active(live) }
+                    visiting.result = step.result
+                    if (step.result == null) return step.nextDelayMillis ?: 500L
+                }
+                val result = checkNotNull(visiting.result)
+                if (!result.returnedToParent) {
+                    stopRound("ROUND_DEFERRED")
+                    return null
+                }
+                val page = readPage() ?: return 500L
+                if (!acceptReturned(live, visiting.chosen, result, page)) {
+                    if (current(live, page) && page.partialReason == null && !DynamicFeed.matches(page)) {
+                        stopRound("ROUND_DEFERRED")
+                        return null
+                    }
+                    return 500L
+                }
+                flight = null
+                return nextWake() ?: 1L
+            }
+            if (ending) return finish(live)
+            return when (val next = advance(live)) {
+                ListStep.Scrolling -> 500L
+                ListStep.Finishing -> finish(live)
+                ListStep.Waiting -> nextWake()
+                is ListStep.Selected -> {
+                    val child = createDetail(checkNotNull(roundIdentity), DynamicFeed::matches) { page ->
+                        val current = DynamicFeed.read(page)
+                        if (current == null) emptyList() else current.regionsFor(next.card, next.shape)
+                    }
+                    val started = Flight(next, child)
+                    flight = started
+                    val step = child.execute { active(live) }
+                    started.result = step.result
+                    step.nextDelayMillis ?: 1L
+                }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            stopRound()
+            return null
+        } finally {
+            busy.set(false)
         }
     }
 }

@@ -366,8 +366,8 @@ sealed interface EditorOutcome {
     enum class Reason { TARGET_LOST, CONTENT_CONFLICT, NOT_WRITTEN, CANCELLED, BUSY, UNAVAILABLE }
 }
 
-/** Only the runtime supplies final admission to its existing operation channel.
- * The admitted platform call runs outside the state lock; the slot is held until it returns. */
+/** The actual editor caller supplies its final current-target check.
+ * The platform call runs outside the state lock; the physical slot is held until it returns. */
 fun interface EditorDispatchGuard {
     fun execute(operation: () -> EditorOutcome): EditorOutcome
 }
@@ -401,7 +401,7 @@ interface AccessibilityControl {
     fun accessibilitySettingsIntent(): Intent
 }
 
-/** Platform capability supplied only to the single runtime owner. */
+/** Direct platform capability shared by independent callers; no business authority. */
 interface AccessibilityClient {
     fun status(): AccessibilityStatus
 

@@ -11,6 +11,7 @@ import com.freedom.gesture.api.GestureApi
 import com.freedom.gesture.api.GestureListener
 import com.freedom.gesture.api.GestureRequestGuard
 import com.freedom.gesture.api.GestureResult
+import com.freedom.gesture.api.GestureSegmentFact
 import com.freedom.gesture.api.GestureStatus
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -18,7 +19,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /** One caller-owned action checkpoint. Submitted is a local reservation, not physical dispatch. */
-internal class ActionStep {
+class ActionStep {
     enum class Reason { ACTION_CHANNEL_BUSY, STALE_PAGE, NOT_AVAILABLE, TARGET_CHANGED, DRAFT_CHANGED, WINDOW_REJECTED, SUBMISSION_REJECTED }
 
     @Volatile var submitted = false
@@ -33,32 +34,32 @@ internal class ActionStep {
     var receipt: GestureResult? = null
         private set
 
-    fun reserve() {
+    internal fun reserve() {
         submitted = true
         status = null
         rejection = null
         receipt = null
     }
 
-    fun settle(value: GestureStatus) {
+    internal fun settle(value: GestureStatus) {
         status = value
         if (value == GestureStatus.NOT_DISPATCHED) submitted = false
     }
 
-    fun settle(result: GestureResult, reason: Reason?) {
+    internal fun settle(result: GestureResult, reason: Reason?) {
         receipt = result
         if (result.status == GestureStatus.NOT_DISPATCHED) rejection = reason
         settle(result.status)
     }
 
-    fun reject(reason: Reason): GestureStatus {
+    internal fun reject(reason: Reason): GestureStatus {
         rejection = reason
         settle(GestureStatus.NOT_DISPATCHED)
         return GestureStatus.NOT_DISPATCHED
     }
 
     /** Reset only the local checkpoint after independent return evidence. */
-    fun reset() {
+    internal fun reset() {
         submitted = false
         status = null
         rejection = null
@@ -68,12 +69,32 @@ internal class ActionStep {
 
 /** Existing per-transaction checkpoint consumes the physical tool's own listener directly.
  * No shared authority, physical queue, cross-task receipt map or physical release. */
-internal class TransactionAction(
+class TransactionAction(
     private val accessibility: AccessibilityClient,
     private val gesture: GestureApi,
-    private val observeWait: ((WaitFact) -> Unit)? = null
+    private val observeWait: ((WaitFact) -> Unit)? = null,
+    private val origin: () -> String? = { null },
+    private val observeAction: ((Fact) -> Unit)? = null
 ) {
-    internal data class WaitFact(
+    /** Read-only evidence of this exact request. Origin is captured before submission. */
+    data class Fact(
+        val origin: String?,
+        val actionId: String,
+        val eventType: String,
+        val pageVersion: Long,
+        val windowId: Int,
+        val connectionGeneration: Long,
+        val configurationGeneration: Long,
+        val description: String,
+        val status: GestureStatus? = null,
+        val reason: String? = null,
+        val faultConfirmed: Boolean = false,
+        val waitLimitMs: Long? = null,
+        val segment: GestureSegmentFact? = null,
+        val occurredAtNanos: Long = System.nanoTime()
+    )
+
+    data class WaitFact(
         val actionId: String,
         val started: Boolean,
         val limitMs: Long,
@@ -106,7 +127,8 @@ internal class TransactionAction(
     /** Retirement cancels only the exact local request; it does not claim physical drain. */
     fun retire(step: ActionStep) {
         val old = synchronized(this) {
-            pending?.takeIf { it.step === step }?.also { pending = null }
+            (pending?.takeIf { it.step === step } ?: undrained.firstOrNull { it.step === step })
+                ?.also { if (pending === it) pending = null }
         }
         old?.let { gesture.cancel(it.id) }
     }
@@ -114,6 +136,7 @@ internal class TransactionAction(
     /** Navigation decides from independent page evidence; the gesture tool owns the slot. */
     fun clearReturnCheckpoint(step: ActionStep): GestureStatus? {
         val (status, old) = synchronized(this) {
+            if (undrained.isNotEmpty()) return null
             val old = pending?.takeIf { it.step === step }?.also { pending = null }
             (step.status to old).also { step.reset() }
         }
@@ -184,11 +207,21 @@ internal class TransactionAction(
     ): GestureStatus {
         val p = synchronized(this) {
             if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
-            if (pending != null) return step.reject(ActionStep.Reason.ACTION_CHANNEL_BUSY)
+            if (pending != null || undrained.isNotEmpty()) return step.reject(ActionStep.Reason.ACTION_CHANNEL_BUSY)
             if (!active(current) || !page.isCurrent(accessibility.status()))
                 return step.reject(ActionStep.Reason.STALE_PAGE)
             Pending(request.id, step).also { pending = it; undrained.add(it); step.reserve() }
         }
+        val sourceOrigin = if (observeAction != null) runCatching { origin() }.getOrNull() else null
+        fun emit(type: String, status: GestureStatus? = null, reason: String? = null,
+                 fault: Boolean = false, limit: Long? = null, segment: GestureSegmentFact? = null) {
+            observeAction?.let { sink -> runCatching {
+                sink(Fact(sourceOrigin, request.id, type, page.version, page.window.windowId,
+                    page.finishedStatus.connectionGeneration, page.finishedStatus.configurationGeneration,
+                    request.description, status, reason, fault, limit, segment))
+            } }
+        }
+        emit("ACTION_REQUESTED")
         val caller = Thread.currentThread()
         fun live() = owns(p) && !caller.isInterrupted && current()
         fun deny(reason: ActionStep.Reason): Boolean {
@@ -244,26 +277,43 @@ internal class TransactionAction(
         try {
             val accepted = try {
                 gesture.submit(request, guard, object : GestureListener {
-                    override fun onResult(result: GestureResult) = receipt(p, result)
+                    override fun onResult(result: GestureResult) {
+                        if (result.id != p.id) return
+                        receipt(p, result)
+                        emit("ACTION_RESULT", result.status, result.reason.takeIf { it.isNotBlank() }, result.faultConfirmed)
+                    }
+                    override fun onReceiptWaitStarted(id: String, limitMs: Long) {
+                        if (id == p.id) emit("ACTION_RECEIPT_WAIT_STARTED", limit = limitMs)
+                    }
+                    override val onSegmentFact: ((String, GestureSegmentFact) -> Unit)? =
+                        observeAction?.let { { id, segment ->
+                            if (id == p.id) emit("ACTION_SEGMENT", status = segment.status, segment = segment)
+                        } }
                     override fun onDrained(id: String) {
-                        synchronized(this@TransactionAction) {
-                            if (id == p.id) undrained.remove(p)
-                        }
+                        if (id != p.id) return
+                        synchronized(this@TransactionAction) { undrained.remove(p) }
+                        emit("ACTION_CHANNEL_RELEASED")
                     }
                 })
             } catch (_: RuntimeException) {
                 // A precise receipt already consumed is authoritative even when submission throws.
                 // Without one, the call may have entered the physical tool: never invent non-dispatch.
-                return synchronized(this) {
+                val known = synchronized(this) {
                     if (!awaitReceipt && !p.result.isDone && pending === p) step.settle(GestureStatus.UNKNOWN)
                     p.result.getNow(GestureStatus.UNKNOWN)
                 }
+                if (!p.result.isDone) gesture.cancel(request.id)
+                emit("ACTION_SUBMISSION", known, "SUBMISSION_UNCONFIRMED")
+                return known
             }
-            if (!accepted) return synchronized(this) {
+            if (!accepted) {
+                emit("ACTION_SUBMISSION", GestureStatus.NOT_DISPATCHED, "ENGINE_REJECTED")
+                return synchronized(this) {
                 // The tool refused ownership; no physical drain callback is required.
                 undrained.remove(p)
                 if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
                 else step.reject(ActionStep.Reason.SUBMISSION_REJECTED)
+                }
             }
             // Non-blocking detail execution consumes the same checkpoint later. UNKNOWN here
             // means a result is not yet available; it does not manufacture a physical receipt.
@@ -273,6 +323,7 @@ internal class TransactionAction(
                 observeWait?.let { sink ->
                     runCatching { sink(WaitFact(request.id, started, limitMs, reason, status, fault)) }
                 }
+                emit(if (started) "WAIT_STARTED" else "WAIT_ENDED", status, reason, fault, limitMs)
             }
             fact(true, "AWAIT_ACTION_RECEIPT", null)
             var received: GestureStatus? = null

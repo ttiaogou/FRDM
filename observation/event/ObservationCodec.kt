@@ -246,7 +246,9 @@ internal object ObservationCodec {
             "ocr.host" -> "ocr_reported_duration"
             "ai.generation" -> "ai_attempt_duration"
             "runtime.foundation", "conversation.storage", "accessibility.foundation",
-            "input.execution", "message.transaction", "app.lifecycle", "app.ui", "app.floating" -> null
+            "input.execution", "message.transaction", "app.lifecycle", "app.ui", "app.floating",
+            "business.private-messages", "business.received-greetings", "business.dynamic-browsing",
+            "business.nearby-browse", "transactions.conversation", "transactions.profile", "transactions.dynamic", "transactions.action" -> null
             else -> return ObservationRejectReason.INVALID_INPUT
         }
         if (record.metric?.let { metric ->
@@ -266,7 +268,13 @@ internal object ObservationCodec {
                 record.correlation != ObservationCorrelation(taskId = record.correlation.taskId,
                     actionId = record.correlation.actionId)))
             return ObservationRejectReason.INVALID_INPUT
-        if (record.component != "runtime.foundation" && record.cycle?.phase?.let {
+        val businessCycle = record.component in setOf("business.private-messages", "business.received-greetings",
+            "business.dynamic-browsing", "business.nearby-browse")
+        if (businessCycle && record.cycle?.let {
+                it.kind != record.component.removePrefix("business.") ||
+                    it.id != record.correlation.taskId
+            } == true) return ObservationRejectReason.INVALID_INPUT
+        if (record.component != "runtime.foundation" && !businessCycle && record.cycle?.phase?.let {
                 it != ObservationCyclePhase.STEP
             } == true) return ObservationRejectReason.INVALID_INPUT
         if (record.exception != null || record.incident != null ||

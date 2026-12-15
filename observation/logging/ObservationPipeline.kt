@@ -138,8 +138,8 @@ internal class ObservationPipeline(
         val nodePending: PendingNode? = null,
         val nodeInFlight: PendingNode? = null,
         val cycles: Map<Pair<String, String>, CycleAdmission> = emptyMap(),
-        val leaf: ObservationCorrelation? = null,
-        val waits: Map<String, Map<String, WaitTiming>> = emptyMap(),
+        // Source-owned wait observations are keyed by their actual transaction, not a current business leaf.
+        val waits: Map<ObservationCorrelation, Map<String, Map<String, WaitTiming>>> = emptyMap(),
         val payloadBytes: Long = 0L,
         val normalQueued: Int = 0,
         val sequence: Long = 0L,
@@ -563,7 +563,7 @@ internal class ObservationPipeline(
         }
     }
 
-    private fun ObservationCorrelation.leafIdentity() = copy(
+    private fun ObservationCorrelation.sourceIdentity() = copy(
         actionId = null, requestId = null, pageIdentity = null, windowIdentity = null,
         traceId = null, parentEventId = null
     )
@@ -571,87 +571,72 @@ internal class ObservationPipeline(
     private fun sameRoot(a: ObservationCorrelation, b: ObservationCorrelation) =
         a.runId == b.runId && a.generation == b.generation && a.taskId == b.taskId
 
-    private fun AdmissionState.withLeaf(value: ObservationCorrelation?) =
-        copy(leaf = value?.leafIdentity(), waits = emptyMap())
-
-    /** Source-time context must precede potentially delayed log preparation. */
+    /** Independent source-time context. Never infer a task from a globally active business. */
     private fun observeWaitState(record: ObservationRecord): Pair<ObservationMetric?, Map<String, String>> {
-        val runtime = record.component == "runtime.foundation"
-        val lifecycle = runtime && record.eventType in setOf(
-            "STARTED", "STOPPED", "ADMISSION", "OWNERSHIP_RELEASED", "CHILD_AUTHORIZED", "CHILD_RESULT_CONSUMED")
         val phase = record.attributes["wait_phase"]
+        val endRound = record.cycle?.phase in setOf(ObservationCyclePhase.COMPLETE,
+            ObservationCyclePhase.ABORT, ObservationCyclePhase.DEFERRED)
+        val endAction = record.eventType == "ACTION_CHANNEL_RELEASED"
         val unknown = record.eventType == "UNKNOWN_EVENT" && record.attributes.size <= 9
-        if (!lifecycle && phase == null && !unknown) return null to emptyMap()
+        if (phase == null && !endRound && !endAction && !unknown) return null to emptyMap()
         val (metric, context, overflow) = updateAdmission { state ->
             if (!state.accepting) return@updateAdmission state to Triple(null, emptyMap<String, String>(), false)
             val c = record.correlation
-            val active = state.leaf
+            val key = c.sourceIdentity()
             val now = clock.elapsedTimeNanos()
-            var next = state
+            var waits = state.waits
             var result: ObservationMetric? = null
             var exceeded = false
-            if (lifecycle) {
-                next = when (record.eventType) {
-                    "STARTED", "STOPPED" -> if (active != null && c.generation != null &&
-                        (c.generation == active.generation ||
-                            (record.eventType == "STARTED" && c.generation > (active.generation ?: -1L))))
-                        state.withLeaf(null) else state
-                    "ADMISSION" -> if (record.result == ObservationResult.SUCCESS && c.taskId != null &&
-                        c.transactionId != null && c.generation != null && c.runId != null &&
-                        (active == null || (c.generation >= (active.generation ?: -1L) && c.leafIdentity() != active)))
-                        state.withLeaf(c) else state
-                    "OWNERSHIP_RELEASED" -> if (active != null && sameRoot(active, c)) state.withLeaf(null) else state
-                    "CHILD_AUTHORIZED" -> if (active != null && sameRoot(active, c) && c.transactionId != null &&
-                        record.attributes["parent_transaction_id"] == active.transactionId)
-                        state.withLeaf(c) else state
-                    "CHILD_RESULT_CONSUMED" -> {
-                        val parent = record.attributes["parent_transaction_id"]
-                        if (active != null && c.leafIdentity() == active && parent != null)
-                            state.withLeaf(c.copy(transactionId = parent)) else state
-                    }
-                    else -> state
-                }
-            } else if (active != null && c.leafIdentity() == active && phase != null) {
+            if (endRound && c.taskId != null) {
+                waits = waits.filterKeys { !sameRoot(it, key) }
+            } else if (c.transactionId != null && phase != null) {
                 val member = c.requestId ?: c.actionId
                 if (member != null) {
                     val groupId = c.actionId ?: member
-                    val group = state.waits[groupId]
+                    val groups = waits[key].orEmpty()
+                    val group = groups[groupId]
                     val timing = group?.get(member)
+                    var updated = groups
                     when (phase) {
                         "STARTED" -> if (timing == null) {
-                            if ((group == null && state.waits.size >= 8) || (group != null && group.size >= 2)) {
+                            if ((key !in waits && waits.size >= 16) ||
+                                (group == null && groups.size >= 8) || (group != null && group.size >= 2)) {
                                 exceeded = true
                             } else {
-                                val added = group.orEmpty() + (member to WaitTiming(
-                                    requireNotNull(record.attributes["wait_object"]), now))
-                                next = state.copy(waits = state.waits + (groupId to added))
+                                updated = groups + (groupId to (group.orEmpty() + (member to WaitTiming(
+                                    requireNotNull(record.attributes["wait_object"]), now))))
                             }
                         }
-                        "PROGRESSED" -> if (group != null && timing != null) {
-                            next = state.copy(waits = state.waits + (groupId to
-                                (group + (member to timing.copy(startedAt = now)))))
-                        }
+                        "PROGRESSED" -> if (group != null && timing != null)
+                            updated = groups + (groupId to (group + (member to timing.copy(startedAt = now))))
                         "ENDED" -> if (group != null && timing != null) {
                             val remaining = group - member
-                            next = state.copy(waits = if (remaining.isEmpty()) state.waits - groupId
-                                else state.waits + (groupId to remaining))
+                            updated = if (remaining.isEmpty()) groups - groupId else groups + (groupId to remaining)
                             result = ObservationMetric("observed_operation_duration",
                                 (now - timing.operationStartedAt).coerceAtLeast(0L) / 1_000_000.0, "ms")
                         }
                     }
+                    waits = if (updated.isEmpty()) waits - key else waits + (key to updated)
                 }
+            } else if (endAction && c.actionId != null) {
+                val previous = waits[key].orEmpty()
+                val remaining = previous[c.actionId].orEmpty() - c.actionId
+                val groups = if (remaining.isEmpty()) previous - c.actionId
+                    else previous + (c.actionId to remaining)
+                waits = if (groups.isEmpty()) waits - key else waits + (key to groups)
             }
-            val observed = if (unknown && c.leafIdentity() == next.leaf) {
-                val group = c.actionId?.let(next.waits::get) ?: next.waits.values.singleOrNull()
+            val groups = waits[key].orEmpty()
+            val observed = if (unknown && c.transactionId != null) {
+                val group = c.actionId?.let(groups::get) ?: groups.values.singleOrNull()
                 val watch = group?.values?.minByOrNull { it.startedAt }
                 if (watch != null) mapOf(
                     "observed_object" to watch.objectCode,
                     "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
                         (now - watch.startedAt).coerceAtLeast(0L)).toString()
-                ) else if (next.waits.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
+                ) else if (groups.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
                 else emptyMap()
             } else emptyMap()
-            next to Triple(result, observed, exceeded)
+            state.copy(waits = waits) to Triple(result, observed, exceeded)
         }
         if (overflow) internalFailures.incrementAndGet()
         return metric to context
@@ -834,7 +819,7 @@ internal class ObservationPipeline(
             }
             val abandoned = lock.withLock {
                 val unfinished = updateAdmission { state ->
-                    state.copy(accepting = false, leaf = null, waits = emptyMap(),
+                    state.copy(accepting = false, waits = emptyMap(),
                         queue = emptyList(), cycles = emptyMap(), payloadBytes = 0L, inFlight = null,
                         normalQueued = 0) to (state.queue + listOfNotNull(state.inFlight))
                 }
@@ -1060,7 +1045,7 @@ internal class ObservationPipeline(
         val wakeWorker = lock.withLock {
             if (crashed) crashClosing = true
             updateAdmission { state ->
-                val next = state.copy(accepting = false, leaf = null, waits = emptyMap())
+                val next = state.copy(accepting = false, waits = emptyMap())
                 (if (worker == null) next.copy(queue = emptyList(), payloadBytes = 0L,
                     normalQueued = 0, nodePending = null, cycles = emptyMap()) else next) to state.accepting
             }
