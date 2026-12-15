@@ -189,7 +189,7 @@ fun createConversationTransaction(
     createMessage: (MessageTarget) -> MessageTransaction,
     followUps: ConversationEntry.FollowUps? = null,
     createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
-        { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
+        { source, locate -> createDynamicDetailTransaction(runtime, accessibility, gestureTool, null, null, source, locate) }
 ): ConversationTransaction = ConversationTransactionImpl(runtime, accessibility, gestureTool, selected, request, createMessage, createDetail, followUps)
 
 internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }

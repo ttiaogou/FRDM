@@ -371,7 +371,8 @@ class PublicTransactionTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, args ->
             when (method.name) {
                 "status" -> actualStatus
-                "readPage" -> AccessibilityReadResult.Success(actualPage)
+                "readPage" -> actualPage.partialReason?.let { AccessibilityReadResult.Partial(actualPage, it) }
+                    ?: AccessibilityReadResult.Success(actualPage)
                 "validateActionWindow" -> {
                     assertEquals(evidence.window, args[0])
                     assertNull(args[2])
@@ -459,7 +460,7 @@ class PublicTransactionTest {
                    locator: (com.freedom.accessibility.api.PageSnapshot) -> ScreenBounds?) {
             val step = ActionStep()
             assertEquals(GestureStatus.NOT_DISPATCHED, consumer.submit(live, evidence, request(id),
-                step, draft, locator))
+                step, verifyDraft = draft, locateTarget = locator))
             assertEquals(reason, step.rejection)
             assertFalse(step.submitted)
             assertEquals("platform_guard_denied", step.receipt?.reason)
@@ -471,6 +472,28 @@ class PublicTransactionTest {
         windowAllowed = true
         actualPage = fresh.copy(finishedStatus = status.copy(windowRevision = 2))
         denied("denied-stale", ActionStep.Reason.STALE_PAGE) { screen }
+        actualPage = fresh.copy(partialReason = ReadRejection.NODE_UNAVAILABLE)
+        val async = ActionStep()
+        val asyncRequest = request("async")
+        assertEquals(GestureStatus.UNKNOWN, consumer.submit(live, evidence, asyncRequest, async,
+            awaitReceipt = false) { screen })
+        assertTrue(async.submitted)
+        assertNull(async.status)
+        assertEquals(4, waits.size) // no new synchronous receipt wait
+        assertTrue(guards.getValue("async").dispatchIfAllowed(asyncRequest, rect, 0) { mark -> mark(); true })
+        listeners.getValue("async").onResult(GestureResult("wrong", GestureStatus.COMPLETED))
+        assertNull(async.status)
+        listeners.getValue("async").onResult(GestureResult("async", GestureStatus.COMPLETED))
+        assertEquals(GestureStatus.COMPLETED, async.status)
+        assertEquals("async", async.receipt?.id)
+        val refusedPartial = ActionStep()
+        val partialRequest = request("partial-unproven")
+        assertEquals(GestureStatus.UNKNOWN, consumer.submit(live, evidence, partialRequest, refusedPartial,
+            awaitReceipt = false) { null })
+        assertFalse(guards.getValue("partial-unproven").dispatchIfAllowed(partialRequest, rect, 0) { error("Unproven target") })
+        listeners.getValue("partial-unproven").onResult(GestureResult("partial-unproven", GestureStatus.NOT_DISPATCHED))
+        assertFalse(refusedPartial.submitted)
+        assertEquals(ActionStep.Reason.TARGET_CHANGED, refusedPartial.rejection)
         actualPage = fresh
         taskCurrent = false
         val stopped = ActionStep()

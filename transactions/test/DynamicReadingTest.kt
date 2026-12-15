@@ -16,6 +16,9 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.HorizontalPagingDirection
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.GestureListener
+import com.freedom.gesture.api.GestureRequestGuard
 import com.freedom.gesture.api.GestureResult
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.ActionResult
@@ -309,7 +312,10 @@ class DynamicReadingTest {
         private var sequence = 0L
         val reads: Long get() = sequence
         private var scene = "feed"
+        private var revision = 1L
         private var evidence: PageSnapshot? = null
+        var firstDetailVersion: Long? = null
+            private set
         val originChecks = mutableMapOf<Long, Int>()
         private fun atOrigin(page: PageSnapshot): Boolean {
             originChecks[page.version] = (originChecks[page.version] ?: 0) + 1
@@ -347,58 +353,6 @@ class DynamicReadingTest {
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> active && args[0] === auth
-                "isPageCurrent" -> active && !pendingEntry && args[0] === auth && args[1] === evidence
-                "requestPage" -> {
-                    val demand = args[1] as PageDemand
-                    val existing = evidence.takeIf { active && !pendingEntry && args[0] === auth }
-                    if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it) }
-                            ?: AccessibilityReadResult.Success(existing)
-                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    else {
-                        val raw = fixture(scene)
-                        val partial = partialDetail && scene != "feed" && !foreignPage
-                        val version = ++sequence
-                        val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
-                            window, true, false, emptyList(), false)
-                            else if (scene == "feed") raw else modifyDetail(raw), version,
-                            now + navigationElapsed,
-                            partial = if (partial) ReadRejection.BUDGET_FIELD else null)
-                        evidence = page
-                        if (partial) AccessibilityReadResult.Partial(page, ReadRejection.BUDGET_FIELD)
-                        else AccessibilityReadResult.Success(page)
-                    }
-                }
-                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                "submitAction" -> {
-                    check(active && args[0] === auth && args[1] == evidence?.version)
-                    val request = args[2] as GestureIntentRequest
-                    requests += request
-                    val intent = request.intent
-                    if (intent is GestureIntent.Tap) {
-                        val source = evidence?.let(DynamicReadingPage::read)
-                        scene = when {
-                            scene == "feed" -> if (entryArrives) detail else "feed"
-                            source?.commentControl?.let {
-                                intent.targetBounds.left == it.left && intent.targetBounds.top == it.top &&
-                                    intent.targetBounds.right == it.right && intent.targetBounds.bottom == it.bottom
-                            } == true -> if (commentArrives) "image-comments" else scene
-                            source?.close?.let {
-                                intent.targetBounds.left == it.left && intent.targetBounds.top == it.top &&
-                                    intent.targetBounds.right == it.right && intent.targetBounds.bottom == it.bottom
-                            } == true -> "feed"
-                            else -> error("Unexpected component click")
-                        }
-                    }
-                    val swipe = intent is GestureIntent.HorizontalPagingSwipe || intent is GestureIntent.VerticalSwipe
-                    if (swipe && rejectSwipe) {
-                        ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
-                    } else {
-                        val status = if (swipe) swipeStatus else entryReceipt
-                        child.onActionResult(RuntimeActionReceipt(auth, args[1] as Long, GestureResult(request.id, status)))
-                        ActionResult.Submitted(request.id)
-                    }
-                }
                 "completeChild" -> {
                     check(args[0] === auth && args[1] == evidence?.version && scene == "feed")
                     outcome = args[2] as ChildResult
@@ -418,12 +372,84 @@ class DynamicReadingTest {
             }
         } as PublicRuntime
 
+        private fun status() = snapshot(fixture("feed"), version = revision).finishedStatus
+        private val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
+            when (method.name) {
+                "status" -> status()
+                "readPage" -> {
+                    if (pendingEntry || !active) AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                    else {
+                        val raw = fixture(scene)
+                        val partial = partialDetail && scene != "feed" && !foreignPage
+                        val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
+                            window, true, false, emptyList(), false)
+                            else if (scene == "feed") raw else modifyDetail(raw), ++sequence,
+                            now + navigationElapsed, partial = if (partial) ReadRejection.BUDGET_FIELD else null)
+                            .copy(sampledStatus = status(), finishedStatus = status())
+                        evidence = page
+                        if (scene != "feed" && firstDetailVersion == null) firstDetailVersion = page.version
+                        if (partial) AccessibilityReadResult.Partial(page, ReadRejection.BUDGET_FIELD)
+                        else AccessibilityReadResult.Success(page)
+                    }
+                }
+                "validateActionWindow" -> {
+                    check(args[0] == evidence?.window && args[2] == null)
+                    AccessibilityReadResult.Success(null)
+                }
+                else -> error("Unexpected detail platform call: " + method.name)
+            }
+        } as AccessibilityClient
+
+        private val gesture = object : GestureApi {
+            override fun coordinates() = GestureCoordinateContext(0, 720, 1600, 1f, 0)
+            override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard, listener: GestureListener): Boolean {
+                requests += request
+                val intent = request.intent
+                val swipe = intent is GestureIntent.HorizontalPagingSwipe || intent is GestureIntent.VerticalSwipe
+                if (swipe && rejectSwipe) return false
+                val area = when (intent) {
+                    is GestureIntent.Tap -> intent.targetBounds
+                    is GestureIntent.VerticalSwipe -> intent.viewport
+                    is GestureIntent.HorizontalPagingSwipe -> intent.viewport
+                    else -> error("Unexpected gesture intent")
+                }
+                val allowed = guard.dispatchIfAllowed(request, area, 0) { mark -> mark(); true }
+                if (!allowed) {
+                    listener.onResult(GestureResult(request.id, GestureStatus.NOT_DISPATCHED))
+                    return true
+                }
+                val status = if (swipe) swipeStatus else entryReceipt
+                if (intent is GestureIntent.Tap && status != GestureStatus.NOT_DISPATCHED) {
+                    val source = evidence?.let(DynamicReadingPage::read)
+                    val next = when {
+                        scene == "feed" -> if (entryArrives) detail else "feed"
+                        source?.commentControl?.let {
+                            intent.targetBounds.left == it.left && intent.targetBounds.top == it.top &&
+                                intent.targetBounds.right == it.right && intent.targetBounds.bottom == it.bottom
+                        } == true -> if (commentArrives) "image-comments" else scene
+                        source?.close?.let {
+                            intent.targetBounds.left == it.left && intent.targetBounds.top == it.top &&
+                                intent.targetBounds.right == it.right && intent.targetBounds.bottom == it.bottom
+                        } == true -> "feed"
+                        else -> error("Unexpected component click")
+                    }
+                    if (next != scene) { scene = next; revision++; evidence = null }
+                }
+                listener.onResult(GestureResult(request.id, status))
+                listener.onDrained(request.id)
+                return true
+            }
+            override fun cancel(id: String) = true
+            override fun close() = Unit
+        }
+
         init {
             val text = if (captureDelay == 0L) DynamicText() else {
                 val capture = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
                     arrayOf(AccessibilityClient::class.java)) { _, method, args ->
                     when (method.name) {
-                        "status" -> evidence?.finishedStatus ?: snapshot(fixture("feed"), version = -1).finishedStatus
+                        "status" -> status()
                         "captureWindow" -> {
                             @Suppress("UNCHECKED_CAST")
                             val current = args[5] as () -> Boolean
@@ -433,7 +459,7 @@ class DynamicReadingTest {
                                 check(args[0] == page.window && args[1] == page.finishedStatus)
                                 captureCalls++
                                 now += captureDelay
-                                if (invalidateDuringCapture) evidence = null
+                                if (invalidateDuringCapture) { revision++; evidence = null }
                                 AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                             }
                         }
@@ -447,7 +473,7 @@ class DynamicReadingTest {
                     queuedAuxiliary = it
                 })
             }
-            child = DynamicReadingTransaction(runtime, text, ::atOrigin,
+            child = DynamicReadingTransaction(runtime, platform, gesture, text, ::atOrigin,
                 { page -> if (atOrigin(page)) {
                     val override = locateOverride
                     if (override == null) targetRegions else override()
@@ -473,7 +499,7 @@ class DynamicReadingTest {
         // The entered detail sample is classified once in execute and once in
         // return preparation. Rechecking its side and locating close must not
         // restart the source classifier or parse the same detail again.
-        check(video.originChecks[2L] == 2)
+        check(video.originChecks[checkNotNull(video.firstDetailVersion)] == 2)
         check(video.reads >= 4L)
         val normal = DetailHarness("detail-many")
         normal.advance()
@@ -1259,6 +1285,14 @@ class DynamicReadingTest {
             @Volatile var state = com.freedom.accessibility.api.AccessibilityStatus(
                 com.freedom.accessibility.api.AccessibilityAuthorization.GRANTED, true, true, 0,
                 com.freedom.accessibility.api.AccessibilityTarget(original.window.packageName), 1, 1, true, 1)
+            private var version = 0L
+            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
+                val current = state
+                val page = original.copy(version = ++version, sampledStatus = current, finishedStatus = current,
+                    nodes = if (current.windowRevision == 2L) partialRoot else original.nodes,
+                    partialReason = if (current.windowRevision == 2L) ReadRejection.NODE_UNAVAILABLE else null)
+                return page.partialReason?.let { AccessibilityReadResult.Partial(page, it) } ?: AccessibilityReadResult.Success(page)
+            }
             override fun status() = state
             override fun subscribe(observer: com.freedom.accessibility.api.AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
@@ -1280,9 +1314,9 @@ class DynamicReadingTest {
             val requests = mutableListOf<GestureIntentRequest>()
             val host = object : com.freedom.gesture.api.GestureApi {
                 override fun coordinates() = GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                override fun submit(request: GestureIntentRequest, listener: com.freedom.gesture.api.GestureListener): Boolean {
+                override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard, listener: GestureListener): Boolean {
                     val target = (request.intent as GestureIntent.Tap).targetBounds
-                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { markAttempted -> markAttempted(); true }) return false
+                    if (!guard.dispatchIfAllowed(request, target, 0) { markAttempted -> markAttempted(); true }) return false
                     requests += request
                     listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
                     listener.onDrained(request.id)
@@ -1291,7 +1325,6 @@ class DynamicReadingTest {
                 override fun cancel(id: String) = false
                 override fun close() = Unit
             }
-            runtime.bindGestureHost(1, host)
             val parent = object : com.freedom.runtime.api.RuntimeBusiness {
                 override val id = "parent"
                 // Match the real text-consuming parent; granting the child must not change capture mode.
@@ -1311,7 +1344,7 @@ class DynamicReadingTest {
             val root = checkNotNull(admitted.get())
             val initial = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
             var consumed: PageSnapshot? = null
-            val child = DynamicReadingTransaction(runtime, DynamicText(), PersonalFeed::matches,
+            val child = DynamicReadingTransaction(runtime, source, host, DynamicText(), PersonalFeed::matches,
                 { page ->
                     consumed = page
                     PersonalFeed.read(page)?.regions

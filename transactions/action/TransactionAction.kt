@@ -4,7 +4,6 @@ import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.AccessibilityStatus
 import com.freedom.accessibility.api.PageSnapshot
-import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
@@ -12,6 +11,7 @@ import com.freedom.gesture.api.GestureApi
 import com.freedom.gesture.api.GestureRequestGuard
 import com.freedom.gesture.api.GestureResult
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.transactions.page.isLocalTreeLimitation
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -174,6 +174,7 @@ internal class TransactionAction(
         request: GestureIntentRequest,
         step: ActionStep,
         verifyDraft: ((PageSnapshot) -> Boolean)? = null,
+        awaitReceipt: Boolean = true,
         locateTarget: (PageSnapshot) -> ScreenBounds?
     ): GestureStatus {
         val p = synchronized(this) {
@@ -200,7 +201,10 @@ internal class TransactionAction(
                 // One actual fresh tree. Never assign a new tree an old or invented version.
                 val fresh = when (val read = accessibility.readPage(includeText = true)) {
                     is AccessibilityReadResult.Success -> read.value
-                    is AccessibilityReadResult.Partial -> read.value.takeIf { read.reason == ReadRejection.BUDGET_FIELD }
+                    is AccessibilityReadResult.Partial -> read.value.takeIf {
+                        it.partialReason == read.reason && read.reason.isLocalTreeLimitation() &&
+                            it.sampledRevisionsUnchanged
+                    }
                     is AccessibilityReadResult.Rejected -> null
                 } ?: return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
                 if (fresh.window != page.window || !samePlatform(page.finishedStatus, fresh.finishedStatus) ||
@@ -238,13 +242,18 @@ internal class TransactionAction(
             } catch (_: RuntimeException) {
                 // A precise receipt already consumed is authoritative even when submission throws.
                 // Without one, the call may have entered the physical tool: never invent non-dispatch.
-                return p.result.getNow(GestureStatus.UNKNOWN)
+                return synchronized(this) {
+                    if (!awaitReceipt && !p.result.isDone && pending === p) step.settle(GestureStatus.UNKNOWN)
+                    p.result.getNow(GestureStatus.UNKNOWN)
+                }
             }
             if (!accepted) return synchronized(this) {
                 if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
                 else step.reject(ActionStep.Reason.SUBMISSION_REJECTED)
             }
-            if (p.result.isDone) return p.result.getNow(GestureStatus.UNKNOWN)
+            // Non-blocking detail execution consumes the same checkpoint later. UNKNOWN here
+            // means a result is not yet available; it does not manufacture a physical receipt.
+            if (!awaitReceipt || p.result.isDone) return p.result.getNow(GestureStatus.UNKNOWN)
             val limitMs = TimeUnit.SECONDS.toMillis(8)
             fun fact(started: Boolean, reason: String, status: GestureStatus?, fault: Boolean = false) {
                 observeWait?.let { sink ->

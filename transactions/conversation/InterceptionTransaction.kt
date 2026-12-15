@@ -173,7 +173,7 @@ internal class InterceptionTransaction(
                     Stage.DISMISS -> {
                         val page = nav.returnToComponent({ active(auth) }, step,
                             { InterceptionPage.checked(it) == true },
-                            { InterceptionPage.settings(it) != null || parentMatches(it) }, InterceptionPage::dismiss)
+                            { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss)
                             ?: return finishUnavailable(auth, "INTERCEPTION_DISMISS_UNCONFIRMED")
                         next(when {
                             parentMatches(page) -> Stage.DONE
@@ -185,7 +185,7 @@ internal class InterceptionTransaction(
                         val page = nav.returnToComponent({ active(auth) }, step,
                             { InterceptionPage.settings(it) != null &&
                                 (returnFailure != null || InterceptionPage.settingsOn(it) != false) },
-                            parentMatches, InterceptionPage::back)
+                            parentMatches, control = InterceptionPage::back)
                             ?: return finishUnavailable(auth, "INTERCEPTION_RETURN_UNCONFIRMED")
                         next(Stage.DONE)
                         return handBack(auth, page)
