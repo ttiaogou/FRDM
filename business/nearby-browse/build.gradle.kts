@@ -23,4 +23,5 @@ dependencies {
     implementation(project(":transactions"))
     implementation(project(":gesture"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.14.2")
 }

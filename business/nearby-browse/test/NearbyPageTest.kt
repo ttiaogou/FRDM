@@ -16,9 +16,29 @@ import com.freedom.gesture.api.GestureResult
 import com.freedom.transactions.profile.ProfileVisitTransaction
 import kotlin.random.Random
 import java.lang.reflect.Proxy
+import android.os.Looper
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
+import org.mockito.MockedStatic
+import org.mockito.Mockito
 
 class NearbyPageTest {
+    // Only Android's thread identity is simulated. Production execute and its guards still run.
+    private var workerLooper: MockedStatic<Looper>? = null
+
+    @Before fun bindWorkerLooper() {
+        val main = Mockito.mock(Looper::class.java)
+        val platform = Mockito.mockStatic(Looper::class.java)
+        workerLooper = platform
+        platform.`when`<Looper> { Looper.getMainLooper() }.thenReturn(main)
+        platform.`when`<Looper?> { Looper.myLooper() }.thenReturn(null)
+    }
+
+    @After fun releaseWorkerLooper() {
+        workerLooper?.close()
+    }
+
     private val screen = ScreenBounds(0, 0, 720, 1600)
     private val viewport = ScreenBounds(0, 156, 720, 1486)
 
@@ -430,7 +450,10 @@ class NearbyPageTest {
         }
     }
 
-    @Test fun oneSwipeOneChildAndRealReturnBeforeNextSwipe() = verifyVisit(false)
+    @Test fun oneSwipeOneChildAndRealReturnBeforeNextSwipe() {
+        verifyVisit(false)
+        verifyVisit(false, contradictoryReturn = true)
+    }
 
     @Test fun totalStayExpiresInsideChildWithoutAbortingIt() = verifyVisit(true)
 
@@ -449,7 +472,8 @@ class NearbyPageTest {
         expireDuringChild: Boolean,
         status: GestureStatus = GestureStatus.COMPLETED,
         forward: Boolean? = null,
-        listEnabled: Boolean = true
+        listEnabled: Boolean = true,
+        contradictoryReturn: Boolean = false
     ) {
         val root = nearby(rows = listOf(person(347,523)), forward = forward, listEnabled = listEnabled)
         val initial = page(root)
@@ -462,6 +486,7 @@ class NearbyPageTest {
         var grants = 0
         var now = 0L
         var endingFacts = 0
+        val roundFacts = mutableListOf<String>()
         var target: ((PageSnapshot) -> ScreenBounds?)? = null
         val host = NearbyHarness({ snapshot }, requests)
         val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, source, locate ->
@@ -474,8 +499,9 @@ class NearbyPageTest {
                     return childResult
                 }
             }
-        }, Random(1), { now }, observe = { _, nature, _ ->
+        }, Random(1), { now }, observe = { reason, nature, _ ->
             if (nature == "ANOMALY") endingFacts++
+            if (reason.startsWith("ROUND_")) roundFacts += reason
         })
         business.execute { true }
         val beforeVisitRequests = if (listEnabled) 1 else 0
@@ -508,6 +534,15 @@ class NearbyPageTest {
         check(advances == 2 && requests.size == beforeVisitRequests && endingFacts == 0)
         // While the child is still on its page, the parent must not issue a new action.
         snapshot = page(personal(false)).copy(version = ++sequence)
+        if (contradictoryReturn) {
+            childResult = ProfileVisitTransaction.Result(ProfileVisitTransaction.Outcome.CAPTURED,
+                returnedToParent = true)
+            business.execute { true }
+            business.execute { true }
+            check(requests.size == beforeVisitRequests && grants == 1)
+            check(roundFacts == listOf("ROUND_STARTED", "ROUND_DEFERRED"))
+            return
+        }
         business.execute { true }
         check(requests.size == beforeVisitRequests)
         snapshot = page(nearby(rows = listOf(person(347,523)))).copy(version = ++sequence)

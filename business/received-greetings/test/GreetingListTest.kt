@@ -6,7 +6,12 @@ import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
+import android.os.Looper
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
+import org.mockito.MockedStatic
+import org.mockito.Mockito
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.conversation.api.VisitRounds
 import com.freedom.conversation.api.VisitRoundCheckpoint
@@ -30,6 +35,21 @@ import com.freedom.transactions.message.MessageRequest
 import java.lang.reflect.Proxy
 
 class GreetingListTest {
+    // Only Android's thread identity is simulated. Production execute and its guards still run.
+    private var workerLooper: MockedStatic<Looper>? = null
+
+    @Before fun bindWorkerLooper() {
+        val main = Mockito.mock(Looper::class.java)
+        val platform = Mockito.mockStatic(Looper::class.java)
+        workerLooper = platform
+        platform.`when`<Looper> { Looper.getMainLooper() }.thenReturn(main)
+        platform.`when`<Looper?> { Looper.myLooper() }.thenReturn(null)
+    }
+
+    @After fun releaseWorkerLooper() {
+        workerLooper?.close()
+    }
+
     private val window = ScreenBounds(0, 0, 720, 1600)
     private fun page(root: NodeSnapshot, partial: ReadRejection? = null): PageSnapshot {
         val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,

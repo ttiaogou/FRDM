@@ -16,7 +16,12 @@ import com.freedom.gesture.api.GestureResult
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.ocr.OcrRecognition
+import android.os.Looper
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
+import org.mockito.MockedStatic
+import org.mockito.Mockito
 import java.lang.reflect.Proxy
 import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ListReadingPlan
@@ -25,6 +30,21 @@ import kotlin.random.Random
 import com.freedom.transactions.dynamic.valid
 
 class DynamicFeedTest {
+    // Only Android's thread identity is simulated. Production execute and its guards still run.
+    private var workerLooper: MockedStatic<Looper>? = null
+
+    @Before fun bindWorkerLooper() {
+        val main = Mockito.mock(Looper::class.java)
+        val platform = Mockito.mockStatic(Looper::class.java)
+        workerLooper = platform
+        platform.`when`<Looper> { Looper.getMainLooper() }.thenReturn(main)
+        platform.`when`<Looper?> { Looper.myLooper() }.thenReturn(null)
+    }
+
+    @After fun releaseWorkerLooper() {
+        workerLooper?.close()
+    }
+
     private val window = ScreenBounds(0, 0, 720, 1600)
 
     private fun snapshot(root: NodeSnapshot, version: Long = 1, at: Long = 1_000,

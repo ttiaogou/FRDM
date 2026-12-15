@@ -1,5 +1,12 @@
 # Main 检查点
 
+## S05 集中工程验证（待CI，未核销）
+- 继承 S04 只读验收基线 ba1fb928ac91da021ca5c2c0e2dcda601e7f779f：远端 b0aae7fa，候选领先8提交、无分叉、21文件变化，runtime目录不存在；26 Kotlin/3 Python测试源登记相符，S02八文件275具名用例登记相符，26 Kotlin测试源未见旧中央接口符号。静态核对不是全套执行或逐断言等效证明。
+- S04明确缺口：附近/动态/招呼的现有JUnit JVM测试调用直接execute入口，Android Looper方法无实际环境。仅三个原测试类及其模块testImplementation引入Mockito 5.14.2，逐测试线程局部模拟Looper.getMainLooper/myLooper，关闭静态mock；仍执行真实生产execute与物理guard、回执、数据断言，不改生产、不启用全局returnDefaultValues、不跳过用例。新增测试依赖能否解析及静态mock实际运行待CI。
+- 附近原oneSwipeOneChildAndRealReturnBeforeNextSwipe同一用例保留正常真实归还路径，追加终态称返回但完整页面仍为资料页的反例，核实无新动作、无第二子事务、ROUND_DEFERRED而非成功；当前生产遇完整矛盾页面结束本轮而非沿用旧中央回调等待，原安全保护不降级，实际运行待CI。
+- 旧ObservationRecord.fromRuntime仍有现有观测测试消费者，未证实真实历史兼容需求或生产调用者；不为测试恢复中央机制、不擅删原保护，本轮不把其测试视作直接事实链路验收。S01–S04其余成果保留。X01–X09、手动切页/动态未确认离开、ACC历史T11与OBS历史T14限制及私聊/附近退役模拟仍按原待验证登记。
+- 本地无法解析GitHub域名，无Gradle，完整本地Python/Gradle/设备NOT_RUN；候选仅用于已授权施工分支的远端CI验证，非正式交付，不操作main、不核销。通过后按实际构建及真机证据验收；失败按完整日志集中归因处理，不新增阶段。
+
 ## S03 现行架构检测与退役验证入口（静态候选，未验收）
 - 基线 b6a4d6bc497a0ba30305051bb7823ca3d84fe1cc。实际 CI49450412454 Group1 两项失败均出自 verify.observation 的 Message archive must preserve typed source facts：消息工厂与会话工厂之间新增独立 actionFact/detailTransaction，旧截取范围误含 actionFact 的 UI 发布。按实际 messageTransaction → actionFact 边界截取，保留 typed fromMessage、可选归档、UI分离与 deferred submit 检查。原禁止任意宿主直接记录的要求仅适配现有 sourceFact/actionFact 两个明确责任源转换位置，仍精确限制记录数量、原轮次/事务/动作/页面/窗口身份、真实故障分类、源时刻及可选归档；原AI/OCR/input/无障碍安全门禁不放宽。现有A01反例原位补证，不新增测试名称。
 - 现行四业务直接使用 TransactionAction/ActionStep：在唯一已有公开符号登记及实际业务文件依赖白名单精确接通；纯解析文件仍禁止动作能力。动态/招呼/附近实际独立工作入口 Looper 及本地有界事件处理按现有职责限定，HomePage 旧 runtime 入口改为用户 start/stop/isRunning，保留禁止旧中央目录/包/模块和越权调用的负向检测。无生产、规范、工作流或测试登记改动。
