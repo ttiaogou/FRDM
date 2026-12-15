@@ -619,7 +619,9 @@ class RuntimeObservationContractTest {
                 @Volatile private var displayed = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
                     AccessibilityTarget(window.packageName), 1, 1, true, 1) to chat(false)
                 override fun status() = displayed.first
-                override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
+                override fun receivePageFact(afterVersion: Long, independent: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+                override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+                private fun nextPageSample(): AccessibilityReadResult<PageSnapshot> {
                     val (status, nodes) = displayed
                     return AccessibilityReadResult.Success(PageSnapshot(window, nodes,
                         version.incrementAndGet(), System.nanoTime() / 1_000_000L, status, status))

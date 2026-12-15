@@ -166,7 +166,8 @@ internal class DynamicReadingTransaction(
         // The tool owns its physical timeout; this visit does not block on that wait.
         if (pending != null && !actionConsumer.isDrained()) return 250L
         if (pending?.action?.let { it.status == null } == true) return null
-        val page = nav.readCurrentOnce { active(live) } ?: return null
+        val after = pending?.let { maxOf(it.version, it.stableVersion) } ?: -1L
+        val page = nav.readCurrentOnce(after) { active(live) } ?: return null
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         pending?.let { p ->

@@ -208,7 +208,9 @@ class MessageTransactionTest {
             @Volatile var unavailable = false
             @Volatile var shown = initial.nodes
 
-            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> =
+            override fun receivePageFact(afterVersion: Long, independent: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+            private fun nextPageSample(): AccessibilityReadResult<PageSnapshot> =
                 error("Generation must not directly read a page; scriptedSource owns refresh samples")
             override fun status() = state
             override fun requirePageFact(afterVersion: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
@@ -237,7 +239,9 @@ class MessageTransactionTest {
             val facts = mutableListOf<MessageFact>()
             var frameTesting = false
             val scriptedSource = object : AccessibilityClient by source {
-                override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> = reads.removeFirst()
+                override fun receivePageFact(afterVersion: Long, independent: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+                override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+                private fun nextPageSample(): AccessibilityReadResult<PageSnapshot> = reads.removeFirst()
             }
             val target = object : MessageTarget {
                 override val scope = ConversationScope("momo", "peer")
@@ -472,7 +476,9 @@ class MessageTransactionTest {
                 AccessibilityTarget(initial.window.packageName), 1, 1, true, 1)
             @Volatile var shown = initial
             private val version = java.util.concurrent.atomic.AtomicLong()
-            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
+            override fun receivePageFact(afterVersion: Long, independent: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+            private fun nextPageSample(): AccessibilityReadResult<PageSnapshot> {
                 val status = state
                 val snapshot = shown.copy(version = version.incrementAndGet(),
                     capturedAtMillis = System.nanoTime() / 1_000_000L, sampledStatus = status, finishedStatus = status)

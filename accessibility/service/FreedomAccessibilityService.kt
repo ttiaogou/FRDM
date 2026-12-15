@@ -136,13 +136,13 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun requestPageFact(afterVersion: Long = -1L) {
+    private fun requestPageFact(afterVersion: Long = -1L, notBefore: Long = -1L) {
         if (connection.snapshot().owner !== this || !dispatcher.hasFactSubscribers()) return
         val client = Client(this)
         dispatcher.requestFact(client::status, {
             if (connection.snapshot().owner === this) client.capturePage(includeText = true)
             else AccessibilityReadResult.Rejected(ReadRejection.STALE)
-        }, queryAdmission::observationIdle, afterVersion)
+        }, queryAdmission::observationIdle, afterVersion, notBefore)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -279,6 +279,18 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         override fun requirePageFact(afterVersion: Long) {
             connection.snapshot().owner?.requestPageFact(afterVersion)
+        }
+
+        override fun receivePageFact(afterVersion: Long, independent: Boolean): AccessibilityReadResult<PageSnapshot> {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+                return AccessibilityReadResult.Rejected(ReadRejection.CALLER_THREAD)
+            val scope = connection.snapshot()
+            scope.rejection(authorization(context))?.let { return AccessibilityReadResult.Rejected(it) }
+            val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
+            val notBefore = if (independent) System.nanoTime() / 1_000_000L else -1L
+            return dispatcher.receiveFact(afterVersion, notBefore, ::status, {
+                service.requestPageFact(afterVersion, notBefore)
+            })
         }
 
         private fun subscribeChecked(register: () -> AutoCloseable?): AccessibilityReadResult<AutoCloseable> {

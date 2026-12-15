@@ -321,6 +321,15 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.accessibility_entrypoints(self.root, [main])
         candidate.write_text("accessibility.subscribePageFacts(observer)\naccessibility.requirePageFact(version)", encoding="utf-8")
         verify.accessibility_entrypoints(self.root, [main])
+        child = "transactions/navigation/Navigation.kt"
+        candidate = self.root / child
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        for call in ("accessibility.readPage(true)", "accessibility.nodeSnapshot(null)", "accessibility.activeWindow()", "accessibility.subscribe(observer)"):
+            candidate.write_text(call, encoding="utf-8")
+            with self.subTest(call=call), self.assertRaisesRegex(AssertionError, "Transaction must consume supplied page facts"):
+                verify.accessibility_entrypoints(self.root, [child])
+        candidate.write_text("accessibility.receivePageFact(version, independent = true)", encoding="utf-8")
+        verify.accessibility_entrypoints(self.root, [child])
 
     def test_base_execution_rejects_reexposed_internal_types(self):
         for path, declaration in (

@@ -373,7 +373,7 @@ class GreetingListTest {
             when (method.name) {
                 "status" -> status()
                 "requirePageFact" -> null // next step receives a real fixture from the source
-                "readPage" -> AccessibilityReadResult.Success(nextFact())
+                "readPage", "receivePageFact" -> AccessibilityReadResult.Success(nextFact())
                 "validateActionWindow" -> AccessibilityReadResult.Success(null)
                 else -> error("Unexpected greeting platform call: ${method.name}")
             }

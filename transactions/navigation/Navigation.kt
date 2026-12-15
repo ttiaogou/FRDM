@@ -46,16 +46,16 @@ internal class Navigation(
     }
 
     /** One actual observation for existing local recovery probes, without a new retry budget. */
-    internal fun readCurrentOnce(current: () -> Boolean): PageSnapshot? {
+    internal fun readCurrentOnce(afterVersion: Long = -1L, current: () -> Boolean): PageSnapshot? {
         if (!active(current)) return null
-        val page = when (val result = accessibility.readPage(includeText = true)) {
+        val page = when (val result = accessibility.receivePageFact(afterVersion, independent = afterVersion >= 0L)) {
             is AccessibilityReadResult.Success -> result.value
             is AccessibilityReadResult.Partial -> result.value.takeIf {
                 it.partialReason == result.reason && result.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
             }
             is AccessibilityReadResult.Rejected -> null
         } ?: return null
-        return page.takeIf { active(current) && isCurrent(it) }
+        return page.takeIf { it.version > afterVersion && active(current) && isCurrent(it) }
     }
 
     fun read(
@@ -74,6 +74,7 @@ internal class Navigation(
         current: () -> Boolean,
         allowDetachedFact: Boolean,
         afterVersion: Long? = null,
+        independent: Boolean = false,
         consume: (PageSnapshot) -> T?
     ): T? {
         var lastReason = "PAGE_MATCH_UNCONFIRMED"
@@ -85,7 +86,7 @@ internal class Navigation(
         }
         repeat(5) { index ->
             if (!active(current)) return null
-            lastReason = when (val result = accessibility.readPage(includeText = true)) {
+            lastReason = when (val result = accessibility.receivePageFact(lastSampleVersion ?: -1L, independent)) {
                 is AccessibilityReadResult.Success -> {
                     val page = result.value
                     val independent = lastSampleVersion?.let { page.version > it } ?: true
@@ -148,7 +149,9 @@ internal class Navigation(
         first: PageSnapshot?,
         side: (PageSnapshot) -> Boolean?
     ): PageSnapshot? {
-        val observed = first ?: read(current) { side(it) != null } ?: return null
+        val observed = first ?: readObservation(current, false, independent = true) {
+            it.takeIf { page -> side(page) != null }
+        } ?: return null
         if (!active(current) || !isCurrent(observed)) return null
         var candidateSide = side(observed) ?: return null
         var candidate: PageSnapshot? = observed
@@ -223,7 +226,9 @@ internal class Navigation(
         // Arrival still needs independent confirmation; reserved recovery reads afresh.
         val prepared = if (!step.submitted && active(current)) existing
             ?.takeIf { isCurrent(it) && side(it) != null && active(current) && isCurrent(it) } else null
-        var page = prepared ?: read(current) { side(it) != null } ?: return null
+        var page = prepared ?: readObservation(current, false, independent = step.submitted) {
+            it.takeIf { page -> side(page) != null }
+        } ?: return null
         if (step.submitted) {
             // The reserved return may arrive while the source is being rechecked.
             // Only a confirmed source can reopen the local checkpoint for another action.

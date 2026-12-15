@@ -21,7 +21,8 @@
         "queuedFactCannotRemainValidAfterRevisionChanges",
         "closedFactSubscriptionCannotPublishIntoNewSourceEpoch",
         "independentCurrentReadReplacesOlderFactWithoutAnotherPhysicalSample",
-        "newerVersionDemandUsesSameFactSourceAndCoalescesWithPageEvents"
+        "newerVersionDemandUsesSameFactSourceAndCoalescesWithPageEvents",
+        "synchronousConsumerUsesSamePublicationAndRequiresActualCaptureTimeForIndependentProof"
       ]
     },
     {

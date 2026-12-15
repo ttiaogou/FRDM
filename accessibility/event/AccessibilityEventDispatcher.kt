@@ -45,8 +45,27 @@ internal class AccessibilityEventDispatcher(
             is AccessibilityReadResult.Partial -> result.value.version
             is AccessibilityReadResult.Rejected -> null
         }
-        fun currentResult(): AccessibilityReadResult<PageSnapshot> =
-            if (scope == status()) result else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        private val page: PageSnapshot? get() = when (result) {
+            is AccessibilityReadResult.Success -> result.value
+            is AccessibilityReadResult.Partial -> result.value
+            is AccessibilityReadResult.Rejected -> null
+        }
+        fun satisfies(afterVersion: Long, notBefore: Long, now: AccessibilityStatus): Boolean =
+            page?.let { it.version > afterVersion && it.capturedAtMillis >= notBefore && it.isCurrent(now) } == true
+
+        fun currentResult(): AccessibilityReadResult<PageSnapshot> {
+            val now = status()
+            if (scope == now) return result
+            // Existing detached partial evidence is read-only, never a current page.
+            val partial = result as? AccessibilityReadResult.Partial ?: return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return if (partial.value.partialReason == partial.reason && partial.reason.isLocalTreeLimitation() &&
+                partial.value.sampledRevisionsUnchanged &&
+                partial.value.finishedStatus.copy(windowRevision = now.windowRevision,
+                    windowTopologyRevision = now.windowTopologyRevision) == now &&
+                now.authorization == com.freedom.accessibility.api.AccessibilityAuthorization.GRANTED &&
+                now.bound && now.initialized && now.configurationApplied) result
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        }
     }
 
     private data class FactRequest(
@@ -54,7 +73,8 @@ internal class AccessibilityEventDispatcher(
         val status: () -> AccessibilityStatus,
         val read: () -> AccessibilityReadResult<PageSnapshot>,
         val observationIdle: () -> Boolean,
-        val afterVersion: Long
+        val afterVersion: Long,
+        val notBefore: Long
     )
 
     private class Slot(
@@ -92,12 +112,14 @@ internal class AccessibilityEventDispatcher(
     private var factBlocked = false
     private var factScheduled = false
     private var latestFact: FactDelivery? = null
+    private var receivingFacts = 0
     private val factWorker = ThreadPoolExecutor(0, 1, 1L, TimeUnit.SECONDS,
         ArrayBlockingQueue<Runnable>(1)) { task ->
         Thread(task, "freedom-accessibility-facts").apply { isDaemon = true }
     }
 
-    private fun hasFactSubscribersLocked() = accepting && slots.any { !it.closed && it.factObserver != null }
+    private fun hasFactSubscribersLocked() = accepting &&
+        (receivingFacts > 0 || slots.any { !it.closed && it.factObserver != null })
 
     fun hasFactSubscribers(): Boolean = synchronized(lock) { hasFactSubscribersLocked() }
 
@@ -107,6 +129,7 @@ internal class AccessibilityEventDispatcher(
         factBlocked = false
         latestFact = null
         slots.forEach { it.lastOfferedFact = null }
+        lock.notifyAll()
     }
 
     /** First sample, actual page change or an unsatisfied newer-version requirement.
@@ -115,12 +138,64 @@ internal class AccessibilityEventDispatcher(
         status: () -> AccessibilityStatus,
         read: () -> AccessibilityReadResult<PageSnapshot>,
         observationIdle: () -> Boolean,
-        afterVersion: Long = -1L
+        afterVersion: Long = -1L,
+        notBefore: Long = -1L
     ) = synchronized(lock) {
         if (!hasFactSubscribersLocked()) return@synchronized
         val required = maxOf(afterVersion, factPending?.afterVersion ?: -1L)
-        factPending = FactRequest(factEpoch, status, read, observationIdle, required)
+        val capture = maxOf(notBefore, factPending?.notBefore ?: -1L)
+        factPending = FactRequest(factEpoch, status, read, observationIdle, required, capture)
         scheduleFactLocked()
+    }
+
+    /** The existing publication is also consumable by synchronous child calls.
+     * No extra worker, queue, or physical read belongs to the consumer. */
+    fun receiveFact(afterVersion: Long, notBefore: Long, status: () -> AccessibilityStatus,
+                    request: () -> Unit, waitMillis: Long = 1500L): AccessibilityReadResult<PageSnapshot> {
+        val epoch: Long
+        val initial: FactDelivery?
+        synchronized(lock) {
+            if (!accepting) return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
+            val retained = latestFact
+            if (retained != null && retained.satisfies(afterVersion, notBefore, status())) return retained.currentResult()
+            if (slots.size + receivingFacts >= maxSubscribers)
+                return AccessibilityReadResult.Rejected(ReadRejection.SUBSCRIBER_LIMIT)
+            receivingFacts++
+            epoch = factEpoch
+            initial = retained
+        }
+        try {
+            request()
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis)
+            return synchronized(lock) {
+                while (accepting && epoch == factEpoch) {
+                    val fact = latestFact
+                    if (fact != null) {
+                        if (fact.satisfies(afterVersion, notBefore, status())) return@synchronized fact.currentResult()
+                        if (fact !== initial) {
+                            val result = fact.currentResult()
+                            if (result is AccessibilityReadResult.Rejected) return@synchronized result
+                            if (result is AccessibilityReadResult.Partial &&
+                                result.value.version > afterVersion && result.value.capturedAtMillis >= notBefore)
+                                return@synchronized result
+                        }
+                    }
+                    val left = deadline - System.nanoTime()
+                    if (left <= 0L) return@synchronized AccessibilityReadResult.Rejected(
+                        ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE")
+                    TimeUnit.NANOSECONDS.timedWait(lock, left)
+                }
+                AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = "WAIT_INTERRUPTED")
+        } finally {
+            synchronized(lock) {
+                receivingFacts--
+                if (!hasFactSubscribersLocked()) resetFactsLocked()
+            }
+        }
     }
 
     /** The actual observation lane releases its physical occupation. Not a timer or retry queue. */
@@ -184,8 +259,7 @@ internal class AccessibilityEventDispatcher(
             val before = request.status()
             val retained = synchronized(lock) {
                 latestFact?.takeIf {
-                    request.epoch == factEpoch && it.scope == before &&
-                        (it.version ?: -1L) > request.afterVersion
+                    request.epoch == factEpoch && it.satisfies(request.afterVersion, request.notBefore, before)
                 }
             }
             if (retained != null) {
@@ -204,18 +278,23 @@ internal class AccessibilityEventDispatcher(
                 is AccessibilityReadResult.Rejected -> null
             }
             val usable = page?.isCurrent(after) == true
-            val result = if (page != null && !usable || page == null && before != after)
+            val detached = read is AccessibilityReadResult.Partial && page != null &&
+                page.partialReason == read.reason && read.reason.isLocalTreeLimitation() &&
+                page.sampledRevisionsUnchanged && page.finishedStatus.copy(windowRevision = after.windowRevision,
+                    windowTopologyRevision = after.windowTopologyRevision) == after &&
+                after.authorization == com.freedom.accessibility.api.AccessibilityAuthorization.GRANTED &&
+                after.bound && after.initialized && after.configurationApplied
+            val result = if (page != null && !usable && !detached || page == null && before != after)
                 AccessibilityReadResult.Rejected(ReadRejection.STALE) else read
             val delivery = FactDelivery(result, after, request.status)
             val busy = read is AccessibilityReadResult.Rejected && read.reason == ReadRejection.BUSY
             synchronized(lock) {
                 if (request.epoch == factEpoch && hasFactSubscribersLocked()) {
                     val old = latestFact
-                    val newer = old != null && old.scope == after &&
-                        (old.version ?: -1L) > request.afterVersion &&
+                    val newer = old != null && old.satisfies(request.afterVersion, request.notBefore, after) &&
                         (page == null || (old.version ?: -1L) >= page.version)
                     if (!newer) {
-                        latestFact = delivery.takeIf { usable }
+                        latestFact = delivery
                         offerFactLocked(delivery)
                     }
                     if (busy && !newer) {
@@ -223,7 +302,8 @@ internal class AccessibilityEventDispatcher(
                         // including the race where it drained before BUSY was processed.
                         val next = factPending
                         factPending = if (next == null) request else
-                            next.copy(afterVersion = maxOf(next.afterVersion, request.afterVersion))
+                            next.copy(afterVersion = maxOf(next.afterVersion, request.afterVersion),
+                                notBefore = maxOf(next.notBefore, request.notBefore))
                         factBlocked = true
                     }
                 }
@@ -244,7 +324,7 @@ internal class AccessibilityEventDispatcher(
 
     private fun subscribe(slot: Slot): AutoCloseable? =
         synchronized(lock) {
-            if (!accepting || slots.size >= maxSubscribers) return@synchronized null
+            if (!accepting || slots.size + receivingFacts >= maxSubscribers) return@synchronized null
             slot.worker = Thread({ drain(slot) }, "freedom-accessibility-subscriber").apply { isDaemon = true }
             slots.add(slot)
             try {
@@ -273,6 +353,7 @@ internal class AccessibilityEventDispatcher(
         synchronized(lock) {
             accepting = false
             slots.toList().forEach { cancel(it) }
+            resetFactsLocked()
         }
 
     fun discardPending() =

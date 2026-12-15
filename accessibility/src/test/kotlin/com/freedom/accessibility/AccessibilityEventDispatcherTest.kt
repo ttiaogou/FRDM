@@ -474,4 +474,28 @@ class AccessibilityEventDispatcherTest {
         } finally { release.countDown(); dispatcher.close() }
     }
 
+    @Test fun synchronousConsumerUsesSamePublicationAndRequiresActualCaptureTimeForIndependentProof() {
+        val dispatcher = AccessibilityEventDispatcher()
+        val status = AtomicReference(factStatus())
+        val delivered = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val reads = AtomicInteger()
+        fun request(after: Long = -1L, notBefore: Long = -1L) = dispatcher.requestFact(status::get, {
+            val version = reads.incrementAndGet().toLong()
+            AccessibilityReadResult.Success(factPage(status.get(), version).copy(capturedAtMillis = version * 100L))
+        }, { true }, after, notBefore)
+        dispatcher.open()
+        try {
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { delivered.add(it) }))
+            request()
+            val first = checkNotNull(delivered.poll(3, TimeUnit.SECONDS))
+            assertSame(first, dispatcher.receiveFact(-1, -1, status::get, { error("Current fact already supplied") }))
+            assertEquals(1, reads.get())
+            val second = dispatcher.receiveFact(0, 200, status::get, { request(0, 200) })
+            assertEquals(2L, (second as AccessibilityReadResult.Success).value.version)
+            assertSame(second, delivered.poll(3, TimeUnit.SECONDS))
+            assertEquals(2, reads.get())
+            assertSame(second, dispatcher.receiveFact(1, 200, status::get, { error("New evidence already supplied") }))
+        } finally { dispatcher.close() }
+    }
+
 }

@@ -371,7 +371,7 @@ class PublicTransactionTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, args ->
             when (method.name) {
                 "status" -> actualStatus
-                "readPage" -> actualPage.partialReason?.let { AccessibilityReadResult.Partial(actualPage, it) }
+                "readPage", "receivePageFact" -> actualPage.partialReason?.let { AccessibilityReadResult.Partial(actualPage, it) }
                     ?: AccessibilityReadResult.Success(actualPage)
                 "validateActionWindow" -> {
                     assertEquals(evidence.window, args[0])
@@ -573,7 +573,7 @@ class PublicTransactionTest {
                     arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
                     when (method.name) {
                         "status" -> fresh.finishedStatus
-                        "readPage" -> AccessibilityReadResult.Success(fresh)
+                        "readPage", "receivePageFact" -> AccessibilityReadResult.Success(fresh)
                         "validateActionWindow" -> AccessibilityReadResult.Success(null)
                         else -> error("Unexpected return call: " + method.name)
                     }
@@ -624,7 +624,7 @@ class PublicTransactionTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> initial.finishedStatus
-                "readPage" -> failures[reads++]
+                "readPage", "receivePageFact" -> failures[reads++]
                 else -> error("Read must not dispatch")
             }
         } as AccessibilityClient
@@ -662,7 +662,7 @@ class PublicTransactionTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> currentStatus
-                "readPage" -> AccessibilityReadResult.Partial(sampledPage, ReadRejection.NODE_UNAVAILABLE,
+                "readPage", "receivePageFact" -> AccessibilityReadResult.Partial(sampledPage, ReadRejection.NODE_UNAVAILABLE,
                     queryStage = "TREE_TRAVERSAL")
                 else -> error("Read-only fact must not dispatch")
             }
@@ -720,7 +720,7 @@ class PublicTransactionTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> current.finishedStatus
-                "readPage" -> {
+                "readPage", "receivePageFact" -> {
                     reads++
                     samples.getOrNull(nextIndex++)?.let {
                         current = it
@@ -885,7 +885,7 @@ class PublicTransactionTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> state
-                "readPage" -> AccessibilityReadResult.Success(initial.copy(nodes = shown, version = ++sequence,
+                "readPage", "receivePageFact" -> AccessibilityReadResult.Success(initial.copy(nodes = shown, version = ++sequence,
                     capturedAtMillis = now, sampledStatus = state, finishedStatus = state))
                 "validateActionWindow" -> AccessibilityReadResult.Success(null)
                 else -> error("Unexpected platform call: " + method.name)
@@ -1206,7 +1206,7 @@ class PublicTransactionTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> state
-                "readPage" -> AccessibilityReadResult.Success(shown.copy(version = ++sequence,
+                "readPage", "receivePageFact" -> AccessibilityReadResult.Success(shown.copy(version = ++sequence,
                     capturedAtMillis = System.nanoTime() / 1_000_000L,
                     sampledStatus = state, finishedStatus = state))
                 "validateActionWindow" -> AccessibilityReadResult.Success(null)

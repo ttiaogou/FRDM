@@ -346,7 +346,7 @@ class DynamicReadingTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, args ->
             when (method.name) {
                 "status" -> status()
-                "readPage" -> {
+                "readPage", "receivePageFact" -> {
                     if (pendingEntry || !active) AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                     else {
                         val raw = fixture(scene)
@@ -1281,7 +1281,9 @@ class DynamicReadingTest {
                 com.freedom.accessibility.api.AccessibilityAuthorization.GRANTED, true, true, 0,
                 com.freedom.accessibility.api.AccessibilityTarget(original.window.packageName), 1, 1, true, 1)
             private var version = 0L
-            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> {
+            override fun receivePageFact(afterVersion: Long, independent: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+            override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> = nextPageSample()
+            private fun nextPageSample(): AccessibilityReadResult<PageSnapshot> {
                 val current = state
                 val page = original.copy(version = ++version, sampledStatus = current, finishedStatus = current,
                     nodes = if (current.windowRevision == 2L) partialRoot else original.nodes,
@@ -1412,7 +1414,7 @@ class DynamicReadingTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> status()
-                "readPage" -> {
+                "readPage", "receivePageFact" -> {
                     reads++
                     if (blockCurrent) AccessibilityReadResult.Rejected(ReadRejection.STALE)
                     else AccessibilityReadResult.Success(page())

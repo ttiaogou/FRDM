@@ -422,6 +422,10 @@ interface AccessibilityClient {
      * the existing source supplies it to subscribers, coalescing overlapping demand. */
     fun requirePageFact(afterVersion: Long)
 
+    /** Consume the same supplied fact on a worker. Independent evidence additionally
+     * requires a sample captured no earlier than this call, not a dispatch-time tree. */
+    fun receivePageFact(afterVersion: Long = -1L, independent: Boolean = false): AccessibilityReadResult<PageSnapshot>
+
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
 
     /** Synchronous platform reads: call off the Android main thread. Business queries,

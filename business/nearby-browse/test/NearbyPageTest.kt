@@ -62,7 +62,7 @@ class NearbyPageTest {
             when (method.name) {
                 "status" -> page().finishedStatus
                 "requirePageFact" -> { factDemands += (args[0] as Long); null }
-                "readPage" -> page().let { p ->
+                "readPage", "receivePageFact" -> page().let { p ->
                     reads++
                     p.partialReason?.let { AccessibilityReadResult.Partial(p, it) }
                         ?: AccessibilityReadResult.Success(p)

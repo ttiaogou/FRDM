@@ -493,7 +493,7 @@ internal class MessageTransactionImpl(
             }
             var page: PageSnapshot? = null
             val rejection = run attemptResult@{
-                val read = accessibility.readPage(includeText = true)
+                val read = accessibility.receivePageFact(lastSampleVersion ?: -1L, independent = receiptSample != null)
                 val current = when (read) {
                     is AccessibilityReadResult.Success -> read.value
                     is AccessibilityReadResult.Partial -> read.value.takeIf { pageCurrent(live, it) }
@@ -1069,7 +1069,7 @@ internal class MessageTransactionImpl(
     private fun confirmReturn(live: () -> Boolean, result: MessageResult): MessageResult {
         if (result.finished || !active(live) || !actionConsumer.isDrained()) return result
         val page = try {
-            when (val read = accessibility.readPage(includeText = true)) {
+            when (val read = accessibility.receivePageFact(independent = true)) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> read.value
                 is AccessibilityReadResult.Rejected -> null

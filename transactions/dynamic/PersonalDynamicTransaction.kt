@@ -128,6 +128,7 @@ internal class PersonalDynamicTransaction(
     private var plan: ListReadingPlan? = null
     private var index = 0
     private var scroll: ActionStep? = null
+    private var scrollVersion = -1L
     private var child: DynamicDetailTransaction? = null
     private var childResult: DynamicDetailTransaction.Result? = null
     private var childDue = 0L
@@ -257,7 +258,7 @@ internal class PersonalDynamicTransaction(
         // A confirmed child return can supply the same current parent evidence.
         // Post-scroll and other independent observations retain their original contract.
         val page = confirmedEntry?.takeIf { active(live) && it.isCurrent(accessibility.status()) }
-            ?: nav.readCurrentOnce { active(live) }
+            ?: nav.readCurrentOnce(if (scroll != null) scrollVersion else -1L) { active(live) }
         val surface = page?.let(::scopedSurface)
         val selectedTab = surface?.let(::profileTabSelection)
         if (page == null || surface == null || selectedTab != true) {
@@ -325,7 +326,10 @@ internal class PersonalDynamicTransaction(
         val status = actionConsumer.swipeUp({ active(live) }, page, region, step, "personal-dynamic-list-scroll") { fresh ->
             feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
         }
-        if (status != GestureStatus.NOT_DISPATCHED) scroll = step
+        if (status != GestureStatus.NOT_DISPATCHED) {
+            scroll = step
+            scrollVersion = page.version
+        }
     }
 
     private fun finish(live: () -> Boolean, confirmedParent: PageSnapshot? = null) {

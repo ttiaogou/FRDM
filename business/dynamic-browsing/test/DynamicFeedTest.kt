@@ -375,7 +375,7 @@ class DynamicFeedTest {
             when (method.name) {
                 "status" -> page.finishedStatus
                 "requirePageFact" -> { factDemands += (args[0] as Long); null }
-                "readPage" -> {
+                "readPage", "receivePageFact" -> {
                     reads++
                     refresh?.invoke()?.let { page = it }
                     page.partialReason?.let { AccessibilityReadResult.Partial(page, it) } ?: AccessibilityReadResult.Success(page)
