@@ -136,13 +136,13 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun requestPageFact(afterVersion: Long = -1L, notBefore: Long = -1L) {
+    private fun requestPageFact(afterVersion: Long = -1L, notBefore: Long = -1L, expectedEpoch: Long? = null) {
         if (connection.snapshot().owner !== this || !dispatcher.hasFactSubscribers()) return
         val client = Client(this)
         dispatcher.requestFact(client::status, {
             if (connection.snapshot().owner === this) client.capturePage(includeText = true)
             else AccessibilityReadResult.Rejected(ReadRejection.STALE)
-        }, queryAdmission::observationIdle, afterVersion, notBefore)
+        }, queryAdmission::observationIdle, afterVersion, notBefore, expectedEpoch)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -272,7 +272,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             subscribeChecked { dispatcher.subscribe(observer) }
 
         override fun subscribePageFacts(observer: PageFactObserver): AccessibilityReadResult<AutoCloseable> {
-            val result = subscribeChecked { dispatcher.subscribePageFacts(observer) }
+            val result = subscribeChecked(allowPendingConfiguration = true) { dispatcher.subscribePageFacts(observer) }
             if (result is AccessibilityReadResult.Success) connection.snapshot().owner?.requestPageFact()
             return result
         }
@@ -288,15 +288,22 @@ class FreedomAccessibilityService : AccessibilityService() {
             scope.rejection(authorization(context))?.let { return AccessibilityReadResult.Rejected(it) }
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             val notBefore = if (independent) System.nanoTime() / 1_000_000L else -1L
-            return dispatcher.receiveFact(afterVersion, notBefore, ::status, {
-                service.requestPageFact(afterVersion, notBefore)
+            return dispatcher.receiveFact(afterVersion, notBefore, ::status, { epoch ->
+                service.requestPageFact(afterVersion, notBefore, epoch)
             })
         }
 
-        private fun subscribeChecked(register: () -> AutoCloseable?): AccessibilityReadResult<AutoCloseable> {
+        private fun subscribeChecked(allowPendingConfiguration: Boolean = false,
+                                     register: () -> AutoCloseable?): AccessibilityReadResult<AutoCloseable> {
             val scope = connection.snapshot()
             scope.rejection(authorization(context))?.let {
-                if (it != ReadRejection.NOT_CONFIGURED) return AccessibilityReadResult.Rejected(it)
+                // Passive facts can report the actual unavailable configuration and
+                // receive the first valid sample when the same service configures.
+                // This does not authorize a platform read or an action.
+                if (it != ReadRejection.NOT_CONFIGURED &&
+                    !(allowPendingConfiguration &&
+                        (it == ReadRejection.INITIALIZING || it == ReadRejection.CONFIGURATION_PENDING)))
+                    return AccessibilityReadResult.Rejected(it)
             }
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             val subscription = register()

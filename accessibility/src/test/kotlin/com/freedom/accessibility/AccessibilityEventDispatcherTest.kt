@@ -498,4 +498,49 @@ class AccessibilityEventDispatcherTest {
         } finally { dispatcher.close() }
     }
 
+
+    @Test fun closingLastFactObserverInvalidatesWaitingChildAndItsLateDemand() {
+        val dispatcher = AccessibilityEventDispatcher()
+        val status = AtomicReference(factStatus())
+        val delivered = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val next = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val result = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val oldReads = AtomicInteger()
+        dispatcher.open()
+        try {
+            val subscription = checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { delivered.add(it) }))
+            dispatcher.requestFact(status::get, {
+                AccessibilityReadResult.Success(factPage(status.get(), 1))
+            }, { true })
+            checkNotNull(delivered.poll(3, TimeUnit.SECONDS))
+            Thread({
+                result.add(dispatcher.receiveFact(1, -1, status::get, { epoch ->
+                    entered.countDown()
+                    await(release)
+                    dispatcher.requestFact(status::get, {
+                        oldReads.incrementAndGet()
+                        AccessibilityReadResult.Success(factPage(status.get(), 9))
+                    }, { true }, 1, expectedEpoch = epoch)
+                }))
+            }, "old-fact-consumer-test").apply { isDaemon = true; start() }
+            await(entered)
+            subscription.close()
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { next.add(it) }))
+            dispatcher.requestFact(status::get, {
+                AccessibilityReadResult.Success(factPage(status.get(), 2))
+            }, { true })
+            assertEquals(2L, (next.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Success).value.version)
+            release.countDown()
+            assertEquals(ReadRejection.STALE,
+                (result.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Rejected).reason)
+            dispatcher.requestFact(status::get, {
+                AccessibilityReadResult.Success(factPage(status.get(), 3))
+            }, { true }, 2)
+            assertEquals(3L, (next.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Success).value.version)
+            assertEquals(0, oldReads.get())
+        } finally { release.countDown(); dispatcher.close() }
+    }
+
 }

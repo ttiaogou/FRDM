@@ -22,7 +22,8 @@
         "closedFactSubscriptionCannotPublishIntoNewSourceEpoch",
         "independentCurrentReadReplacesOlderFactWithoutAnotherPhysicalSample",
         "newerVersionDemandUsesSameFactSourceAndCoalescesWithPageEvents",
-        "synchronousConsumerUsesSamePublicationAndRequiresActualCaptureTimeForIndependentProof"
+        "synchronousConsumerUsesSamePublicationAndRequiresActualCaptureTimeForIndependentProof",
+        "closingLastFactObserverInvalidatesWaitingChildAndItsLateDemand"
       ]
     },
     {

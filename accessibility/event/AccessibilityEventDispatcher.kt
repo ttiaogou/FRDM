@@ -139,9 +139,10 @@ internal class AccessibilityEventDispatcher(
         read: () -> AccessibilityReadResult<PageSnapshot>,
         observationIdle: () -> Boolean,
         afterVersion: Long = -1L,
-        notBefore: Long = -1L
+        notBefore: Long = -1L,
+        expectedEpoch: Long? = null
     ) = synchronized(lock) {
-        if (!hasFactSubscribersLocked()) return@synchronized
+        if (!hasFactSubscribersLocked() || expectedEpoch != null && expectedEpoch != factEpoch) return@synchronized
         val required = maxOf(afterVersion, factPending?.afterVersion ?: -1L)
         val capture = maxOf(notBefore, factPending?.notBefore ?: -1L)
         factPending = FactRequest(factEpoch, status, read, observationIdle, required, capture)
@@ -151,7 +152,7 @@ internal class AccessibilityEventDispatcher(
     /** The existing publication is also consumable by synchronous child calls.
      * No extra worker, queue, or physical read belongs to the consumer. */
     fun receiveFact(afterVersion: Long, notBefore: Long, status: () -> AccessibilityStatus,
-                    request: () -> Unit, waitMillis: Long = 1500L): AccessibilityReadResult<PageSnapshot> {
+                    request: (Long) -> Unit, waitMillis: Long = 1500L): AccessibilityReadResult<PageSnapshot> {
         val epoch: Long
         val initial: FactDelivery?
         synchronized(lock) {
@@ -165,7 +166,7 @@ internal class AccessibilityEventDispatcher(
             initial = retained
         }
         try {
-            request()
+            request(epoch)
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis)
             return synchronized(lock) {
                 while (accepting && epoch == factEpoch) {
@@ -342,7 +343,11 @@ internal class AccessibilityEventDispatcher(
                 slot.closed = true
                 slot.queue.clear()
                 slot.lastOfferedFact = null
-                if (slot.factObserver != null && !hasFactSubscribersLocked()) resetFactsLocked()
+                // Closing the last passive subscription ends its source epoch even
+                // when an old synchronous child is still unwinding. Its slot stays
+                // counted until return, but it cannot keep the old fact alive.
+                if (slot.factObserver != null && slots.none { !it.closed && it.factObserver != null })
+                    resetFactsLocked()
                 lock.notifyAll()
                 slot.worker.interrupt()
             }

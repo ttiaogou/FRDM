@@ -358,7 +358,8 @@ internal class PrivateMessagesBusiness(
                     var observed = first
                     while (current()) {
                         synchronized(lock) {
-                            latest?.let { observed = it; latest = null }
+                            // A new entry belongs to the next round after departure.
+                            if (!departed.get()) latest?.let { observed = it; latest = null }
                         }
                         if (departed.get()) {
                             stopRound("ROUND_DEFERRED")
@@ -398,6 +399,7 @@ internal class PrivateMessagesBusiness(
                         }
                     } finally {
                         synchronized(lock) {
+                            if (departed.get()) completed = null
                             worker = null
                             launchLocked()
                         }
@@ -419,7 +421,7 @@ internal class PrivateMessagesBusiness(
                 }
                 if (departure) {
                     completed = null
-                    if (round != null) departed.set(true)
+                    departed.set(true)
                 }
                 if (worker == null) launchLocked() else wake.offer(Unit)
             }

@@ -296,7 +296,8 @@ internal class DynamicBrowsingBusiness(
                     var observed = first
                     while (current()) {
                         synchronized(lock) {
-                            latest?.let { observed = it; latest = null }
+                            // A new entry belongs to the next round after departure.
+                            if (!departed.get()) latest?.let { observed = it; latest = null }
                         }
                         if (departed.get()) {
                             stopRound("ROUND_DEFERRED")
