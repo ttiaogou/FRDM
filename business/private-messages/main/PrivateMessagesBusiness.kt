@@ -85,15 +85,6 @@ internal class Traversal {
 
     private var phase = Phase.SEEK_READ_BOUNDARY
 
-    private class Mark(
-        val kind: String,
-        val scope: List<Any>,
-        val signature: List<Any?>,
-        val version: Long,
-        val millis: Long
-    )
-
-    private var mark: Mark? = null
     // One bounded coverage record for the current pass, not parallel observed/unresolved sets.
     private val coverage = HashMap<RowHint, Boolean>()
     private val attempted = HashSet<RowHint>()
@@ -114,7 +105,6 @@ internal class Traversal {
     private fun resetCoverage() {
         coverage.clear()
         coverageLost = false
-        mark = null
     }
 
     private fun observe(inbox: Inbox) {
@@ -136,33 +126,9 @@ internal class Traversal {
     private fun completeCoverage() = !coverageLost && coverage.values.all { it }
 
     private fun select(row: InboxRow, visit: VisitCheckpoint?, historical: Boolean = false): Decision.Select {
-        mark = null
         selection = SessionSelection(row.hint, row.badge.status, visit, historical)
         return Decision.Select(row, visit, historical)
     }
-
-    private fun stable(
-        inbox: Inbox,
-        kind: String
-    ): Boolean {
-        val old = mark
-        val page = inbox.page
-        if (old == null || old.kind != kind || old.scope != scope(inbox) || old.signature != inbox.signature) {
-            mark = Mark(kind, scope(inbox), inbox.signature, page.version, page.capturedAtMillis)
-            return false
-        }
-        if (page.version <= old.version || page.capturedAtMillis - old.millis < 500L) return false
-        mark = null
-        return true
-    }
-
-    fun needsConfirmation(page: PageSnapshot?): Boolean = mark?.let {
-        page == null || page.version <= it.version || page.capturedAtMillis - it.millis < 500L
-    } == true
-
-    fun confirmationAfter(page: PageSnapshot?): Long? = mark?.takeIf {
-        System.nanoTime() / 1_000_000L - it.millis >= 500L
-    }?.let { maxOf(it.version, page?.version ?: -1L) }
 
     fun reposition() {
         phase = Phase.SEEK_READ_BOUNDARY
@@ -176,7 +142,6 @@ internal class Traversal {
         // A durable visit already attempted in the unread scan is also attempted history.
         current.visit?.let { attemptedHistory += it.taskId }
         selection = null
-        mark = null
         return true
     }
 
@@ -190,14 +155,8 @@ internal class Traversal {
             return Decision.Deferred("ROUND_ATTEMPT_LIMIT")
         if (phase == Phase.HISTORY_DOWN) return historical(inbox, history)
         if (phase == Phase.SEEK_READ_BOUNDARY) {
-            if (!inbox.readBoundary) {
-                if (!inbox.bottom) {
-                    mark = null
-                    return scrollDecision(inbox, VerticalSwipeDirection.UP)
-                }
-                if (!stable(inbox, "PHYSICAL_BOTTOM")) return Decision.Wait("BOTTOM_CONFIRMATION_PENDING")
-            }
-            mark = null
+            if (!inbox.readBoundary && !inbox.bottom)
+                return scrollDecision(inbox, VerticalSwipeDirection.UP)
             phase = Phase.SCAN_UP
         }
 
@@ -221,7 +180,6 @@ internal class Traversal {
         // A local unread/identity/target problem defers only that row, not the rest of the list.
         if (inbox.rows.any { it.full && it.badge.status == Unread.UNREAD && it.hint !in attempted }) defer()
         if (inbox.top) {
-            if (!stable(inbox, "PHYSICAL_TOP")) return Decision.Wait("TOP_CONFIRMATION_PENDING")
             if (!completeCoverage()) defer()
             if (history.isNotEmpty()) {
                 phase = Phase.HISTORY_DOWN
@@ -231,7 +189,6 @@ internal class Traversal {
             phase = Phase.DONE
             return Decision.Done
         }
-        mark = null
         return scrollDecision(inbox, VerticalSwipeDirection.DOWN)
     }
 
@@ -265,7 +222,6 @@ internal class Traversal {
             return select(row, v, true)
         }
         if (inbox.bottom) {
-            if (!stable(inbox, "HISTORY_BOTTOM")) return Decision.Wait("HISTORY_BOTTOM_CONFIRMATION_PENDING")
             phase = Phase.DONE
             // A complete uninterrupted scan can retire an absent remembered locator.
             // This never deletes the contact, reply task, or send receipt; if a renamed
@@ -279,7 +235,6 @@ internal class Traversal {
             }
             return Decision.HistoryExhausted(absent)
         }
-        mark = null
         return scrollDecision(inbox, VerticalSwipeDirection.UP)
     }
 
@@ -320,8 +275,6 @@ internal class PrivateMessagesBusiness(
     private val id = "private-messages"
     private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
     private val busy = AtomicBoolean(false)
-    private var requestedAfter = -1L
-    private var requestedNotBefore = -1L
     private var roundIdentity: String? = null
     @Volatile private var completed: CompletedInbox? = null
     @Volatile private var round: AccessibilityStatus? = null
@@ -460,8 +413,6 @@ internal class PrivateMessagesBusiness(
                 val first = entry?.takeIf { it.isCurrent(status) } ?: return null
                 val rejection = admissionRejection(first)
                 if (rejection != null) return if (rejection == "ADMISSION_IDLE") 30_000L else null
-                requestedAfter = -1L
-                requestedNotBefore = -1L
                 round = first.finishedStatus
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED")
@@ -497,15 +448,6 @@ internal class PrivateMessagesBusiness(
             it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
         }
         is AccessibilityReadResult.Rejected -> null
-    }
-
-    // Express only a missing version. The source owns collection and delivers
-    // through the existing subscription; the same checkpoint cannot poll it.
-    private fun requireFact(afterVersion: Long, notBeforeMillis: Long = -1L) {
-        if (afterVersion <= requestedAfter && notBeforeMillis <= requestedNotBefore) return
-        requestedAfter = maxOf(requestedAfter, afterVersion)
-        requestedNotBefore = maxOf(requestedNotBefore, notBeforeMillis)
-        accessibility.requirePageFact(requestedAfter, requestedNotBefore)
     }
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
@@ -557,17 +499,8 @@ internal class PrivateMessagesBusiness(
     ) {
         val action = ActionStep()
         val status: GestureStatus? get() = action.status
-        private var unchangedVersion: Long? = null
-        private var unchangedAt = 0L
-
         fun needsConfirmation(page: PageSnapshot?): Boolean =
-            page == null || !action.hasResultFact(page, pageVersion) ||
-                unchangedVersion?.let { page.version <= it || page.capturedAtMillis - unchangedAt < 500L } == true
-
-        fun confirmationAfter(page: PageSnapshot?): Long? {
-            if (unchangedVersion != null && System.nanoTime() / 1_000_000L - unchangedAt < 500L) return null
-            return maxOf(pageVersion, unchangedVersion ?: -1L, page?.version ?: -1L)
-        }
+            page == null || !action.hasResultFact(page, pageVersion)
 
         /** Called after the exact physical request drains and a fresh page is read. */
         fun check(inbox: Inbox): Decision? {
@@ -575,15 +508,8 @@ internal class PrivateMessagesBusiness(
             if (!action.hasResultFact(page, pageVersion)) return Decision.Wait("SCROLL_RESULT_PENDING")
             val edge = if (direction == VerticalSwipeDirection.UP) inbox.bottom else inbox.top
             if (status == GestureStatus.NOT_DISPATCHED || position != inbox.position || edge) return null
-            if (unchangedVersion == null) {
-                unchangedVersion = page.version
-                unchangedAt = page.capturedAtMillis
-                return Decision.Wait("SCROLL_SETTLING")
-            }
-            if (page.version <= checkNotNull(unchangedVersion) || page.capturedAtMillis - unchangedAt < 500L)
-                return Decision.Wait("SCROLL_SETTLING")
-            // The channel is drained and two fresh views show no progress. End this round
-            // without calling the action successful or replaying the old gesture.
+            // The drained action and actual post-action viewport show no progress.
+            // End this round without calling the action successful or replaying it.
             return Decision.Deferred("SCROLL_NO_PROGRESS",
                 nature = if (status == GestureStatus.COMPLETED) FactNature.FAULT else FactNature.ANOMALY)
         }
@@ -595,7 +521,7 @@ internal class PrivateMessagesBusiness(
         if (roundIdentity != null) report(reason)
         roundIdentity = null
         round = null
-        flight?.child?.execute { false }
+        flight?.child?.execute(null) { false }
         flight = null
         pending?.let { actionConsumer.retire(it.action) }
         if (actionConsumer.isDrained()) pending = null
@@ -667,17 +593,14 @@ internal class PrivateMessagesBusiness(
             }
             if (visiting != null) {
                 if (visiting.receipt == null) {
-                    val result = visiting.child.execute { active(live) }
+                    val result = visiting.child.execute(first) { active(live) }
                     if (!result.finished) return false
                     visiting.receipt = result
                 }
                 val receipt = checkNotNull(visiting.receipt)
                 if (!active(live)) return false
                 val page = first?.takeIf { current(live, it) && it.version > visiting.sourceVersion }
-                if (page == null && receipt.returnedToParent) {
-                    requireFact(visiting.sourceVersion)
-                    return false
-                }
+                if (page == null && receipt.returnedToParent) return false
                 if (page == null || !Inbox.matches(page) || !current(live, page)) {
                     if (!receipt.returnedToParent || page?.let(::departureConfirmed) == true) {
                         // No inbox proof: defer this round and retain the durable visit.
@@ -701,14 +624,8 @@ internal class PrivateMessagesBusiness(
 
             val supplied = first?.takeIf { current(live, it) }
             val scroll = pending
-            val needsProof = if (scroll != null)
-                scroll.status != null && actionConsumer.isDrained() && scroll.needsConfirmation(supplied)
-            else traversal.needsConfirmation(supplied)
-            if (needsProof) {
-                val after = if (scroll != null) scroll.confirmationAfter(supplied) else traversal.confirmationAfter(supplied)
-                after?.let { requireFact(it, scroll?.action?.resultNotBeforeMillis ?: -1L) }
-                return false
-            }
+            if (scroll != null && scroll.status != null &&
+                actionConsumer.isDrained() && scroll.needsConfirmation(supplied)) return false
             val page = supplied ?: return false
             if (!current(live, page)) return false
             val inbox = list(page) ?: run {
@@ -805,7 +722,7 @@ internal class PrivateMessagesBusiness(
             }
             val started = Flight(selected, visit, child, page.version)
             flight = started
-            val result = child.execute { active(live) }
+            val result = child.execute(page) { active(live) }
             if (result.finished) started.receipt = result
             return true
         } catch (_: RuntimeException) {

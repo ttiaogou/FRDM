@@ -277,10 +277,6 @@ class FreedomAccessibilityService : AccessibilityService() {
             return result
         }
 
-        override fun requirePageFact(afterVersion: Long, notBeforeMillis: Long) {
-            connection.snapshot().owner?.requestPageFact(afterVersion, notBeforeMillis)
-        }
-
         override fun receivePageFact(afterVersion: Long, independent: Boolean): AccessibilityReadResult<PageSnapshot> {
             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
                 return AccessibilityReadResult.Rejected(ReadRejection.CALLER_THREAD)

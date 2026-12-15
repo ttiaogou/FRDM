@@ -638,7 +638,6 @@ class RuntimeObservationContractTest {
                         }
                     }
                 }
-                override fun requirePageFact(afterVersion: Long, notBeforeMillis: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
                 override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                     AccessibilityReadResult.Success(AutoCloseable {})
                 override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
@@ -728,9 +727,14 @@ class RuntimeObservationContractTest {
                         }, diagnosticRoundScope = "direct/private-messages/$generation/$round")
                     // Same existing worker fixture as MessageTransactionTest; no Android Looper in JVM.
                     val worker = transaction.javaClass.getDeclaredMethod("executeWorker",
-                        Function0::class.java, MessageRequest::class.java).apply { isAccessible = true }
-                    return (worker.invoke(transaction, live, MessageRequest(taskId, MessageMode.Fixed("回"))) as MessageResult)
-                        .also { consumed.add(it) }
+                        Function0::class.java, MessageRequest::class.java, PageSnapshot::class.java).apply { isAccessible = true }
+                    val request = MessageRequest(taskId, MessageMode.Fixed("回"))
+                    fun step(): MessageResult {
+                        val page = (source.readPage(true) as AccessibilityReadResult.Success).value
+                        return worker.invoke(transaction, live, request, page) as MessageResult
+                    }
+                    val result = step()
+                    return (if (result.finished) result else step()).also { consumed.add(it) }
                 }
                 val sent = probe.executor.submit<MessageResult> { invoke("message-send") }
                 probe.awaitBlocked()

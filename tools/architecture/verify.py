@@ -551,9 +551,9 @@ def accessibility_entrypoints(root, paths):
         }
         transaction_consumer = path.startswith("transactions/") and not path.startswith("transactions/page/")
         if path in business_entries:
-            assert not re.search(r"\b(?:readPage|nodeSnapshot|activeWindow|subscribe)\s*\(", source), f"Main business must consume supplied page facts: {path}"
+            assert not re.search(r"\b(?:readPage|nodeSnapshot|activeWindow|subscribe|requirePageFact)\s*\(", source), f"Main business must consume supplied page facts: {path}"
         if transaction_consumer and path != "transactions/action/TransactionAction.kt":
-            assert not re.search(r"\b(?:readPage|nodeSnapshot|activeWindow|subscribe)\s*\(", source), f"Transaction must consume supplied page facts: {path}"
+            assert not re.search(r"\b(?:readPage|nodeSnapshot|activeWindow|subscribe|requirePageFact)\s*\(", source), f"Transaction must consume supplied page facts: {path}"
         if not path.startswith("accessibility/"):
             if path not in fact_consumers and not transaction_consumer:
                 assert not re.search(r"\b(?:AccessibilityClient|PageFactObserver)\b", source), f"Platform client role bypass: {path}"
@@ -665,7 +665,7 @@ def accessibility(root):
     api = code_without_comments((root / ACC_API).read_text(encoding="utf-8"))
     for name, allowed in {
         "AccessibilityControl": {"status", "setTarget", "accessibilitySettingsComponent", "accessibilitySettingsIntent"},
-        "AccessibilityClient": {"status", "subscribe", "subscribePageFacts", "requirePageFact", "receivePageFact", "eventStats", "activeWindow", "readPage", "nodeSnapshot",
+        "AccessibilityClient": {"status", "subscribe", "subscribePageFacts", "receivePageFact", "eventStats", "activeWindow", "readPage", "nodeSnapshot",
                                 "validateActionWindow", "accessEditor", "captureWindow"},
     }.items():
         match = re.search(r"\binterface\s+" + name + r"\s*\{([^{}]*)\}", api, re.S)

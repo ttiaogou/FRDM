@@ -315,16 +315,16 @@ class ModuleBoundariesTest(unittest.TestCase):
         main = "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"
         candidate = self.root / main
         candidate.parent.mkdir(parents=True, exist_ok=True)
-        for call in ("accessibility.readPage(true)", "accessibility.nodeSnapshot(null)", "accessibility.activeWindow()", "accessibility.subscribe(observer)"):
+        for call in ("accessibility.readPage(true)", "accessibility.nodeSnapshot(null)", "accessibility.activeWindow()", "accessibility.subscribe(observer)", "accessibility.requirePageFact(version)"):
             candidate.write_text(call, encoding="utf-8")
             with self.subTest(call=call), self.assertRaisesRegex(AssertionError, "Main business must consume supplied page facts"):
                 verify.accessibility_entrypoints(self.root, [main])
-        candidate.write_text("accessibility.subscribePageFacts(observer)\naccessibility.requirePageFact(version)", encoding="utf-8")
+        candidate.write_text("accessibility.subscribePageFacts(observer)", encoding="utf-8")
         verify.accessibility_entrypoints(self.root, [main])
         child = "transactions/navigation/Navigation.kt"
         candidate = self.root / child
         candidate.parent.mkdir(parents=True, exist_ok=True)
-        for call in ("accessibility.readPage(true)", "accessibility.nodeSnapshot(null)", "accessibility.activeWindow()", "accessibility.subscribe(observer)"):
+        for call in ("accessibility.readPage(true)", "accessibility.nodeSnapshot(null)", "accessibility.activeWindow()", "accessibility.subscribe(observer)", "accessibility.requirePageFact(version)"):
             candidate.write_text(call, encoding="utf-8")
             with self.subTest(call=call), self.assertRaisesRegex(AssertionError, "Transaction must consume supplied page facts"):
                 verify.accessibility_entrypoints(self.root, [child])

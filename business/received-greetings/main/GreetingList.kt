@@ -87,7 +87,7 @@ internal data class GreetingRow(
     }
 }
 
-/** Read-only evidence. A single non-scrollable observation is not completion proof. */
+/** Read-only list evidence; actual scroll capability is distinct from a gesture result. */
 internal class GreetingList(
     val list: NodeSnapshot,
     val rows: List<GreetingRow>,
@@ -99,8 +99,6 @@ internal class GreetingList(
     val unresolvedRows: Boolean
 ) {
     val position = rows.map { it.rowKey to it.bounds }
-    val signature = listOf(list.bounds, forward, backward, loading, unresolvedRows,
-        list.children.filter { it.visibleToUser }.map { it.bounds }, rows.map { it.rowKey to it.badge })
 
     companion object {
         private fun workspace(

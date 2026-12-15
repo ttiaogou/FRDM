@@ -422,9 +422,7 @@ class PrivateMessagesBusinessTest {
         fun view(version: Long) = inbox(read, clipped, version = version, time = 1000 + (version - 1) * 600,
             forward = false, backward = false)
         assertTrue(view(1).readBoundary)
-        assertTrue(traversal.next(view(1), history) is Decision.Wait)
-        assertTrue(traversal.next(view(2), history) is Decision.Wait)
-        val exhausted = traversal.next(view(3), history) as Decision.HistoryExhausted
+        val exhausted = traversal.next(view(1), history) as Decision.HistoryExhausted
         assertTrue(exhausted.absent.isEmpty())
         assertTrue(traversal.deferred)
     }
@@ -432,8 +430,7 @@ class PrivateMessagesBusinessTest {
     @Test fun returnedSelectionContinuesUpwardWhenVisibleContentChanges() {
         val t = Traversal()
         val unread = row(200, "联系人", "原消息")
-        assertTrue(t.next(inbox(unread, forward = false)) is Decision.Wait)
-        val selected = t.next(inbox(unread, version = 2, time = 1600, forward = false)) as Decision.Select
+        val selected = t.next(inbox(unread, forward = false)) as Decision.Select
         // A failed visit is deferred, not a completed round; the next different
         // unread row must still be selected by the ordinary upward traversal.
         t.defer()
@@ -455,8 +452,7 @@ class PrivateMessagesBusinessTest {
         val t = Traversal()
         val upper = row(200, "上")
         val lower = row(300, "下")
-        assertTrue(t.next(inbox(upper, lower, forward = false)) is Decision.Wait)
-        val lowerSelected = t.next(inbox(upper, lower, version = 2, time = 1600, forward = false)) as Decision.Select
+        val lowerSelected = t.next(inbox(upper, lower, forward = false)) as Decision.Select
         assertEquals("下", lowerSelected.row.hint.name)
         assertTrue(t.next(inbox(upper, lower, version = 3, time = 2200, forward = false)) is Decision.Wait)
         assertTrue(t.returned(lowerSelected.row.hint))
@@ -471,18 +467,13 @@ class PrivateMessagesBusinessTest {
         val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "failed-visit",
             hint.nameKey, hint.rowKey, contactId = "12345678")
         val records = listOf(visit)
-        val ordinary = deferred.next(inbox(historyRow, forward = false, backward = false), records)
-        val selected = if (ordinary is Decision.Select) ordinary else
-            deferred.next(inbox(historyRow, forward = false, backward = false, version = 2, time = 1600), records) as Decision.Select
+        val selected = deferred.next(inbox(historyRow, forward = false, backward = false), records) as Decision.Select
         assertEquals(visit, selected.visit)
         assertEquals(visit, checkNotNull(deferred.selection).visit)
         deferred.defer()
         assertTrue(deferred.returned(selected.row.hint))
         val readRow = row(200, "待恢复", count = null)
-        val first = deferred.next(inbox(readRow, forward = false, backward = false, version = 3, time = 2200), records)
-        val finished = if (first is Decision.Wait)
-            deferred.next(inbox(readRow, forward = false, backward = false, version = 4, time = 2800), records)
-        else first
+        val finished = deferred.next(inbox(readRow, forward = false, backward = false, version = 3, time = 2200), records)
         assertEquals(Decision.Done, finished)
         assertTrue(deferred.deferred)
         assertEquals(visit, records.single())
@@ -491,27 +482,21 @@ class PrivateMessagesBusinessTest {
         val t = Traversal()
         val a = row(200, "同名", "甲")
         val b = row(300, "同名", "乙")
-        t.next(inbox(a, b, forward = false))
-        val s = t.next(inbox(a, b, forward = false, version = 2, time = 1600)) as Decision.Select
+        val s = t.next(inbox(a, b, forward = false)) as Decision.Select
         assertEquals("乙", s.row.hint.preview)
         val ambiguous = Traversal()
         val identical = row(300, "同名", "甲")
-        ambiguous.next(inbox(a, identical, forward = false, backward = false))
-        assertTrue(ambiguous.next(inbox(a, identical, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
-        assertEquals(Decision.Done, ambiguous.next(inbox(a, identical, forward = false, backward = false, version = 3, time = 2200)))
+        assertEquals(Decision.Done, ambiguous.next(inbox(a, identical, forward = false, backward = false)))
         assertTrue(ambiguous.deferred)
     }
     @Test fun topRequiresIndependentEvidenceAndUnresolvedRowsBlockCompletion() {
         val t = Traversal()
         val r = row(200, count = null)
-        assertTrue(t.next(inbox(r, forward = false, backward = false)) is Decision.Wait)
-        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 1, time = 1600)) is Decision.Wait)
-        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 2, time = 1200)) is Decision.Wait)
-        assertEquals(Decision.Done, t.next(inbox(r, forward = false, backward = false, version = 3, time = 1600)))
+        assertTrue(t.next(inbox(r, forward = false, backward = null)) is Decision.Scroll)
+        assertEquals(Decision.Done, t.next(inbox(r, forward = false, backward = false)))
         val bad = Traversal()
         val u = row(200, count = "异常")
-        assertTrue(bad.next(inbox(u, forward = false, backward = false)) is Decision.Wait)
-        assertEquals(Decision.Done, bad.next(inbox(u, forward = false, backward = false, version = 2, time = 1600)))
+        assertEquals(Decision.Done, bad.next(inbox(u, forward = false, backward = false)))
         assertTrue(bad.deferred)
         assertFalse(t.deferred)
     }
@@ -522,8 +507,7 @@ class PrivateMessagesBusinessTest {
         val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "history",
             hint.nameKey, hint.rowKey, contactId = "12345678", replyTaskId = "original-reply")
         val records = listOf(visit)
-        assertTrue(t.next(inbox(r, forward = false, backward = false), records) is Decision.Wait)
-        val selected = t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records) as Decision.Select
+        val selected = t.next(inbox(r, forward = false, backward = false), records) as Decision.Select
         assertTrue(selected.historical)
         assertEquals(visit, selected.visit)
         assertEquals("original-reply", selected.visit?.replyTaskId)
@@ -543,21 +527,15 @@ class PrivateMessagesBusinessTest {
         val retained = visit.copy(replyTaskId = "next-batch")
         val read = row(200, "联系人", "已回复", count = null)
         val t = Traversal()
-        assertTrue(t.next(inbox(unread, forward = false, backward = false), listOf(visit)) is Decision.Wait)
-        val selected = t.next(inbox(unread, forward = false, backward = false,
-            version = 2, time = 1600), listOf(visit)) as Decision.Select
+        val selected = t.next(inbox(unread, forward = false, backward = false), listOf(visit)) as Decision.Select
         assertFalse(selected.historical)
         assertEquals(visit, selected.visit)
         assertTrue(t.returned(selected.row.hint))
-        assertTrue(t.next(inbox(read, forward = false, backward = false,
-            version = 3, time = 2200), listOf(retained)) is Decision.Wait)
         assertEquals(Decision.Done, t.next(inbox(read, forward = false, backward = false,
-            version = 4, time = 2800), listOf(retained)))
+            version = 3, time = 2200), listOf(retained)))
         val next = Traversal()
-        assertTrue(next.next(inbox(read, forward = false, backward = false,
-            version = 5, time = 3400), listOf(retained)) is Decision.Wait)
         val historical = next.next(inbox(read, forward = false, backward = false,
-            version = 6, time = 4000), listOf(retained)) as Decision.Select
+            version = 5, time = 3400), listOf(retained)) as Decision.Select
         assertTrue(historical.historical)
         assertEquals(retained, historical.visit)
         assertEquals("next-batch", historical.visit?.replyTaskId)
@@ -565,19 +543,13 @@ class PrivateMessagesBusinessTest {
         // Main's newer failure-isolation contract also yields a durable
         // failed ordinary attempt until the next normal admission.
         val failed = Traversal()
-        failed.next(inbox(unread, forward = false, backward = false), listOf(visit))
-        val attempt = failed.next(inbox(unread, forward = false, backward = false,
-            version = 2, time = 1600), listOf(visit)) as Decision.Select
+        val attempt = failed.next(inbox(unread, forward = false, backward = false), listOf(visit)) as Decision.Select
         assertTrue(failed.returned(attempt.row.hint))
-        assertTrue(failed.next(inbox(read, forward = false, backward = false,
-            version = 3, time = 2200), listOf(visit)) is Decision.Wait)
         assertEquals(Decision.Done, failed.next(inbox(read, forward = false, backward = false,
-            version = 4, time = 2800), listOf(visit)))
+            version = 3, time = 2200), listOf(visit)))
         val retry = Traversal()
-        assertTrue(retry.next(inbox(read, forward = false, backward = false,
-            version = 5, time = 3400), listOf(visit)) is Decision.Wait)
         val recovered = retry.next(inbox(read, forward = false, backward = false,
-            version = 6, time = 4000), listOf(visit)) as Decision.Select
+            version = 5, time = 3400), listOf(visit)) as Decision.Select
         assertTrue(recovered.historical)
         assertEquals(visit, recovered.visit)
     }
@@ -592,9 +564,7 @@ class PrivateMessagesBusinessTest {
         val possible = weak.copy(taskId = "possible", nameKey = hint.nameKey)
         val records = listOf(weak, bound, possible)
         val t = Traversal()
-        assertTrue(t.next(inbox(r, forward = false, backward = false), records) is Decision.Wait)
-        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records) is Decision.Wait)
-        val exhausted = t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200), records) as Decision.HistoryExhausted
+        val exhausted = t.next(inbox(r, forward = false, backward = false), records) as Decision.HistoryExhausted
         assertEquals(listOf(weak, bound), exhausted.absent)
     }
 
@@ -603,8 +573,7 @@ class PrivateMessagesBusinessTest {
         val valid = row(200, "可处理")
         val capped = row(300, "未知数量", count = "99+")
         val malformed = row(400, "缺组件", timestamp = false)
-        t.next(inbox(valid, capped, malformed, forward = false))
-        val unknownCount = t.next(inbox(valid, capped, malformed, forward = false, version = 2, time = 1600)) as Decision.Select
+        val unknownCount = t.next(inbox(valid, capped, malformed, forward = false)) as Decision.Select
         assertEquals("未知数量", unknownCount.row.hint.name)
         assertEquals(Badge(Unread.UNREAD), unknownCount.row.badge)
         // A failed detail range proof is local; the parent still processes the other row.
@@ -630,13 +599,11 @@ class PrivateMessagesBusinessTest {
         assertEquals(Badge(Unread.UNREAD), visible.rows.single().badge)
         assertFalse(visible.readBoundary)
         val t = Traversal()
-        t.next(visible)
-        val selected = t.next(inbox(dot, forward = false, version = 2, time = 1600)) as Decision.Select
+        val selected = t.next(visible) as Decision.Select
         assertNull(selected.row.badge.count)
         val large = Traversal()
         val many = row(200, count = "49")
-        large.next(inbox(many, forward = false))
-        val selectedMany = large.next(inbox(many, forward = false, version = 2, time = 1600)) as Decision.Select
+        val selectedMany = large.next(inbox(many, forward = false)) as Decision.Select
         assertEquals(Badge(Unread.UNREAD, 49), selectedMany.row.badge)
     }
 
@@ -658,9 +625,7 @@ class PrivateMessagesBusinessTest {
         val h = inbox(r).rows.single().hint
         val missing = VisitCheckpoint("private-messages", "com.immomo.momo", "missing", h.nameKey, h.rowKey)
         val history = listOf(missing)
-        assertTrue(t.next(inbox(forward = false, backward = false, version = 2, time = 1600), history) is Decision.Wait)
-        assertTrue(t.next(inbox(forward = false, backward = false, version = 3, time = 2200), history) is Decision.Wait)
-        val end = t.next(inbox(forward = false, backward = false, version = 4, time = 2800), history) as Decision.HistoryExhausted
+        val end = t.next(inbox(forward = false, backward = false, version = 2, time = 1600), history) as Decision.HistoryExhausted
         assertTrue(end.absent.isEmpty())
         assertTrue(t.deferred)
     }
@@ -677,9 +642,7 @@ class PrivateMessagesBusinessTest {
         }
         fun view(version: Long) = Inbox(base.page.copy(version = version, capturedAtMillis = version * 600),
             base.list, many, false, base.scrollRegion, false)
-        assertTrue(t.next(view(1), history) is Decision.Wait)
-        assertTrue(t.next(view(2), history) is Decision.Wait)
-        val end = t.next(view(3), history) as Decision.HistoryExhausted
+        val end = t.next(view(1), history) as Decision.HistoryExhausted
         assertTrue(end.absent.isEmpty())
         assertTrue(t.deferred)
     }
@@ -720,10 +683,8 @@ class PrivateMessagesBusinessTest {
         val pending = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
         scrollReceipt(pending, first.page, GestureStatus.UNKNOWN)
         assertTrue(pending.check(first) is Decision.Wait)
-        assertTrue(pending.check(inbox(row(200), version = 2, time = 1600)) is Decision.Wait)
-        assertTrue(pending.check(inbox(row(200), version = 2, time = 2400)) is Decision.Wait)
         assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS", FactNature.ANOMALY),
-            pending.check(inbox(row(200), version = 3, time = 2400)))
+            pending.check(inbox(row(200), version = 2, time = 1600)))
         assertNull(pending.check(inbox(row(200, "已变化"), version = 4, time = 3000)))
         assertNull(pending.check(inbox(row(200), version = 4, time = 3000, forward = false)))
     }
@@ -745,10 +706,9 @@ class PrivateMessagesBusinessTest {
         for (status in listOf(GestureStatus.COMPLETED, GestureStatus.UNKNOWN, GestureStatus.CANCELLED, null)) {
             val pending = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
             if (status != null) scrollReceipt(pending, first.page, status)
-            assertTrue(pending.check(inbox(row(200), version = 2, time = 1600)) is Decision.Wait)
             assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS",
                 nature = if (status == GestureStatus.COMPLETED) FactNature.FAULT else FactNature.ANOMALY),
-                pending.check(inbox(row(200), version = 3, time = 2400)))
+                pending.check(inbox(row(200), version = 2, time = 1600)))
         }
         val completed = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
         scrollReceipt(completed, first.page, GestureStatus.COMPLETED)

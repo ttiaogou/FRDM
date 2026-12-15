@@ -166,8 +166,6 @@ internal class ReceivedGreetingsBusiness(
     private val id = "received-greetings"
     private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock)
     private val busy = AtomicBoolean(false)
-    private var requestedAfter = -1L
-    private var requestedNotBefore = -1L
     private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
     private var round: GreetingRound? = null
@@ -194,15 +192,6 @@ internal class ReceivedGreetingsBusiness(
             it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
         }
         is AccessibilityReadResult.Rejected -> null
-    }
-
-    // Express only a missing version. The source owns collection and delivers
-    // through the existing subscription; the same checkpoint cannot poll it.
-    private fun requireFact(afterVersion: Long, notBeforeMillis: Long = -1L) {
-        if (afterVersion <= requestedAfter && notBeforeMillis <= requestedNotBefore) return
-        requestedAfter = maxOf(requestedAfter, afterVersion)
-        requestedNotBefore = maxOf(requestedNotBefore, notBeforeMillis)
-        accessibility.requirePageFact(requestedAfter, requestedNotBefore)
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
@@ -240,13 +229,9 @@ internal class ReceivedGreetingsBusiness(
     ) {
         val action = ActionStep()
         val status: GestureStatus? get() = action.status
-        var stableVersion: Long? = null
-        var stableAt = 0L
     }
 
     @Volatile private var scroll: Scroll? = null
-    private data class Bottom(val signature: List<Any?>, val version: Long, val at: Long, val window: Int)
-    private var bottom: Bottom? = null
 
     fun admissionRejection(page: PageSnapshot): String? = when {
         GreetingList.matches(page) -> null
@@ -268,7 +253,7 @@ internal class ReceivedGreetingsBusiness(
         if (roundIdentity != null) report(reason)
         roundIdentity = null
         scope = null
-        flight?.child?.execute { false }
+        flight?.child?.execute(null) { false }
         flight = null
         scroll?.let { actionConsumer.retire(it.action) }
         if (actionConsumer.isDrained()) scroll = null
@@ -276,7 +261,6 @@ internal class ReceivedGreetingsBusiness(
         returnNavigation.returnTo({ false }, { false }, { false }) { null }
         round = null
         ending = null
-        bottom = null
     }
 
     private fun begin(live: () -> Boolean, first: PageSnapshot): Boolean {
@@ -291,8 +275,6 @@ internal class ReceivedGreetingsBusiness(
                 initial
             }
         }.getOrNull() ?: return false
-        requestedAfter = -1L
-        requestedNotBefore = -1L
         scope = first.finishedStatus
         round = work
         roundIdentity = work.checkpoint.roundId
@@ -301,7 +283,6 @@ internal class ReceivedGreetingsBusiness(
         ending = null
         flight = null
         scroll = null
-        bottom = null
         return true
     }
 
@@ -336,20 +317,9 @@ internal class ReceivedGreetingsBusiness(
                 round = null
                 ending = null
                 scroll = null
-                bottom = null
             }
         }
         return null
-    }
-
-    private fun confirmBottom(list: GreetingList, page: PageSnapshot): Boolean {
-        if (list.forward != false || list.loading) { bottom = null; return false }
-        val old = bottom
-        if (old == null || old.signature != list.signature || old.window != page.window.windowId) {
-            bottom = Bottom(list.signature, page.version, page.capturedAtMillis, page.window.windowId)
-            return false
-        }
-        return page.version > old.version && page.capturedAtMillis - old.at >= 500L
     }
 
     private fun settleScroll(list: GreetingList, page: PageSnapshot): Boolean {
@@ -358,18 +328,10 @@ internal class ReceivedGreetingsBusiness(
         if (pending.status == GestureStatus.NOT_DISPATCHED || list.forward == false ||
             pending.position != list.position) {
             scroll = null
-            bottom = null
             return true
         }
-        val stable = pending.stableVersion
-        if (stable == null) {
-            pending.stableVersion = page.version
-            pending.stableAt = page.capturedAtMillis
-            return false
-        }
-        if (page.version <= stable || page.capturedAtMillis - pending.stableAt < 500L) return false
-        // Never infer bottom from a failed/unchanged swipe. A fresh action may be
-        // considered only after the old physical channel drained and stable source proof.
+        // Never infer bottom from a failed/unchanged swipe. Use actual post-action
+        // viewport evidence after the physical channel drains, without another sample.
         scroll = null
         report("GREETINGS_SCROLL_NO_PROGRESS",
             if (pending.status == GestureStatus.COMPLETED) "FAULT" else "ANOMALY")
@@ -385,7 +347,6 @@ internal class ReceivedGreetingsBusiness(
         val action = UUID.randomUUID().toString()
         val pending = Scroll(page.version, action, list.position)
         scroll = pending
-        bottom = null
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
@@ -545,7 +506,7 @@ internal class ReceivedGreetingsBusiness(
         val active = flight
         if (active != null) {
             if (active.receipt == null) {
-                val result = active.child.execute { active(live) }
+                val result = active.child.execute(first) { active(live) }
                 if (!result.finished) return null
                 active.receipt = result
             }
@@ -557,10 +518,7 @@ internal class ReceivedGreetingsBusiness(
                 return null
             }
             val page = first?.takeIf { current(live, it) && it.version > active.sourceVersion }
-            if (page == null) {
-                requireFact(active.sourceVersion)
-                return null
-            }
+            if (page == null) return null
             if (!current(live, page)) return null
             if (!GreetingList.matches(page)) {
                 if (departureConfirmed(page)) {
@@ -602,7 +560,6 @@ internal class ReceivedGreetingsBusiness(
                 work.defer()
             }
             flight = null
-            bottom = null
             return 500L
         }
 
@@ -610,25 +567,8 @@ internal class ReceivedGreetingsBusiness(
         if (ending != null || work.closing != null || work.reachedLimit) return finish(live, work)
         val supplied = first?.takeIf { current(live, it) }
         val pendingScroll = scroll
-        val needsProof = if (pendingScroll != null)
-            pendingScroll.status != null && actionConsumer.isDrained() &&
-                (supplied == null || !pendingScroll.action.hasResultFact(supplied, pendingScroll.version) ||
-                    pendingScroll.stableVersion?.let {
-                        supplied.version <= it || supplied.capturedAtMillis - pendingScroll.stableAt < 500L
-                    } == true)
-        else bottom?.let {
-            supplied == null || supplied.version <= it.version || supplied.capturedAtMillis - it.at < 500L
-        } == true
-        if (needsProof) {
-            val now = System.nanoTime() / 1_000_000L
-            val after = if (pendingScroll != null) {
-                if (pendingScroll.stableVersion != null && now - pendingScroll.stableAt < 500L) null
-                else maxOf(pendingScroll.version, pendingScroll.stableVersion ?: -1L, supplied?.version ?: -1L)
-            } else bottom?.takeIf { now - it.at >= 500L }
-                ?.let { maxOf(it.version, supplied?.version ?: -1L) }
-            after?.let { requireFact(it, pendingScroll?.action?.resultNotBeforeMillis ?: -1L) }
-            return null
-        }
+        if (pendingScroll != null && pendingScroll.status != null && actionConsumer.isDrained() &&
+            (supplied == null || !pendingScroll.action.hasResultFact(supplied, pendingScroll.version))) return null
         val page = supplied ?: return null
         if (!current(live, page)) return null
         val list = GreetingList.read(page) ?: run {
@@ -647,14 +587,13 @@ internal class ReceivedGreetingsBusiness(
             ?: return null
         val selected = work.select(list, pending)
         if (selected == null) {
-            if (confirmBottom(list, page)) {
+            if (list.forward == false) {
                 if (list.unresolvedRows || pending.isNotEmpty()) work.defer()
                 return finish(live, work)
             }
             return submitScroll(live, page, list)
         }
         val row = selected.row
-        bottom = null
         val existing = selected.visit
         val visit = existing ?: runCatching {
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
@@ -687,7 +626,7 @@ internal class ReceivedGreetingsBusiness(
         }
         val started = Flight(row, visit, child, binding, page.version)
         flight = started
-        val result = child.execute { active(live) }
+        val result = child.execute(page) { active(live) }
         if (result.finished) started.receipt = result
         return 500L
     }

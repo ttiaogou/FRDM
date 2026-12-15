@@ -213,7 +213,6 @@ class MessageTransactionTest {
             private fun nextPageSample(): AccessibilityReadResult<PageSnapshot> =
                 error("Generation must not directly read a page; scriptedSource owns refresh samples")
             override fun status() = state
-            override fun requirePageFact(afterVersion: Long, notBeforeMillis: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
             override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
             override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
@@ -491,7 +490,6 @@ class MessageTransactionTest {
                                       guard: EditorDispatchGuard): EditorOutcome =
                 checkNotNull(editorAccess).invoke(operation, guard)
             override fun status() = state
-            override fun requirePageFact(afterVersion: Long, notBeforeMillis: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
             override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
             override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
@@ -577,7 +575,7 @@ class MessageTransactionTest {
             val ocr = java.lang.reflect.Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
                 arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("native rows must not invoke OCR") } as OcrRecognition
             val worker = MessageTransactionImpl::class.java.declaredMethods.single {
-                it.name == "executeWorker" && it.parameterCount == 2
+                it.name == "executeWorker" && it.parameterCount == 3
             }.apply { isAccessible = true }
             fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean,
                        readOnlyRecovery: Boolean = false): Pair<Pair<Long, String>, MessageResult> {
@@ -654,19 +652,39 @@ class MessageTransactionTest {
                     observe = if (reportFacts) ({ fact -> facts += fact }) else null)
                 val mode = if (fixedMode) MessageMode.Fixed("回") else MessageMode.Generated(includeHistory)
                 val request = MessageRequest(taskId, mode, resumeOnly, readOnlyRecovery)
-                var result = worker.invoke(transaction, live, request) as MessageResult
+                fun suppliedPage(): PageSnapshot = when (val supplied = source.readPage(true)) {
+                    is AccessibilityReadResult.Success -> supplied.value
+                    is AccessibilityReadResult.Partial -> supplied.value
+                    is AccessibilityReadResult.Rejected -> error("Fixture fact unavailable")
+                }
+                fun step(page: PageSnapshot? = suppliedPage()) = worker.invoke(transaction, live, request, page) as MessageResult
+                var result = step()
+                if (!result.finished && deferredDrain == null) {
+                    val beforeWrites = writes.toList()
+                    val beforeSends = sends
+                    val beforeModels = modelCalls
+                    val beforeFacts = facts.size
+                    val pending = step(null)
+                    assertFalse(pending.returnedToParent)
+                    assertEquals(result.outcome, pending.outcome)
+                    result = step()
+                    assertEquals(beforeWrites, writes)
+                    assertEquals(beforeSends, sends)
+                    assertEquals(beforeModels, modelCalls)
+                    assertEquals(beforeFacts, facts.size)
+                }
                 deferredDrain?.let { drain ->
                     assertEquals(MessageOutcome.SEND_UNKNOWN, result.outcome)
                     assertFalse("An UNKNOWN receipt is not physical drain", result.returnedToParent)
                     val beforeWrites = writes.toList()
                     val beforeSends = sends
                     val beforeModels = modelCalls
-                    val pending = worker.invoke(transaction, live, request) as MessageResult
+                    val pending = step()
                     assertFalse(pending.returnedToParent)
                     assertEquals(result.outcome, pending.outcome)
                     drain()
                     deferredDrain = null
-                    result = worker.invoke(transaction, live, request) as MessageResult
+                    result = step()
                     assertTrue(result.returnedToParent)
                     assertEquals(beforeWrites, writes)
                     assertEquals(beforeSends, sends)
@@ -678,7 +696,7 @@ class MessageTransactionTest {
                     val beforeWrites = writes.toList()
                     val beforeSends = sends
                     val beforeModels = modelCalls
-                    assertSame(result, worker.invoke(transaction, live, request))
+                    assertSame(result, step(null))
                     assertEquals(beforeWrites, writes)
                     assertEquals(beforeSends, sends)
                     assertEquals(beforeModels, modelCalls)

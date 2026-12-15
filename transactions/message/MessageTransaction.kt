@@ -323,7 +323,7 @@ internal fun currentReplyRange(
 
 /** Same-page visit. The direct caller supplies a task and its actual stop condition. */
 interface MessageTransaction {
-    fun execute(live: () -> Boolean, request: MessageRequest): MessageResult
+    fun execute(live: () -> Boolean, request: MessageRequest, entryFact: PageSnapshot?): MessageResult
 }
 
 fun createMessageTransaction(
@@ -367,7 +367,7 @@ internal class MessageTransactionImpl(
 
     private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { messageHash(id) }, observeAction = observeAction)
 
-    // A computed outcome may await a fresh proof of the same parent page, never another send.
+    // Keep the computed outcome while the caller supplies valid parent-page evidence; never send again.
     @Volatile private var completed: MessageResult? = null
 
     private class Frame(
@@ -558,17 +558,18 @@ internal class MessageTransactionImpl(
      * An unknown reservation is resolved read-only before any known-undispatched remainder. */
     override fun execute(
         live: () -> Boolean,
-        request: MessageRequest
+        request: MessageRequest,
+        entryFact: PageSnapshot?
     ): MessageResult {
         if (Looper.myLooper() == Looper.getMainLooper())
             return MessageResult(MessageOutcome.FAILED, "WORKER_REQUIRED")
-        return executeWorker(live, request)
+        return executeWorker(live, request, entryFact)
     }
 
-    private fun executeWorker(live: () -> Boolean, request: MessageRequest): MessageResult {
+    private fun executeWorker(live: () -> Boolean, request: MessageRequest, entryFact: PageSnapshot?): MessageResult {
         if (!running.compareAndSet(false, true)) return MessageResult(MessageOutcome.IN_PROGRESS, "INVOCATION_BUSY")
         completed?.let { saved ->
-            return try { confirmReturn(live, saved).also { completed = it } }
+            return try { confirmReturn(live, saved, entryFact).also { completed = it } }
             finally { running.set(false) }
         }
         if (!active(live)) {
@@ -981,7 +982,7 @@ internal class MessageTransactionImpl(
                 }
             }
             completed = result
-            return confirmReturn(live, result).also { completed = it }
+            return confirmReturn(live, result, entryFact).also { completed = it }
         } finally {
             running.set(false)
         }
@@ -1066,17 +1067,9 @@ internal class MessageTransactionImpl(
         }
 
     /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
-    private fun confirmReturn(live: () -> Boolean, result: MessageResult): MessageResult {
+    private fun confirmReturn(live: () -> Boolean, result: MessageResult, entryFact: PageSnapshot?): MessageResult {
         if (result.finished || !active(live) || !actionConsumer.isDrained()) return result
-        val page = try {
-            when (val read = accessibility.receivePageFact(independent = true)) {
-                is AccessibilityReadResult.Success -> read.value
-                is AccessibilityReadResult.Partial -> read.value
-                is AccessibilityReadResult.Rejected -> null
-            }
-        } catch (_: Exception) {
-            null
-        } ?: return result
+        val page = entryFact ?: return result
         if (!pageCurrent(live, page)) return result
         if (!target.parentMatches(page)) {
             if (page.partialReason != null) return result

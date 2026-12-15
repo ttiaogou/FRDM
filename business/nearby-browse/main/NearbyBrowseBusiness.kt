@@ -41,8 +41,6 @@ internal class NearbyBrowseBusiness(
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val busy = AtomicBoolean(false)
-    private var requestedAfter = -1L
-    private var requestedNotBefore = -1L
     private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
     private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock)
@@ -67,15 +65,6 @@ internal class NearbyBrowseBusiness(
             it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
         }
         is AccessibilityReadResult.Rejected -> null
-    }
-
-    // Express only a missing version. The source owns collection and delivers
-    // through the existing subscription; the same checkpoint cannot poll it.
-    private fun requireFact(afterVersion: Long, notBeforeMillis: Long = -1L) {
-        if (afterVersion <= requestedAfter && notBeforeMillis <= requestedNotBefore) return
-        requestedAfter = maxOf(requestedAfter, afterVersion)
-        requestedNotBefore = maxOf(requestedNotBefore, notBeforeMillis)
-        accessibility.requirePageFact(requestedAfter, requestedNotBefore)
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
@@ -245,8 +234,6 @@ internal class NearbyBrowseBusiness(
                 if (!actionConsumer.isDrained()) return 500L
                 first = entry?.takeIf { it.isCurrent(accessibility.status()) } ?: return null
                 if (admissionRejection(first) != null) return null
-                requestedAfter = -1L
-                requestedNotBefore = -1L
                 scope = first.finishedStatus
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED")
@@ -283,10 +270,7 @@ internal class NearbyBrowseBusiness(
                 return null
             }
             val page = first?.takeIf { current(live, it) && it.version > active.sourceVersion }
-            if (page == null) {
-                requireFact(active.sourceVersion)
-                return null
-            }
+            if (page == null) return null
             if (!NearbyPage.matches(page)) {
                 if (departureConfirmed(page) || profilePagePresent(page)) { stopRound("ROUND_DEFERRED") }
                 return null
@@ -302,11 +286,7 @@ internal class NearbyBrowseBusiness(
         val action = swipe ?: closing
         val needsProof = action != null && action.status != null && actionConsumer.isDrained() &&
             (supplied == null || !action.action.hasResultFact(supplied, action.version))
-        if (needsProof) {
-            val checkpoint = checkNotNull(action)
-            requireFact(maxOf(checkpoint.version, supplied?.version ?: -1L), checkpoint.action.resultNotBeforeMillis)
-            return null
-        }
+        if (needsProof) return null
         val page = supplied ?: return null
         val scope = NearbyPage.listScope(page) ?: run {
             if (departureConfirmed(page)) {
@@ -401,11 +381,7 @@ internal class NearbyBrowseBusiness(
         val pending = endingAction
         val needsProof = pending != null && pending.status != null &&
             (current == null || !pending.action.hasResultFact(current, pending.version))
-        if (needsProof) {
-            val checkpoint = checkNotNull(pending)
-            requireFact(maxOf(checkpoint.version, current?.version ?: -1L), checkpoint.action.resultNotBeforeMillis)
-            return null
-        }
+        if (needsProof) return null
         val page = current ?: return null
         endingAction?.let { action ->
             val status = action.status ?: return null

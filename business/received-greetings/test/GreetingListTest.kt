@@ -372,7 +372,6 @@ class GreetingListTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> status()
-                "requirePageFact" -> null // next step receives a real fixture from the source
                 "readPage", "receivePageFact" -> AccessibilityReadResult.Success(nextFact())
                 "validateActionWindow" -> AccessibilityReadResult.Success(null)
                 else -> error("Unexpected greeting platform call: ${method.name}")
@@ -441,7 +440,7 @@ class GreetingListTest {
             check(!entry.captureListAvatar && entry.matchedContactId == null)
             check(entry.browsePersonalDynamics == (visit.contactId == null))
             return object : ConversationTransaction {
-                override fun execute(live: () -> Boolean): ConversationResult {
+                override fun execute(entryFact: PageSnapshot?, live: () -> Boolean): ConversationResult {
                     check(live() && entry.sourceMatches(evidence))
                     val target = checkNotNull(entry.locateSelected(evidence))
                     val expected = checkNotNull(GreetingList.read(evidence)?.rows?.single { it.name == entry.peerName })

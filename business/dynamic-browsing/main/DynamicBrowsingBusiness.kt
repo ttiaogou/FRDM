@@ -60,8 +60,6 @@ internal class DynamicBrowsingBusiness(
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val busy = AtomicBoolean(false)
-    private var requestedAfter = -1L
-    private var requestedNotBefore = -1L
     private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
     private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock)
@@ -86,15 +84,6 @@ internal class DynamicBrowsingBusiness(
             it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
         }
         is AccessibilityReadResult.Rejected -> null
-    }
-
-    // Express only a missing version. The source owns collection and delivers
-    // through the existing subscription; the same checkpoint cannot poll it.
-    private fun requireFact(afterVersion: Long, notBeforeMillis: Long = -1L) {
-        if (afterVersion <= requestedAfter && notBeforeMillis <= requestedNotBefore) return
-        requestedAfter = maxOf(requestedAfter, afterVersion)
-        requestedNotBefore = maxOf(requestedNotBefore, notBeforeMillis)
-        accessibility.requirePageFact(requestedAfter, requestedNotBefore)
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
@@ -145,11 +134,7 @@ internal class DynamicBrowsingBusiness(
         val action = pending
         val needsProof = scope != null && action != null && action.action.status != null &&
             actionConsumer.isDrained() && (supplied == null || !action.action.hasResultFact(supplied, action.version))
-        if (needsProof) {
-            val checkpoint = checkNotNull(action)
-            requireFact(maxOf(checkpoint.version, supplied?.version ?: -1L), checkpoint.action.resultNotBeforeMillis)
-            return ListStep.Waiting
-        }
+        if (needsProof) return ListStep.Waiting
         val page = supplied ?: return ListStep.Waiting
         return advancePage(live, page)
     }
@@ -164,8 +149,6 @@ internal class DynamicBrowsingBusiness(
         }
         if (scope == null) {
             if (!actionConsumer.isDrained() || admissionRejection(page) != null) return ListStep.Waiting
-            requestedAfter = -1L
-            requestedNotBefore = -1L
             scope = page.finishedStatus
             roundIdentity = UUID.randomUUID().toString()
             report("ROUND_STARTED")
@@ -402,10 +385,7 @@ internal class DynamicBrowsingBusiness(
                     return null
                 }
                 val page = entry?.takeIf { current(live, it) && it.version > visiting.chosen.page.version }
-                if (page == null) {
-                    requireFact(visiting.chosen.page.version)
-                    return 500L
-                }
+                if (page == null) return 500L
                 if (!acceptReturned(live, visiting.chosen, result, page)) {
                     if (departureConfirmed(page)) {
                         stopRound("ROUND_DEFERRED")

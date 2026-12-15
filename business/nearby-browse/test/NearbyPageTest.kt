@@ -56,12 +56,10 @@ class NearbyPageTest {
                                 val requests: MutableList<GestureIntentRequest>) {
         private val listeners = mutableMapOf<String, GestureListener>()
         var reads = 0
-        val factDemands = mutableListOf<Long>()
         val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
             arrayOf(AccessibilityClient::class.java)) { _, method, args ->
             when (method.name) {
                 "status" -> page().finishedStatus
-                "requirePageFact" -> { factDemands += (args[0] as Long); null }
                 "readPage", "receivePageFact" -> page().let { p ->
                     reads++
                     p.partialReason?.let { AccessibilityReadResult.Partial(p, it) }
@@ -648,7 +646,7 @@ class NearbyPageTest {
         val readsBefore = host.reads
         business.execute(snapshot) { true }
         business.execute(snapshot) { true }
-        check(requests.size == 2 && host.factDemands == listOf(2L) && host.reads == readsBefore)
+        check(requests.size == 2 && host.reads == readsBefore)
         snapshot = page(nearby(active = "动态")).copy(version = 3L)
         business.execute(snapshot) { true }
         // X07: the first confirmed arrival closes nearby; no second physical request.
