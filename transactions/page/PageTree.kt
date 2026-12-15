@@ -24,8 +24,8 @@ internal class Entry(
         .orEmpty()
     val kind get() = node.className?.toString()?.substringAfterLast('.').orEmpty()
 
-    fun below(other: Entry) = parents.any { it === other.node }
-    fun childOf(other: Entry) = parents.lastOrNull() === other.node
+    fun below(other: Entry) = parents.any { it == other.node }
+    fun childOf(other: Entry) = parents.lastOrNull() == other.node
     fun ancestor(id: String) = parents.any { it.viewIdResourceName == "$MOMO:id/$id" }
 
     private fun allowsText() = !node.protectedText() && parents.none { it.protectedText() }
@@ -36,16 +36,70 @@ internal class Entry(
         (if (allowsText()) node.contentDescription?.toString()?.takeIf { it.length <= 4096 }?.trim() else null).orEmpty()
 }
 
-/** Existing page-structure parser scoped to one caller-owned native root.
- * Owns only acquired children. Close before leaving synchronous parsing. */
+/** Synchronous structural reads of a caller-owned root; no page-wide node collection. */
 @Suppress("DEPRECATION")
 internal class PageTree private constructor(
     val root: AccessibilityNodeInfo,
-    val window: Rect,
-    val entries: List<Entry>,
-    private val owned: List<AccessibilityNodeInfo>
+    val window: Rect
 ) : AutoCloseable {
-    val visible get() = entries.filter { it.node.isVisibleToUser && it.node.bounds.valid() }
+    private val owned = ArrayList<AccessibilityNodeInfo>()
+
+    private fun own(node: AccessibilityNodeInfo) {
+        if (node !== root) owned += node
+    }
+
+    private fun sameWindow(node: AccessibilityNodeInfo) =
+        node.packageName?.toString() == MOMO && node.windowId == root.windowId
+
+    private fun ancestry(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo>? {
+        if (!sameWindow(node)) return null
+        if (node == root) return emptyList()
+        val parents = ArrayList<AccessibilityNodeInfo>()
+        var current = node
+        while (current != root) {
+            if (parents.size >= 64) return null
+            val parent = current.parent ?: return null
+            own(parent)
+            if (!sameWindow(parent) || parents.any { it == parent }) return null
+            parents += parent
+            current = parent
+        }
+        return parents.asReversed()
+    }
+
+    /** Native ID search, with ancestry only for matching nodes. An unknown match is not absence. */
+    fun find(id: String): List<Entry>? {
+        val matches = root.findAccessibilityNodeInfosByViewId("$MOMO:id/$id")
+        matches.forEach(::own)
+        val entries = ArrayList<Entry>()
+        for (node in matches) {
+            val parents = ancestry(node) ?: return null
+            if (node.isPassword || parents.any { it.protectedText() }) continue
+            entries += Entry(node, parents)
+        }
+        return entries
+    }
+
+    /** Only the explicitly selected container is traversed. A missing required child is unknown. */
+    fun descendants(scope: Entry): List<Entry>? {
+        val entries = ArrayList<Entry>()
+        var count = 0
+        fun visit(node: AccessibilityNodeInfo, parents: List<AccessibilityNodeInfo>, depth: Int): Boolean {
+            if (depth >= 64 || count >= 5000 || !sameWindow(node)) return false
+            count++
+            if (node.isPassword) return true
+            entries += Entry(node, parents)
+            if (node.protectedText()) return true
+            for (i in 0 until node.childCount) {
+                if (count >= 5000) return false
+                val child = node.getChild(i) ?: return false
+                own(child)
+                if (!visit(child, parents + node, depth + 1)) return false
+            }
+            return true
+        }
+        return if (visit(scope.node, scope.parents, 0)) entries else null
+    }
 
     fun usable(e: Entry) =
         e.node.isVisibleToUser && e.node.isEnabled && e.node.bounds.valid() &&
@@ -55,50 +109,27 @@ internal class PageTree private constructor(
     override fun close() { owned.asReversed().forEach { it.recycle() } }
 
     companion object {
-        fun read(root: AccessibilityNodeInfo, requireText: Boolean = true): PageTree? {
+        fun read(root: AccessibilityNodeInfo): PageTree? {
             if (root.packageName?.toString() != MOMO) return null
             val window = root.window ?: return null
             val bounds = try {
                 if (!window.isActive || window.id != root.windowId) return null
                 Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() } ?: return null
             } finally { window.recycle() }
-            val entries = ArrayList<Entry>()
-            val owned = ArrayList<AccessibilityNodeInfo>()
-            var transferred = false
-            fun visit(node: AccessibilityNodeInfo, parents: List<AccessibilityNodeInfo>): Boolean {
-                if (parents.size >= 64 || owned.size >= 5000 ||
-                    node.packageName?.toString() != MOMO || node.windowId != root.windowId) return false
-                if (node.isPassword) return true
-                val entry = Entry(node, parents)
-                if (requireText && !entry.textAvailable()) return false
-                entries += entry
-                if (node.protectedText()) return true
-                for (i in 0 until node.childCount) {
-                    if (owned.size >= 4999) return false
-                    val child = node.getChild(i) ?: return false
-                    owned += child
-                    if (!visit(child, parents + node)) return false
-                }
-                return true
-            }
-            try {
-                if (!visit(root, emptyList())) return null
-                val result = PageTree(root, bounds, entries, owned)
-                transferred = true
-                return result
-            } finally {
-                if (!transferred) owned.asReversed().forEach { it.recycle() }
-            }
+            return PageTree(root, bounds)
         }
     }
 }
 
 /** Positive selected root navigation evidence only; unknown on missing/ambiguous structure. */
 fun selectedMainTab(root: AccessibilityNodeInfo): String? =
-    PageTree.read(root, requireText = false)?.use { tree ->
-        val container = tree.visible.singleOrNull { it.id == "maintab_bottom_container" } ?: return@use null
-        tree.visible.singleOrNull {
+    PageTree.read(root)?.use { tree ->
+        val container = tree.find("maintab_bottom_container")?.singleOrNull {
+            it.node.isVisibleToUser && it.node.bounds.valid()
+        } ?: return@use null
+        tree.descendants(container)?.singleOrNull {
             it.below(container) && it.id.startsWith("maintab_layout_") &&
-                it.kind == "FrameLayout" && it.node.isSelected && tree.window.contains(it.node.bounds)
+                it.kind == "FrameLayout" && it.node.isSelected && it.node.isVisibleToUser &&
+                it.node.bounds.valid() && tree.window.contains(it.node.bounds)
         }?.id
     }

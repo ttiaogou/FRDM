@@ -24,84 +24,121 @@ private fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
 private fun AccessibilityNodeInfo.control() = isClickable || isLongClickable || isEditable || isPassword ||
     actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 
-/** Invocation-local native children for the two content/obstacle rules in this file. */
+/** Only requested native children/ancestors are read. References live for this call only. */
 @Suppress("DEPRECATION")
-private fun <T> inspect(root: AccessibilityNodeInfo, parse: (Map<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>) -> T): T? {
-    val children = IdentityHashMap<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>()
-    val owned = ArrayList<AccessibilityNodeInfo>()
-    val pkg = root.packageName?.toString()
-    val windowId = root.windowId
-    fun visit(node: AccessibilityNodeInfo, depth: Int): Boolean {
-        if (depth >= 64 || children.size >= 5000 || node.packageName?.toString() != pkg ||
-            node.windowId != windowId) return false
-        val direct = ArrayList<AccessibilityNodeInfo>()
-        children[node] = direct
-        for (i in 0 until node.childCount) {
-            if (owned.size >= 4999) return false
-            val child = node.getChild(i) ?: return false
-            owned += child
-            direct += child
-            if (!visit(child, depth + 1)) return false
-        }
-        return true
+internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoCloseable {
+    class Unavailable : RuntimeException()
+
+    private val owned = java.util.Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    private val direct = IdentityHashMap<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>()
+    private val parents = IdentityHashMap<AccessibilityNodeInfo, AccessibilityNodeInfo>()
+
+    private fun accept(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        if (node !== root) owned.add(node)
+        if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId)
+            throw Unavailable()
+        return node
     }
-    try {
-        return if (visit(root, 0)) parse(children) else null
-    } finally { owned.asReversed().forEach { it.recycle() } }
+
+    fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = direct[node] ?: run {
+        if (node.childCount >= 5000) throw Unavailable()
+        val result = ArrayList<AccessibilityNodeInfo>()
+        for (i in 0 until node.childCount) {
+            val child = accept(node.getChild(i) ?: throw Unavailable())
+            parents[child] = node
+            result += child
+        }
+        direct[node] = result
+        result
+    }
+
+    /** Lazy traversal: a positive consumer can stop without reading the remaining branches. */
+    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
+        var count = 0
+        fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
+            if (depth >= 64 || ++count > 5000) throw Unavailable()
+            yield(node)
+            if (descend(node)) for (child in children(node)) yieldAll(visit(child, depth + 1))
+        }
+        return visit(scope, 0)
+    }
+
+    fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
+        val fullId = "com.immomo.momo:id/$id"
+        val matches = scope.findAccessibilityNodeInfosByViewId(fullId)
+        matches.forEach { if (it !== root) owned.add(it) }
+        matches.forEach { accept(it) }
+        return if (scope.viewIdResourceName == fullId && matches.none { it == scope }) listOf(scope) + matches else matches
+    }
+
+    /** Actual ancestor path; never searches a sibling subtree. */
+    fun path(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val result = ArrayList<AccessibilityNodeInfo>()
+        var current = node
+        while (current != root) {
+            if (result.size >= 64 || result.any { it == current }) throw Unavailable()
+            result += current
+            val parent = parents[current] ?: accept(current.parent ?: throw Unavailable()).also { parents[current] = it }
+            current = parent
+        }
+        result += root
+        return result.asReversed()
+    }
+
+    override fun close() { owned.forEach { it.recycle() } }
 }
 
 /** Positive content + interaction roles in one list holder.
  * No card text, media category, ad/chat labels, or fixed geometry is used. */
 fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
     if (!row.kind("FrameLayout")) return emptyList()
-    return inspect(row) { tree ->
-        fun AccessibilityNodeInfo.children() = tree[this].orEmpty()
-        fun AccessibilityNodeInfo.nodes(): Sequence<AccessibilityNodeInfo> = sequence {
-            yield(this@nodes)
-            for (child in children()) yieldAll(child.nodes())
+    return try {
+        DynamicNodes(row).use { nodes ->
+            fun AccessibilityNodeInfo.children() = nodes.children(this)
+            fun AccessibilityNodeInfo.nodes() = nodes.walk(this)
+            fun interactions(n: AccessibilityNodeInfo): Boolean = n.kind("ViewGroup") && n.children().any { wrapper ->
+                wrapper.kind("FrameLayout") && wrapper.children().count { action ->
+                    action.nodes().any { it.kind("ImageView") } && action.nodes().any { it.kind("TextView") } } >= 2 &&
+                    wrapper.children().any { action -> action.nodes().any { it.kind("ImageView") } &&
+                        action.nodes().none { it.kind("TextView") } }
+            }
+            val group = row.nodes().firstOrNull { n ->
+                n.kind("ViewGroup") && n.children().size >= 3 && n.children().drop(2).any(::interactions)
+            } ?: return@use emptyList<Rect>()
+            val body = group.children()[1]
+            if (!body.kind("ViewGroup") || !body.usable()) return@use emptyList<Rect>()
+            val targets = body.nodes().filter { n ->
+                n !== body && n.usable() && n.isClickable && !n.isEditable && !n.isPassword &&
+                    ((n in body.children() && (n.kind("View") || n.kind("TextView"))) ||
+                        ((n.kind("FrameLayout") || n.kind("ViewGroup")) &&
+                            n.children().any { it.kind("ImageView") || it.kind("TextureView") || it.kind("SurfaceView") }))
+            }.toList()
+            targets.flatMap { target ->
+                val region = target.bounds.intersection(body.bounds) ?: return@flatMap emptyList()
+                val blocked = target.nodes().drop(1).filter { it.visibleRegion() && it.control() && it !in targets }
+                blocked.fold(listOf(region)) { areas, node -> areas.flatMap { it.subtract(node.bounds) } }
+            }
         }
-        fun interactions(n: AccessibilityNodeInfo): Boolean = n.kind("ViewGroup") && n.children().any { wrapper ->
-            wrapper.kind("FrameLayout") && wrapper.children().count { action ->
-                action.nodes().any { it.kind("ImageView") } && action.nodes().any { it.kind("TextView") } } >= 2 &&
-                wrapper.children().any { action -> action.nodes().any { it.kind("ImageView") } &&
-                    action.nodes().none { it.kind("TextView") } }
-        }
-        val group = row.nodes().firstOrNull { n ->
-            n.kind("ViewGroup") && n.children().size >= 3 && n.children().drop(2).any(::interactions)
-        } ?: return@inspect emptyList<Rect>()
-        val body = group.children()[1]
-        if (!body.kind("ViewGroup") || !body.usable()) return@inspect emptyList<Rect>()
-        val targets = body.nodes().filter { n ->
-            n !== body && n.usable() && n.isClickable && !n.isEditable && !n.isPassword &&
-                ((n in body.children() && (n.kind("View") || n.kind("TextView"))) ||
-                    ((n.kind("FrameLayout") || n.kind("ViewGroup")) &&
-                        n.children().any { it.kind("ImageView") || it.kind("TextureView") || it.kind("SurfaceView") }))
-        }.toList()
-        targets.flatMap { target ->
-            val region = target.bounds.intersection(body.bounds) ?: return@flatMap emptyList()
-            val blocked = target.nodes().drop(1).filter { it.visibleRegion() && it.control() && it !in targets }
-            blocked.fold(listOf(region)) { areas, node -> areas.flatMap { it.subtract(node.bounds) } }
-        }
-    }.orEmpty()
+    } catch (_: DynamicNodes.Unavailable) { emptyList() }
 }
 
-/** Exclude actual overlapping independent controls. Missing native child evidence is unknown. */
+/** Exclude actual overlapping independent controls. The known list subtree is never read. */
 fun dynamicObstacles(root: AccessibilityNodeInfo, list: AccessibilityNodeInfo, viewport: Rect): List<Rect>? =
-    inspect(root) { tree ->
-        fun AccessibilityNodeInfo.children() = tree[this].orEmpty()
-        fun AccessibilityNodeInfo.nodes(): Sequence<AccessibilityNodeInfo> = sequence {
-            yield(this@nodes)
-            for (child in children()) yieldAll(child.nodes())
-        }
-        val outside = mutableListOf<Rect>()
-        fun visit(node: AccessibilityNodeInfo) {
-            if (node == list) return
-            if (node.visibleRegion() && node.control() && node.nodes().none { it == list }) {
-                node.bounds.intersection(viewport)?.let(outside::add)
-                return
+    try {
+        DynamicNodes(root).use { nodes ->
+            val listPath = nodes.path(list)
+            val outside = mutableListOf<Rect>()
+            var count = 0
+            fun visit(node: AccessibilityNodeInfo, depth: Int) {
+                if (node == list) return
+                if (depth >= 64 || ++count > 5000) throw DynamicNodes.Unavailable()
+                if (node.visibleRegion() && node.control() && listPath.none { it == node }) {
+                    node.bounds.intersection(viewport)?.let(outside::add)
+                    return
+                }
+                nodes.children(node).forEach { visit(it, depth + 1) }
             }
-            node.children().forEach(::visit)
+            visit(root, 0)
+            outside
         }
-        visit(root)
-        outside
-    }
+    } catch (_: DynamicNodes.Unavailable) { null }
