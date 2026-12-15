@@ -31,7 +31,17 @@ def retire(root):
     remove_line(root, "app/build.gradle", "implementation project(':private-messages')")
     host = "app/src/main/java/com/freedom/FreedomApplication.kt"
     remove_line(root, host, "import com.freedom.business.privatemessages.createPrivateMessagesBusiness")
-    remove_line(root, host, "runtimeImpl.register(createPrivateMessagesBusiness(")
+    remove_line(root, host, "private var privateMessages: AutoCloseable?")
+    remove_line(root, host, "privateMessages?.close()")
+    remove_line(root, host, "privateMessages = null")
+    path = root / host
+    source = path.read_text(encoding="utf-8")
+    block = """            privateMessages = createPrivateMessagesBusiness(platform, gesture, conversationData,
+                { round, entry, request -> conversationTransaction(generation, gesture, "private-messages", round, entry, request, true) },
+                live, observer("business.private-messages"), actions("private-messages"))
+"""
+    assert source.count(block) == 1, "Private messages direct host factory anchor"
+    path.write_text(source.replace(block, "", 1), encoding="utf-8")
 
     ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
     data = json.loads(ledger.read_text(encoding="utf-8"))
@@ -44,13 +54,11 @@ def retire(root):
     source = re.sub(r" :private-messages:[A-Za-z0-9_]+(?: --rerun)?", "", source)
     source = "".join(line for line in source.splitlines(keepends=True)
                      if "business/private-messages/build/" not in line)
-    start = source.index("      - name: PM isolated retirement build and regression")
-    end = source.index("      - name: Verify paired APK signatures and record delivery evidence", start)
-    workflow.write_text(source[:start] + source[end:], encoding="utf-8")
+    workflow.write_text(source, encoding="utf-8")
 
     run(root, "git", "add", "-A")
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
-    residue = re.compile(r"com\.freedom\.business\.privatemessages|\b(?:PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|:private-messages")
+    residue = re.compile(r"com\.freedom\.business\.privatemessages|\b(?:PrivateMessagesBusiness|createPrivateMessagesBusiness|privateMessages)\b|:private-messages")
     for name in paths:
         path = root / name
         if (not name or name.startswith("docs/") or name.startswith("tools/architecture/")

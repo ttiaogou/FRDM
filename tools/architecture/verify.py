@@ -186,6 +186,7 @@ def execution_public_symbols(path, source):
         "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
         "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt": {"createDynamicBrowsingBusiness"},
         "business/nearby-browse/main/NearbyBrowseBusiness.kt": {"createNearbyBrowseBusiness"},
+        "transactions/action/TransactionAction.kt": {"ActionStep", "TransactionAction"},
         "transactions/navigation/Navigation.kt": {"ComponentReturn", "createComponentReturn"},
         "transactions/profile/ProfileTransaction.kt": {"ProfileVisitTransaction", "createProfileVisitTransaction"},
         "transactions/conversation/ConversationTransaction.kt": {"ConversationEntry", "ConversationOutcome", "ConversationResult",
@@ -780,7 +781,7 @@ def observation(root):
         ("private val aiOwner", "private val conversationData"),
         ("private val ocrOwner", "private val aiOwner"),
         ("private val textInput", "private fun messageTransaction"),
-        ("private fun messageTransaction", "private fun conversationTransaction"),
+        ("private fun messageTransaction", "private fun actionFact"),
     ):
         consumer = host_code.split(before, 1)[1].split(after, 1)[0]
         assert "publishFloating(" in consumer and "runtimeHandoff = true" in consumer, f"Missing visual/observation fact split: {before}"
@@ -880,7 +881,7 @@ def observation(root):
     assert "if (includeResultPerformance && index == 0) extras?.putAll(performance)" in ocr_plugin, "Only requested first-row performance may be attached"
     assert 'requestId, "REQUEST_PERFORMANCE",' in ocr_plugin and "OcrPluginContract.EXTRA_QUAD," in ocr_plugin, "Preserve plugin-local performance evidence and recognition geometry"
     assert "onStarted = source?.let" in host_code, "Observation-only input start must not install an empty consumer"
-    message_consumer = host_code.split("private fun messageTransaction", 1)[1].split("private fun conversationTransaction", 1)[0]
+    message_consumer = host_code.split("private fun messageTransaction", 1)[1].split("private fun actionFact", 1)[0]
     assert "uiSink = { fact ->" in message_consumer and "observe = observationOwner?.let { source ->" in message_consumer, "Message progress and archive must be independently installed"
     message_ui, message_archive = message_consumer.split("observe = observationOwner?.let { source ->", 1)
     assert "publishFloating(" in message_ui and "ObservationRecord" not in message_ui, "Message presentation must not construct archive records"
@@ -904,7 +905,20 @@ def observation(root):
     assert "if (observe != null && includeObservationFields) System.nanoTime()" in ai_http and "observe?.invoke(code, if (includeObservationFields)" in ai_http, "AI UI-only transport progress must not compute archive fields"
     assert "val observation = source ?: return@result" in host_code
     assert "ObservationRecord.fromLifecycle(" in activity and "ObservationRecord.fromUi(" in activity
-    assert "ObservationRecord(" not in host_code and "ObservationRecord(" not in activity, "Retired host-specific record construction"
+    # Independent source and physical action facts have no retired central projection.
+    # Keep their two explicit adapters local; other host records still use typed factories.
+    source_adapter = host_code.split("private fun sourceFact(", 1)[1].split("internal fun stopFromFloating(", 1)[0]
+    action_adapter = host_code.split("private fun actionFact(", 1)[1].split("private fun detailTransaction(", 1)[0]
+    for adapter, fields in (
+        (source_adapter, ("ObservationCorrelation(", "taskId = round", "transactionId = transaction",
+                          "actionId = action", "cycle = cycle", "classification == ObservationNature.FAULT",
+                          "nonSensitiveContentConfirmed = true", "observationOwner?.submit(record,")),
+        (action_adapter, ("ObservationCorrelation(", "actionId = fact.actionId", "pageIdentity = ",
+                          "windowIdentity = ", "fact.faultConfirmed", "nonSensitiveContentConfirmed = true",
+                          "observationOwner?.submit(record, occurredAtNanos = fact.occurredAtNanos")),
+    ):
+        assert adapter.count("ObservationRecord(") == 1 and all(field in adapter for field in fields), "Direct fact adapter must preserve actual identity, classification and optional archive"
+    assert host_code.count("ObservationRecord(") == 2 and "ObservationRecord(" not in activity, "Host record construction outside direct fact adapters"
     app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",
                          app_manifest, re.I), "Observation integration must not add broad storage/network permissions"
@@ -1121,7 +1135,10 @@ def private_messages_boundary(root):
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 "com.freedom.conversation.api.", "com.freedom.transactions.conversation.",
-                "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.page.messageInboxWorkspace", f"Private messages implementation dependency: {imp}"
+                "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.page.messageInboxWorkspace" or (
+                    path.name == "PrivateMessagesBusiness.kt" and imp in {
+                        "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction"
+                    }), f"Private messages implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
     assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
     for other in ("accessibility", "gesture", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):
@@ -1294,10 +1311,16 @@ def dynamic_browsing_boundary(root):
                     "com.freedom.transactions.dynamic.createDynamicDetailTransaction",
                     "com.freedom.reading.ReadingPolicy", "com.freedom.reading.ListReadingAction", "com.freedom.reading.ListReadingPlan",
                     "com.freedom.transactions.navigation.createComponentReturn"
-                } or imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrPluginException"}, f"Dynamic browsing implementation dependency: {imp}"
+                } or imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrPluginException"} or (
+                    path.name == "DynamicBrowsingBusiness.kt" and imp in {
+                        "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction"
+                    }), f"Dynamic browsing implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
         # Actual dynamic text capture belongs to the shared transaction, not the list.
-        assert not re.search(r"^\s*import\s+android\.|\b(?:captureWindow|capturePage)\b", code, re.M), "Only dynamic text adapter may capture page crops"
+        android_imports = re.findall(r"^\s*import\s+(android\.[^\n]+)", code, re.M)
+        assert all(path.name == "DynamicBrowsingBusiness.kt" and imp == "android.os.Looper"
+                   for imp in android_imports), "Dynamic browsing platform bypass"
+        assert not re.search(r"\b(?:captureWindow|capturePage)\b", code), "Only dynamic text adapter may capture page crops"
     assert (module / "test/DynamicFeedTest.kt").is_file(), "Missing B03 dynamic list protection"
     for name in ("mixed-ad.tsv", "mixed-room.tsv"):
         assert (module / "test/fixtures" / name).is_file(), f"Missing anonymized feed sample: {name}"
@@ -1347,7 +1370,10 @@ def received_greetings_boundary(root, paths):
             assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
         else:
             assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
-                       or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.page.messageInboxWorkspace"} for i in imports), "Greeting main business dependency"
+                       or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.page.messageInboxWorkspace",
+                                "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction",
+                                "android.os.Looper", "java.util.concurrent.atomic.AtomicBoolean",
+                                "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"} for i in imports), "Greeting main business dependency"
             assert not re.search(r"\b(?:SharedPreferences|PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|com\.freedom\.business\.privatemessages\.", code), "Greeting main business must not own configuration storage or other business"
             assert re.search(r"^internal class ReceivedGreetingsBusiness\b", code, re.M), "Greeting main business capability must remain internal"
     assert (module / "test/GreetingListTest.kt").is_file(), "Missing B02 protection"
@@ -1382,7 +1408,7 @@ def nearby_browse_boundary(root):
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imported in re.findall(r"^import\s+([\w.]+)", source, re.M):
             assert imported.startswith(("com.freedom.accessibility.api.",
-                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "java.util.UUID", "kotlin.random.Random"})), f"Nearby dependency bypass: {path}: {imported}"
+                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction", "java.util.UUID", "kotlin.random.Random", "android.os.Looper", "java.util.concurrent.atomic.AtomicBoolean", "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"})), f"Nearby dependency bypass: {path}: {imported}"
         if path.name == "NearbyPage.kt":
             assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
     assert (module / "test/NearbyPageTest.kt").is_file(), "Missing nearby admission protection"
@@ -1449,13 +1475,15 @@ def business_capability_boundary(root, paths):
             assert not re.search(r"^\s*(?:public\s+|internal\s+)?fun\s+(?:messageTransaction|conversationTransaction)\s*\(", source, re.M), "Host exposes transaction factory to UI"
         if path.startswith("app/src/main/java/com/freedom/ui/"):
             allowed = {
-                "app/src/main/java/com/freedom/ui/home/HomePage.kt": {"runtime"},
+                "app/src/main/java/com/freedom/ui/home/HomePage.kt": {"start", "stop", "isRunning"},
                 "app/src/main/java/com/freedom/ui/UiHost.kt": {"aiModel", "ocrManager"},
                 "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt": {"reportFloating", "floatingPresentation", "isRunningFromFloating", "stopFromFloating"},
             }.get(path, set())
             actual = set(re.findall(r"\bFreedomApplication\s*\)\s*\.\s*(\w+)", source))
             assert actual <= allowed, f"UI host capability bypass: {path}: {sorted(actual - allowed)}"
             assert not re.search(r"\b(?:runtimeImpl|aiOwner|ocrOwner|conversationData|messageTransaction|conversationTransaction)\b", source), f"UI host owner bypass: {path}"
+            if path == "app/src/main/java/com/freedom/ui/home/HomePage.kt":
+                assert not re.search(r"\bapplication\s*\.\s*runtime\b", source), "Retired UI runtime access"
 
 
 # All current projects and their approved direct dependency scopes. The two business

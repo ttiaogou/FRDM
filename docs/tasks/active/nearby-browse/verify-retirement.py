@@ -34,14 +34,20 @@ def retire(root):
     remove_line(root, host, "import com.freedom.transactions.profile.createProfileVisitTransaction")
     path = root / host
     source = path.read_text(encoding="utf-8")
-    block = """        check(runtimeImpl.register(createNearbyBrowseBusiness(runtimeImpl) { source, locate ->
-            createProfileVisitTransaction(runtimeImpl, source, locate) { from, regions ->
-                createDynamicDetailTransaction(runtimeImpl, runtimeImpl, ocrOwner, from, regions)
-            }
-        }))
+    block = """            nearbyBrowse = createNearbyBrowseBusiness(platform, gesture,
+                { round, source, locate ->
+                    createProfileVisitTransaction(platform, gesture, source, locate,
+                        createDetail = { from, regions -> detailTransaction(generation, gesture, "nearby-browse", round, from, regions) },
+                        observe = { fact -> sourceFact(generation, "transactions.profile", fact.reason,
+                            fact.nature, round, fact.transactionId, business = "nearby-browse") },
+                        observeAction = { fact -> actionFact(generation, "nearby-browse", round, fact) })
+                }, live, observer("business.nearby-browse"), actions("nearby-browse"))
 """
-    assert source.count(block) == 1, "Nearby host registration anchor"
-    path.write_text(source.replace(block, ""), encoding="utf-8")
+    assert source.count(block) == 1, "Nearby direct host factory anchor"
+    path.write_text(source.replace(block, "", 1), encoding="utf-8")
+    remove_line(root, host, "private var nearbyBrowse: AutoCloseable?")
+    remove_line(root, host, "nearbyBrowse?.close()")
+    remove_line(root, host, "nearbyBrowse = null")
 
     ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
     data = json.loads(ledger.read_text(encoding="utf-8"))
@@ -55,18 +61,13 @@ def retire(root):
     source = re.sub(r" :nearby-browse:[A-Za-z0-9_]+(?: --rerun)?", "", source)
     source = "".join(line for line in source.splitlines(keepends=True)
                      if "business/nearby-browse/build/" not in line)
-    anchor = "      - name: NB isolated retirement build and regression\n"
-    if anchor in source:
-        start = source.index(anchor)
-        end = source.index("      - name: Verify paired APK signatures and record delivery evidence", start)
-        source = source[:start] + source[end:]
     workflow.write_text(source, encoding="utf-8")
     run(root, "git", "add", "-A")
 
     # Other main businesses may legitimately navigate to the nearby screen, but
     # no retained production code may import, instantiate or depend on its module.
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
-    residue = re.compile(r"com\.freedom\.business\.nearbybrowse|\b(?:NearbyBrowseBusiness|createNearbyBrowseBusiness|NearbyPage)\b|:nearby-browse")
+    residue = re.compile(r"com\.freedom\.business\.nearbybrowse|\b(?:NearbyBrowseBusiness|createNearbyBrowseBusiness|NearbyPage|nearbyBrowse)\b|:nearby-browse")
     for name in paths:
         path = root / name
         if (not name or name.startswith(("docs/", "tools/architecture/"))

@@ -166,6 +166,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             main.write_text(original + "\n" + source, encoding="utf-8")
             with self.subTest(source=source), self.assertRaises(AssertionError):
                 verify.received_greetings_boundary(self.root, [])
+        main.write_text(original + "\nimport com.freedom.transactions.action.TransactionAction\nimport android.os.Looper", encoding="utf-8")
+        verify.received_greetings_boundary(self.root, [])
         main.write_text(original, encoding="utf-8")
         bypass = self.root / "message/Bypass.kt"
         bypass.parent.mkdir()
@@ -910,6 +912,11 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("val observation = source ?: return@result", "val observation = requireNotNull(source)"),
             ("observe = observationOwner?.let { source ->", "observe = requireNotNull(observationOwner).let { source ->"),
             ("ObservationRecord.fromMessage(", "removedMessageProjection("),
+            ("taskId = round, transactionId = transaction, actionId = action",
+             "taskId = null, transactionId = transaction, actionId = action"),
+            ("actionId = fact.actionId, requestId = if", "actionId = null, requestId = if"),
+            ("observationOwner?.submit(record, occurredAtNanos = fact.occurredAtNanos",
+             "observationOwner?.submit(record, occurredAtNanos = System.nanoTime()"),
             ("uiSink = { fact ->\n                val origin = parseRoundScope", "uiSink = source?.let { { fact ->\n                val origin = parseRoundScope"),
             ("uiSink = { event ->", "uiSink = observation?.let { { event ->"),
             ("diagnosticSink = observation?.let { source ->", "diagnosticSink = requireNotNull(observation).let { source ->"),
@@ -1120,6 +1127,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             (verify.APP_HOST, "child.execute(auth, request)"),
             (verify.APP_HOST, "fun messageTransaction(target: MessageTarget): MessageTransaction = factory(target)"),
             ("app/src/main/java/com/freedom/ui/home/HomePage.kt", "(context.applicationContext as FreedomApplication).ocrManager"),
+            ("app/src/main/java/com/freedom/ui/home/HomePage.kt", "(context.applicationContext as FreedomApplication).runtime"),
         )
         for path, source in cases:
             candidate = self.root / path
@@ -1130,7 +1138,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         positives = {
             "transactions/navigation/Navigation.kt": ("interface ComponentReturn {\n    fun onActionResult(receipt: Receipt)\n"
                 "    fun returnTo(): PageSnapshot?\n}\ninternal class ComponentReturnImpl : ComponentReturn"),
-            "app/src/main/java/com/freedom/ui/home/HomePage.kt": "(context.applicationContext as FreedomApplication).runtime",
+            "app/src/main/java/com/freedom/ui/home/HomePage.kt": "(context.applicationContext as FreedomApplication).isRunning()",
             "business/example/Example.kt": "val child: ConversationTransaction",
             verify.APP_HOST: "private fun messageTransaction(target: MessageTarget): MessageTransaction = createMessageTransaction(target)",
         }
@@ -1180,7 +1188,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         (self.root / "app/build.gradle").write_text("", encoding="utf-8")
         (self.root / verify.APP_HOST).write_text("val nearby = createNearbyBrowseBusiness(platform) { }", encoding="utf-8")
         candidate = main / "NearbyBrowseBusiness.kt"
-        allowed = "import com.freedom.transactions.profile.ProfileVisitTransaction"
+        allowed = "import com.freedom.transactions.profile.ProfileVisitTransaction\nimport com.freedom.transactions.action.TransactionAction\nimport android.os.Looper"
         candidate.write_text(allowed, encoding="utf-8")
         verify.nearby_browse_boundary(self.root)
         for symbol in ("ComponentReturn", "createComponentReturn"):
@@ -1214,7 +1222,14 @@ class ModuleBoundariesTest(unittest.TestCase):
         source.write_text("import com.freedom.runtime.control.PublicRuntimeImpl", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Private messages implementation dependency"):
             verify.private_messages_boundary(self.root)
+        source.write_text("import com.freedom.transactions.action.TransactionAction", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Private messages implementation dependency"):
+            verify.private_messages_boundary(self.root)
         source.write_text("package com.freedom.business.privatemessages", encoding="utf-8")
+        (module / "main/PrivateMessagesBusiness.kt").write_text(
+            "import com.freedom.transactions.action.ActionStep\nimport com.freedom.transactions.action.TransactionAction",
+            encoding="utf-8")
+        verify.private_messages_boundary(self.root)
         reverse = self.root / "gesture/api/Reverse.kt"
         reverse.parent.mkdir(parents=True, exist_ok=True)
         reverse.write_text("import com.freedom.business.privatemessages.PrivateMessagesBusiness", encoding="utf-8")
@@ -1276,7 +1291,15 @@ class ModuleBoundariesTest(unittest.TestCase):
 
         source.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         source.write_text("import com.freedom.ocr.OcrRecognition", encoding="utf-8")
+        main = module / "main/DynamicBrowsingBusiness.kt"
+        main.write_text("import android.os.Looper\nimport com.freedom.transactions.action.TransactionAction", encoding="utf-8")
         verify.dynamic_browsing_boundary(self.root)
+        source.write_text("import android.os.Looper", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Dynamic browsing platform bypass"):
+            verify.dynamic_browsing_boundary(self.root)
+        source.write_text("import com.freedom.transactions.action.TransactionAction", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Dynamic browsing implementation dependency"):
+            verify.dynamic_browsing_boundary(self.root)
         source.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         # Removal must leave neither build references nor process entry calls.
         import shutil
