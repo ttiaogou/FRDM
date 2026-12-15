@@ -1,6 +1,7 @@
 package com.freedom.transactions.navigation
 
 import com.freedom.accessibility.api.*
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.transactions.page.*
 import com.freedom.transactions.conversation.chatBackControl
 import com.freedom.transactions.action.ActionStep
@@ -43,8 +44,26 @@ class PublicTransactionTest {
         className, if (id.isBlank()) null else "$MOMO:id/$id", text, null, bounds, true,
         click, children, false, editable = editable, enabled = true, longClickable = long, scrollable = scroll,
         selected = selected, canScrollForward = forward, canScrollBackward = backward)
-    private fun page(root: NodeSnapshot) = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
-        WindowSnapshot(1, MOMO, 1, screen, true, true), 1, root, 1)
+    private fun page(root: NodeSnapshot): PageSnapshot {
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget(MOMO), 1, 1, true, windowRevision = 1)
+        return PageSnapshot(WindowSnapshot(1, MOMO, 1, screen, true, true), root, 1, 1, status, status)
+    }
+
+    private fun changedRevision(page: PageSnapshot) = page.copy(
+        finishedStatus = page.finishedStatus.copy(windowRevision = page.sampledStatus.windowRevision + 1))
+
+    private fun changedConnection(page: PageSnapshot): PageSnapshot {
+        val status = page.finishedStatus.copy(connectionGeneration = page.finishedStatus.connectionGeneration + 1)
+        return page.copy(sampledStatus = status, finishedStatus = status)
+    }
+
+    private fun readOnlyGesture(): GestureApi = object : GestureApi {
+        override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard, listener: GestureListener): Boolean =
+            error("Read-only navigation must not dispatch")
+        override fun cancel(id: String): Boolean = error("Read-only navigation must not cancel")
+        override fun close() = Unit
+    }
     private fun profile(vararg fields: NodeSnapshot, scroll: Boolean = true): PageSnapshot {
         val back = node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
         val header = node("collapsingToolbarLayout", "FrameLayout", children = listOf(
@@ -209,15 +228,13 @@ class PublicTransactionTest {
         val gap = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE))
         val excluded = sampled("editor", "EditText", 2, count = 1, truncated = true, editable = true, gaps = gap)
         fun partial(children: List<NodeSnapshot>) = page(sampled("root", "FrameLayout", -1, children,
-            truncated = true)).copy(partialReason = ReadRejection.NODE_UNAVAILABLE,
-            windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
+            truncated = true)).copy(partialReason = ReadRejection.NODE_UNAVAILABLE)
         val snapshot = partial(listOf(pager, bottom, excluded))
         val workspace = checkNotNull(messageInboxWorkspace(snapshot))
         assertSame(list, workspace.first)
         assertFalse(workspace.second.any { it.first === excluded })
-        assertNull(messageInboxWorkspace(snapshot.copy(windowRevisionAtDeliveryCheck = 2L)))
-        assertNull(messageInboxWorkspace(snapshot.copy(windowRevisionAfterCapture = null,
-            windowRevisionAtDeliveryCheck = null)))
+        assertNull(messageInboxWorkspace(changedRevision(snapshot)))
+        // Both status samples are mandatory in the detached PageSnapshot contract.
         assertNull(messageInboxWorkspace(snapshot.copy(partialReason = ReadRejection.STALE)))
         val arbitrary = sampled("other", "FrameLayout", 2, count = 1, truncated = true, gaps = gap)
         assertNull(messageInboxWorkspace(partial(listOf(pager, bottom, arbitrary))))
@@ -256,8 +273,7 @@ class PublicTransactionTest {
         val editor = sampled("editor", "EditText", 4, count = 1, truncated = true, editable = true, gaps = gap)
         fun partial(excluded: NodeSnapshot, extra: List<NodeSnapshot> = emptyList()) =
             page(sampled("root", "FrameLayout", -1, listOf(bar, tabs, back, identity, excluded) + extra,
-                truncated = true)).copy(partialReason = ReadRejection.NODE_UNAVAILABLE,
-                    windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
+                truncated = true)).copy(partialReason = ReadRejection.NODE_UNAVAILABLE)
 
         val snapshot = partial(editor)
         val surface = checkNotNull(profileSurface(snapshot))
@@ -292,8 +308,8 @@ class PublicTransactionTest {
         val staleGap = sampled("editor", "EditText", 4, count = 1, truncated = true, editable = true,
             gaps = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.STALE)))
         assertNull(PageTree.read(partial(staleGap)))
-        assertNull(PageTree.read(snapshot.copy(windowRevisionAtDeliveryCheck = 2L)))
-        assertNull(PageTree.read(snapshot.copy(windowRevisionAfterCapture = null, windowRevisionAtDeliveryCheck = null)))
+        assertNull(PageTree.read(changedRevision(snapshot)))
+        // Missing revision samples cannot be constructed by the new fact type.
         assertNull(PageTree.read(snapshot.copy(partialReason = ReadRejection.STALE)))
 
         val duplicate = sampled("iv_back", "ImageView", 5, bounds = back.bounds, click = true)
@@ -511,40 +527,38 @@ class PublicTransactionTest {
             )) {
                 val (initial, initialReads) = sample(initialBounds, 1)
                 val (fresh, freshReads) = sample(freshBounds, 2)
-                val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-                    RuntimeGeneration::class.java, String::class.java)
-                    .newInstance("return-test", initial.generation, "return-test")
                 var submissions = 0
                 val facts = mutableListOf<String>()
-                val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-                    arrayOf(PublicRuntime::class.java)) { _, method, args ->
+                val platform = java.lang.reflect.Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+                    arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
                     when (method.name) {
-                        "isCurrent" -> args[0] === auth
-                        "requestPage" -> if (args[0] === auth) AccessibilityReadResult.Success(initial)
-                            else AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                        "isPageCurrent" -> args[0] === auth && args[1] === initial
-                        "gestureCoordinates" -> GestureCoordinateContext(0, 400, 800, 1f, 0)
-                        "submitAction" -> {
-                            submissions++
-                            assertEquals(initial.version, args[1])
-                            val request = args[2] as GestureIntentRequest
-                            val tap = request.intent as GestureIntent.Tap
-                            assertEquals(originalBounds.left, tap.targetBounds.left)
-                            assertEquals(originalBounds.right, tap.targetBounds.right)
-                            @Suppress("UNCHECKED_CAST")
-                            val locate = args[4] as (PageSnapshot) -> ScreenBounds?
-                            // Exercise the actual fresh locator, not a cached preparation tree.
-                            assertEquals(freshBounds.singleOrNull(), locate(fresh))
-                            ActionResult.Rejected(ActionResult.Reason.STALE_PAGE)
-                        }
-                        "reportPageFact" -> { facts += args[1] as String; Unit }
+                        "status" -> fresh.finishedStatus
+                        "readPage" -> AccessibilityReadResult.Success(fresh)
+                        "validateActionWindow" -> AccessibilityReadResult.Success(null)
                         else -> error("Unexpected return call: " + method.name)
                     }
-                } as PublicRuntime
-                val nav = Navigation(gateway, TransactionAction(gateway))
-                assertNull(nav.returnToComponent(auth, ActionStep(), { true }, { false },
+                } as AccessibilityClient
+                val tool = object : GestureApi {
+                    override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
+                    override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard,
+                                        listener: GestureListener): Boolean {
+                        submissions++
+                        val tap = request.intent as GestureIntent.Tap
+                        assertEquals(originalBounds.left, tap.targetBounds.left)
+                        assertEquals(originalBounds.right, tap.targetBounds.right)
+                        val safe = guard.dispatchIfAllowed(request, tap.targetBounds, 0) { true }
+                        assertEquals(freshBounds.singleOrNull() == originalBounds, safe)
+                        listener.onResult(GestureResult(request.id, GestureStatus.NOT_DISPATCHED))
+                        return true
+                    }
+                    override fun cancel(id: String) = false
+                    override fun close() = Unit
+                }
+                val nav = Navigation(platform, TransactionAction(platform, tool),
+                    observePage = { reason, _ -> facts += reason })
+                assertNull(nav.returnToComponent({ true }, ActionStep(), { true }, { false },
                     { _, tree -> locate(tree) },
-                    { fresh -> PageTree.read(fresh, requireText = false)?.let(locate) }))
+                    { fresh -> PageTree.read(fresh, requireText = false)?.let(locate) }, initial))
                 assertEquals("One structural traversal during preparation", 1, initialReads.traversals)
                 val expectedSubmissions = if (initialBounds.size == 1) 1 else 0
                 assertEquals(expectedSubmissions, submissions)
@@ -557,60 +571,29 @@ class PublicTransactionTest {
 
     @Test fun navigationReadPreservesLastActualFailureWithoutPromotingPartial() {
         val initial = profile()
-        val source = object : AccessibilityClient {
-            override fun status() = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
-                AccessibilityTarget(MOMO), 1, 1, true, 1)
-            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
-                AccessibilityReadResult.Success(AutoCloseable {})
-            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
-            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(initial.window)
-            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
-                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
-                AccessibilityReadResult.Success(initial.nodes)
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
-                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
-                error("Read must not dispatch")
-        }
-        PublicRuntimeImpl(source).use { runtime ->
-            val lease = AtomicReference<OperationLease?>()
-            val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
-            runtime.installRuntimeFactSink { facts += it }
-            val business = object : RuntimeBusiness {
-                override val id = "reader"
-                override fun admissionRejection(page: PageSnapshot): String? = null
-                override fun execute(authorization: OperationLease): Long? {
-                    lease.compareAndSet(null, authorization)
-                    return null
-                }
+        val failures = listOf(
+            AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
+            AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION"),
+            AccessibilityReadResult.Partial(changedRevision(initial.copy(partialReason = ReadRejection.BUDGET_NODES)),
+                ReadRejection.BUDGET_NODES, queryStage = "TREE_TRAVERSAL"),
+            AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
+            AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE")
+        )
+        var reads = 0
+        val source = java.lang.reflect.Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            when (method.name) {
+                "status" -> initial.finishedStatus
+                "readPage" -> failures[reads++]
+                else -> error("Read must not dispatch")
             }
-            assertTrue(runtime.register(business))
-            runtime.start()
-            val deadline = System.nanoTime() + 5_000_000_000L
-            while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
-            val auth = checkNotNull(lease.get())
-            val current = checkNotNull(pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
-            val failures = listOf(
-                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
-                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION"),
-                AccessibilityReadResult.Partial(current.copy(partialReason = ReadRejection.BUDGET_NODES),
-                    ReadRejection.BUDGET_NODES, queryStage = "TREE_TRAVERSAL"),
-                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "PAGE_CAPTURE_WAIT_DEADLINE"),
-                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "PAGE_CAPTURE_WAIT_DEADLINE")
-            )
-            var reads = 0
-            val gateway = object : PublicRuntime by runtime {
-                override fun requestPage(authorization: OperationAuthorization, demand: PageDemand): AccessibilityReadResult<PageSnapshot> = failures[reads++]
-            }
-            assertNull(Navigation(gateway, TransactionAction(gateway)).read(auth) { error("Partial/rejected read is not a confirmed page") })
-            assertEquals(5, reads)
-            val issue = facts.single { it.kind == RuntimeFactKind.PAGE_ISSUE &&
-                it.reason == "PAGE_READ_REJECTED_BUDGET_TIME_PAGE_CAPTURE_WAIT_DEADLINE" }
-            assertFalse(issue.faultConfirmed)
-            assertFalse(facts.any { it.kind == RuntimeFactKind.PAGE_ISSUE &&
-                it.reason == "PAGE_MATCH_UNCONFIRMED" })
-            assertSame(current, pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
-            assertTrue(runtime.isCurrent(auth))
-        }
+        } as AccessibilityClient
+        val facts = mutableListOf<Pair<String, Boolean>>()
+        val nav = Navigation(source, TransactionAction(source, readOnlyGesture()),
+            pause = { assertTrue(it in 500L..700L) }, observePage = { reason, fault -> facts += reason to fault })
+        assertNull(nav.read({ true }) { error("Partial/rejected read is not a confirmed page") })
+        assertEquals(5, reads)
+        assertEquals(listOf("PAGE_READ_REJECTED_BUDGET_TIME_WAIT_DEADLINE" to false), facts)
     }
 
     @Test fun navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority() {
@@ -633,58 +616,32 @@ class PublicTransactionTest {
             sampled("editor", "EditText", 4, count = 1, truncated = true, editable = true,
                 gaps = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE)))
         ), truncated = true)
-        val source = object : AccessibilityClient {
-            @Volatile var partial = false
-            override fun status() = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
-                AccessibilityTarget(MOMO), 1, 1, true, 1)
-            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
-                AccessibilityReadResult.Success(AutoCloseable {})
-            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
-            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(initial.window)
-            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
-                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
-                if (partial) AccessibilityReadResult.Partial(root, ReadRejection.NODE_UNAVAILABLE,
-                    queryStage = "TREE_TRAVERSAL") else AccessibilityReadResult.Success(initial.nodes)
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
-                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
-                error("Read-only fact must not dispatch")
-        }
-        PublicRuntimeImpl(source).use { runtime ->
-            val lease = AtomicReference<OperationLease?>()
-            val business = object : RuntimeBusiness {
-                override val id = "reader"
-                override fun admissionRejection(page: PageSnapshot): String? =
-                    if (page.partialReason == null) null else RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
-                override fun execute(authorization: OperationLease): Long? {
-                    lease.compareAndSet(null, authorization)
-                    return 60_000L
-                }
+        val sampledPage = initial.copy(nodes = root, version = 2, partialReason = ReadRejection.NODE_UNAVAILABLE)
+        val currentStatus = sampledPage.finishedStatus.copy(windowRevision = 2)
+        val source = java.lang.reflect.Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            when (method.name) {
+                "status" -> currentStatus
+                "readPage" -> AccessibilityReadResult.Partial(sampledPage, ReadRejection.NODE_UNAVAILABLE,
+                    queryStage = "TREE_TRAVERSAL")
+                else -> error("Read-only fact must not dispatch")
             }
-            assertTrue(runtime.register(business))
-            runtime.start()
-            val deadline = System.nanoTime() + 5_000_000_000L
-            while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
-            val auth = checkNotNull(lease.get())
-            val previous = checkNotNull(pageOrNull(runtime.requestPage(auth, PageDemand.Existing)))
-            source.partial = true
-            var observed: PageSnapshot? = null
-            val result = Navigation(runtime, TransactionAction(runtime)).readFact(auth) { sample ->
-                observed = sample
-                if (sample.version <= previous.version || sample.window != previous.window) null
-                else profileSurface(sample)?.let(::profileId)
-            }
-            assertEquals("12345678", checkNotNull(result).value)
-            assertFalse(result.conflict)
-            val sampledPage = checkNotNull(observed)
-            assertSame(root, sampledPage.nodes)
-            assertEquals(ReadRejection.NODE_UNAVAILABLE, sampledPage.partialReason)
-            assertEquals(true, sampledPage.sampledRevisionsUnchanged)
-            assertFalse(runtime.isPageCurrent(auth, sampledPage))
-            assertNull(runtime.authorizeChild(auth, sampledPage.version, object : RuntimeTransaction {
-                override val id = "unconfirmed"
-            }) { _, _ -> })
-            assertTrue(runtime.isCurrent(auth))
+        } as AccessibilityClient
+        var observed: PageSnapshot? = null
+        val nav = Navigation(source, TransactionAction(source, readOnlyGesture()), pause = {})
+        val result = nav.readFact({ true }) { sample ->
+            observed = sample
+            if (sample.version <= initial.version || sample.window != initial.window) null
+            else profileSurface(sample)?.let(::profileId)
         }
+        assertEquals("12345678", checkNotNull(result).value)
+        assertFalse(result.conflict)
+        assertSame(sampledPage, observed)
+        assertSame(root, sampledPage.nodes)
+        assertEquals(ReadRejection.NODE_UNAVAILABLE, sampledPage.partialReason)
+        assertTrue(sampledPage.sampledRevisionsUnchanged)
+        assertFalse(sampledPage.isCurrent(source.status()))
+        assertNull(nav.read({ true }) { error("Detached fact cannot authorize arrival") })
     }
 
     @Test fun selectedRowGeometryDoesNotRequireUnrelatedText() {
@@ -700,11 +657,11 @@ class PublicTransactionTest {
         val row = sampled("item_layout", "FrameLayout", 0, ScreenBounds(0, 200, 400, 280), listOf(avatar), click = true)
         val other = sampled("other", "TextView", 1, truncated = true, textRead = NodeSnapshot.FieldRead.TRUNCATED)
         val snapshot = page(sampled("root", "FrameLayout", -1, children = listOf(row, other), truncated = true))
-            .copy(partialReason = ReadRejection.BUDGET_FIELD, windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
+            .copy(partialReason = ReadRejection.BUDGET_FIELD)
         val selected = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, avatar) }, true, {})
         assertEquals(avatar.bounds, selected.avatarBounds(snapshot))
         assertNull(PageTree.read(snapshot))
-        assertNull(selected.avatarBounds(snapshot.copy(windowRevisionAtDeliveryCheck = 2L)))
+        assertNull(selected.avatarBounds(changedRevision(snapshot)))
         val foreign = ConversationEntry("目标", null, { true }, { ConversationEntry.Selection(row, other) }, true, {})
         assertNull(foreign.avatarBounds(snapshot))
     }
@@ -713,36 +670,35 @@ class PublicTransactionTest {
         samples: List<PageSnapshot>,
         revokeAfter: Int? = null,
         realPause: Boolean = false,
-        run: (Navigation, OperationLease) -> PageSnapshot?
+        existingFirst: Boolean = false,
+        run: (Navigation, () -> Boolean) -> PageSnapshot?
     ): Pair<PageSnapshot?, Int> {
-        val auth = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java)
-            .newInstance("navigation-samples", samples.first().generation, "navigation-samples")
         var reads = 0
-        var current: PageSnapshot? = null
-        fun owns(value: Any?) = value === auth && (revokeAfter == null || reads < revokeAfter)
-        val gateway = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+        var current = samples.first()
+        var nextIndex = if (existingFirst) 1 else 0
+        val source = java.lang.reflect.Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
-                "isCurrent" -> owns(args[0])
-                "isPageCurrent" -> owns(args[0]) && args[1] === current
-                "requestPage" -> {
-                    current = samples.getOrNull(reads++)
-                    current?.let { AccessibilityReadResult.Success(it) }
-                        ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                "status" -> current.finishedStatus
+                "readPage" -> {
+                    reads++
+                    samples.getOrNull(nextIndex++)?.let {
+                        current = it
+                        AccessibilityReadResult.Success(it)
+                    } ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 }
-                "reportPageFact" -> Unit
-                else -> error("Unexpected navigation sample call: ${method.name}")
+                else -> error("Unexpected navigation sample call: " + method.name)
             }
-        } as PublicRuntime
+        } as AccessibilityClient
         val waits = mutableListOf<Long>()
-        val navigation = if (realPause) Navigation(gateway, TransactionAction(gateway))
-            else Navigation(gateway, TransactionAction(gateway)) { delay ->
+        val navigation = if (realPause) Navigation(source, TransactionAction(source, readOnlyGesture()))
+            else Navigation(source, TransactionAction(source, readOnlyGesture()), pause = { delay ->
                 assertTrue(delay in 500L..700L)
                 waits += delay
-            }
-        val result = run(navigation, auth)
-        if (!realPause && revokeAfter == null) assertEquals((reads - 1).coerceAtLeast(0), waits.size)
+            })
+        val result = run(navigation) { revokeAfter == null || reads < revokeAfter }
+        if (!realPause && revokeAfter == null)
+            assertEquals((reads - 1 + if (existingFirst) 1 else 0).coerceAtLeast(0), waits.size)
         return result to reads
     }
 
@@ -779,7 +735,7 @@ class PublicTransactionTest {
             listOf(a, b, sample(destination, 3, b.capturedAtMillis + 100L)),
             listOf(a, b, sample(unknown, 3), sample(destination, 4)),
             listOf(a, b, b2.copy(window = b2.window.copy(windowId = 2))),
-            listOf(a, b, b2.copy(connectionGeneration = b2.connectionGeneration + 1))
+            listOf(a, b, changedConnection(b2))
         )) {
             val (unconfirmed, reads) = settle(samples)
             assertNull(unconfirmed)
@@ -821,9 +777,9 @@ class PublicTransactionTest {
             node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true)
         ))).copy(version = 1, capturedAtMillis = 600)
         val next = destination.copy(version = 2, capturedAtMillis = 1100)
-        fun confirm(samples: List<PageSnapshot>) = navigationSamples(samples) { nav, auth ->
+        fun confirm(samples: List<PageSnapshot>) = navigationSamples(samples, existingFirst = true) { nav, current ->
             val step = ActionStep()
-            val returned = nav.returnToComponent(auth, step, { profileSurface(it) != null }, { chatSurface(it) != null }) {
+            val returned = nav.returnToComponent(current, step, { profileSurface(it) != null }, { chatSurface(it) != null }, samples.first()) {
                 error("A destination sample must never locate or dispatch a return")
             }
             assertFalse(step.submitted)
@@ -831,17 +787,17 @@ class PublicTransactionTest {
         }
         val (arrived, reads) = confirm(listOf(destination, next, next.copy(version = 3, capturedAtMillis = 1700)))
         assertSame(next, arrived)
-        assertEquals("Existing first sample and one independent confirmation", 2, reads)
+        assertEquals("Caller supplied first sample; only one actual new read", 1, reads)
         for (samples in listOf(
             listOf(destination),
             listOf(destination, next.copy(version = destination.version)),
             listOf(destination, next.copy(capturedAtMillis = 1099)),
             listOf(destination, next.copy(window = next.window.copy(windowId = next.window.windowId + 1))),
-            listOf(destination, next.copy(connectionGeneration = next.connectionGeneration + 1))
+            listOf(destination, changedConnection(next))
         )) {
             val (unconfirmed, attempts) = confirm(samples)
             assertNull(unconfirmed)
-            assertEquals("Existing first sample and at most five confirmation reads", 6, attempts)
+            assertEquals("Caller supplied first sample; at most five new reads", 5, attempts)
         }
     }
 
@@ -880,153 +836,116 @@ class PublicTransactionTest {
             node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标"),
             node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true)
         )))
-        val source = object : AccessibilityClient {
-            @Volatile var shown = initial.nodes
-            @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
-                AccessibilityTarget(MOMO), 1, 1, true, 1)
-            override fun status() = state
-            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
-                AccessibilityReadResult.Success(AutoCloseable {})
-            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
-            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(initial.window)
-            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
-                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
-                AccessibilityReadResult.Success(shown)
-            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds,
-                includeText: Boolean?): AccessibilityReadResult<NodeSnapshot?> =
-                AccessibilityReadResult.Success(shown.takeIf { includeText != null })
+        var shown = initial.nodes
+        var state = initial.finishedStatus
+        var sequence = 0L
+        var now = 0L
+        var running = true
+        val source = java.lang.reflect.Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            when (method.name) {
+                "status" -> state
+                "readPage" -> AccessibilityReadResult.Success(initial.copy(nodes = shown, version = ++sequence,
+                    capturedAtMillis = now, sampledStatus = state, finishedStatus = state))
+                "validateActionWindow" -> AccessibilityReadResult.Success(null)
+                else -> error("Unexpected platform call: " + method.name)
+            }
+        } as AccessibilityClient
+        val facts = mutableListOf<Pair<String, Boolean>>()
+        val waits = java.util.concurrent.CopyOnWriteArrayList<TransactionAction.WaitFact>()
+        val waitStarted = java.util.concurrent.LinkedBlockingQueue<TransactionAction.WaitFact>()
+        var rejectNext = true
+        val requests = mutableListOf<GestureIntentRequest>()
+        val api = object : GestureApi {
+            override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
+            override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard,
+                                listener: GestureListener): Boolean {
+                if (rejectNext) { rejectNext = false; return false }
+                val target = (request.intent as GestureIntent.Tap).targetBounds
+                assertTrue(guard.dispatchIfAllowed(request, target, 0) { markAttempted -> markAttempted(); true })
+                requests += request
+                if (requests.size == 2) {
+                    shown = destination.nodes
+                    state = state.copy(windowRevision = 2)
+                }
+                val status = if (requests.size == 1) firstStatus else GestureStatus.UNKNOWN
+                if (asynchronous) {
+                    Thread {
+                        if (waitStarted.poll(5, java.util.concurrent.TimeUnit.SECONDS) != null) {
+                            listener.onResult(GestureResult(request.id, status))
+                            listener.onDrained(request.id)
+                        }
+                    }.apply { isDaemon = true; start() }
+                } else {
+                    listener.onResult(GestureResult(request.id, status))
+                    listener.onDrained(request.id)
+                    error("submission return unavailable")
+                }
+                return true
+            }
+            override fun cancel(id: String) = false
+            override fun close() = Unit
         }
-        PublicRuntimeImpl(source).use { runtime ->
-            val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
-            val waitStarted = java.util.concurrent.LinkedBlockingQueue<RuntimeFact>()
-            runtime.installRuntimeFactSink {
-                facts += it
-                if (it.kind == RuntimeFactKind.WAIT_STARTED) waitStarted.add(it)
-            }
-            var rejectNext = true
-            val gateway = object : PublicRuntime by runtime {
-                override fun submitAction(authorization: OperationAuthorization, pageVersion: Long,
-                    request: GestureIntentRequest, expectedDraft: Pair<EditorTarget, String>?,
-                    locateTarget: (PageSnapshot) -> ScreenBounds?): ActionResult {
-                    if (rejectNext) {
-                        rejectNext = false
-                        return ActionResult.Rejected(ActionResult.Reason.ACTION_CHANNEL_BUSY)
-                    }
-                    return runtime.submitAction(authorization, pageVersion, request, expectedDraft, locateTarget)
-                }
-            }
-            val actionConsumer = TransactionAction(gateway)
-            val nav = Navigation(gateway, actionConsumer)
-            val requests = mutableListOf<GestureIntentRequest>()
-            val api = object : GestureApi {
-                override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
-                override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
-                    val target = (request.intent as GestureIntent.Tap).targetBounds
-                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { markAttempted -> markAttempted(); true }) return false
-                    requests += request
-                    if (requests.size == 2) {
-                        source.shown = destination.nodes
-                        source.state = source.state.copy(windowRevision = 2)
-                    }
-                    val status = if (requests.size == 1) firstStatus else GestureStatus.UNKNOWN
-                    if (asynchronous) {
-                        Thread {
-                            if (waitStarted.poll(5, java.util.concurrent.TimeUnit.SECONDS) != null) {
-                                listener.onResult(GestureResult(request.id, status))
-                                listener.onDrained(request.id)
-                            }
-                        }.apply { isDaemon = true; start() }
-                    } else {
-                        listener.onResult(GestureResult(request.id, status))
-                        listener.onDrained(request.id)
-                        // A received result remains authoritative even if submit then throws.
-                        error("submission return unavailable")
-                    }
-                    return true
-                }
-                override fun cancel(id: String) = false
-                override fun close() = Unit
-            }
-            val admitted = java.util.concurrent.atomic.AtomicReference<OperationLease?>()
-            val parent = object : RuntimeBusiness {
-                override val id = "root"
-                override fun admissionRejection(page: PageSnapshot): String? = null
-                override fun execute(lease: OperationLease): Long? {
-                    admitted.compareAndSet(null, lease)
-                    return null
-                }
-            }
-            val child = object : RuntimeTransaction {
-                override val id = "returning-profile"
-                override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
-            }
-            runtime.bindGestureHost(1, api)
-            assertTrue(runtime.register(parent))
-            runtime.start()
-            val deadline = System.nanoTime() + 5_000_000_000L
-            while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
-            val root = checkNotNull(admitted.get())
-            val existing = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
-            val auth = checkNotNull(runtime.authorizeChild(root, existing.version, child) { _, _ -> })
-            val from: (PageSnapshot) -> Boolean = { profileSurface(it) != null }
-            val to: (PageSnapshot) -> Boolean = { chatSurface(it) != null }
-            val current = checkNotNull(nav.read(auth, from))
-            // Reusing the current source for preparation must not perform another observation.
-            assertSame(current, nav.readExistingOrFresh(auth, from))
-            val independentlyConfirmed = checkNotNull(nav.confirmed(auth, current, from))
-            assertTrue(independentlyConfirmed.version > current.version)
-            assertTrue(independentlyConfirmed.capturedAtMillis >= current.capturedAtMillis + 500L)
-            val back = checkNotNull(profileBackControl(checkNotNull(PageTree.read(independentlyConfirmed))))
-            val step = ActionStep()
-            assertEquals(GestureStatus.NOT_DISPATCHED, actionConsumer.tap(auth, independentlyConfirmed, back, step) { fresh ->
-                PageTree.read(fresh)?.let(::profileBackControl)
-            })
-            assertFalse(step.submitted)
-            assertEquals(ActionResult.Reason.ACTION_CHANNEL_BUSY, step.rejection)
-            assertTrue(requests.isEmpty())
-            assertFalse(facts.any { it.kind == RuntimeFactKind.WAIT_STARTED || it.kind == RuntimeFactKind.WAIT_ENDED })
-            assertEquals(firstStatus, actionConsumer.tap(auth, independentlyConfirmed, back, step) { fresh ->
-                PageTree.read(fresh)?.let(::profileBackControl)
-            })
-            assertTrue(step.submitted)
-            assertTrue(from(checkNotNull(nav.settledTransition(auth, from, to))))
-            assertEquals(1, requests.size)
-            assertFalse(runtime.isCurrent(root))
-            val returned = checkNotNull(nav.returnToComponent(auth, step, from, to,
-                { _, tree -> profileBackControl(tree) },
-                { fresh -> PageTree.read(fresh, requireText = false)?.let(::profileBackControl) }))
-            assertTrue(to(returned))
-            assertFalse(step.submitted)
-            assertNull(step.status)
-            assertEquals(2, requests.size)
-            assertNotEquals(requests[0].id, requests[1].id)
-            val starts = facts.filter { it.kind == RuntimeFactKind.WAIT_STARTED }
-            val ends = facts.filter { it.kind == RuntimeFactKind.WAIT_ENDED }
-            val expectedWaits = if (asynchronous) 2 else 0
-            assertEquals(expectedWaits, starts.size)
-            assertEquals(expectedWaits, ends.size)
-            assertEquals(expectedWaits, starts.map { it.waitRequestId }.distinct().size)
-            for ((index, pair) in starts.zip(ends).withIndex()) {
-                val (start, end) = pair
-                assertEquals(8000L, start.waitLimitMs)
-                assertEquals("TRANSACTION_ACTION_RECEIPT", start.waitObject)
-                assertEquals(start.waitRequestId, end.waitRequestId)
-                assertEquals(start.actionId, end.actionId)
-                assertEquals(start.transactionId, end.transactionId)
-                assertEquals(if (index == 0 && firstStatus == GestureStatus.COMPLETED)
-                    RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN, end.outcome)
-                assertFalse(end.faultConfirmed)
-            }
-            val faults = facts.filter { it.kind == RuntimeFactKind.PAGE_FAULT && it.reason == "RETURN_NO_PROGRESS" }
-            assertEquals(if (firstStatus == GestureStatus.COMPLETED) 1 else 0, faults.size)
-            faults.forEach {
-                assertTrue(it.faultConfirmed)
-                assertEquals(root.rootTaskId, it.taskId)
-                assertNotNull(it.faultContext)
-            }
-            assertTrue(runtime.completeChild(auth, returned.version, ChildResult(ChildResult.Status.COMPLETED, true)))
-            assertTrue(runtime.isCurrent(root))
+        val actionConsumer = TransactionAction(source, api) {
+            waits += it
+            if (it.started) waitStarted.add(it)
         }
+        val nav = Navigation(source, actionConsumer, pause = { delay ->
+            assertTrue(delay in 500L..700L)
+            now += delay
+        }, observePage = { reason, fault -> facts += reason to fault })
+        val live = { running }
+        val from: (PageSnapshot) -> Boolean = { profileSurface(it) != null }
+        val to: (PageSnapshot) -> Boolean = { chatSurface(it) != null }
+        val current = checkNotNull(nav.read(live, from))
+        val before = sequence
+        assertSame(current, nav.readExistingOrFresh(live, current, from))
+        assertEquals(before, sequence)
+        val independentlyConfirmed = checkNotNull(nav.confirmed(live, current, from))
+        assertTrue(independentlyConfirmed.version > current.version)
+        assertTrue(independentlyConfirmed.capturedAtMillis >= current.capturedAtMillis + 500L)
+        val back = checkNotNull(profileBackControl(checkNotNull(PageTree.read(independentlyConfirmed))))
+        val step = ActionStep()
+        assertEquals(GestureStatus.NOT_DISPATCHED, actionConsumer.tap(live, independentlyConfirmed, back, step) { fresh ->
+            PageTree.read(fresh)?.let(::profileBackControl)
+        })
+        assertFalse(step.submitted)
+        assertEquals(ActionStep.Reason.SUBMISSION_REJECTED, step.rejection)
+        assertTrue(requests.isEmpty())
+        assertTrue(waits.isEmpty())
+        assertEquals(firstStatus, actionConsumer.tap(live, independentlyConfirmed, back, step) { fresh ->
+            PageTree.read(fresh)?.let(::profileBackControl)
+        })
+        assertTrue(step.submitted)
+        assertTrue(from(checkNotNull(nav.settledTransition(live, from, to))))
+        assertEquals(1, requests.size)
+        val returned = checkNotNull(nav.returnToComponent(live, step, from, to,
+            { _, tree -> profileBackControl(tree) },
+            { fresh -> PageTree.read(fresh, requireText = false)?.let(::profileBackControl) }))
+        assertTrue(to(returned))
+        assertFalse(step.submitted)
+        assertNull(step.status)
+        assertEquals(2, requests.size)
+        assertNotEquals(requests[0].id, requests[1].id)
+        val starts = waits.filter { it.started }
+        val ends = waits.filterNot { it.started }
+        val expectedWaits = if (asynchronous) 2 else 0
+        assertEquals(expectedWaits, starts.size)
+        assertEquals(expectedWaits, ends.size)
+        assertEquals(expectedWaits, starts.map { it.actionId }.distinct().size)
+        for ((index, pair) in starts.zip(ends).withIndex()) {
+            val (start, end) = pair
+            assertEquals(8000L, start.limitMs)
+            assertEquals(start.actionId, end.actionId)
+            assertEquals(if (index == 0) firstStatus else GestureStatus.UNKNOWN, end.status)
+            assertFalse(end.faultConfirmed)
+        }
+        assertEquals(if (firstStatus == GestureStatus.COMPLETED) listOf("RETURN_NO_PROGRESS" to true)
+            else emptyList<Pair<String, Boolean>>(), facts.filter { it.first == "RETURN_NO_PROGRESS" })
+        running = false
+        val after = sequence
+        assertNull(nav.read(live, to))
+        assertEquals(after, sequence)
     }
 
     @Test fun chatIdentityIsIndependentOfComposerAndActualLatestEvidence() {
@@ -1117,12 +1036,12 @@ class PublicTransactionTest {
                     contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
             }
             return full.copy(nodes = sampled(full.nodes, -1), partialReason = ReadRejection.BUDGET_FIELD,
-                windowRevisionAfterCapture = full.windowRevision, windowRevisionAtDeliveryCheck = full.windowRevision)
+                finishedStatus = full.sampledStatus)
         }
         val partial = partialChat(false)
         assertEquals(original.peerAvatar(), checkNotNull(chatSurface(partial)).peerAvatar())
         assertNull(checkNotNull(chatSurface(partialChat(true))).peerAvatar())
-        assertNull(chatSurface(partial.copy(windowRevisionAtDeliveryCheck = 2L)))
+        assertNull(chatSurface(changedRevision(partial)))
         val changed = checkNotNull(chatSurface(chat(false, text = "新消息")))
         assertTrue(original.anchors.isNotEmpty())
         assertTrue(changed.anchors.isNotEmpty())
@@ -1186,7 +1105,7 @@ class PublicTransactionTest {
             val auth = ChildAuthorization::class.java.getDeclaredConstructor(
                 String::class.java, String::class.java, RuntimeGeneration::class.java,
                 String::class.java, String::class.java, String::class.java)
-                .newInstance("parent", "conversation", evidence.generation, "test", "child", "root")
+                .newInstance("parent", "conversation", RuntimeGeneration(1), "test", "child", "root")
             var progress = PrivateReplyFollowUps.Progress(count = 3)
             var arms = 0
             val data = java.lang.reflect.Proxy.newProxyInstance(PrivateReplyFollowUps::class.java.classLoader,

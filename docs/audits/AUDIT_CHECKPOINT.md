@@ -1,5 +1,9 @@
 # Main 检查点
 
+## 独立去中心化｜04B-2 公共导航直接事实及动作（候选，未验收）
+
+- 04B-2 公共导航直连候选：Navigation 直接 AccessibilityClient.readPage(includeText=true) 消费真实事实、PageSnapshot.isCurrent 校验、调用者显式传入已有样本及局部停止条件，不新增缓存/调度或重读既有有效样本；原5次读取上限、500–700ms停顿、两次独立同窗口同平台事实确认及实际控件定位保留。ComponentReturn 直接持实际工具入口和局部返回检查点，不再接收中央回执。TransactionAction 修复已收到精确回执后提交调用异常仍返回UNKNOWN的结果优先级缺陷；未收到回执仍UNKNOWN。原导航直接/返回恢复回归在 PublicTransactionTest 原位迁移，观测页面事实及等待由现有局部回调提交，09接实际观测。原中央授权断言不是新机制；实际调用者及其他组合夹具仍待04B-3/4、05、06。04B-1 CI49424599915 DynamicText 与 TransactionAction 无直接编译诊断，剩余8个事务文件阻断模块测试。04B-2 静态核验，远端CI PENDING、设备 NOT_RUN，不核销。
+
 ## 独立去中心化｜04B-1 动态阅读截图及OCR直连（候选，未验收）
 
 - 04B-1 动态阅读截图/OCR直接接线：DynamicText 去除 CaptureRuntime、ChildAuthorization、中央 PageSnapshot，直接用现有 AccessibilityClient.captureWindow(page.window, page.finishedStatus, sample.bounds)，以当前事务条件、平台实际新鲜度及原阅读剩余时限约束截图和识别。识别前后检查实际页面；拒绝由原无障碍事实源记录，不重复上报。保留原 native 优先、未知不置零、每组最多4个裁剪、单辅助物理worker、非阻塞消费及原计划计算。DynamicReadingTransaction 的实际 DynamicText 构造与 start 调用同步接通，诊断关联标识暂取原调用者字段，随父子直接接线退役；其余旧执行接口尚待04B/05。DynamicReadingTest 的4处截图夹具及样本字段原位迁移，不删除具名用例。04A CI49423217369 在 TransactionAction.kt 无直接编译诊断，transactions 其余9个文件编译失败，混合测试未执行；04B-1 CI PENDING、设备 NOT_RUN，App 实际装配待07，不宣称模块闭合。

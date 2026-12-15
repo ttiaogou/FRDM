@@ -236,8 +236,9 @@ internal class TransactionAction(
             val accepted = try {
                 gesture.submit(request, guard) { result -> receipt(p, result) }
             } catch (_: RuntimeException) {
-                // The call may have entered the physical tool. Never invent non-dispatch.
-                return GestureStatus.UNKNOWN
+                // A precise receipt already consumed is authoritative even when submission throws.
+                // Without one, the call may have entered the physical tool: never invent non-dispatch.
+                return p.result.getNow(GestureStatus.UNKNOWN)
             }
             if (!accepted) return synchronized(this) {
                 if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
