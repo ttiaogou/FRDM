@@ -18,7 +18,6 @@ android {
     }
 }
 dependencies {
-    implementation(project(":accessibility"))
     implementation(project(":conversation"))
     implementation(project(":gesture"))
     implementation(project(":transactions"))

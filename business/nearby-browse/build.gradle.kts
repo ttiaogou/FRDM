@@ -19,7 +19,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":accessibility"))
     implementation(project(":transactions"))
     implementation(project(":gesture"))
     testImplementation("junit:junit:4.13.2")

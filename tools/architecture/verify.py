@@ -837,7 +837,7 @@ def message_boundary(root):
     assert '":message"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Message module not registered"
     assert "implementation project(':message')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Message module not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":accessibility", ":ocr"}, "Message dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":ocr"}, "Message dependency boundary"
     required = {module / "api/MessageParser.kt", module / "momo/MomoMessages.kt", module / "momo/MessageVisualOcr.kt", module / "separation/ContentSeparation.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing message parser contract"
@@ -921,7 +921,7 @@ def transaction_boundary(root):
     assert "implementation project(':transactions')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
     assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {
-        ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"
+        ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"
     }, "Public transaction dependency boundary"
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert {module / name for name in (
@@ -994,7 +994,7 @@ def private_messages_boundary(root):
     assert '":private-messages"' in settings and 'file("business/private-messages")' in settings, "Private messages module not registered"
     assert "implementation project(':private-messages')" in app, "Private messages not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":accessibility", ":gesture", ":transactions", ":conversation"}, "Private messages dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":gesture", ":transactions", ":conversation"}, "Private messages dependency boundary"
     required = {module / "main/Inbox.kt", module / "main/PrivateMessagesBusiness.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing private messages business"
@@ -1164,7 +1164,7 @@ def dynamic_browsing_boundary(root):
     host_code = code_without_comments(host.read_text(encoding="utf-8"))
     assert len(re.findall(r"\bcreateDynamicBrowsingBusiness\s*\(", host_code)) == 1, "Dynamic browsing must have one process registration"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":accessibility", ":gesture", ":transactions", ":ocr", ":reading"}, "Dynamic browsing dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":gesture", ":transactions", ":ocr", ":reading"}, "Dynamic browsing dependency boundary"
     required = {module / "main" / name for name in ("DynamicFeed.kt", "DynamicBrowsingBusiness.kt")}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required == sources, "Dynamic browsing must own only list implementation"
@@ -1358,14 +1358,14 @@ MODULE_DEPENDENCIES = {
     ":gesture": (),
     ":observation": (),
     ":input": (),
-    ":message": (":accessibility", ":ocr"),
+    ":message": (":ocr",),
     ":ai": (),
     ":conversation": (),
-    ":transactions": (":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"),
-    ":private-messages": (":accessibility", ":gesture", ":transactions", ":conversation"),
-    ":received-greetings": (":accessibility", ":conversation", ":gesture", ":transactions"),
-    ":dynamic-browsing": (":accessibility", ":gesture", ":transactions", ":ocr", ":reading"),
-    ":nearby-browse": (":accessibility", ":transactions", ":gesture"),
+    ":transactions": (":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"),
+    ":private-messages": (":gesture", ":transactions", ":conversation"),
+    ":received-greetings": (":conversation", ":gesture", ":transactions"),
+    ":dynamic-browsing": (":gesture", ":transactions", ":ocr", ":reading"),
+    ":nearby-browse": (":transactions", ":gesture"),
     ":reading": (),
     ":ocr-plugin-api": (),
     ":ocr-plugin": (":ocr-plugin-api",),
