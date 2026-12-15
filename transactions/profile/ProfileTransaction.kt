@@ -3,7 +3,10 @@ package com.freedom.transactions.profile
 import android.os.Looper
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.gesture.api.GestureApi
 import com.freedom.runtime.api.*
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.page.*
@@ -268,15 +271,19 @@ interface ProfileVisitTransaction : RuntimeTransaction {
 
 fun createProfileVisitTransaction(
     runtime: PublicRuntime,
+    accessibility: AccessibilityClient,
+    gestureTool: GestureApi,
     origin: (PageSnapshot) -> Boolean,
     locate: (PageSnapshot) -> ScreenBounds?,
     createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction
-): ProfileVisitTransaction = ProfileTransaction(runtime, origin, locate, browseDynamics = true, createDetail = createDetail)
+): ProfileVisitTransaction = ProfileTransaction(runtime, accessibility, gestureTool, origin, locate, browseDynamics = true, createDetail = createDetail)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
 internal class ProfileTransaction(
     private val runtime: PublicRuntime,
+    private val accessibility: AccessibilityClient,
+    private val gestureTool: GestureApi,
     private val origin: (PageSnapshot) -> Boolean,
     private val avatar: (PageSnapshot) -> ScreenBounds?,
     private val expectedId: String? = null,
@@ -288,10 +295,11 @@ internal class ProfileTransaction(
     override val needsPageText = true
 
 
-    private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val nav = Navigation(accessibility, actionConsumer)
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
+    private fun active(auth: ChildAuthorization) =
+        !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
     private val busy = AtomicBoolean(false)
     private val entry = ActionStep()
@@ -322,7 +330,7 @@ internal class ProfileTransaction(
     fun execute(auth: ChildAuthorization): ProfileResult {
         if (Looper.myLooper() == Looper.getMainLooper() ||
             auth.owner != id ||
-            (dynamicAuth == null && !nav.active(auth)) ||
+            (dynamicAuth == null && !active(auth)) ||
             !busy.compareAndSet(false, true)
         ) return ProfileResult(ProfileOutcome.RETRYABLE)
         try {
@@ -330,13 +338,13 @@ internal class ProfileTransaction(
             authorization = auth
             if (readout == null) {
                 if (!entry.submitted) {
-                    val source = nav.readExistingOrFresh(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val source = nav.readExistingOrFresh({ active(auth) }, accept = origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val target = avatar(source)
                     if (target == null) {
                         runtime.reportPageFact(auth, "PROFILE_AVATAR_UNAVAILABLE", RuntimeFactNature.NORMAL)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
-                        val status = actionConsumer.tap(auth, source, target, entry) { fresh ->
+                        val status = actionConsumer.tap({ active(auth) }, source, target, entry) { fresh ->
                             if (origin(fresh)) avatar(fresh) else null
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
@@ -345,7 +353,7 @@ internal class ProfileTransaction(
                 if (readout == null) {
                     // Only the reserved avatar action plus two fresh exclusive page observations
                     // may establish arrival. An unknown receipt alone neither proves nor denies it.
-                    val current = nav.settledTransition(auth, origin) {
+                    val current = nav.settledTransition({ active(auth) }, origin) {
                         profileSurface(it, requireText = false) != null &&
                             (profileWindow == null || it.window.windowId == profileWindow)
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -365,7 +373,7 @@ internal class ProfileTransaction(
                             if (viewport == null) {
                                 runtime.reportPageFact(auth, "PROFILE_VIEWPORT_UNAVAILABLE", RuntimeFactNature.ANOMALY)
                             } else {
-                                val status = actionConsumer.swipeUp(auth, current, viewport, scroll) { fresh ->
+                                val status = actionConsumer.swipeUp({ active(auth) }, current, viewport, scroll) { fresh ->
                                     if (fresh.window.windowId != current.window.windowId || origin(fresh)) null
                                     else profileSurface(fresh)?.takeIf {
                                         val identity = profileId(it)
@@ -377,7 +385,7 @@ internal class ProfileTransaction(
                                 // The already confirmed visit may consume identity as a sampled
                                 // fact. Return navigation and further actions still obtain their
                                 // own independently current evidence.
-                                found = nav.readFact(auth) {
+                                found = nav.readFact({ active(auth) }) {
                                     if (it.window.windowId != profileWindow || it.version <= current.version) null
                                     else profileSurface(it)?.let(::profileId)
                                 } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -402,7 +410,7 @@ internal class ProfileTransaction(
                 }
                 if (dynamicAuth == null) {
                     var accepted: ProfileSurface? = null
-                    val page = nav.readExistingOrFresh(auth) { sample ->
+                    val page = nav.readExistingOrFresh({ active(auth) }) { sample ->
                         accepted = profileShell(sample, requireText = false)?.takeIf(::sameProfile)
                         accepted != null
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -411,7 +419,7 @@ internal class ProfileTransaction(
                         dynamicDone = true
                     } else {
                         val child = PersonalDynamicTransaction(
-                            runtime, count, profileWindow!!, ::sameProfile, createDetail
+                            runtime, accessibility, gestureTool, count, profileWindow!!, ::sameProfile, createDetail
                         )
                         val granted = runtime.authorizeChild(auth, page.version, child) { _, result ->
                             dynamicResult = result
@@ -423,9 +431,9 @@ internal class ProfileTransaction(
                 val childAuth = dynamicAuth
                 if (childAuth != null) {
                     checkNotNull(dynamic).execute(childAuth)
-                    if (dynamicResult?.returnedToParent != true || !nav.active(auth))
+                    if (dynamicResult?.returnedToParent != true || !active(auth))
                         return ProfileResult(ProfileOutcome.RETRYABLE)
-                    if (nav.readExistingOrFresh(auth) {
+                    if (nav.readExistingOrFresh({ active(auth) }) {
                             profileShell(it, requireText = false)?.let(::sameProfile) == true
                         } == null
                     ) return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -438,7 +446,7 @@ internal class ProfileTransaction(
                 runCatching { runtime.reportPageFact(auth, "PROFILE_ID_" + result.outcome.name,
                     if (result.outcome == ProfileOutcome.MISSING) RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY) }
             val returned = nav.returnToComponent(
-                auth, back,
+                { active(auth) }, back,
                 { it.window.windowId == profileWindow && profileSurface(it, requireText = false) != null }, origin,
                 { _, tree -> profileBackControl(tree) },
                 { fresh -> PageTree.read(fresh, requireText = false)?.let(::profileBackControl) }

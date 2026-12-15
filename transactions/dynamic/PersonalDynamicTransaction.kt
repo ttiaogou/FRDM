@@ -2,7 +2,10 @@ package com.freedom.transactions.dynamic
 
 import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.gesture.api.GestureApi
 import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ListReadingPlan
 import com.freedom.reading.ReadingPolicy
@@ -100,6 +103,8 @@ internal fun personalListReadingTime(count: Int): Long {
 /** A profile-owned visit; never a registered main business. */
 internal class PersonalDynamicTransaction(
     private val runtime: PublicRuntime,
+    private val accessibility: AccessibilityClient,
+    private val gestureTool: GestureApi,
     private val count: Int,
     private val windowId: Int,
     private val origin: (ProfileSurface) -> Boolean,
@@ -110,8 +115,8 @@ internal class PersonalDynamicTransaction(
 ) : RuntimeTransaction {
     override val id = "personal-dynamic-" + UUID.randomUUID()
     override val needsPageText = true
-    private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer, navigationPause)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val nav = Navigation(accessibility, actionConsumer, navigationPause)
     private val entry = ActionStep()
     private val back = ActionStep()
     private val time = ListActiveTime()
@@ -125,7 +130,8 @@ internal class PersonalDynamicTransaction(
     private var ending = false
     private var failureReason: String? = null
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
+    private fun active(auth: ChildAuthorization) =
+        !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
     override fun confirmsScopedPage(page: PageSnapshot): Boolean {
         val surface = scopedSurface(page) ?: return false
@@ -159,10 +165,10 @@ internal class PersonalDynamicTransaction(
         if (detailAuth != null) {
             if (childResult == null) checkNotNull(child).execute(detailAuth)
             val returned = childResult ?: return
-            if (!returned.returnedToParent || !nav.active(auth)) return
+            if (!returned.returnedToParent || !active(auth)) return
             // Consume the returned visit only after the live parent list is confirmed below.
         }
-        if (!nav.active(auth)) return
+        if (!active(auth)) return
         if (ending) { finish(auth); return }
         var confirmedEntry: PageSnapshot? = null
         if (plan == null) {
@@ -172,12 +178,12 @@ internal class PersonalDynamicTransaction(
                     accepted = parentSurface(sample)
                     return accepted != null
                 }
-                var page = nav.readExistingOrFresh(auth, ::acceptParent) ?: return
+                var page = nav.readExistingOrFresh({ active(auth) }, accept = ::acceptParent) ?: return
                 var confirmedParent: PageSnapshot? = null
                 var tab = accepted?.let(::personalDynamicTab)
                 if (tab == null || tab.bounds == null || tab.selected) {
                     // Recheck the actual parent using the existing navigation confirmation.
-                    page = nav.confirmed(auth, page, ::acceptParent) ?: return
+                    page = nav.confirmed({ active(auth) }, page, ::acceptParent) ?: return
                     confirmedParent = page
                     tab = accepted?.let(::personalDynamicTab)
                 }
@@ -187,13 +193,13 @@ internal class PersonalDynamicTransaction(
                     finish(auth, confirmedParent)
                     return
                 }
-                val status = actionConsumer.tap(auth, page, tab.bounds, entry) { fresh ->
+                val status = actionConsumer.tap({ active(auth) }, page, tab.bounds, entry) { fresh ->
                     parentSurface(fresh)?.let(::personalDynamicTab)
                         ?.takeUnless { it.selected }?.bounds
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return
             }
-            val arrived = nav.settledTransition(auth, ::parentMatches, ::sourceMatches) ?: return
+            val arrived = nav.settledTransition({ active(auth) }, ::parentMatches, ::sourceMatches) ?: return
             actionConsumer.retire(entry)
             if (parentMatches(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
@@ -209,9 +215,8 @@ internal class PersonalDynamicTransaction(
         }
         // A confirmed child return can supply the same current parent evidence.
         // Post-scroll and other independent observations retain their original contract.
-        val demand = if (detailAuth != null) PageDemand.Current else PageDemand.Independent()
-        val page = confirmedEntry?.takeIf { runtime.isPageCurrent(auth, it) }
-            ?: pageOrNull(runtime.requestPage(auth, demand))?.takeIf { runtime.isPageCurrent(auth, it) }
+        val page = confirmedEntry?.takeIf { active(auth) && it.isCurrent(accessibility.status()) }
+            ?: nav.readCurrentOnce { active(auth) }
         val surface = page?.let(::scopedSurface)
         val selectedTab = surface?.let(::profileTabSelection)
         if (page == null || surface == null || selectedTab != true) {
@@ -219,7 +224,7 @@ internal class PersonalDynamicTransaction(
             if (page != null && surface != null && selectedTab == false && origin(surface)) {
                 // A verified return to the original profile is an interrupted visit,
                 // not an unknown page or a successful reading round.
-                val returned = nav.confirmed(auth, page, ::parentMatches) ?: return
+                val returned = nav.confirmed({ active(auth) }, page, ::parentMatches) ?: return
                 runtime.completeChild(auth, returned.version,
                     ChildResult(ChildResult.Status.FAILED, true, "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
             }
@@ -277,7 +282,7 @@ internal class PersonalDynamicTransaction(
         }
         val region = scrollRegion ?: return
         val step = ActionStep()
-        val status = actionConsumer.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll") { fresh ->
+        val status = actionConsumer.swipeUp({ active(auth) }, page, region, step, "personal-dynamic-list-scroll") { fresh ->
             feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
         }
         if (status != GestureStatus.NOT_DISPATCHED) scroll = step
@@ -287,9 +292,9 @@ internal class PersonalDynamicTransaction(
         // A parent already independently confirmed in this invocation needs no second pair.
         // If it is no longer current, the existing ending path re-observes on the next step.
         val page = if (confirmedParent != null) {
-            confirmedParent.takeIf { runtime.isPageCurrent(auth, it) }
+            confirmedParent.takeIf { active(auth) && it.isCurrent(accessibility.status()) }
         } else nav.returnToComponent(
-            auth, back, ::sourceMatches, ::parentMatches,
+            { active(auth) }, back, ::sourceMatches, ::parentMatches,
             { _, tree -> profileShell(tree, requireText = false)?.let(::profileAboutTab) },
             { fresh -> profileShell(fresh, requireText = false)?.let(::profileAboutTab) }
         )

@@ -46,6 +46,19 @@ internal class Navigation(
         return readObservation(current, false, existing?.version) { it.takeIf(accept) }
     }
 
+    /** One actual observation for existing local recovery probes, without a new retry budget. */
+    internal fun readCurrentOnce(current: () -> Boolean): PageSnapshot? {
+        if (!active(current)) return null
+        val page = when (val result = accessibility.readPage(includeText = true)) {
+            is AccessibilityReadResult.Success -> result.value
+            is AccessibilityReadResult.Partial -> result.value.takeIf {
+                it.partialReason == result.reason && result.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
+            }
+            is AccessibilityReadResult.Rejected -> null
+        } ?: return null
+        return page.takeIf { active(current) && isCurrent(it) }
+    }
+
     fun read(
         current: () -> Boolean,
         accept: (PageSnapshot) -> Boolean

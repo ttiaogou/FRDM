@@ -1,5 +1,9 @@
 # Main 检查点
 
+## 独立去中心化｜04B-4A 会话/资料/图片/拦截/个人动态实际工具直连（候选，未验收）
+
+- 04B-4A 会话/资料/图片/拦截/个人动态实际工具直连（候选）：五个事务直接持 AccessibilityClient、GestureApi，复用既有 Navigation/TransactionAction 真实节点、定位、派发及结果；移除中央动作回执转发。调用者显式传局部当前条件，尚引用删除的父子生命周期（05退役）。原恢复的单次样本由 Navigation.readCurrentOnce 直接取得，不引入重试/缓存；独立返回仍按原确认预算。图片状态回调直接接收样本、范围、可点击及局部当前条件，不传中央授权，App实际装配待07。原识别、状态分支、持久化、图片发送未决凭证、手势算法及阅读计划不变。原组合测试依赖旧父子Runtime夹具，原文件与具名断言不删、不跳过，随05对应父子闭环迁移，不宣称本批测试通过；动态详情独有非阻塞动作回执待04B-4B，04A局部不完整事实复核等效性同步待核实。04B-3 CI49427056031 消息编译诊断126→63，剩父子/观测及连带错误，公共事务测试未执行。04B-4A静态差异核验、CI PENDING、设备 NOT_RUN；尚不可构建/交付。
+
 ## 独立去中心化｜04B-3 公共消息事务实际工具调用（候选，未验收）
 
 - 04B-3 公共消息事务实际工具接线候选：MessageTransaction 直接使用 AccessibilityClient.readPage、MessageParser.parse 的实际截图/OCR接口、TextInput.enter/matches、GestureApi.coordinates及 TransactionAction.submit 真回执；原样本只在真实平台仍当前时复用，独立样本版本不得重复；实际最终发送保留同联系人、最新位置、消息尾部、输入框及按钮定位、实际文本复核。持久化预留、未知发送独立回读、防重和原AI/数据调用流程不改。原测试的工具夹具改用真实接口代理，保留具名用例；物理提交返回false不证明具体BUSY，诊断改为SUBMISSION_REJECTED，非派发与未知结果保护不降级。旧父子授权/结果归还及诊断仍有原删除接口引用，明确待05/09退役，不新增兼容实现；App构造接线待07。04B-2 CI49425918316 Navigation/TransactionAction/DynamicText 无直接编译诊断，剩7事务文件阻断。04B-3静态差异核验，CI PENDING，设备 NOT_RUN，不核销。

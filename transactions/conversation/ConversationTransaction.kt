@@ -3,10 +3,13 @@ package com.freedom.transactions.conversation
 import android.os.Looper
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.conversation.api.ConversationScope
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.gesture.api.GestureApi
 import com.freedom.message.api.*
 import com.freedom.runtime.api.*
 import com.freedom.transactions.message.*
@@ -47,7 +50,7 @@ class ConversationEntry(
         val imageThreshold: Int,
         val interceptionThreshold: Int,
         val imageResourceCount: Int,
-        val readImageStatus: (PageSnapshot, OperationAuthorization, ScreenBounds, Boolean) -> MessageParser.ImageStatus
+        val readImageStatus: (PageSnapshot, ScreenBounds, Boolean, () -> Boolean) -> MessageParser.ImageStatus
     ) {
         init {
             require(imageThreshold >= 0 && interceptionThreshold >= 0 && imageResourceCount >= 0)
@@ -179,13 +182,15 @@ interface ConversationTransaction : RuntimeTransaction {
 
 fun createConversationTransaction(
     runtime: PublicRuntime,
+    accessibility: AccessibilityClient,
+    gestureTool: GestureApi,
     selected: ConversationEntry,
     request: MessageRequest,
     createMessage: (MessageTarget) -> MessageTransaction,
     followUps: ConversationEntry.FollowUps? = null,
     createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
-): ConversationTransaction = ConversationTransactionImpl(runtime, selected, request, createMessage, createDetail, followUps)
+): ConversationTransaction = ConversationTransactionImpl(runtime, accessibility, gestureTool, selected, request, createMessage, createDetail, followUps)
 
 internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }
 
@@ -201,6 +206,8 @@ internal fun nextPrivateFollowUp(progress: PrivateReplyFollowUps.Progress, image
 
 internal class ConversationTransactionImpl(
     private val runtime: PublicRuntime,
+    private val accessibility: AccessibilityClient,
+    private val gestureTool: GestureApi,
     private val selected: ConversationEntry,
     private val request: MessageRequest,
     private val createMessage: (MessageTarget) -> MessageTransaction,
@@ -211,10 +218,11 @@ internal class ConversationTransactionImpl(
     override val needsPageText = true
 
 
-    private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val nav = Navigation(accessibility, actionConsumer)
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
+    private fun active(auth: ChildAuthorization) =
+        !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
     private val busy = AtomicBoolean(false)
     private val entry = ActionStep()
@@ -255,9 +263,9 @@ internal class ConversationTransactionImpl(
     ): ConversationResult? {
         if (final == null && (contactId == null || profileAuth != null)) {
             if (profile == null) {
-                val page = nav.readExistingOrFresh(auth, source) ?: return retry("SOURCE_NOT_CONFIRMED")
+                val page = nav.readExistingOrFresh({ active(auth) }, accept = source) ?: return retry("SOURCE_NOT_CONFIRMED")
                 val child = ProfileTransaction(
-                    runtime, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail
+                    runtime, accessibility, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail
                 )
                 val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
                     contactId = child.resultFor(owner)
@@ -270,7 +278,7 @@ internal class ConversationTransactionImpl(
             val child = checkNotNull(profile)
             val owner = checkNotNull(profileAuth)
             val result = child.execute(owner)
-            if (!result.returnedToParent || !nav.active(auth)) return retry("PROFILE_" + result.outcome.name)
+            if (!result.returnedToParent || !active(auth)) return retry("PROFILE_" + result.outcome.name)
             profileAuth = null
             profile = null
             val captured = contactId
@@ -318,13 +326,13 @@ internal class ConversationTransactionImpl(
                     config.imageResourceCount != 1)
                     return ConversationResult(ConversationOutcome.FAILED, "IMAGE_RESOURCE_COUNT_UNAVAILABLE")
                 val parentPage: (PageSnapshot) -> Boolean = { sameChat(it) != null }
-                val page = nav.readExistingOrFresh(auth, parentPage)
+                val page = nav.readExistingOrFresh({ active(auth) }, accept = parentPage)
                     ?: return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_SOURCE_UNCONFIRMED")
                 val child: RuntimeTransaction = when (action) {
-                    PrivateFollowUpAction.IMAGE -> ImageSendTransaction(runtime, config.readImageStatus,
+                    PrivateFollowUpAction.IMAGE -> ImageSendTransaction(runtime, accessibility, gestureTool, config.readImageStatus,
                         progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
                         { config.data.releasePrivateImage(scope, it) }, parentPage)
-                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(runtime, parentPage)
+                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(runtime, accessibility, gestureTool, parentPage)
                 }
                 val granted = runtime.authorizeChild(auth, page.version, child) { _, result ->
                     followUpReceipt = result
@@ -343,7 +351,7 @@ internal class ConversationTransactionImpl(
                 }
             }
             val receipt = followUpReceipt ?: return retry("FOLLOW_UP_IN_PROGRESS")
-            if (!nav.active(auth)) return retry("FOLLOW_UP_HANDOFF_PENDING")
+            if (!active(auth)) return retry("FOLLOW_UP_HANDOFF_PENDING")
             if (receipt.status != ChildResult.Status.COMPLETED) {
                 followUpChild = null
                 followUpAuth = null
@@ -389,21 +397,21 @@ internal class ConversationTransactionImpl(
             if (authorization != null && authorization !== auth)
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_CHANGED")
             authorization = auth
-            if (profileAuth == null && messageAuth == null && followUpAuth == null && !nav.active(auth))
+            if (profileAuth == null && messageAuth == null && followUpAuth == null && !active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
             if (selected.captureListAvatar) {
                 captureIdentity(auth, selected.sourceMatches, selected::avatarBounds)?.let { return it }
             }
             if (final == null && chatWindow == null) {
                 if (!entry.submitted) {
-                    val page = nav.readExistingOrFresh(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
+                    val page = nav.readExistingOrFresh({ active(auth) }, accept = selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
                     val tree = PageTree.read(page, requireText = false) ?: return retry("SOURCE_INCOMPLETE")
                     val region = selected.entryBounds(page, tree)
                     if (region == null) {
                         runtime.reportPageFact(auth, "SELECTED_ROW_NOT_ACTIONABLE", RuntimeFactNature.NORMAL)
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else {
-                        val status = actionConsumer.tap(auth, page, region, entry) { fresh ->
+                        val status = actionConsumer.tap({ active(auth) }, page, region, entry) { fresh ->
                             if (selected.sourceMatches(fresh))
                                 PageTree.read(fresh, requireText = false)?.let { selected.entryBounds(fresh, it) }
                             else null
@@ -414,7 +422,7 @@ internal class ConversationTransactionImpl(
                 if (final == null) {
                     // Receipt status is not the destination. A verified unchanged source
                     // hands back a deferred visit instead of reserving a child forever.
-                    val page = nav.settledTransition(auth, selected.sourceMatches) { sameChat(it) != null }
+                    val page = nav.settledTransition({ active(auth) }, selected.sourceMatches) { sameChat(it) != null }
                         ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
                     actionConsumer.retire(entry)
                     if (selected.sourceMatches(page)) {
@@ -456,7 +464,7 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && (messageResult == null || messageAuth != null)) {
                 if (message == null) {
-                    val page = nav.confirmed(auth) { sameChat(it)?.atLatest == true }
+                    val page = nav.confirmed({ active(auth) }) { sameChat(it)?.atLatest == true }
                     if (page == null) {
                         final = retry("LATEST_POSITION_UNCONFIRMED")
                     } else {
@@ -490,7 +498,7 @@ internal class ConversationTransactionImpl(
                     val owner = checkNotNull(messageAuth)
                     // A failed handoff must not run message generation or send a second time.
                     val result = child.execute(owner, messageRequest)
-                    if (!result.returnedToParent || !nav.active(auth)) return retry("MESSAGE_HANDOFF_PENDING")
+                    if (!result.returnedToParent || !active(auth)) return retry("MESSAGE_HANDOFF_PENDING")
                     messageAuth = null
                 }
             }
@@ -529,19 +537,19 @@ internal class ConversationTransactionImpl(
                 return outcome
             }
             if (followUpReceipt?.returnedToParent == false &&
-                nav.confirmed(auth) { sameChat(it) != null || selected.sourceMatches(it) } == null) {
+                nav.confirmed({ active(auth) }) { sameChat(it) != null || selected.sourceMatches(it) } == null) {
                 val result = ChildResult(status, false, outcome.reason)
                 unreturnedFinal = result
                 runtime.completeChild(auth, pageOrNull(runtime.requestPage(auth, PageDemand.Existing))?.version ?: 0L, result)
                 return outcome
             }
-            val returned = nav.returnToComponent(auth, back, { sameChat(it) != null }, selected.sourceMatches,
+            val returned = nav.returnToComponent({ active(auth) }, back, { sameChat(it) != null }, selected.sourceMatches,
                 { _, tree -> chatBackControl(tree) },
                 { fresh -> PageTree.read(fresh, requireText = false)?.let(::chatBackControl) })
                 ?: run {
                     // Only this private follow-up contract uses the deferred non-returned exit.
                     // The shared greeting flow retains its existing return policy.
-                    if (followUps != null && nav.active(auth)) {
+                    if (followUps != null && active(auth)) {
                         val result = ChildResult(if (status == ChildResult.Status.COMPLETED)
                             ChildResult.Status.UNKNOWN else status, false, "CONVERSATION_RETURN_UNCONFIRMED")
                         unreturnedFinal = result
@@ -557,7 +565,7 @@ internal class ConversationTransactionImpl(
             Thread.currentThread().interrupt()
             return ConversationResult(ConversationOutcome.CANCELLED, "INTERRUPTED")
         } catch (e: ConversationDataException) {
-            if (followUps != null && nav.active(auth)) {
+            if (followUps != null && active(auth)) {
                 val failed = ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_DATA_" + e.code.name)
                 final = failed
                 followUpChild = null

@@ -1,8 +1,11 @@
 package com.freedom.transactions.conversation
 
 import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.gesture.api.GestureApi
 import com.freedom.message.api.MessageParser
 import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.runtime.api.*
@@ -16,7 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** A single configured Freedom image, authorized by the conversation parent. */
 internal class ImageSendTransaction(
     private val runtime: PublicRuntime,
-    private val readImageStatus: (PageSnapshot, OperationAuthorization, ScreenBounds, Boolean) -> MessageParser.ImageStatus,
+    private val accessibility: AccessibilityClient,
+    private val gestureTool: GestureApi,
+    private val readImageStatus: (PageSnapshot, ScreenBounds, Boolean, () -> Boolean) -> MessageParser.ImageStatus,
     private val restoredCheckpoint: String?,
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
@@ -24,8 +29,8 @@ internal class ImageSendTransaction(
 ) : RuntimeTransaction {
     override val id = UUID.randomUUID().toString()
     override val needsPageText = true
-    private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer)
+    private val actionConsumer = TransactionAction(accessibility, gestureTool)
+    private val nav = Navigation(accessibility, actionConsumer)
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, DIRECTORY, FREEDOM, SELECT, SEND, VERIFY, RETRY_OPEN, RETRY_CONFIRM, DONE }
     @Volatile private var stage = if (restoredCheckpoint == null) Stage.OPEN else Stage.VERIFY
@@ -43,7 +48,8 @@ internal class ImageSendTransaction(
     private var returned: ChildResult? = null
     private var terminal: ChildResult? = null
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
+    private fun active(auth: ChildAuthorization) =
+        !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
     private fun directory(page: PageSnapshot) = albumWindow?.let {
         if (page.window.windowId != it) ImageAlbumPage.directory(page) else null
@@ -98,12 +104,12 @@ internal class ImageSendTransaction(
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(auth: ChildAuthorization, reason: String,
                                   status: ChildResult.Status = ChildResult.Status.UNKNOWN): ChildResult {
-        val page = nav.confirmed(auth, accept = ::original)
+        val page = nav.confirmed({ active(auth) }, accept = ::original)
         return handBack(auth, page, ChildResult(status, page != null, reason))
     }
 
     private fun resumeHandoff(auth: ChildAuthorization, result: ChildResult): ChildResult {
-        val page = if (result.returnedToParent) nav.confirmed(auth, accept = ::original) else null
+        val page = if (result.returnedToParent) nav.confirmed({ active(auth) }, accept = ::original) else null
         val actual = if (result.returnedToParent && page == null)
             ChildResult(if (result.status == ChildResult.Status.COMPLETED) ChildResult.Status.UNKNOWN else result.status,
                 false, result.reason) else result
@@ -119,12 +125,12 @@ internal class ImageSendTransaction(
     private fun move(auth: ChildAuthorization, locate: (PageSnapshot) -> ScreenBounds?,
                      arrived: (PageSnapshot) -> Boolean): PageSnapshot? {
         val source: (PageSnapshot) -> Boolean = { locate(it) != null && !arrived(it) }
-        if (step.submitted) return nav.settledTransition(auth, source, arrived)
-        val page = nav.readExistingOrFresh(auth, source) ?: return null
+        if (step.submitted) return nav.settledTransition({ active(auth) }, source, arrived)
+        val page = nav.readExistingOrFresh({ active(auth) }, accept = source) ?: return null
         val target = locate(page) ?: return null
-        if (actionConsumer.tap(auth, page, target, step) { p -> if (source(p)) locate(p) else null } ==
+        if (actionConsumer.tap({ active(auth) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        return nav.settledTransition(auth, source, arrived)
+        return nav.settledTransition({ active(auth) }, source, arrived)
     }
 
     /** Stable unchanged source is not permission to replay the same forward action.
@@ -139,20 +145,20 @@ internal class ImageSendTransaction(
     private fun recoverBeforeSend(auth: ChildAuthorization) {
         if (stage !in setOf(Stage.DIRECTORY, Stage.FREEDOM, Stage.SELECT, Stage.SEND) ||
             stage == Stage.SEND && (step.submitted || checkpoint != null)) return
-        val page = pageOrNull(runtime.requestPage(auth, PageDemand.Existing)) ?: return
-        if (original(page) && nav.confirmed(auth, page, ::original) != null) {
+        val page = nav.readCurrentOnce { active(auth) } ?: return
+        if (original(page) && nav.confirmed({ active(auth) }, page, ::original) != null) {
             albumWindow = null
             baseline = null // No send was reserved; the next attempt uses the actual new tail.
             selectionRetried = false
             next(Stage.OPEN)
         } else if (stage == Stage.FREEDOM && page.window.windowId == albumWindow &&
             !ImageAlbumPage.freedom(page) && ImageAlbumPage.selector(page) != null &&
-            nav.confirmed(auth, page) { it.window.windowId == albumWindow &&
+            nav.confirmed({ active(auth) }, page) { it.window.windowId == albumWindow &&
                 !ImageAlbumPage.freedom(it) && ImageAlbumPage.selector(it) != null } != null) {
             next(Stage.DIRECTORY)
         } else if (stage == Stage.SEND && page.window.windowId == albumWindow &&
             ImageAlbumPage.select(page, true) != null &&
-            nav.confirmed(auth, page) { it.window.windowId == albumWindow && ImageAlbumPage.select(it, true) != null } != null) {
+            nav.confirmed({ active(auth) }, page) { it.window.windowId == albumWindow && ImageAlbumPage.select(it, true) != null } != null) {
             selectionRetried = true
             next(Stage.SELECT)
         }
@@ -165,7 +171,7 @@ internal class ImageSendTransaction(
             if (owner != null && owner !== auth)
                 return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_CHANGED")
             returned?.let { return it }
-            if (!nav.active(auth)) return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_REVOKED")
+            if (!active(auth)) return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_REVOKED")
             owner = auth
             terminal?.let { return resumeHandoff(auth, it) }
             // A prior failed release or failed reservation occurred before any possible
@@ -177,10 +183,10 @@ internal class ImageSendTransaction(
                 when (stage) {
                     Stage.OPEN -> {
                         if (baseline == null || !step.submitted) {
-                            val page = nav.readExistingOrFresh(auth, ::original) ?: return finishUnavailable(auth, "CHAT_UNCONFIRMED")
+                            val page = nav.readExistingOrFresh({ active(auth) }, accept = ::original) ?: return finishUnavailable(auth, "CHAT_UNCONFIRMED")
                             baseline = ImageSendEvidence.baseline(page)
                             if (baseline == null || ImageAlbumPage.entry(page) == null) {
-                                val fresh = nav.confirmed(auth, page, ::original) ?: return finishUnavailable(auth, "CHAT_UNCONFIRMED")
+                                val fresh = nav.confirmed({ active(auth) }, page, ::original) ?: return finishUnavailable(auth, "CHAT_UNCONFIRMED")
                                 baseline = ImageSendEvidence.baseline(fresh)
                                 val reason = when {
                                     baseline == null -> "IMAGE_BASELINE_UNAVAILABLE"
@@ -227,13 +233,13 @@ internal class ImageSendTransaction(
                             val locate: (PageSnapshot) -> ScreenBounds? = {
                                 if (it.window.windowId == albumWindow) ImageAlbumPage.send(it) else null
                             }
-                            val page = nav.read(auth) { locate(it) != null } ?: return finishUnavailable(auth, "SEND_TARGET_UNCONFIRMED")
+                            val page = nav.read({ active(auth) }) { locate(it) != null } ?: return finishUnavailable(auth, "SEND_TARGET_UNCONFIRMED")
                             val target = locate(page) ?: return finishUnavailable(auth, "SEND_TARGET_UNCONFIRMED")
                             // Write ahead once at the irreversible send boundary; no old action is replayed.
                             val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
                                 .also { checkpoint = it }
                             if (!reserveImage(saved)) return finishUnavailable(auth, "IMAGE_RESERVATION_UNCONFIRMED", ChildResult.Status.FAILED)
-                            if (actionConsumer.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) {
+                            if (actionConsumer.tap({ active(auth) }, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) {
                                 if (!releaseKnownNonDispatch()) return finishUnavailable(auth, "IMAGE_RESERVATION_UNCONFIRMED", ChildResult.Status.FAILED)
                                 return finishUnavailable(auth, "SEND_NOT_DISPATCHED", ChildResult.Status.FAILED)
                             }
@@ -257,7 +263,7 @@ internal class ImageSendTransaction(
                             next(Stage.SEND)
                             return finishUnavailable(auth, "SEND_NOT_DISPATCHED", ChildResult.Status.FAILED)
                         }
-                        val page = nav.read(auth, ::original) ?: return finishUnavailable(auth, "IMAGE_RETURN_UNCONFIRMED")
+                        val page = nav.read({ active(auth) }, ::original) ?: return finishUnavailable(auth, "IMAGE_RETURN_UNCONFIRMED")
                         val evidence = proof(page) ?: return handBackUnknown(auth, page)
                         when (evidence.status) {
                             ImageSendEvidence.Status.SUCCESS -> next(Stage.DONE)
@@ -274,9 +280,9 @@ internal class ImageSendTransaction(
                             }
                             ImageSendEvidence.Status.UNKNOWN -> {
                                 // The historical crop classifier only promotes positive success here.
-                                val visual = readImageStatus(page, auth, evidence.bounds, evidence.clickable)
+                                val visual = readImageStatus(page, evidence.bounds, evidence.clickable) { active(auth) && page.isCurrent(accessibility.status()) }
                                 if (visual != MessageParser.ImageStatus.SUCCESS) return handBackUnknown(auth, page)
-                                val fresh = nav.read(auth, ::original) ?: return finishUnavailable(auth, "IMAGE_RESULT_UNKNOWN")
+                                val fresh = nav.read({ active(auth) }, ::original) ?: return finishUnavailable(auth, "IMAGE_RESULT_UNKNOWN")
                                 if (proof(fresh) != evidence) return handBackUnknown(auth, fresh)
                                 next(Stage.DONE)
                             }
@@ -284,7 +290,7 @@ internal class ImageSendTransaction(
                     }
                     Stage.RETRY_OPEN -> {
                         if (step.submitted) {
-                            val settled = nav.settledTransition(auth, ::original) {
+                            val settled = nav.settledTransition({ active(auth) }, ::original) {
                                 ImageSendEvidence.retryConfirm(it) != null
                             } ?: return finishUnavailable(auth, "RETRY_DIALOG_UNCONFIRMED")
                             if (original(settled)) {
@@ -300,13 +306,13 @@ internal class ImageSendTransaction(
                                 if (ImageSendEvidence.offline(p)) null else proof(p)
                                     ?.takeIf { it.status == ImageSendEvidence.Status.FAILED }?.bounds
                             }
-                            val page = nav.read(auth, ::original) ?: return finishUnavailable(auth, "RETRY_TARGET_UNCONFIRMED")
+                            val page = nav.read({ active(auth) }, ::original) ?: return finishUnavailable(auth, "RETRY_TARGET_UNCONFIRMED")
                             if (proof(page)?.status == ImageSendEvidence.Status.SUCCESS) {
                                 next(Stage.DONE)
                             } else {
                                 val target = locate(page) ?: return handBackUnknown(auth, page,
                                     if (ImageSendEvidence.offline(page)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
-                                if (actionConsumer.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
+                                if (actionConsumer.tap({ active(auth) }, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                                     return finishUnavailable(auth, "RETRY_NOT_DISPATCHED")
                             }
                         }
@@ -316,13 +322,13 @@ internal class ImageSendTransaction(
                             if (it.window.windowId == retryWindow) ImageSendEvidence.retryConfirm(it) else null
                         }
                         if (!step.submitted) {
-                            val page = nav.read(auth) { locate(it) != null } ?: return finishUnavailable(auth, "RETRY_CONFIRM_UNCONFIRMED")
+                            val page = nav.read({ active(auth) }) { locate(it) != null } ?: return finishUnavailable(auth, "RETRY_CONFIRM_UNCONFIRMED")
                             val target = locate(page) ?: return finishUnavailable(auth, "RETRY_CONFIRM_UNCONFIRMED")
-                            if (actionConsumer.tap(auth, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
+                            if (actionConsumer.tap({ active(auth) }, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                                 return finishUnavailable(auth, "RETRY_CONFIRM_NOT_DISPATCHED")
                         }
                         // An unchanged modal is not permission to repeat confirmation.
-                        val settled = nav.settledTransition(auth, { locate(it) != null }, ::original)
+                        val settled = nav.settledTransition({ active(auth) }, { locate(it) != null }, ::original)
                             ?: return finishUnavailable(auth, "RETRY_RESULT_UNCONFIRMED")
                         if (original(settled)) {
                             retryWindow = null
@@ -333,7 +339,7 @@ internal class ImageSendTransaction(
                         }
                     }
                     Stage.DONE -> {
-                        val page = nav.read(auth, ::original) ?: return finishUnavailable(auth, "IMAGE_RETURN_UNCONFIRMED")
+                        val page = nav.read({ active(auth) }, ::original) ?: return finishUnavailable(auth, "IMAGE_RETURN_UNCONFIRMED")
                         return handBack(auth, page, ChildResult(ChildResult.Status.COMPLETED, true, "IMAGE_SENT_RETURNED"))
                     }
                 }
