@@ -659,24 +659,16 @@ internal class DynamicReadingTransaction(
                        existing: AccessibilityNodeInfo? = null): Long? {
         retireAuxiliary()
         if (!active(live)) return null
-        // Reuse only the independent parent confirmation from this invocation.
-        // The return classifier and close locator consume the same exact sample.
-        // This projection is local to this invocation, not retained across visits.
-        data class ReturnEvidence(val page: AccessibilityNodeInfo, val side: Boolean?, val close: Rect?)
-        var prepared: ReturnEvidence? = null
-        fun evidence(page: AccessibilityNodeInfo): ReturnEvidence {
-            prepared?.takeIf { it.page === page }?.let { return it }
-            val result = if (sourceMatches(page)) ReturnEvidence(page, true, null)
-            else {
-                val surface = DynamicReadingPage.read(page)?.takeIf(::owns)
-                ReturnEvidence(page, if (surface != null) false else null, surface?.close)
-            }
-            prepared = result
-            return result
-        }
+        // The navigation owner may release a root between its two observations.
+        // Never retain that native object as a key for later return decisions.
         val page = confirmedParent ?: nav.returnToComponent({ active(live) }, back,
-            side = { evidence(it).side },
-            control = { evidence(it).close }, existing = existing).owned() ?: return null
+            side = { fresh ->
+                if (sourceMatches(fresh)) true
+                else if (DynamicReadingPage.read(fresh)?.let(::owns) == true) false
+                else null
+            },
+            control = { fresh -> DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close },
+            existing = existing).owned() ?: return null
         if (activeBounds(page) == null) return null
         val reason = failureReason ?: unconfirmedReason
         val status = when {

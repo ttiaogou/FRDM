@@ -415,18 +415,29 @@ internal class MessageTransactionImpl(
     private fun active(live: () -> Boolean) =
         !Thread.currentThread().isInterrupted && live() && target.scope == scope
 
-    private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    // Only the current synchronous decision owns a root. Older Frame values
+    // contribute detached alignment and OCR evidence, never another node read.
+    private var currentRoot: AccessibilityNodeInfo? = null
+
+    @Suppress("DEPRECATION")
+    private fun releaseRoot() {
+        val root = currentRoot
+        currentRoot = null
+        root?.recycle()
+    }
 
     @Suppress("DEPRECATION")
     private fun readRoot(live: () -> Boolean): AccessibilityNodeInfo? {
+        releaseRoot()
         if (!active(live)) return null
         val root = service.rootInActiveWindow ?: return null
-        if (!pageCurrent(live, root)) {
-            root.recycle()
-            return null
-        }
-        roots.add(root)
-        return root
+        var retained = false
+        try {
+            if (!pageCurrent(live, root)) return null
+            currentRoot = root
+            retained = true
+            return root
+        } finally { if (!retained) root.recycle() }
     }
 
     @Suppress("DEPRECATION")
@@ -661,6 +672,7 @@ internal class MessageTransactionImpl(
                 return Frame(current, evidence, observed, currentRange)
             }
             fact?.invoke(rejection, number, page, null)
+            releaseRoot()
             if (attempt < 2) pause()
         }
         return null
@@ -682,7 +694,7 @@ internal class MessageTransactionImpl(
         if (!running.compareAndSet(false, true)) return MessageResult(MessageOutcome.IN_PROGRESS, "INVOCATION_BUSY")
         completed?.let { saved ->
             return try { confirmReturn(live, saved, entryFact).also { completed = it } }
-            finally { roots.forEach { it.recycle() }; roots.clear(); running.set(false) }
+            finally { releaseRoot(); running.set(false) }
         }
         if (!active(live)) {
             running.set(false)
@@ -864,6 +876,8 @@ internal class MessageTransactionImpl(
                     claim = owner
                     draftProjection = data.draftBasis(scope, taskId, initial.baseline)
                         ?: return@execution failKnown("CONTEXT_NOT_CURRENT")
+                    // Generation consumes only detached conversation context.
+                    releaseRoot()
                     var generation: ReplyTask.Generation? = null
                     val draft = when (mode) {
                         is MessageMode.Fixed -> listOf(mode.text)
@@ -1096,8 +1110,7 @@ internal class MessageTransactionImpl(
             completed = result
             return confirmReturn(live, result, entryFact).also { completed = it }
         } finally {
-            roots.forEach { it.recycle() }
-            roots.clear()
+            releaseRoot()
             running.set(false)
         }
     }

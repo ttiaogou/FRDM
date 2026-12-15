@@ -39,9 +39,12 @@ internal class PersonalFeed(
     companion object {
         private fun source(page: AccessibilityNodeInfo): ProfileSurface? {
             val surface = profileShell(page) ?: return null
-            if (profileTabSelection(surface) == true) return surface
-            surface.close()
-            return null
+            var retained = false
+            try {
+                if (profileTabSelection(surface) != true) return null
+                retained = true
+                return surface
+            } finally { if (!retained) surface.close() }
         }
 
         fun matches(page: AccessibilityNodeInfo): Boolean = source(page)?.use { true } == true
@@ -172,9 +175,12 @@ internal class PersonalDynamicTransaction(
     // An unknown selection is neither a return nor a source.
     private fun parentSurface(page: AccessibilityNodeInfo): ProfileSurface? {
         val surface = scopedSurface(page) ?: return null
-        if (profileTabSelection(surface) == false && origin(surface)) return surface
-        surface.close()
-        return null
+        var retained = false
+        try {
+            if (profileTabSelection(surface) != false || !origin(surface)) return null
+            retained = true
+            return surface
+        } finally { if (!retained) surface.close() }
     }
 
     private fun parentMatches(page: AccessibilityNodeInfo): Boolean = parentSurface(page)?.use { true } == true

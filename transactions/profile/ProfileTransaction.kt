@@ -140,7 +140,7 @@ internal fun profileSurface(page: AccessibilityNodeInfo): ProfileSurface? {
 internal fun profileSurface(surface: ProfileSurface): ProfileSurface? {
     val selected = surface.tree.find("tv_tab_title")?.filter { e ->
         e.visible() && (e.node.isSelected || e.parents.any {
-            it.className?.substringAfterLast('.')?.endsWith("Tab") == true && it.isSelected
+            it.className?.toString()?.substringAfterLast('.')?.endsWith("Tab") == true && it.isSelected
         })
     } ?: return null
     if (selected.any { !it.textAvailable() || it.label().startsWith("动态") }) return null
@@ -197,7 +197,7 @@ internal fun profileId(surface: ProfileSurface): IdRead? {
                 candidates += (values(sibling) ?: return null).filter(idValue::matches)
         }
         if (entry.id == "name" && entry.kind == "TextView" &&
-            parent.className?.substringAfterLast('.') == "LinearLayout" &&
+            parent.className?.toString()?.substringAfterLast('.') == "LinearLayout" &&
             parent.isClickable && parent.isLongClickable && actual.any(numeric::matches)) {
             val siblings = surface.children(parentEntry) ?: return null
             if (siblings.any { it.node != node && it.node.isVisibleToUser &&
