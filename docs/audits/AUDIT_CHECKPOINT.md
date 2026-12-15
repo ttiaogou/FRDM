@@ -1,14 +1,83 @@
 # Main 检查点
 
-## 独立去中心化｜06B 收到的招呼直接闭环接线（源码候选，未验收）
+## 独立去中心化｜A：全仓接口依赖审计与剩余施工冻结（静态基线）
 
-- 06A基线 `f54989ca7cad3f299140634d558c59009f564f1c`，CI49436129487 FAILURE；私聊生产编译78→0，动作越界与消息测试readPage错误已越过，架构现在阻断自主动态旧runtime。其余业务生产诊断344（招呼107、自主动态116、附近121）；私聊测试57及公共事务测试366仍待迁移。
-- 06B 招呼自身轮次、实际无障碍事实、手势直接请求/回执/排空、会话直接结果；删除中央交接、授权和结果代理。持久轮次关闭值COMPLETE/DEFERRED、配置快照、原筛选、无发送不计数、已完成发送CAS、联系人去重计数、真实返回后关闭契约保持；公共返回组件只有实际排空及目的页确认才返回事实，停止取消该局部请求。尚未完成独立工作线程/事件和全局启停接线，旧测试夹具待10迁移。责任源回调待09；CI PENDING，设备 NOT_RUN，不核销。
+- 授权分支：audit/runtime-direct-decoupling-20261214；审计基线：c0e59a04134e250feba4266aaac635f84554c29a。读取 AGENTS.md 及适用治理资料。生产文件未改；仅更新本检查点和现有审计台账。前 06A/06B 过程证据可由固定基线原检查点追溯。
+- 文件树完整、未截断：264 个 tracked blob，17 个 Gradle 模块，42 条直接项目依赖，128 个生产 Kotlin/Java 文件逐文件读取并提取接口、导入和调用证据；26 个 Kotlin 测试文件逐文件读取，3 个 Python 测试文件、verify.py、4 个专项退役脚本及相关 Gradle、Manifest/AIDL 核对。全仓静态覆盖不等于每条运行路径或每条测试断言的等效性已经证明。
+- 既有 CI 49436866611 FAILURE：Group1 首个失败为 DynamicBrowsingBusiness 旧 runtime.api.ActionResult 依赖；Group2–3 失败，生产明确诊断 237（动态116、附近121）；私聊、招呼、公共事务生产编译已过；测试明确诊断 566（私聊57、招呼143、动态阅读99、公共事务267）。App 未进入实际编译，其他后继错误不得估为零；后续 CodeQL/构建/发布未执行。A 不将此次失败当作完整问题全集。
 
-## 独立去中心化｜06A 私聊业务直接闭环接线（源码候选，未验收）
+### A1 正向与反向接口闭合矩阵
 
-- 05E 基线 `75496bae8fb4bc25c5e56c7d7390c6bb26db4097`，CI49435286245 FAILURE：transactions:compileDebugKotlin 成功；四主业务直接编译诊断私聊78、招呼107、自主动态116、附近121；公共事务测试367（动态99、消息1、公共267）。架构失败Action consumer dependency bypass：采样缺失分类由PageTree移动至原ReadRejection成员，原分类完全不变，页面/导航/动作消费同一事实，不放宽门禁；消息测试原平台夹具补readPage接口，未使用路径显式失败，脚本样本保持原断言。
-- 06A 私聊移除旧运行层、租约/中央授权/回执代理；自身入口、轮次、直接无障碍事实、现有手势请求与实际排空/结果页面、会话直接结果及原数据契约。原未读边界/下到上遍历、历史补查及清理规则不改；实际停止取消局部请求，未知不冒充返回。现有步骤函数供业务独立工作线程消费，07/08仍须完成自主事件/首样本、启停及局部时限接线；观测回调待09装配。原私聊测试夹具待等效迁移，旧其他业务及App未接通。CI PENDING，设备 NOT_RUN，不核销。
+| 责任源 / 接口 | 实际消费者或旧调用位置 | 静态裁决 / 施工边界 |
+|---|---|---|
+| accessibility/api/AccessibilityTypes.kt:406–448；service/FreedomAccessibilityService.kt:253–268,394–429；event/AccessibilityEventDispatcher.kt；query/ReadBudget.kt | 四主业务、七公共事务的事实读取及 TextInput、MessageParser/OCR；App 旧注册入口 | status/subscribe/readPage/validateActionWindow/accessEditor/captureWindow 均是现有能力，业务不得再造节点供应中心。四业务尚无生产订阅。事件有界、允许丢弃，查询观察通道单物理占用、另有动作通道；首次有效事实、事件更新、断线重订阅、实际当前性、未知与 BUSY 需闭合。并发重复采集/饥饿是待反证风险，不能靠统一轮询或父事务供节点。 |
+| gesture/execution/GestureEngine.kt:45–57,136–150,235–345；现有 GestureApi/Listener | transactions/action/TransactionAction.kt:72–124,183–191；Navigation.kt:221–258,289–295；私聊458–520、招呼349–415；动态/附近旧动作调用 | 请求接收≠已派发≠结果≠物理排空。现有物理通道串行保留。TransactionAction 结果先清 pending、实际 drain 后到，submit 只检查 pending 未检查 undrained，clearReturnCheckpoint 可先重置；公共导航局部存在提前重试/预留风险。私聊、招呼重复目标及实际窗口校验；下一批统一复用现有最小动作能力，调用者拥有自己的 locator、检查点和结果，不能重建动作管理器或复制第三、第四份校验。 |
+| MessageTransaction、ConversationTransaction、ProfileVisitTransaction、PersonalDynamicTransaction、DynamicReadingTransaction、ImageSendTransaction、InterceptionTransaction | 父事务与四主业务的实际 execute/Step/Result 消费；App 工厂 | 正向有直接结果，反向存在终态不闭合及返回歧义。详 A2；统一纠正实际语义而非创造一个通用运行结果层。 |
+| input/api/TextInput；message/api/MessageParser；message/momo/MessageVisualOcr；AI；conversation 数据；reading；OCR IPC | 消息/会话/动态事务及 App 的装配 | 现有输入取消、编辑结果、消息未知发送票据、持久历史及 CAS、纯阅读预算、OCR 识别/管理和独立插件契约保留；无必要重写底层能力。OCR 插件自己的 runtime 包是独立实现，不能按名字删除。 |
+| private-messages/main/PrivateMessagesBusiness.kt；received-greetings/main/ReceivedGreetingsBusiness.kt | App 工厂及各自会话调用 | 生产候选已改为直接依赖；真实事件驱动、终止、用户生命周期、结果归因尚未闭合；独立业务规则及数据状态保留。 |
+| dynamic-browsing/main/DynamicBrowsingBusiness.kt:43–269；DynamicFeed.kt | App、动态详情、导航、手势 | 旧运行层调用仍在；保留120–300秒计划、1800/1000ms读取槽、包含子事务的主计划计时；实际子结果/返回及退出闭合。 |
+| nearby-browse/main/NearbyBrowseBusiness.kt:25–265；NearbyPage.kt | App、资料访问、手势、结束导航 | 旧运行层调用仍在；保留600–800秒预算、广告单次尝试、滑动/资料策略。退出依赖旧提交接口，必须确认实际中间页/目的页及排空，另见 A2 双业务页面冲突。 |
+| app/src/main/java/com/freedom/FreedomApplication.kt:89–150,233,279,313–364；HomePage.kt:79,499–532；FloatingWindowService.kt:212–217,502–606 | 四业务、七事务、TextInput、真实服务 gestureHost、用户按钮、浮窗、观测 | App 仍持旧 runtimeImpl、register、RuntimeFact；须一次性迁移所有构造和实际使用者，只拥有全局用户会话意图和装配。禁止在 App 逐业务 step、选择业务或串行业务循环；真实服务建立/销毁绑定同一手势实例，保留 launch 失败回滚及浮窗同代次启停语义。 |
+| observation/api/Observation.kt；event/ObservationCodec.kt、ObservationEvent.kt；logging/ObservationPipeline.kt | App 与各真实事实责任源；已有 AI/OCR/input/message/UI 非中央来源、历史记录 | 旧 RuntimeFact 投影、中央生命周期及单 leaf 推导尚存；真实独立来源关联及周期闭合迁移，保留既有延迟验证、脱敏、历史兼容、证据和非阻塞接收。 |
+
+直接旧 com.freedom.runtime 生产引用精确集中在 DynamicBrowsingBusiness.kt、NearbyBrowseBusiness.kt、FreedomApplication.kt；HomePage、FloatingWindowService 为间接启停消费者。禁止将它们的旧接口用别名、代理或兼容中央层复活。42 条直接项目依赖：App 13、私聊4、招呼4、动态5、附近3、公共事务8、input1、message2、OCR1、OCR插件1，其余0。当前无需新增依赖边。
+
+### A2 交叉问题与反证要求（编译通过亦不能核销）
+
+| 编号 | 源码证据与裁决 | 必须验证的结果 |
+|---|---|---|
+| X01 | ReadBudget 单观察通道与独立事件订阅、四业务当前无生产订阅；私聊311–338、招呼421–440有500ms fallback，私聊原30秒完成后重新检查另有原规则。 | 冷启动无事件也能取得事实；实际事件、新鲜事实复用、BUSY/未知、断线重连及停止有明确定义。不得用四路无条件500ms轮询替代事件，也不擅改原局部时间规则；不得建立节点共享调度中心。 |
+| X02 | TransactionAction 先消费结果再收 drain、clearReturnCheckpoint 可先重置；Navigation 221–258局部重试与289–295公开路径 drain 保护不一致。私聊458–520/招呼349–415重复近似动作安全检查。 | 精确请求ID、真实提交状态、取消、回执和排空可区分；未排空不能开启需要前次物理完成的新步骤；提交异常不虚构结果、物理所有权不被上层提前释放。正反向同步全部动作调用者。 |
+| X03 | ProfileVisitTransaction.Result 246–270 completion 将 RETRYABLE 等映射 FAILED，缺少明确的未结束/已结束但未返回区分；ProfileTransaction 431–439、PersonalDynamicTransaction 192–195、ConversationTransaction 293–295及501–503对未返回结果可能一直等待。MessageResult 76–81也需结合实际完成和返回语义核实。 | 对每条真实父子边分别证明进行中、成功、失败、取消、终态未返回、未知发送、实际返回的消费规则；不会因 false 永久卡住或误计成功。不得将结果缓存当新页面事实。 |
+| X04 | DynamicReadingTransaction 131–153取消终态未缓存；ImageSendTransaction 158–161、InterceptionTransaction 105–108 inactive 提前返回，未显式本地退役/终态缓存；Conversation.cancel 391–399级联停止不等于实际 drain。 | 同一任务实例停止后不复活，已发生不可逆动作不重复；仍由实际物理责任源排空，异步晚到回执不影响新实例。MessageTransaction 864–913 未知发送票据保护必须保持。 |
+| X05 | PersonalDynamicTransaction 192、303消费 Step 时未使用 nextDelayMillis；动态主业务与个人动态预算有不同计时职责。Conversation.captureIdentity 287–295的再次读取须核实是否为重复前置。 | 原等待及预算语义不丢失，不重复准入；只有证实非必要检查才退役，实际目标安全不减弱，不增加公共计时调度。 |
+| X06 | 私聊550–591、招呼448–467/500–515：缓存子结果后实际主页面不匹配可能持续等待；私聊只对特定 tab 证据退出。 | 确认离开与不可观察/部分事实严格分离；用户手动切页、子事务返回、停止、断连、正常轮次完成各自闭合；计数及历史进度只按原真实结果更新。 |
+| X07 | NearbyBrowseBusiness 215–255结束流程先进入动态页再底栏双击，步骤以手势 COMPLETED 推进；NearbyPage 96–130 中第二步要求动态页，DynamicFeed 64–103 的独立入口可能同时成立。 | 这是已确认的结构冲突风险，尚未取得真机复现。先证明实际事实可以区分正常入口与结束导航并验证两种执行顺序；若原流程无法区分，不擅改业务规则，提交明确导航方案请求用户决策。不能引入跨业务互锁、静音、优先级、等待令牌、中央交接；不能借手势串行假装业务独立。招呼→私聊、动态→附近的到达证据亦须验证。 |
+| X08 | MessageVisualOcr 117–122新 token 是 message-connection-configuration-page-row，FreedomApplication 636–649仍读取旧4字段并把连接/用户运行代次混淆；MessageTransaction 354–355及DynamicReadingTransaction 426传本地 id，App 622–634 parseRoundScope 仍要求旧3–4段标识。 | 关联格式不一致是明确缺陷。分别保留用户会话代次、连接/配置、实际页面、真实业务轮次、子事务及动作身份；不得猜测缺失字段，不通过当前全局业务反查历史责任。 |
+| X09 | TransactionAction 的 observeWait 尚未接实际生产观察者；GestureListener.onSegmentFact/onReceiptWaitStarted 未接生产消费者；现有私聊/招呼及多个事务 Fact 字段不足。ObservationCodec 241–300、ObservationPipeline 573–625、Observation.submit 265–294、ObservationEvent 526–590保留中央 lifecycle/单 leaf/捕获条件。 | 直接来源实际字段与周期、等待、异常、动作关联完整；不再由中央 ADMISSION/OWNERSHIP_RELEASED/CHILD_AUTHORIZED/CHILD_RESULT_CONSUMED 推导当前任务；保留隐私、预算、导出及历史数据兼容。runtimeHandoff 参数被多个真实非中央源使用，不能机械删除。 |
+
+### A3 测试及检测反向残留全集（静态分类）
+
+现有登记：26 个 Kotlin 测试文件 / 653 个具名用例；3 个 Python 测试文件 / 52 个用例，合计 705。实际文件和登记用例数量核对，逐断言等效性和运行结果留 C/D。下列 7 个文件含真实旧中央类型/导入，合计覆盖150个用例（非指150个全失效）：
+
+| 文件 | 已登记用例 |
+|---|---:|
+| app/src/test/java/com/freedom/RuntimeObservationContractTest.kt | 7 |
+| business/dynamic-browsing/test/DynamicFeedTest.kt | 18 |
+| business/nearby-browse/test/NearbyPageTest.kt | 17 |
+| business/private-messages/test/PrivateMessagesBusinessTest.kt | 28 |
+| business/received-greetings/test/GreetingListTest.kt | 13 |
+| transactions/test/DynamicReadingTest.kt | 41 |
+| transactions/test/PublicTransactionTest.kt | 26 |
+
+另 observation/test/ObservationTest.kt（125）及 app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt（12）含旧 runtime.foundation 来源/语义字符串；应逐断言区分历史兼容与已经退役的中央生命周期假设。9个目标文件共287个登记用例，其余17个文件直接旧名筛查未发现同类引用；全部有效保护继续执行。先前已移出登记的83个旧中央专属用例，须用删除前固定历史基线逐断言裁决：有效保护等效迁移、纯退役机制断言不复活；不能将83与当前705相加冒充当前测试数量。
+
+verify.py 913–923 防止恢复中央运行层的规则保留；1029–1088动作职责/可见性、1280–1308动态依赖、1393–1459 App/UI能力边界按实际新接口核对，1488起的精确42边及真实禁止依赖编译探针保留。test_module_boundaries.py 等原有正式验证规则不得整体放宽；CI 首个断言失败不是检查完成。C 对已有全部检查独立执行/汇总后再执行原正式门禁，不建设永久平行检测系统。
+
+四份退役脚本残留：business/private-messages/verify-retirement.py:34 旧register字符串；docs/tasks/active/nearby-browse/verify-retirement.py:37–39旧调用块；docs/tasks/active/accessibility-unified-entry/verify-retirement.py:49,84旧清理/截断测试；docs/tasks/active/observation-system/verify-retirement.py:26–28,138–180硬绑定已删除runtime文件及补丁。C 依据现行用途和真实删除反证修改仍有效探针或登记历史退役依据，禁止因为脚本失败复活中央代码，禁止无依据删除保护。
+
+### A4 冻结剩余施工清单（按闭环而非报错、文件拆分）
+
+| 批次项 | 施工责任与同步范围 | 完成证据 |
+|---|---|---|
+| B01 | 无障碍实际事实入口与事件；四业务首次事实、订阅、重连、当前性、退出/未知；X01 | 无中央供节点、无新增统一轮询；事件和启动、断连与BUSY反证 |
+| B02 | 现有动作能力最小必要收敛；七事务、公共导航及四业务的提交/真实回执/取消/排空同步；X02 | 每请求物理闭环、复用安全检查、无提前重试或复制守卫；不扩依赖边 |
+| B03 | 七公共事务及父子真实结果合同，消费实际终态、失败/取消/未返回、局部时间；输入/OCR/AI/持久化现有合同；X03–05 | 逐直接父子边正常/异常/停止闭合，无重复发送、无假返回、无复活 |
+| B04 | 私聊、招呼直接入口与结果消费、停止、重连、历史/轮次；X06 | 独立主业务完整流程、原计数与历史规则不变 |
+| B05 | 动态业务去除旧接口、直接详情/手势/导航，原计划及时间 | 自身完整轮次及实际目的页，所有直接调用点一致 |
+| B06 | 附近业务去除旧接口，资料/广告/手势/退出真实结果；X07 | 原策略和独立边界成立；双业务入口冲突反证，无法按原流程区分则显式提交用户裁决，未解决不核销B |
+| B07 | App 实际工具、七事务工厂、四业务独立启停及 UI/浮窗、真实服务生命周期 | 旧runtimeImpl/register/旧启动接口全部退役；App只装配与全局启停，无逐步业务控制 |
+| B08 | 各责任源观测直连，OCR/消息/轮次关联，实际周期/等待/异常及旧中央投影退役；X08–09 | 原有效观测及历史兼容，真实关联不丢失，不成为控制路径 |
+| B09 | B 全部变更接口及正反消费者交叉核对，旧引用/隐式代理/重复能力反向清理 | 同一候选生产树完成，17模块42边不变，禁止按B子项分别推送；不以未编译App作为成功 |
+| C01 | 9个目标测试文件逐断言迁移，83个已退役中央用例历史映射；其余17文件原有效保护 | 有效测试无丢失，原机制不复活，真实新调用链覆盖 |
+| C02 | verify.py、3个Python测试、4个退役脚本按真实职责等效；全部现存检测独立汇总 | 正式门禁不降级，禁止依赖编译探针及实际删除反证 |
+| C03 | 在现有测试归属内补X01–09实际反例，核对登记和报告 | 705为现有保护基线，不以数量相等替代逐断言语义；新测试同步登记 |
+| D01 | 全仓正式 CI/真实编译/全量测试、适用CodeQL及APK构建签名 | 真实运行证据及报告，不能以静态扫描冒充 |
+| D02 | 四业务独立启停和真机完整闭环；删除其他业务反证、手动切页/取消/断连、双业务页面冲突与未知发送、观测核验 | 真实设备证据及用户验收，未验收不得宣称交付或核销 |
+
+**冻结约束**：B01–09 是同一个集中生产闭环施工范围，不是9次远端提交；若施工途中发现新增真实缺口，记录提供者、调用者、证据、影响及必要性，禁止无依据扩展范围。C 保留现有有效防护并同步修改全部测试消费者；D 必须依据实际 CI 和设备。不得复原中央运行层、设置替代调度器、扩大公共职责、引入跨业务控制、通过额外等待弥补接口缺陷或为了通过 CI 恢复已退役机制。
+
+**A 状态**：全仓静态接口扫描与关键调用链交叉审计完成，剩余范围冻结；不宣称逐断言等效、独立检测实际运行、全仓编译、真机语义或无任何其他缺陷已证明。授权 GitHub 远端文件接口可用，未建立本地可运行全量 Gradle 工作区，因此本批不伪造独立门禁或构建证据。现有 CI FAILURE 仍保留；X07为B的决策门槛。A仅治理记录，不核销原 DIRECT-DECOUPLE-01。
 
 ## 独立去中心化｜05E 公共会话自身直接闭环（源码候选，未验收）
 
