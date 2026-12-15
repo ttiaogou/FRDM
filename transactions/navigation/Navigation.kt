@@ -285,5 +285,13 @@ internal class ComponentReturnImpl(accessibility: AccessibilityClient, gesture: 
         destination: (PageSnapshot) -> Boolean,
         existing: PageSnapshot?,
         control: (PageSnapshot) -> ScreenBounds?
-    ): PageSnapshot? = navigation.returnToComponent(current, step, sourceMatches, destination, existing, control)
+    ): PageSnapshot? {
+        if (!current() || Thread.currentThread().isInterrupted) {
+            actionConsumer.retire(step)
+            return null
+        }
+        if (!actionConsumer.isDrained()) return null
+        val arrived = navigation.returnToComponent(current, step, sourceMatches, destination, existing, control)
+        return arrived?.takeIf { actionConsumer.isDrained() }
+    }
 }
