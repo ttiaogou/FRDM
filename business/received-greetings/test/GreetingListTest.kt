@@ -1,13 +1,11 @@
 package com.freedom.business.receivedgreetings
 
-import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.*
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Test
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.conversation.api.VisitRounds
@@ -17,9 +15,12 @@ import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.GestureRequestGuard
+import com.freedom.gesture.api.GestureListener
 import com.freedom.gesture.api.GestureResult
+import com.freedom.transactions.action.TransactionAction
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.runtime.api.*
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationOutcome
 import com.freedom.transactions.conversation.ConversationResult
@@ -30,10 +31,17 @@ import java.lang.reflect.Proxy
 
 class GreetingListTest {
     private val window = ScreenBounds(0, 0, 720, 1600)
-    private fun page(root: NodeSnapshot, partial: ReadRejection? = null) = PageSnapshot(
-        1, RuntimeGeneration(1), 1, 1, WindowSnapshot(1, "com.immomo.momo", 1, window, true, true),
-        1000, root, 1, partial
-    )
+    private fun page(root: NodeSnapshot, partial: ReadRejection? = null): PageSnapshot {
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("com.immomo.momo"), 1, 1, true, windowRevision = 1)
+        return PageSnapshot(WindowSnapshot(1, "com.immomo.momo", 1, window, true, true),
+            root, 1, 1000, status, status, partial)
+    }
+
+    private fun <T> unused(type: Class<T>): T = type.cast(
+        Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+            error("Unexpected admission dependency: ${method.name}")
+        })
 
     private fun fixture(name: String): NodeSnapshot {
         val lines = checkNotNull(javaClass.getResourceAsStream("/$name.tsv")).bufferedReader().use { it.readLines() }
@@ -90,7 +98,7 @@ class GreetingListTest {
                     contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
             }
             return page(copy(root, -1), partial = ReadRejection.BUDGET_FIELD)
-                .copy(windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
+
         }
         val raw = fixture("greeting-list")
         fun unmarked(n: NodeSnapshot): NodeSnapshot = copyNode(n, n.children.map(::unmarked),
@@ -134,17 +142,14 @@ class GreetingListTest {
         check(!GreetingList.matches(unknownTitle))
         check(!GreetingList.excludes(unknownTitle))
         check(!GreetingList.matches(sampled(raw, { false }, unknown = true)))
-        check(!GreetingList.matches(local.copy(windowRevisionAtDeliveryCheck = 2L)))
-        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, _, _ -> error("Admission must not call runtime") } as PublicRuntime
-        val visits = Proxy.newProxyInstance(VisitRounds::class.java.classLoader,
-            arrayOf(VisitRounds::class.java)) { _, _, _ -> error("Admission must not call storage") } as VisitRounds
-        val business = ReceivedGreetingsBusiness(runtime, visits, { error("Admission must not read configuration") }) { _, _ ->
-            error("Admission must not create child")
-        }
+        check(!GreetingList.matches(local.copy(finishedStatus = local.finishedStatus.copy(windowRevision = 2L))))
+        val business = ReceivedGreetingsBusiness(unused(AccessibilityClient::class.java),
+            unused(GestureApi::class.java), unused(VisitRounds::class.java),
+            { error("Admission must not read configuration") },
+            { _, _, _ -> error("Admission must not create child") })
         check(business.admissionRejection(rowMissing) == null)
         check(business.admissionRejection(page(disabledTitle)) == null)
-        check(business.admissionRejection(unknownTitle) == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN)
+        check(business.admissionRejection(unknownTitle) == "ADMISSION_EVIDENCE_UNKNOWN")
     }
 
     @Test fun historicalRowsAreReadAndActivityDoesNotUseGreetingClock() {
@@ -317,131 +322,94 @@ class GreetingListTest {
         private var index = 0
         private var arrived = false
         var evidence = page(screens.first())
-        private var childAuth: ChildAuthorization? = null
-        private var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        private var revision = 1L
+        private fun status() = evidence.finishedStatus.copy(windowRevision = revision)
         val selected = mutableListOf<String>()
         var swipes = 0
         var returns = 0
         var unresolvedArrival = false
-        val pageFacts = mutableListOf<String>()
         private var returnActionId: String? = null
         private val returnWaitEntered = java.util.concurrent.CountDownLatch(1)
-        private val returnWaitFacts = mutableListOf<List<Any?>>()
-        private val returnWaitContexts = mutableListOf<Boolean>()
-        private val returnTimeline = mutableListOf<String>()
-        var released: RuntimeRoundOutcome? = null
+        private val returnWaitFacts = java.util.concurrent.CopyOnWriteArrayList<TransactionAction.Fact>()
+        private val returnTimeline = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var released: GreetingRoundOutcome? = null
         val saved get() = data.saved
-        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("received-greetings", evidence.generation, "root-test")
-        private fun owns(value: Any?) = released == null && (childAuth?.let { value === it } ?: (value === lease))
-        private val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+        private val live = { released == null }
+        private val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
-                "isCurrent" -> owns(args[0])
-                "isPageCurrent" -> owns(args[0]) && args[1] === evidence
-                "requestPage" -> {
-                    val demand = args[1] as PageDemand
-                    val existing = evidence.takeIf { owns(args[0]) }
-                    if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
-                            ?: AccessibilityReadResult.Success(existing)
-                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    else {
-                        sequence++
-                        val root = if (!arrived) screens[index] else messagesPage().let {
-                            if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
-                                "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
-                                null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
-                                enabled = false))
-                        }
-                        evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600)
-                        AccessibilityReadResult.Success(evidence)
+                "status" -> status()
+                "readPage" -> {
+                    sequence++
+                    val root = if (!arrived) screens[index] else messagesPage().let {
+                        if (!unresolvedArrival) it else copyNode(it, it.children + NodeSnapshot(
+                            "androidx.recyclerview.widget.RecyclerView", "com.immomo.momo:id/listview",
+                            null, null, ScreenBounds(0, 150, 720, 1600), true, false, emptyList(), false,
+                            enabled = false))
                     }
+                    val current = status()
+                    evidence = page(root).copy(version = sequence, capturedAtMillis = sequence * 600,
+                        sampledStatus = current, finishedStatus = current)
+                    AccessibilityReadResult.Success(evidence)
                 }
-                "authorizeChild" -> {
-                    check(owns(args[0]) && childAuth == null && args[1] == evidence.version && !arrived)
-                    val child = args[2] as RuntimeTransaction
-                    @Suppress("UNCHECKED_CAST")
-                    val result = args[3] as (ChildAuthorization, ChildResult) -> Unit
-                    callback = result
-                    ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
-                        RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
-                        .newInstance(lease.token, child.id, lease.generation, lease.businessId,
-                            "child-${selected.size}", lease.rootTaskId).also { childAuth = it }
-                }
-                "completeChild" -> {
-                    val auth = checkNotNull(childAuth)
-                    check(args[0] === auth && args[1] == evidence.version && !arrived)
-                    val result = args[2] as ChildResult
-                    val notify = checkNotNull(callback)
-                    childAuth = null
-                    callback = null
-                    notify(auth, result)
-                    true
-                }
-                "gestureCoordinates" -> {
-                    check(owns(args[0]) && args[1] === evidence)
-                    GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                }
-                "submitAction" -> {
-                    check(owns(args[0]) && childAuth == null && args[1] == evidence.version)
-                    val request = args[2] as GestureIntentRequest
-                    when (val intent = request.intent) {
-                        is GestureIntent.VerticalSwipe -> {
-                            check(intent.direction == VerticalSwipeDirection.UP && index + 1 < screens.size)
-                            index++
-                            swipes++
-                        }
-                        is GestureIntent.Tap -> {
-                            val back = checkNotNull(GreetingList.read(evidence)?.back).bounds
-                            check(intent.targetBounds.left == back.left && intent.targetBounds.right == back.right)
-                            arrived = true
-                            returns++
-                            returnActionId = request.id
-                        }
-                        else -> error("Unexpected gesture")
-                    }
-                    val receipt = RuntimeActionReceipt(lease, evidence.version,
-                        GestureResult(request.id, GestureStatus.COMPLETED))
-                    if (asynchronousReturn && request.intent is GestureIntent.Tap) {
-                        // Hold the test platform receipt until navigation enters its real wait.
-                        Thread {
-                            check(returnWaitEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
-                            business.onActionResult(receipt)
-                        }.apply { isDaemon = true; start() }
-                    } else {
-                        business.onActionResult(receipt)
-                    }
-                    ActionResult.Submitted(request.id)
-                }
-                "reportWaitFact" -> {
-                    // Passive recording only. An observation report is not a
-                    // prerequisite for the authoritative navigation result.
-                    returnWaitContexts += owns(args[0]) && args[0] === lease && childAuth == null
-                    @Suppress("UNCHECKED_CAST")
-                    val id = (args[1] as () -> String).invoke()
-                    @Suppress("UNCHECKED_CAST")
-                    val result = (args[3] as () -> Pair<String, RuntimeFactOutcome>).invoke()
-                    val (reason, outcome) = result
-                    returnWaitFacts.add(listOf(args[0], id, args[2], reason, args[4], args[5], outcome, args[6]))
-                    returnTimeline += args[2].toString()
-                    if (args[2] == RuntimeFactKind.WAIT_STARTED) returnWaitEntered.countDown()
-                    Unit
-                }
-                "reportPageFact" -> { pageFacts += args[1] as String; Unit }
-                "release" -> {
-                    check(owns(args[0]) && arrived && childAuth == null)
-                    check(returnActionId != null)
-                    returnTimeline += "RELEASE"
-                    released = args[1] as RuntimeRoundOutcome
-                    true
-                }
-                else -> error("Unexpected runtime call: ${method.name}")
+                "validateActionWindow" -> AccessibilityReadResult.Success(null)
+                else -> error("Unexpected greeting platform call: ${method.name}")
             }
-        } as PublicRuntime
-        val business: ReceivedGreetingsBusiness by lazy {
-            ReceivedGreetingsBusiness(runtime, data, { settings }, ::child)
+        } as AccessibilityClient
+        private val gesture = object : GestureApi {
+            override fun coordinates() = GestureCoordinateContext(0, 720, 1600, 1f, 0)
+            override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard,
+                                listener: GestureListener): Boolean {
+                val area = when (val intent = request.intent) {
+                    is GestureIntent.Tap -> intent.targetBounds
+                    is GestureIntent.VerticalSwipe -> intent.viewport
+                    else -> error("Unexpected greeting gesture")
+                }
+                check(guard.dispatchIfAllowed(request, area, 0) { mark -> mark(); true })
+                when (val intent = request.intent) {
+                    is GestureIntent.VerticalSwipe -> {
+                        check(intent.direction == VerticalSwipeDirection.UP && index + 1 < screens.size)
+                        index++; swipes++
+                    }
+                    is GestureIntent.Tap -> {
+                        val back = checkNotNull(GreetingList.read(evidence)?.back).bounds
+                        check(intent.targetBounds.left == back.left && intent.targetBounds.right == back.right)
+                        arrived = true; returns++; returnActionId = request.id
+                    }
+                    else -> error("Unexpected greeting gesture")
+                }
+                revision++
+                fun receipt() {
+                    listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                    listener.onDrained(request.id)
+                }
+                if (asynchronousReturn && request.intent is GestureIntent.Tap) {
+                    Thread {
+                        check(returnWaitEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        receipt()
+                    }.apply { isDaemon = true; start() }
+                } else receipt()
+                return true
+            }
+            override fun cancel(id: String) = false
+            override fun close() = Unit
         }
+        val business = ReceivedGreetingsBusiness(platform, gesture, data, { settings },
+            { _, entry, request -> child(entry, request) },
+            observe = { reason, _, _ ->
+                if (reason == "ROUND_COMPLETE" || reason == "ROUND_DEFERRED") {
+                    check(arrived && returnActionId != null)
+                    returnTimeline += "ROUND_END"
+                    released = if (reason == "ROUND_COMPLETE") GreetingRoundOutcome.COMPLETE else GreetingRoundOutcome.DEFERRED
+                }
+            },
+            observeAction = { fact ->
+                if (fact.actionId == returnActionId && fact.eventType in setOf("WAIT_STARTED", "WAIT_ENDED")) {
+                    returnWaitFacts += fact
+                    returnTimeline += fact.eventType
+                    if (fact.eventType == "WAIT_STARTED") returnWaitEntered.countDown()
+                }
+            })
 
         private fun child(entry: ConversationEntry, request: MessageRequest): ConversationTransaction {
             val mode = request.mode as MessageMode.Generated
@@ -450,11 +418,8 @@ class GreetingListTest {
             check(!entry.captureListAvatar && entry.matchedContactId == null)
             check(entry.browsePersonalDynamics == (visit.contactId == null))
             return object : ConversationTransaction {
-                override val id = "conversation-" + request.taskId
-                private var final: ConversationResult? = null
-                override fun resultFor(auth: ChildAuthorization) = final
-                override fun execute(auth: ChildAuthorization): ConversationResult {
-                    check(auth === childAuth && entry.sourceMatches(evidence))
+                override fun execute(live: () -> Boolean): ConversationResult {
+                    check(live() && entry.sourceMatches(evidence))
                     val target = checkNotNull(entry.locateSelected(evidence))
                     val expected = checkNotNull(GreetingList.read(evidence)?.rows?.single { it.name == entry.peerName })
                     check(target.row === expected.target && target.region == expected.targetRegion && target.avatar == null)
@@ -469,48 +434,33 @@ class GreetingListTest {
                         else if (skipped) ConversationOutcome.NO_REPLY
                         else if (success) ConversationOutcome.SENT else ConversationOutcome.SEND_UNKNOWN,
                         if (skipped) "CURRENT_RANGE_NO_TEXT" else if (success) "CONFIRMED" else "UNKNOWN", true)
-                    final = result
-                    check(runtime.completeChild(auth, evidence.version, ChildResult(
-                        if (success) ChildResult.Status.COMPLETED else ChildResult.Status.UNKNOWN, true)))
                     return result
                 }
             }
         }
 
-        fun step() { check(released == null); business.execute(lease) }
+        fun step() { check(released == null); business.execute(live) }
 
         fun run() {
             check(business.admissionRejection(evidence) == null)
             check(business.admissionRejection(page(messagesPage())) != null)
-            repeat(80) { if (released == null) business.execute(lease) }
+            repeat(80) { if (released == null) step() }
             check(released != null && returns == 1)
             val actionId = checkNotNull(returnActionId)
             if (asynchronousReturn) {
-                // Preserve the exact wait context, identity, duration, terminal
-                // result and pre-release order as independent observation assertions.
-                check(returnWaitContexts == listOf(true, true))
-                check(returnTimeline == listOf(RuntimeFactKind.WAIT_STARTED.name,
-                    RuntimeFactKind.WAIT_ENDED.name, "RELEASE"))
+                check(returnTimeline == listOf("WAIT_STARTED", "WAIT_ENDED", "ROUND_END"))
                 check(returnWaitFacts.size == 2)
                 val started = returnWaitFacts[0]
                 val ended = returnWaitFacts[1]
-                check(started[0] === lease && ended[0] === lease)
-                check(started[7] == actionId && ended[7] == actionId)
-                check(started[1] is String && started[1] == ended[1])
-                check(started[2] == RuntimeFactKind.WAIT_STARTED && ended[2] == RuntimeFactKind.WAIT_ENDED)
-                check(started[3] == "AWAIT_ACTION_RECEIPT")
-                check(started[4] == "TRANSACTION_ACTION_RECEIPT" && started[5] == 8000L)
-                check(started[6] == RuntimeFactOutcome.UNKNOWN)
-                check(ended[3] == GestureStatus.COMPLETED.name)
-                check(ended[4] == null && ended[5] == null)
-                check(ended[6] == RuntimeFactOutcome.SUCCESS)
+                check(started.actionId == actionId && ended.actionId == actionId)
+                check(started.origin != null && started.origin == ended.origin)
+                check(started.reason == "AWAIT_ACTION_RECEIPT" && started.waitLimitMs == 8000L)
+                check(started.status == null && ended.status == GestureStatus.COMPLETED)
+                check(ended.reason == GestureStatus.COMPLETED.name && !ended.faultConfirmed)
             } else {
-                // A synchronous receipt is already authoritative before submit returns.
-                check(returnWaitContexts.isEmpty())
                 check(returnWaitFacts.isEmpty())
-                check(returnTimeline == listOf("RELEASE"))
+                check(returnTimeline == listOf("ROUND_END"))
             }
-            check(business.roundOutcomeOnHandoff(lease, evidence) { runtime.isPageCurrent(lease, evidence) } == released)
         }
     }
 
@@ -521,22 +471,22 @@ class GreetingListTest {
             asynchronousReturn = true)
         limited.run()
         check(limited.selected == (1..5).map { "用户$it" } && limited.swipes == 1)
-        check(limited.saved.isEmpty() && limited.released == RuntimeRoundOutcome.COMPLETE)
+        check(limited.saved.isEmpty() && limited.released == GreetingRoundOutcome.COMPLETE)
         val fewer = RoundHarness(GreetingSettings(roundLimit = 5), listOf(viewport(1, 3, false)))
         fewer.run()
-        check(fewer.selected.size == 3 && fewer.swipes == 0 && fewer.released == RuntimeRoundOutcome.COMPLETE)
+        check(fewer.selected.size == 3 && fewer.swipes == 0 && fewer.released == GreetingRoundOutcome.COMPLETE)
         val skipped = RoundHarness(GreetingSettings(roundLimit = 2), listOf(viewport(1, 3, false)),
             noReply = setOf("用户1"))
         skipped.run()
         check(skipped.selected == listOf("用户1", "用户2", "用户3"))
         check(skipped.saved.isEmpty() && skipped.data.sent.size == 2 &&
-            skipped.released == RuntimeRoundOutcome.COMPLETE)
+            skipped.released == GreetingRoundOutcome.COMPLETE)
         val unlimited = RoundHarness(GreetingSettings(roundLimit = 0), listOf(first, second))
         unlimited.run()
-        check(unlimited.selected == (1..6).map { "用户$it" } && unlimited.released == RuntimeRoundOutcome.COMPLETE)
+        check(unlimited.selected == (1..6).map { "用户$it" } && unlimited.released == GreetingRoundOutcome.COMPLETE)
         val empty = RoundHarness(GreetingSettings(roundLimit = 5), listOf(viewport(1, 0, false)))
         empty.run()
-        check(empty.selected.isEmpty() && empty.released == RuntimeRoundOutcome.COMPLETE)
+        check(empty.selected.isEmpty() && empty.released == GreetingRoundOutcome.COMPLETE)
 
         // Positive inbox evidence plus an unexcluded greeting candidate is
         // not a confirmed return; completing it later must not re-dispatch.
@@ -544,12 +494,11 @@ class GreetingListTest {
         uncertain.unresolvedArrival = true
         repeat(8) { if (uncertain.returns == 0) uncertain.step() }
         check(uncertain.returns == 1 && uncertain.released == null)
-        check(uncertain.pageFacts.contains("PAGE_MATCH_UNCONFIRMED"))
         check(!GreetingList.matches(uncertain.evidence) && !GreetingList.excludes(uncertain.evidence))
         check(com.freedom.transactions.page.messageInboxWorkspace(uncertain.evidence, requireRows = false) != null)
         uncertain.unresolvedArrival = false
         repeat(8) { if (uncertain.released == null) uncertain.step() }
-        check(uncertain.released == RuntimeRoundOutcome.COMPLETE && uncertain.returns == 1)
+        check(uncertain.released == GreetingRoundOutcome.COMPLETE && uncertain.returns == 1)
     }
 
     @Test fun skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount() {
@@ -560,7 +509,7 @@ class GreetingListTest {
         h.run()
         check(h.selected == listOf("用户3", "用户4", "用户5"))
         check(h.saved.size == 1 && h.saved.single().contactId == "id-0003")
-        check(h.released == RuntimeRoundOutcome.DEFERRED)
+        check(h.released == GreetingRoundOutcome.DEFERRED)
     }
 
     @Test fun interruptedRoundRestoresOriginalFivePersonTargetAndCountsRemainingTwo() {
@@ -577,7 +526,7 @@ class GreetingListTest {
         restarted.run()
         check(restarted.selected == listOf("用户4", "用户5"))
         check(memory.sent.size == 5 && memory.checkpoint == null && memory.saved.isEmpty())
-        check(restarted.released == RuntimeRoundOutcome.COMPLETE)
+        check(restarted.released == GreetingRoundOutcome.COMPLETE)
     }
 
     @Test fun normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend() {
@@ -640,7 +589,7 @@ class GreetingListTest {
         check(memory.saved.single() == original)
         h.run()
         check(h.selected == listOf("用户1", "用户2"))
-        check(memory.saved.single() == original && h.released == RuntimeRoundOutcome.DEFERRED)
+        check(memory.saved.single() == original && h.released == GreetingRoundOutcome.DEFERRED)
         check(memory.sent.size == 2 && memory.checkpoint == null)
 
         // A later legal traversal consumes the data owner's canonical next batch.
@@ -656,7 +605,7 @@ class GreetingListTest {
         check(GreetingRound.restore(checkNotNull(memory.checkpoint)).count == 1)
         check("next-batch" in memory.sent && memory.saved.isEmpty())
         resumed.run()
-        check(resumed.released == RuntimeRoundOutcome.COMPLETE)
+        check(resumed.released == GreetingRoundOutcome.COMPLETE)
     }
 
     @Test fun completedContinuationCountsAfterRestartButHistoricalAliasDoesNot() {
@@ -707,9 +656,9 @@ class GreetingListTest {
             listOf(viewport(2, 0, false)), data = memory)
         resumed.run()
         check(resumed.selected.isEmpty() && memory.saved.size == 1 && memory.checkpoint == null)
-        check(resumed.released == RuntimeRoundOutcome.DEFERRED)
+        check(resumed.released == GreetingRoundOutcome.DEFERRED)
         val closing = GreetingRound.start("received-greetings", "com.immomo.momo", GreetingSettings(roundLimit = 5))
-        memory.checkpoint = closing.closingCheckpoint(RuntimeRoundOutcome.DEFERRED)
+        memory.checkpoint = closing.closingCheckpoint(GreetingRoundOutcome.DEFERRED)
         val returnOnly = RoundHarness(GreetingSettings(roundLimit = 99),
             listOf(viewport(1, 3, false)), data = memory)
         returnOnly.run()
