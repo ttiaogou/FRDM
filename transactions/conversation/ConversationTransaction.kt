@@ -397,7 +397,7 @@ internal class ConversationTransactionImpl(
 
     private fun cancel(reason: String): ConversationResult {
         profile?.execute { false }
-        message?.execute({ false }, messageRequest)
+        message?.execute({ false }, messageRequest, null)
         followUpChild?.executeWorker { false }
         actionConsumer.retire(entry)
         actionConsumer.retire(back)
