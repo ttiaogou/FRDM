@@ -1,9 +1,8 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.runtime.api.pageOrNull
-import com.freedom.runtime.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result as DetailResult
+import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.accessibility.api.AccessibilityStatus
 import com.freedom.accessibility.api.AccessibilityTarget
@@ -22,17 +21,8 @@ import com.freedom.gesture.api.GestureListener
 import com.freedom.gesture.api.GestureRequestGuard
 import com.freedom.gesture.api.GestureResult
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.runtime.api.ActionResult
-import com.freedom.runtime.api.ChildAuthorization
-import com.freedom.runtime.api.ChildResult
-import com.freedom.runtime.api.OperationLease
 import com.freedom.accessibility.api.PageSnapshot
-import com.freedom.runtime.api.PublicRuntime
 import com.freedom.ocr.OcrRecognition
-import com.freedom.runtime.api.RuntimeActionReceipt
-import com.freedom.runtime.api.RuntimeRoundOutcome
-import com.freedom.runtime.api.RuntimeGeneration
-import com.freedom.runtime.api.RuntimeFactNature
 import org.junit.Test
 import java.lang.reflect.Proxy
 import java.util.concurrent.Executor
@@ -1259,7 +1249,7 @@ class DynamicReadingTest {
         check(PersonalFeed.read(unknownInside) == null)
     }
 
-    @Test fun actualDynamicChildUsesCurrentPartialSourceThroughRuntime() {
+    @Test fun actualDynamicChildUsesCurrentPartialSourceDirectly() {
         val original = profileSnapshot("动态18", true)
         val field = NodeSnapshot.FieldRead.COMPLETE
         val omitted = ScreenBounds(0, 200, 720, 260)
@@ -1372,27 +1362,24 @@ class DynamicReadingTest {
         var ambiguousSelection: Boolean? = null
         var parentSamples = 0
         var blockCurrent = false
-        var rejectChild = false
-        var rejectCompletion = false
+        var holdDrain = false
+        private var drain: (() -> Unit)? = null
+        fun releaseDrain() { checkNotNull(drain).invoke(); drain = null; holdDrain = false }
         var invalidateOnEntryFailure = false
-        var grants = 0
-        var outcome: ChildResult? = null
+        var childCalls = 0
+        var outcome: ProfileVisitTransaction.VisitResult? = null
+        var detailResult: DetailResult? = null
         var locate: ((PageSnapshot) -> List<ScreenBounds>?)? = null
         var sourceMatches: ((PageSnapshot) -> Boolean)? = null
-        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
-        var detailAuth: ChildAuthorization? = null
         private var version = 0L
         var reads = 0
             private set
-        private var currentPage: PageSnapshot? = null
+        private var revision = 1L
+        private fun status() = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("com.immomo.momo"), 1, 1, true, windowRevision = revision)
         val requests = mutableListOf<GestureIntentRequest>()
         val faults = mutableListOf<String>()
-        lateinit var visit: PersonalDynamicTransaction
-        lateinit var auth: ChildAuthorization
-        private fun authorization(id: String) = ChildAuthorization::class.java.getDeclaredConstructor(
-            String::class.java, String::class.java, RuntimeGeneration::class.java,
-            String::class.java, String::class.java, String::class.java
-        ).newInstance("root", id, RuntimeGeneration(1), "greetings", id, "task")
+        val visit: PersonalDynamicTransaction
         fun page(): PageSnapshot {
             val blocked = blockEntry || entryMissingSamples > 0
             if (entryMissingSamples > 0) entryMissingSamples--
@@ -1418,84 +1405,67 @@ class DynamicReadingTest {
                 } else node
             }
             return snapshot(if (unknownPage) root.copyNode(children = emptyList()) else root, ++version,
-                now + navigationElapsed)
+                now + navigationElapsed).copy(sampledStatus = status(), finishedStatus = status())
         }
-        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+        private val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
-                "isCurrent" -> outcome == null && args[0] === (detailAuth ?: auth)
-                "isPageCurrent" -> !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
-                "requestPage" -> {
-                    val demand = args[1] as PageDemand
-                    val existing = currentPage.takeIf { !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) }
-                    if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it) }
-                            ?: AccessibilityReadResult.Success(existing)
-                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    else {
-                        reads++
-                        AccessibilityReadResult.Success(page().also { currentPage = it })
-                    }
+                "status" -> status()
+                "readPage" -> {
+                    reads++
+                    if (blockCurrent) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else AccessibilityReadResult.Success(page())
                 }
-                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                "submitAction" -> {
-                    check(args[0] === auth && args[1] == currentPage?.version)
-                    val request = args[2] as GestureIntentRequest
-                    requests += request
-                    val tap = request.intent is GestureIntent.Tap
-                    if (!tap && rejectSwipe) ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
-                    else {
-                        val status = if (tap) entryStatus else swipeStatus
-                        if (tap && status == GestureStatus.COMPLETED) selected = !selected
-                        visit.onActionResult(RuntimeActionReceipt(auth, args[1] as Long,
-                            GestureResult(request.id, status)))
-                        ActionResult.Submitted(request.id)
-                    }
-                }
-                "authorizeChild" -> {
-                    check(args[0] === auth && args[1] == currentPage?.version)
-                    if (rejectChild) null else {
-                        val detail = args[2] as DynamicDetailTransaction
-                        @Suppress("UNCHECKED_CAST")
-                        val result = args[3] as (ChildAuthorization, ChildResult) -> Unit
-                        callback = result
-                        grants++
-                        authorization(detail.id).also { detailAuth = it }
-                    }
-                }
-                "completeChild" -> {
-                    check(args[0] === auth && args[1] == currentPage?.version && !selected)
-                    if (rejectCompletion) false else {
-                        outcome = args[2] as ChildResult
-                        true
-                    }
-                }
-                "reportPageFact" -> {
-                    if (args[2] == RuntimeFactNature.FAULT) faults += args[1] as String
-                    if (invalidateOnEntryFailure && args[1] == "PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS") currentPage = null
-                    Unit
-                }
-                "reportWaitFact" -> Unit
-                else -> error("Unexpected personal runtime call: ${method.name}")
+                "validateActionWindow" -> AccessibilityReadResult.Success(null)
+                else -> error("Unexpected personal platform call: ${method.name}")
             }
-        } as PublicRuntime
+        } as AccessibilityClient
+        private val gesture = object : GestureApi {
+            override fun coordinates() = GestureCoordinateContext(0, 720, 1600, 1f, 0)
+            override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard,
+                                listener: GestureListener): Boolean {
+                requests += request
+                val intent = request.intent
+                val tap = intent is GestureIntent.Tap
+                if (!tap && rejectSwipe) return false
+                val area = when (intent) {
+                    is GestureIntent.Tap -> intent.targetBounds
+                    is GestureIntent.VerticalSwipe -> intent.viewport
+                    else -> error("Unexpected personal gesture")
+                }
+                val allowed = guard.dispatchIfAllowed(request, area, 0) { mark -> mark(); true }
+                val result = if (!allowed) GestureStatus.NOT_DISPATCHED else if (tap) entryStatus else swipeStatus
+                if (tap && result == GestureStatus.COMPLETED) { selected = !selected; revision++ }
+                listener.onResult(GestureResult(request.id, result))
+                if (holdDrain) drain = { listener.onDrained(request.id) }
+                else listener.onDrained(request.id)
+                return true
+            }
+            override fun cancel(id: String) = false
+            override fun close() = Unit
+        }
         init {
-            visit = PersonalDynamicTransaction(runtime, 18, 1,
+            visit = PersonalDynamicTransaction(platform, gesture, 18, 1,
                 { com.freedom.transactions.profile.profileSurface(it) != null },
                 { source, regions ->
                     sourceMatches = source
                     locate = regions
+                    childCalls++
                     object : DynamicDetailTransaction {
-                        override val id = "test-detail"
-                        override fun execute(auth: ChildAuthorization): Long? = null
+                        override fun execute(live: () -> Boolean): DynamicDetailTransaction.Step {
+                            check(live())
+                            return DynamicDetailTransaction.Step(null, detailResult)
+                        }
                     }
                 }, clock = { now }, random = Random(seed), navigationPause = { delay ->
                     check(delay in 500L..700L)
                     navigationElapsed += delay
+                }, observe = { fact ->
+                    if (fact.nature == "FAULT") faults += fact.reason
+                    if (invalidateOnEntryFailure && fact.reason == "PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS") revision++
                 })
-            auth = authorization(visit.id)
         }
-        fun advance() = visit.execute(auth)
+        fun advance() { outcome = visit.execute { true } }
         fun firstDue() { now = 1000L + plan.actions.first().timing.startOffsetMs }
         fun swipes() = requests.count { it.intent is GestureIntent.VerticalSwipe }
     }
@@ -1511,7 +1481,7 @@ class DynamicReadingTest {
         unavailable.blockEntry = true
         unavailable.advance()
         check(unavailable.requests.isEmpty() && !unavailable.selected)
-        check(unavailable.outcome == ChildResult(ChildResult.Status.FAILED, true,
+        check(unavailable.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
             "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"))
         check(unavailable.reads == 2) // The existing stable parent evidence is sufficient.
         check(unavailable.faults.isEmpty())
@@ -1520,25 +1490,25 @@ class DynamicReadingTest {
         noProgress.entryLabel = "动态10"
         noProgress.entryStatus = GestureStatus.CANCELLED
         noProgress.advance()
-        val failed = ChildResult(ChildResult.Status.FAILED, true, "PERSONAL_DYNAMIC_ENTRY_CANCELLED_NO_PROGRESS")
-        check(noProgress.outcome == failed && noProgress.requests.size == 1 && noProgress.reads == 3)
+        val failed = ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true, "PERSONAL_DYNAMIC_ENTRY_CANCELLED_NO_PROGRESS")
+        check(noProgress.outcome == failed && noProgress.requests.size == 1 && noProgress.reads == 4)
 
         val stale = PersonalHarness(ListReadingAction.SWIPE)
         stale.entryStatus = GestureStatus.CANCELLED
         stale.invalidateOnEntryFailure = true
         stale.advance()
-        check(stale.outcome == null && stale.requests.size == 1 && stale.reads == 3)
+        check(stale.outcome == null && stale.requests.size == 1 && stale.reads == 4)
         stale.advance()
-        check(stale.outcome == failed && stale.requests.size == 1 && stale.reads == 5)
+        check(stale.outcome == failed && stale.requests.size == 1 && stale.reads == 6)
 
         val blocked = PersonalHarness(ListReadingAction.SWIPE)
         blocked.entryStatus = GestureStatus.CANCELLED
-        blocked.rejectCompletion = true
+        blocked.holdDrain = true
         blocked.advance()
-        check(blocked.outcome == null && blocked.requests.size == 1 && blocked.reads == 3)
-        blocked.rejectCompletion = false
+        check(blocked.outcome == null && blocked.requests.size == 1 && blocked.reads == 2)
+        blocked.releaseDrain()
         blocked.advance()
-        // The still-current parent supplies the first sample; one fresh confirmation is still required.
+        // Receipt is not a drain; two fresh parent observations confirm the unchanged source.
         check(blocked.outcome == failed && blocked.requests.size == 1 && blocked.reads == 4)
     }
 
@@ -1554,7 +1524,7 @@ class DynamicReadingTest {
             h.firstDue()
             h.hideList = true
             h.advance()
-            check(h.swipes() == 0 && h.grants == 0)
+            check(h.swipes() == 0 && h.childCalls == 0)
             h.hideList = false
             h.unmarkedScroll = true
             h.rejectSwipe = reject
@@ -1569,7 +1539,7 @@ class DynamicReadingTest {
             check(h.swipes() == 2 && h.faults.isEmpty())
             h.now = 1000L + h.plan.totalMs
             h.advance()
-            check(h.swipes() == 2 && h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+            check(h.swipes() == 2 && h.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true))
         }
     }
 
@@ -1579,78 +1549,70 @@ class DynamicReadingTest {
         h.firstDue()
         h.hideList = true
         h.advance()
-        check(h.grants == 0 && h.swipes() == 0)
+        check(h.childCalls == 0 && h.swipes() == 0)
         h.hideList = false
-        h.rejectChild = true
         h.advance()
-        check(h.grants == 0)
-        h.rejectChild = false
-        h.advance()
-        check(h.grants == 1)
+        check(h.childCalls == 1)
         h.hideList = true
         val temporary = h.page()
         check(checkNotNull(h.sourceMatches)(temporary))
         check(checkNotNull(h.locate)(temporary) == emptyList<ScreenBounds>())
         h.advance()
-        check(h.grants == 1)
+        check(h.childCalls == 1)
         h.hideList = false
         val restored = h.page()
         check(checkNotNull(h.locate)(restored)?.isNotEmpty() == true)
         // A long detail visit must not consume the parent list's active reading budget.
         h.now += h.plan.totalMs + 60_000L
         h.advance()
-        check(h.grants == 1 && h.outcome == null)
-        val owner = checkNotNull(h.detailAuth)
-        h.detailAuth = null
-        checkNotNull(h.callback)(owner, ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.childCalls == 1 && h.outcome == null)
+        h.detailResult = DetailResult(DetailResult.Status.COMPLETED, true)
         h.unknownPage = true
         h.advance()
-        check(h.grants == 1 && h.outcome == null)
+        check(h.childCalls == 1 && h.outcome == null)
         h.unknownPage = false
         h.advance()
-        check(h.grants == 1 && h.selected && h.outcome == null)
+        check(h.childCalls == 1 && h.selected && h.outcome == null)
         // Exhaust only the remaining list time, then verify the real parent-return path.
         h.now += h.plan.totalMs - h.plan.actions.first().timing.startOffsetMs
         h.advance()
-        check(h.grants == 1 && !h.selected)
-        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.childCalls == 1 && !h.selected)
+        check(h.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true))
     }
 
     @Test fun personalListUsesOnlyAvailableActionWithoutAddingSlots() {
         val swipe = PersonalHarness(ListReadingAction.CLICK)
         swipe.advance()
-        // One source read and two independent arrival samples, without a third arrival read.
-        check(swipe.reads == 3)
+        // One source read, the real physical guard's fresh tree, and two arrival samples.
+        check(swipe.reads == 4)
         swipe.firstDue()
         swipe.blockContent = true
         swipe.advance()
-        check(swipe.swipes() == 1 && swipe.grants == 0)
+        check(swipe.swipes() == 1 && swipe.childCalls == 0)
         swipe.advance()
-        check(swipe.swipes() == 1 && swipe.grants == 0)
+        check(swipe.swipes() == 1 && swipe.childCalls == 0)
         swipe.now = 1000L + swipe.plan.totalMs
         val beforeReturn = swipe.reads
         swipe.advance()
-        check(swipe.swipes() == 1 && swipe.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
-        // Current list sample supplies initial return control; two fresh destination samples remain.
-        check(swipe.reads - beforeReturn == 3)
+        check(swipe.swipes() == 1 && swipe.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true))
+        // List observation, return preparation, actual guard, two destination observations.
+        check(swipe.reads - beforeReturn == 5)
 
         val click = PersonalHarness(ListReadingAction.CLICK)
         click.advance()
         click.firstDue()
         click.unmarkedScroll = true
         click.advance()
-        check(click.grants == 1 && click.swipes() == 0)
+        check(click.childCalls == 1 && click.swipes() == 0)
         click.advance()
-        check(click.grants == 1 && click.outcome == null)
-        val owner = checkNotNull(click.detailAuth)
-        click.detailAuth = null
-        checkNotNull(click.callback)(owner, ChildResult(ChildResult.Status.FAILED, true, "LOCAL_DETAIL_FAILURE"))
+        check(click.childCalls == 1 && click.outcome == null)
+        click.detailResult = DetailResult(DetailResult.Status.FAILED, true, "LOCAL_DETAIL_FAILURE")
         click.advance()
-        check(click.grants == 1 && click.selected && click.outcome == null)
+        check(click.childCalls == 1 && click.selected && click.outcome == null)
         click.now = 1000L + click.plan.totalMs
         click.advance()
-        check(click.grants == 1 && !click.selected)
-        check(click.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(click.childCalls == 1 && !click.selected)
+        check(click.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true))
     }
 
     @Test fun personalListUsesActualActionBudgetNearExpiry() {
@@ -1659,10 +1621,10 @@ class DynamicReadingTest {
         swipe.blockContent = true
         swipe.now = 1000L + swipe.plan.totalMs - 1000L
         swipe.advance()
-        check(swipe.swipes() == 0 && swipe.grants == 0 && swipe.outcome == null)
+        check(swipe.swipes() == 0 && swipe.childCalls == 0 && swipe.outcome == null)
         swipe.now += 1000L
         swipe.advance()
-        check(swipe.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(swipe.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true))
 
         val click = PersonalHarness(ListReadingAction.SWIPE, lastAction = ListReadingAction.SWIPE)
         click.advance()
@@ -1670,17 +1632,17 @@ class DynamicReadingTest {
         check(click.plan.actions.last().let { it.action == ListReadingAction.SWIPE &&
             it.timing.startOffsetMs <= click.plan.totalMs - 1000L })
         click.advance()
-        check(click.grants == 1 && click.swipes() == 0)
+        check(click.childCalls == 1 && click.swipes() == 0)
 
         val tooLate = PersonalHarness(ListReadingAction.SWIPE)
         tooLate.advance()
         tooLate.unmarkedScroll = true
         tooLate.now = 1000L + tooLate.plan.totalMs - 999L
         tooLate.advance()
-        check(tooLate.grants == 0 && tooLate.swipes() == 0 && tooLate.outcome == null)
+        check(tooLate.childCalls == 0 && tooLate.swipes() == 0 && tooLate.outcome == null)
         tooLate.now += 999L
         tooLate.advance()
-        check(tooLate.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(tooLate.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true))
     }
 
     @Test fun confirmedPersonalListExpiresWithoutLocalListGeometry() {
@@ -1692,15 +1654,15 @@ class DynamicReadingTest {
         check(PersonalFeed.matches(current) && PersonalFeed.read(current) == null)
         h.firstDue()
         h.advance()
-        check(h.selected && h.swipes() == 0 && h.grants == 0 && h.outcome == null)
+        check(h.selected && h.swipes() == 0 && h.childCalls == 0 && h.outcome == null)
         h.now = 1000L + h.plan.totalMs - 1
         h.advance()
         check(h.selected && h.outcome == null)
         h.now++
         h.advance()
-        check(!h.selected && h.swipes() == 0 && h.grants == 0)
+        check(!h.selected && h.swipes() == 0 && h.childCalls == 0)
         check(h.requests.size == 2)
-        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true))
     }
 
     @Test fun personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain() {
@@ -1714,9 +1676,9 @@ class DynamicReadingTest {
         check(h.outcome == null && h.requests.size == submitted)
         h.blockCurrent = false
         h.advance()
-        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true,
+        check(h.outcome == ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
             "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
-        check(h.requests.size == submitted && h.grants == 0 && h.faults.isEmpty())
+        check(h.requests.size == submitted && h.childCalls == 0 && h.faults.isEmpty())
     }
 
     @Test fun personalUnknownOrTransientParentDoesNotEndVisit() {
@@ -1733,9 +1695,9 @@ class DynamicReadingTest {
         for (selection in listOf(false, true)) {
             h.ambiguousSelection = selection
             val uncertain = h.page()
-            check(!h.visit.confirmsScopedPage(uncertain))
+            check(!PersonalFeed.matches(uncertain))
             h.advance()
-            check(h.outcome == null && h.requests.size == submitted && h.grants == 0)
+            check(h.outcome == null && h.requests.size == submitted && h.childCalls == 0)
         }
         h.ambiguousSelection = null
         h.parentSamples = 1

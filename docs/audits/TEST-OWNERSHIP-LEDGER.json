@@ -769,7 +769,7 @@
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
         "personalListSeparatesFilteredIdentityFromRawGeometryCoverage",
-        "actualDynamicChildUsesCurrentPartialSourceThroughRuntime",
+        "actualDynamicChildUsesCurrentPartialSourceDirectly",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
         "confirmedPersonalListExpiresWithoutLocalListGeometry",
         "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",
