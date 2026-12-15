@@ -367,12 +367,14 @@ class DynamicFeedTest {
             return page
         }
         var reads = 0
+        val factDemands = mutableListOf<Long>()
         var onSubmit: ((GestureIntentRequest) -> Unit)? = null
         private val listeners = mutableMapOf<String, GestureListener>()
         private val guards = mutableMapOf<String, GestureRequestGuard>()
-        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader, arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader, arrayOf(AccessibilityClient::class.java)) { _, method, args ->
             when (method.name) {
                 "status" -> page.finishedStatus
+                "requirePageFact" -> { factDemands += (args[0] as Long); null }
                 "readPage" -> {
                     reads++
                     refresh?.invoke()?.let { page = it }
@@ -442,7 +444,10 @@ class DynamicFeedTest {
         h.receipt(request.id, GestureStatus.COMPLETED, drain = false, reportedId = "wrong")
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.receipt(request.id, GestureStatus.COMPLETED)
+        val readsBefore = h.reads
         check(business.advance(h.live, h.page) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
+        check(h.factDemands == listOf(1L) && h.reads == readsBefore)
         h.page = snapshot(fixture("mixed-ad"), 2, 2_000)
         check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs

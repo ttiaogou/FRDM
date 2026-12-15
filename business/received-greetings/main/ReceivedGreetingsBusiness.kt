@@ -164,7 +164,7 @@ internal class ReceivedGreetingsBusiness(
     private val id = "received-greetings"
     private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
     private val busy = AtomicBoolean(false)
-    private var readDeferred = false
+    private var requestedAfter = -1L
     private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
     private var round: GreetingRound? = null
@@ -193,23 +193,12 @@ internal class ReceivedGreetingsBusiness(
         is AccessibilityReadResult.Rejected -> null
     }
 
-    // Only explicit independent result/confirmation evidence uses physical sampling.
-    private fun readIndependentPage(): PageSnapshot? {
-        val page = when (val read = accessibility.readPage(includeText = true)) {
-            is AccessibilityReadResult.Success -> read.value
-            is AccessibilityReadResult.Partial -> read.value.takeIf {
-                it.partialReason == read.reason && read.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
-            }.also { if (it == null && read.reason == ReadRejection.STALE) readDeferred = true }
-            is AccessibilityReadResult.Rejected -> {
-                readDeferred = read.reason == ReadRejection.BUSY || read.reason == ReadRejection.STALE
-                if (read.reason == ReadRejection.NOT_TARGET && read.queryStage == "ROOT_IDENTITY" &&
-                    scope != null) stopRound("ROUND_DEFERRED")
-                null
-            }
-        } ?: return null
-        val current = page.isCurrent(accessibility.status())
-        if (!current) readDeferred = true
-        return page.takeIf { current }
+    // Express only a missing version. The source owns collection and delivers
+    // through the existing subscription; the same checkpoint cannot poll it.
+    private fun requireFact(afterVersion: Long) {
+        if (afterVersion <= requestedAfter) return
+        requestedAfter = afterVersion
+        accessibility.requirePageFact(afterVersion)
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
@@ -228,7 +217,8 @@ internal class ReceivedGreetingsBusiness(
         val row: GreetingRow,
         val visit: VisitCheckpoint,
         val child: ConversationTransaction,
-        val binding: Binding
+        val binding: Binding,
+        val sourceVersion: Long
     ) {
         var receipt: ConversationResult? = null
     }
@@ -297,6 +287,7 @@ internal class ReceivedGreetingsBusiness(
                 initial
             }
         }.getOrNull() ?: return false
+        requestedAfter = -1L
         scope = first.finishedStatus
         round = work
         roundIdentity = work.checkpoint.roundId
@@ -441,11 +432,9 @@ internal class ReceivedGreetingsBusiness(
                                 continue
                             }
                         }
-                        readDeferred = false
                         val delay = execute(entry, ::current)
                         if (!current() || scope == null) break
                         if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
-                        else if (readDeferred) wake.poll(500L, TimeUnit.MILLISECONDS)
                         else wake.take()
                     }
                 } catch (_: InterruptedException) {
@@ -531,7 +520,11 @@ internal class ReceivedGreetingsBusiness(
                 stopRound("ROUND_DEFERRED")
                 return null
             }
-            val page = readIndependentPage() ?: return null
+            val page = first?.takeIf { current(live, it) && it.version > active.sourceVersion }
+            if (page == null) {
+                requireFact(active.sourceVersion)
+                return null
+            }
             if (!current(live, page)) return null
             if (!GreetingList.matches(page)) {
                 if (GreetingList.excludes(page)) {
@@ -590,7 +583,17 @@ internal class ReceivedGreetingsBusiness(
         else bottom?.let {
             supplied == null || supplied.version <= it.version || supplied.capturedAtMillis - it.at < 500L
         } == true
-        val page = (if (needsProof) readIndependentPage() else supplied) ?: return null
+        if (needsProof) {
+            val now = System.nanoTime() / 1_000_000L
+            val after = if (pendingScroll != null) {
+                if (pendingScroll.stableVersion != null && now - pendingScroll.stableAt < 500L) null
+                else maxOf(pendingScroll.version, pendingScroll.stableVersion ?: -1L, supplied?.version ?: -1L)
+            } else bottom?.takeIf { now - it.at >= 500L }
+                ?.let { maxOf(it.version, supplied?.version ?: -1L) }
+            after?.let(::requireFact)
+            return null
+        }
+        val page = supplied ?: return null
         if (!current(live, page)) return null
         val list = GreetingList.read(page) ?: run {
             if (GreetingList.excludes(page)) {
@@ -646,7 +649,7 @@ internal class ReceivedGreetingsBusiness(
             if (existing == null) runCatching { visits.clearVisit(visit) }
             return null
         }
-        val started = Flight(row, visit, child, binding)
+        val started = Flight(row, visit, child, binding, page.version)
         flight = started
         val result = child.execute { active(live) }
         if (result.finished) started.receipt = result

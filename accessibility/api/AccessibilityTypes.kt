@@ -418,6 +418,10 @@ interface AccessibilityClient {
     fun subscribePageFacts(observer: PageFactObserver): AccessibilityReadResult<AutoCloseable> =
         AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
 
+    /** Express a need for a newer actual fact. No synchronous read or result;
+     * the existing source supplies it to subscribers, coalescing overlapping demand. */
+    fun requirePageFact(afterVersion: Long)
+
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
 
     /** Synchronous platform reads: call off the Android main thread. Business queries,

@@ -434,4 +434,44 @@ class AccessibilityEventDispatcherTest {
         } finally { dispatcher.close() }
     }
 
+    @Test fun newerVersionDemandUsesSameFactSourceAndCoalescesWithPageEvents() {
+        val dispatcher = AccessibilityEventDispatcher()
+        val status = AtomicReference(factStatus())
+        val received = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+        val reads = AtomicInteger()
+        val secondEntered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fun request(after: Long = -1L) = dispatcher.requestFact(status::get, {
+            val version = reads.incrementAndGet().toLong()
+            if (version == 2L) {
+                secondEntered.countDown()
+                await(release)
+            }
+            AccessibilityReadResult.Success(factPage(status.get(), version))
+        }, { true }, after)
+        dispatcher.open()
+        try {
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { received.add(it) }))
+            request()
+            val first = (received.poll(3, TimeUnit.SECONDS) as AccessibilityReadResult.Success).value
+            assertEquals(1L, first.version)
+            request(first.version)
+            await(secondEntered)
+            // A normal event or repeated demand cannot erase the requested version
+            // or cause another collection after this independent sample satisfies it.
+            request()
+            request(first.version)
+            request()
+            release.countDown()
+            val second = checkNotNull(received.poll(3, TimeUnit.SECONDS))
+            assertEquals(2L, (second as AccessibilityReadResult.Success).value.version)
+            val other = LinkedBlockingQueue<AccessibilityReadResult<PageSnapshot>>()
+            checkNotNull(dispatcher.subscribePageFacts(PageFactObserver { other.add(it) }))
+            request()
+            assertSame(second, other.poll(3, TimeUnit.SECONDS))
+            assertEquals(2, reads.get())
+            assertTrue(received.isEmpty())
+        } finally { release.countDown(); dispatcher.close() }
+    }
+
 }

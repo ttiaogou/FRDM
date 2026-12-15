@@ -53,7 +53,8 @@ internal class AccessibilityEventDispatcher(
         val epoch: Long,
         val status: () -> AccessibilityStatus,
         val read: () -> AccessibilityReadResult<PageSnapshot>,
-        val observationIdle: () -> Boolean
+        val observationIdle: () -> Boolean,
+        val afterVersion: Long
     )
 
     private class Slot(
@@ -108,14 +109,17 @@ internal class AccessibilityEventDispatcher(
         slots.forEach { it.lastOfferedFact = null }
     }
 
-    /** Signals demand from the platform source, never from a business query loop. */
+    /** First sample, actual page change or an unsatisfied newer-version requirement.
+     * All use the same source worker, pending request and subscriber delivery. */
     fun requestFact(
         status: () -> AccessibilityStatus,
         read: () -> AccessibilityReadResult<PageSnapshot>,
-        observationIdle: () -> Boolean
+        observationIdle: () -> Boolean,
+        afterVersion: Long = -1L
     ) = synchronized(lock) {
         if (!hasFactSubscribersLocked()) return@synchronized
-        factPending = FactRequest(factEpoch, status, read, observationIdle)
+        val required = maxOf(afterVersion, factPending?.afterVersion ?: -1L)
+        factPending = FactRequest(factEpoch, status, read, observationIdle, required)
         scheduleFactLocked()
     }
 
@@ -179,7 +183,10 @@ internal class AccessibilityEventDispatcher(
             }
             val before = request.status()
             val retained = synchronized(lock) {
-                latestFact?.takeIf { request.epoch == factEpoch && it.scope == before }
+                latestFact?.takeIf {
+                    request.epoch == factEpoch && it.scope == before &&
+                        (it.version ?: -1L) > request.afterVersion
+                }
             }
             if (retained != null) {
                 synchronized(lock) {
@@ -205,6 +212,7 @@ internal class AccessibilityEventDispatcher(
                 if (request.epoch == factEpoch && hasFactSubscribersLocked()) {
                     val old = latestFact
                     val newer = old != null && old.scope == after &&
+                        (old.version ?: -1L) > request.afterVersion &&
                         (page == null || (old.version ?: -1L) >= page.version)
                     if (!newer) {
                         latestFact = delivery.takeIf { usable }
@@ -213,7 +221,9 @@ internal class AccessibilityEventDispatcher(
                     if (busy && !newer) {
                         // Preserve only the newest demand. Resume on actual lane drain,
                         // including the race where it drained before BUSY was processed.
-                        if (factPending == null) factPending = request
+                        val next = factPending
+                        factPending = if (next == null) request else
+                            next.copy(afterVersion = maxOf(next.afterVersion, request.afterVersion))
                         factBlocked = true
                     }
                 }

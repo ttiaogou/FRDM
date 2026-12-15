@@ -372,6 +372,7 @@ class GreetingListTest {
             arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
             when (method.name) {
                 "status" -> status()
+                "requirePageFact" -> null // next step receives a real fixture from the source
                 "readPage" -> AccessibilityReadResult.Success(nextFact())
                 "validateActionWindow" -> AccessibilityReadResult.Success(null)
                 else -> error("Unexpected greeting platform call: ${method.name}")

@@ -58,7 +58,7 @@ internal class DynamicBrowsingBusiness(
         { _, source, locate -> createDynamicDetailTransaction(accessibility, gesture, null, null, source, locate) }
 ) {
     private val busy = AtomicBoolean(false)
-    private var readDeferred = false
+    private var requestedAfter = -1L
     private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
     private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
@@ -85,23 +85,12 @@ internal class DynamicBrowsingBusiness(
         is AccessibilityReadResult.Rejected -> null
     }
 
-    // Only explicit independent result/confirmation evidence uses physical sampling.
-    private fun readIndependentPage(): PageSnapshot? {
-        val page = when (val read = accessibility.readPage(includeText = true)) {
-            is AccessibilityReadResult.Success -> read.value
-            is AccessibilityReadResult.Partial -> read.value.takeIf {
-                it.partialReason == read.reason && read.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
-            }.also { if (it == null && read.reason == ReadRejection.STALE) readDeferred = true }
-            is AccessibilityReadResult.Rejected -> {
-                readDeferred = read.reason == ReadRejection.BUSY || read.reason == ReadRejection.STALE
-                if (read.reason == ReadRejection.NOT_TARGET && read.queryStage == "ROOT_IDENTITY" &&
-                    scope != null) stopRound("ROUND_DEFERRED")
-                null
-            }
-        } ?: return null
-        val current = page.isCurrent(accessibility.status())
-        if (!current) readDeferred = true
-        return page.takeIf { current }
+    // Express only a missing version. The source owns collection and delivers
+    // through the existing subscription; the same checkpoint cannot poll it.
+    private fun requireFact(afterVersion: Long) {
+        if (afterVersion <= requestedAfter) return
+        requestedAfter = afterVersion
+        accessibility.requirePageFact(afterVersion)
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
@@ -152,7 +141,11 @@ internal class DynamicBrowsingBusiness(
         val action = pending
         val needsProof = scope != null && action != null && action.action.status != null &&
             actionConsumer.isDrained() && (supplied == null || supplied.version <= action.version)
-        val page = (if (needsProof) readIndependentPage() else supplied) ?: return ListStep.Waiting
+        if (needsProof) {
+            requireFact(checkNotNull(action).version)
+            return ListStep.Waiting
+        }
+        val page = supplied ?: return ListStep.Waiting
         return advancePage(live, page)
     }
 
@@ -166,6 +159,7 @@ internal class DynamicBrowsingBusiness(
         }
         if (scope == null) {
             if (!actionConsumer.isDrained() || admissionRejection(page) != null) return ListStep.Waiting
+            requestedAfter = -1L
             scope = page.finishedStatus
             roundIdentity = UUID.randomUUID().toString()
             report("ROUND_STARTED")
@@ -306,11 +300,9 @@ internal class DynamicBrowsingBusiness(
                                 continue
                             }
                         }
-                        readDeferred = false
                         val delay = execute(entry, ::current)
                         if (!current() || scope == null) break
                         if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
-                        else if (readDeferred) wake.poll(500L, TimeUnit.MILLISECONDS)
                         else wake.take()
                     }
                 } catch (_: InterruptedException) {
@@ -374,7 +366,11 @@ internal class DynamicBrowsingBusiness(
                     stopRound("ROUND_DEFERRED")
                     return null
                 }
-                val page = readIndependentPage() ?: return 500L
+                val page = entry?.takeIf { current(live, it) && it.version > visiting.chosen.page.version }
+                if (page == null) {
+                    requireFact(visiting.chosen.page.version)
+                    return 500L
+                }
                 if (!acceptReturned(live, visiting.chosen, result, page)) {
                     if (current(live, page) && page.partialReason == null && !DynamicFeed.matches(page)) {
                         stopRound("ROUND_DEFERRED")

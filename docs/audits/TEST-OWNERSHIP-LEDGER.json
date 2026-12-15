@@ -20,7 +20,8 @@
         "factBusyWaitsForPhysicalAvailabilityAndKeepsNewestDemand",
         "queuedFactCannotRemainValidAfterRevisionChanges",
         "closedFactSubscriptionCannotPublishIntoNewSourceEpoch",
-        "independentCurrentReadReplacesOlderFactWithoutAnotherPhysicalSample"
+        "independentCurrentReadReplacesOlderFactWithoutAnotherPhysicalSample",
+        "newerVersionDemandUsesSameFactSourceAndCoalescesWithPageEvents"
       ]
     },
     {

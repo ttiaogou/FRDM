@@ -38,7 +38,7 @@ internal class NearbyBrowseBusiness(
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) {
     private val busy = AtomicBoolean(false)
-    private var readDeferred = false
+    private var requestedAfter = -1L
     private var roundIdentity: String? = null
     @Volatile private var scope: AccessibilityStatus? = null
     private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
@@ -65,23 +65,12 @@ internal class NearbyBrowseBusiness(
         is AccessibilityReadResult.Rejected -> null
     }
 
-    // Only explicit independent result/confirmation evidence uses physical sampling.
-    private fun readIndependentPage(): PageSnapshot? {
-        val page = when (val read = accessibility.readPage(includeText = true)) {
-            is AccessibilityReadResult.Success -> read.value
-            is AccessibilityReadResult.Partial -> read.value.takeIf {
-                it.partialReason == read.reason && read.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
-            }.also { if (it == null && read.reason == ReadRejection.STALE) readDeferred = true }
-            is AccessibilityReadResult.Rejected -> {
-                readDeferred = read.reason == ReadRejection.BUSY || read.reason == ReadRejection.STALE
-                if (read.reason == ReadRejection.NOT_TARGET && read.queryStage == "ROOT_IDENTITY" &&
-                    scope != null) stopRound("ROUND_DEFERRED")
-                null
-            }
-        } ?: return null
-        val current = page.isCurrent(accessibility.status())
-        if (!current) readDeferred = true
-        return page.takeIf { current }
+    // Express only a missing version. The source owns collection and delivers
+    // through the existing subscription; the same checkpoint cannot poll it.
+    private fun requireFact(afterVersion: Long) {
+        if (afterVersion <= requestedAfter) return
+        requestedAfter = afterVersion
+        accessibility.requirePageFact(afterVersion)
     }
 
     private fun report(reason: String, nature: String = "NORMAL") {
@@ -92,7 +81,7 @@ internal class NearbyBrowseBusiness(
         val status: GestureStatus? get() = action.status
     }
 
-    private class Visit(val child: ProfileVisitTransaction) {
+    private class Visit(val child: ProfileVisitTransaction, val sourceVersion: Long) {
         var result: ProfileVisitTransaction.Result? = null
     }
 
@@ -169,11 +158,9 @@ internal class NearbyBrowseBusiness(
                                 continue
                             }
                         }
-                        readDeferred = false
                         val delay = execute(entry, ::current)
                         if (!current() || scope == null) break
                         if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
-                        else if (readDeferred) wake.poll(500L, TimeUnit.MILLISECONDS)
                         else wake.take()
                     }
                 } catch (_: InterruptedException) {
@@ -229,6 +216,7 @@ internal class NearbyBrowseBusiness(
                 if (!actionConsumer.isDrained()) return 500L
                 first = entry?.takeIf { it.isCurrent(accessibility.status()) } ?: return null
                 if (admissionRejection(first) != null) return null
+                requestedAfter = -1L
                 scope = first.finishedStatus
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED")
@@ -260,7 +248,11 @@ internal class NearbyBrowseBusiness(
                 stopRound("ROUND_DEFERRED")
                 return null
             }
-            val page = currentList(live) ?: return null
+            val page = first?.takeIf { current(live, it) && it.version > active.sourceVersion }
+            if (page == null) {
+                requireFact(active.sourceVersion)
+                return null
+            }
             if (!NearbyPage.matches(page)) {
                 if (page.partialReason == null) { stopRound("ROUND_DEFERRED") }
                 return null
@@ -276,7 +268,11 @@ internal class NearbyBrowseBusiness(
         val action = swipe ?: closing
         val needsProof = action != null && action.status != null && actionConsumer.isDrained() &&
             (supplied == null || supplied.version <= action.version)
-        val page = (if (needsProof) currentList(live) else supplied) ?: return null
+        if (needsProof) {
+            requireFact(checkNotNull(action).version)
+            return null
+        }
+        val page = supplied ?: return null
         val scope = NearbyPage.listScope(page) ?: run {
             if (NearbyPage.dynamicSelected(page) || page.partialReason == null) {
                 stopRound("ROUND_DEFERRED")
@@ -341,7 +337,7 @@ internal class NearbyBrowseBusiness(
             val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
                 target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
             }
-            val started = Visit(child)
+            val started = Visit(child, page.version)
             visit = started
             val result = child.execute { active(live) }
             if (result.finished) started.result = result
@@ -370,7 +366,11 @@ internal class NearbyBrowseBusiness(
         val pending = endingAction
         val needsProof = pending != null && pending.status != null &&
             (current == null || current.version <= pending.version)
-        val page = (if (needsProof) currentList(live) else current) ?: return null
+        if (needsProof) {
+            requireFact(checkNotNull(pending).version)
+            return null
+        }
+        val page = current ?: return null
         endingAction?.let { action ->
             val status = action.status ?: return null
             if (page.version <= action.version) return null
@@ -406,6 +406,4 @@ internal class NearbyBrowseBusiness(
         return random.nextLong(500, 701)
     }
 
-    private fun currentList(live: () -> Boolean): PageSnapshot? =
-        readIndependentPage()?.takeIf { current(live, it) }
 }

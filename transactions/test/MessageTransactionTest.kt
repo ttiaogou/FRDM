@@ -211,6 +211,7 @@ class MessageTransactionTest {
             override fun readPage(includeText: Boolean): AccessibilityReadResult<PageSnapshot> =
                 error("Generation must not directly read a page; scriptedSource owns refresh samples")
             override fun status() = state
+            override fun requirePageFact(afterVersion: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
             override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
             override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
@@ -484,6 +485,7 @@ class MessageTransactionTest {
                                       guard: EditorDispatchGuard): EditorOutcome =
                 checkNotNull(editorAccess).invoke(operation, guard)
             override fun status() = state
+            override fun requirePageFact(afterVersion: Long): Unit = error("Unexpected fact demand in direct transaction fixture")
             override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
             override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")

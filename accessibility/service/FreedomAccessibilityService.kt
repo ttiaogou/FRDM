@@ -136,13 +136,13 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun requestPageFact() {
+    private fun requestPageFact(afterVersion: Long = -1L) {
         if (connection.snapshot().owner !== this || !dispatcher.hasFactSubscribers()) return
         val client = Client(this)
         dispatcher.requestFact(client::status, {
             if (connection.snapshot().owner === this) client.capturePage(includeText = true)
             else AccessibilityReadResult.Rejected(ReadRejection.STALE)
-        }, queryAdmission::observationIdle)
+        }, queryAdmission::observationIdle, afterVersion)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -275,6 +275,10 @@ class FreedomAccessibilityService : AccessibilityService() {
             val result = subscribeChecked { dispatcher.subscribePageFacts(observer) }
             if (result is AccessibilityReadResult.Success) connection.snapshot().owner?.requestPageFact()
             return result
+        }
+
+        override fun requirePageFact(afterVersion: Long) {
+            connection.snapshot().owner?.requestPageFact(afterVersion)
         }
 
         private fun subscribeChecked(register: () -> AutoCloseable?): AccessibilityReadResult<AutoCloseable> {
