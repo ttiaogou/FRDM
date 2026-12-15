@@ -402,10 +402,12 @@ class PublicTransactionTest {
                     assertTrue(guard.dispatchIfAllowed(request, rect, 0) { true })
                     listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
                     listener.onResult(GestureResult(request.id, GestureStatus.CANCELLED))
+                    listener.onDrained(request.id)
                 }
                 if (request.id.startsWith("denied")) {
                     assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Unsafe dispatch") })
                     listener.onResult(GestureResult(request.id, GestureStatus.NOT_DISPATCHED, "platform_guard_denied"))
+                    listener.onDrained(request.id)
                 }
                 return true
             }
@@ -427,6 +429,11 @@ class PublicTransactionTest {
         listeners.getValue("late").onResult(GestureResult("late", GestureStatus.COMPLETED))
         assertEquals(GestureStatus.COMPLETED, late.status)
         consumer.retire(late)
+        assertFalse(consumer.isDrained())
+        listeners.getValue("late").onDrained("wrong")
+        assertFalse(consumer.isDrained())
+        listeners.getValue("late").onDrained("late")
+        assertTrue(consumer.isDrained())
         assertEquals(GestureStatus.COMPLETED, consumer.submit(live, evidence, request("next"), current) {
             assertSame(fresh, it)
             screen
@@ -454,6 +461,9 @@ class PublicTransactionTest {
         assertTrue("Retirement is local, not proof of non-dispatch", retired.submitted)
         assertNull(retired.status)
         assertTrue(cancelled.contains("retired"))
+        assertFalse(consumer.isDrained())
+        listeners.getValue("retired").onDrained("retired")
+        assertTrue(consumer.isDrained())
 
         // Real new page, changed target, draft and window-obstruction boundaries.
         fun denied(id: String, reason: ActionStep.Reason, draft: ((com.freedom.accessibility.api.PageSnapshot) -> Boolean)? = null,
@@ -486,6 +496,11 @@ class PublicTransactionTest {
         listeners.getValue("async").onResult(GestureResult("async", GestureStatus.COMPLETED))
         assertEquals(GestureStatus.COMPLETED, async.status)
         assertEquals("async", async.receipt?.id)
+        assertFalse(consumer.isDrained())
+        listeners.getValue("late").onDrained("late")
+        assertFalse(consumer.isDrained())
+        listeners.getValue("async").onDrained("async")
+        assertTrue(consumer.isDrained())
         val refusedPartial = ActionStep()
         val partialRequest = request("partial-unproven")
         assertEquals(GestureStatus.UNKNOWN, consumer.submit(live, evidence, partialRequest, refusedPartial,
@@ -494,6 +509,8 @@ class PublicTransactionTest {
         listeners.getValue("partial-unproven").onResult(GestureResult("partial-unproven", GestureStatus.NOT_DISPATCHED))
         assertFalse(refusedPartial.submitted)
         assertEquals(ActionStep.Reason.TARGET_CHANGED, refusedPartial.rejection)
+        listeners.getValue("partial-unproven").onDrained("partial-unproven")
+        assertTrue(consumer.isDrained())
         actualPage = fresh
         taskCurrent = false
         val stopped = ActionStep()

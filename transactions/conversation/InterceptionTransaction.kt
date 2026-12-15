@@ -5,45 +5,38 @@ import com.freedom.accessibility.api.AccessibilityClient
 import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureApi
-import com.freedom.runtime.api.*
+import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.*
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** One authorized chat's interception setting; never owns a root lease or a scheduler. */
+/** One chat's interception setting; its direct caller selects the target. */
 internal class InterceptionTransaction(
-    private val runtime: PublicRuntime,
     private val accessibility: AccessibilityClient,
     private val gestureTool: GestureApi,
     private val parentMatches: (PageSnapshot) -> Boolean
-) : RuntimeTransaction {
-    override val id = UUID.randomUUID().toString()
-    override val needsPageText = true
+) : PrivateFollowUpTransaction {
+    private val connection = accessibility.status()
     private val actionConsumer = TransactionAction(accessibility, gestureTool)
     private val nav = Navigation(accessibility, actionConsumer)
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, CONTROL, ENABLE, DISMISS, BACK, DONE }
     @Volatile private var stage = Stage.OPEN
     @Volatile private var step = ActionStep()
-    private var owner: ChildAuthorization? = null
-    private var returned: ChildResult? = null
-    private var terminal: ChildResult? = null
-    private var returnFailure: ChildResult? = null
+    private var returned: PrivateFollowUpResult? = null
+    private var terminal: PrivateFollowUpResult? = null
+    private var returnFailure: PrivateFollowUpResult? = null
 
-    private fun active(auth: ChildAuthorization) =
-        !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
-
-    override fun confirmsScopedPage(page: PageSnapshot): Boolean = when (stage) {
-        Stage.OPEN -> parentMatches(page) || step.submitted && InterceptionPage.settings(page) != null
-        Stage.CONTROL -> parentMatches(page) || InterceptionPage.settings(page) != null ||
-            step.submitted && InterceptionPage.checked(page) != null
-        Stage.ENABLE, Stage.DISMISS -> parentMatches(page) || InterceptionPage.checked(page) != null ||
-            InterceptionPage.settings(page) != null
-        Stage.BACK -> InterceptionPage.settings(page) != null || parentMatches(page)
-        Stage.DONE -> parentMatches(page)
+    private fun active(live: () -> Boolean): Boolean {
+        if (Thread.currentThread().isInterrupted || !live()) return false
+        val status = accessibility.status()
+        return status.authorization == AccessibilityAuthorization.GRANTED &&
+            status.bound && status.initialized && status.configurationApplied &&
+            status.connectionGeneration == connection.connectionGeneration &&
+            status.configurationGeneration == connection.configurationGeneration &&
+            status.interruptCount == connection.interruptCount
     }
 
     private fun next(value: Stage) {
@@ -52,26 +45,26 @@ internal class InterceptionTransaction(
         step = ActionStep()
     }
 
-    private fun pending(reason: String) = ChildResult(ChildResult.Status.UNKNOWN, false, reason)
+    private fun pending(reason: String) = PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, reason, finished = false)
 
     /** Preserve the independently settled side; an unchanged source is a no-progress result.
-     * The runtime still refuses handoff while the physical channel is occupied. */
-    private fun move(auth: ChildAuthorization, locate: (PageSnapshot) -> ScreenBounds?,
+     * The actual physical request must drain before returning a terminal result. */
+    private fun move(live: () -> Boolean, locate: (PageSnapshot) -> ScreenBounds?,
                      arrived: (PageSnapshot) -> Boolean): PageSnapshot? {
         val source: (PageSnapshot) -> Boolean = { locate(it) != null && !arrived(it) }
-        if (step.submitted) return nav.settledTransition({ active(auth) }, source, arrived)
-        val page = nav.readExistingOrFresh({ active(auth) }, accept = source) ?: return null
+        if (step.submitted) return nav.settledTransition({ active(live) }, source, arrived)
+        val page = nav.readExistingOrFresh({ active(live) }, accept = source) ?: return null
         val target = locate(page) ?: return null
-        if (actionConsumer.tap({ active(auth) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
+        if (actionConsumer.tap({ active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        return nav.settledTransition({ active(auth) }, source, arrived)
+        return nav.settledTransition({ active(live) }, source, arrived)
     }
 
-    private fun noProgress(auth: ChildAuthorization, page: PageSnapshot): ChildResult {
-        val result = ChildResult(
-            if (step.status == GestureStatus.COMPLETED) ChildResult.Status.FAILED else ChildResult.Status.UNKNOWN,
+    private fun noProgress(live: () -> Boolean, page: PageSnapshot): PrivateFollowUpResult {
+        val result = PrivateFollowUpResult(
+            if (step.status == GestureStatus.COMPLETED) PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN,
             parentMatches(page), "INTERCEPTION_" + stage.name + "_NO_PROGRESS")
-        if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(auth, page, result)
+        if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(live, page, result)
         // Reuse the already verified settings return route. Preserve the original failure
         // while returning, rather than reopening CONTROL or reporting success.
         returnFailure = result
@@ -79,11 +72,13 @@ internal class InterceptionTransaction(
         return pending("FAILURE_RETURN_PENDING")
     }
 
-    private fun handBack(auth: ChildAuthorization, page: PageSnapshot?,
-                         result: ChildResult = returnFailure?.copy(returnedToParent = true)
-                             ?: ChildResult(ChildResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): ChildResult {
+    private fun handBack(live: () -> Boolean, page: PageSnapshot?,
+                         result: PrivateFollowUpResult = returnFailure?.copy(returnedToParent = true)
+                             ?: PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
         terminal = result
-        if (!runtime.completeChild(auth, page?.version ?: 0L, result)) return pending("HANDOFF_PENDING")
+        if (!active(live) || !actionConsumer.isDrained()) return pending("RETURN_PENDING")
+        if (result.returnedToParent && (page == null || !parentMatches(page) || !page.isCurrent(accessibility.status())))
+            return pending("RETURN_PENDING")
         terminal = null
         actionConsumer.retire(step)
         returned = result
@@ -91,90 +86,87 @@ internal class InterceptionTransaction(
     }
 
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
-    private fun finishUnavailable(auth: ChildAuthorization, reason: String,
-                                  status: ChildResult.Status = ChildResult.Status.UNKNOWN): ChildResult {
-        val page = nav.confirmed({ active(auth) }, accept = parentMatches)
-        return handBack(auth, page, returnFailure?.copy(returnedToParent = page != null)
-            ?: ChildResult(status, page != null, reason))
+    private fun finishUnavailable(live: () -> Boolean, reason: String,
+                                  status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
+        val page = nav.confirmed({ active(live) }, accept = parentMatches)
+        return handBack(live, page, returnFailure?.copy(returnedToParent = page != null)
+            ?: PrivateFollowUpResult(status, page != null, reason))
     }
 
-    private fun resumeHandoff(auth: ChildAuthorization, result: ChildResult): ChildResult {
-        val page = if (result.returnedToParent) nav.confirmed({ active(auth) }, accept = parentMatches) else null
+    private fun resumeReturn(live: () -> Boolean, result: PrivateFollowUpResult): PrivateFollowUpResult {
+        val page = if (result.returnedToParent) nav.confirmed({ active(live) }, accept = parentMatches) else null
         val actual = if (result.returnedToParent && page == null)
-            ChildResult(if (result.status == ChildResult.Status.COMPLETED) ChildResult.Status.UNKNOWN else result.status,
+            PrivateFollowUpResult(if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                 false, result.reason) else result
-        return handBack(auth, page, actual)
+        return handBack(live, page, actual)
     }
 
-    /** Worker entry. Only a result accepted by completeChild is a formal handoff. */
-    internal fun executeWorker(auth: ChildAuthorization): ChildResult {
-        if (auth.owner != id || !busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
+    /** Direct worker entry; the terminal result is consumed only after actual drain. */
+    override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
+        if (!busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
-            if (owner != null && owner !== auth)
-                return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_CHANGED")
+            if (!active(live)) return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
             returned?.let { return it }
-            if (!active(auth)) return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_REVOKED")
-            owner = auth
-            terminal?.let { return resumeHandoff(auth, it) }
+            terminal?.let { return resumeReturn(live, it) }
             // Reconcile only an observed original chat or a proven local component.
             // A missing component alone is never a navigation instruction.
-            val current = nav.readCurrentOnce { active(auth) }
+            val current = nav.readCurrentOnce { active(live) }
             if (current != null && stage != Stage.OPEN && stage != Stage.DONE && parentMatches(current) &&
-                nav.confirmed({ active(auth) }, current, parentMatches) != null) {
+                nav.confirmed({ active(live) }, current, parentMatches) != null) {
                 next(if (stage == Stage.DISMISS || stage == Stage.BACK) Stage.DONE else Stage.OPEN)
             }
             if (current != null && returnFailure == null && stage == Stage.BACK && InterceptionPage.settingsOn(current) == false &&
-                nav.confirmed({ active(auth) }, current) { InterceptionPage.settingsOn(it) == false } != null)
+                nav.confirmed({ active(live) }, current) { InterceptionPage.settingsOn(it) == false } != null)
                 next(Stage.CONTROL)
             repeat(8) {
                 when (stage) {
                     Stage.OPEN -> {
                         if (!step.submitted) {
-                            val page = nav.readExistingOrFresh({ active(auth) }, accept = parentMatches) ?: return finishUnavailable(auth, "INTERCEPTION_CHAT_UNCONFIRMED")
+                            val page = nav.readExistingOrFresh({ active(live) }, accept = parentMatches) ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                             if (InterceptionPage.avatar(page) == null) {
-                                val stable = nav.confirmed({ active(auth) }, page, parentMatches) ?: return finishUnavailable(auth, "INTERCEPTION_CHAT_UNCONFIRMED")
+                                val stable = nav.confirmed({ active(live) }, page, parentMatches) ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                                 if (InterceptionPage.avatar(stable) == null)
-                                    return handBack(auth, stable, ChildResult(ChildResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
+                                    return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
                             }
                         }
-                        val arrived = move(auth, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
-                            { InterceptionPage.settings(it) != null }) ?: return finishUnavailable(auth, "INTERCEPTION_SETTINGS_UNCONFIRMED")
-                        if (InterceptionPage.settings(arrived) == null) return noProgress(auth, arrived)
+                        val arrived = move(live, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
+                            { InterceptionPage.settings(it) != null }) ?: return finishUnavailable(live, "INTERCEPTION_SETTINGS_UNCONFIRMED")
+                        if (InterceptionPage.settings(arrived) == null) return noProgress(live, arrived)
                         next(Stage.CONTROL)
                     }
                     Stage.CONTROL -> {
-                        val page = nav.read({ active(auth) }) { InterceptionPage.settings(it) != null ||
+                        val page = nav.read({ active(live) }) { InterceptionPage.settings(it) != null ||
                             (step.submitted && InterceptionPage.checked(it) != null) }
-                            ?: return finishUnavailable(auth, "INTERCEPTION_CONTROL_UNCONFIRMED")
+                            ?: return finishUnavailable(live, "INTERCEPTION_CONTROL_UNCONFIRMED")
                         if (InterceptionPage.settings(page) != null && InterceptionPage.settingsOn(page) == true) next(Stage.BACK)
                         else {
-                            val arrived = move(auth, { p ->
+                            val arrived = move(live, { p ->
                                 if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
-                            }, { InterceptionPage.checked(it) != null }) ?: return finishUnavailable(auth, "INTERCEPTION_CONTROL_UNCONFIRMED")
-                            if (InterceptionPage.checked(arrived) == null) return noProgress(auth, arrived)
+                            }, { InterceptionPage.checked(it) != null }) ?: return finishUnavailable(live, "INTERCEPTION_CONTROL_UNCONFIRMED")
+                            if (InterceptionPage.checked(arrived) == null) return noProgress(live, arrived)
                             next(Stage.ENABLE)
                         }
                     }
                     Stage.ENABLE -> {
-                        val page = nav.read({ active(auth) }) { InterceptionPage.checked(it) != null ||
-                            InterceptionPage.settings(it) != null } ?: return finishUnavailable(auth, "INTERCEPTION_SWITCH_UNCONFIRMED")
+                        val page = nav.read({ active(live) }) { InterceptionPage.checked(it) != null ||
+                            InterceptionPage.settings(it) != null } ?: return finishUnavailable(live, "INTERCEPTION_SWITCH_UNCONFIRMED")
                         if (InterceptionPage.settings(page) != null) {
                             next(Stage.CONTROL)
                             return pending("CONTROL_REOBSERVE")
                         }
                         if (InterceptionPage.checked(page) == true) next(Stage.DISMISS)
                         else {
-                            val arrived = move(auth, InterceptionPage::offSwitch, { InterceptionPage.checked(it) == true })
-                                ?: return finishUnavailable(auth, "INTERCEPTION_SWITCH_UNCONFIRMED")
-                            if (InterceptionPage.checked(arrived) != true) return noProgress(auth, arrived)
+                            val arrived = move(live, InterceptionPage::offSwitch, { InterceptionPage.checked(it) == true })
+                                ?: return finishUnavailable(live, "INTERCEPTION_SWITCH_UNCONFIRMED")
+                            if (InterceptionPage.checked(arrived) != true) return noProgress(live, arrived)
                             next(Stage.DISMISS)
                         }
                     }
                     Stage.DISMISS -> {
-                        val page = nav.returnToComponent({ active(auth) }, step,
+                        val page = nav.returnToComponent({ active(live) }, step,
                             { InterceptionPage.checked(it) == true },
                             { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss)
-                            ?: return finishUnavailable(auth, "INTERCEPTION_DISMISS_UNCONFIRMED")
+                            ?: return finishUnavailable(live, "INTERCEPTION_DISMISS_UNCONFIRMED")
                         next(when {
                             parentMatches(page) -> Stage.DONE
                             InterceptionPage.settingsOn(page) == false -> Stage.CONTROL
@@ -182,24 +174,24 @@ internal class InterceptionTransaction(
                         })
                     }
                     Stage.BACK -> {
-                        val page = nav.returnToComponent({ active(auth) }, step,
+                        val page = nav.returnToComponent({ active(live) }, step,
                             { InterceptionPage.settings(it) != null &&
                                 (returnFailure != null || InterceptionPage.settingsOn(it) != false) },
                             parentMatches, control = InterceptionPage::back)
-                            ?: return finishUnavailable(auth, "INTERCEPTION_RETURN_UNCONFIRMED")
+                            ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
                         next(Stage.DONE)
-                        return handBack(auth, page)
+                        return handBack(live, page)
                     }
                     Stage.DONE -> {
-                        val page = nav.read({ active(auth) }, parentMatches) ?: return finishUnavailable(auth, "INTERCEPTION_RETURN_UNCONFIRMED")
-                        return handBack(auth, page)
+                        val page = nav.read({ active(live) }, parentMatches) ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
+                        return handBack(live, page)
                     }
                 }
             }
             return pending("INTERCEPTION_PROGRESS")
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            return ChildResult(ChildResult.Status.CANCELLED, false, "INTERRUPTED")
+            return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
         } finally {
             busy.set(false)
         }

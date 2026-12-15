@@ -8,6 +8,7 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.GestureListener
 import com.freedom.gesture.api.GestureRequestGuard
 import com.freedom.gesture.api.GestureResult
 import com.freedom.gesture.api.GestureStatus
@@ -88,6 +89,11 @@ internal class TransactionAction(
     }
 
     private var pending: Pending? = null
+    // Receipt completion and actual physical drain are different facts. Retiring a local
+    // checkpoint must not erase the physical tool's outstanding request identity.
+    private val undrained = mutableSetOf<Pending>()
+
+    @Synchronized fun isDrained(): Boolean = undrained.isEmpty()
 
     @Synchronized private fun owns(p: Pending) = pending === p
 
@@ -182,7 +188,7 @@ internal class TransactionAction(
             if (pending != null) return step.reject(ActionStep.Reason.ACTION_CHANNEL_BUSY)
             if (!active(current) || !page.isCurrent(accessibility.status()))
                 return step.reject(ActionStep.Reason.STALE_PAGE)
-            Pending(request.id, step).also { pending = it; step.reserve() }
+            Pending(request.id, step).also { pending = it; undrained.add(it); step.reserve() }
         }
         val caller = Thread.currentThread()
         fun live() = owns(p) && !caller.isInterrupted && current()
@@ -238,7 +244,14 @@ internal class TransactionAction(
         }
         try {
             val accepted = try {
-                gesture.submit(request, guard) { result -> receipt(p, result) }
+                gesture.submit(request, guard, object : GestureListener {
+                    override fun onResult(result: GestureResult) = receipt(p, result)
+                    override fun onDrained(id: String) {
+                        synchronized(this@TransactionAction) {
+                            if (id == p.id) undrained.remove(p)
+                        }
+                    }
+                })
             } catch (_: RuntimeException) {
                 // A precise receipt already consumed is authoritative even when submission throws.
                 // Without one, the call may have entered the physical tool: never invent non-dispatch.
@@ -248,6 +261,8 @@ internal class TransactionAction(
                 }
             }
             if (!accepted) return synchronized(this) {
+                // The tool refused ownership; no physical drain callback is required.
+                undrained.remove(p)
                 if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
                 else step.reject(ActionStep.Reason.SUBMISSION_REJECTED)
             }

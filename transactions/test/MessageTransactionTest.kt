@@ -515,6 +515,7 @@ class MessageTransactionTest {
             var sends = 0
             var modelCalls = 0
             var revisionDuringReuse = false
+            var deferredDrain: (() -> Unit)? = null
             lateinit var transaction: MessageTransactionImpl
             val actions = object : GestureApi {
                 override fun coordinates() = com.freedom.core.accessibility.gesture.GestureCoordinateContext(0, 1000, 1000, 1f, 0)
@@ -527,6 +528,7 @@ class MessageTransactionTest {
                     check(guard.dispatchIfAllowed(request, tap, 0) { markAttempted -> markAttempted(); true })
                     if (submissionMode == "UNKNOWN_UNCONFIRMED") {
                         listener.onResult(GestureResult(request.id, GestureStatus.UNKNOWN))
+                        deferredDrain = { listener.onDrained(request.id) }
                         return true
                     }
                     sends++
@@ -642,7 +644,24 @@ class MessageTransactionTest {
                     observe = if (reportFacts) ({ fact -> facts += fact }) else null)
                 val mode = if (fixedMode) MessageMode.Fixed("回") else MessageMode.Generated(includeHistory)
                 val request = MessageRequest(taskId, mode, resumeOnly, readOnlyRecovery)
-                val result = worker.invoke(transaction, live, request) as MessageResult
+                var result = worker.invoke(transaction, live, request) as MessageResult
+                deferredDrain?.let { drain ->
+                    assertEquals(MessageOutcome.SEND_UNKNOWN, result.outcome)
+                    assertFalse("An UNKNOWN receipt is not physical drain", result.returnedToParent)
+                    val beforeWrites = writes.toList()
+                    val beforeSends = sends
+                    val beforeModels = modelCalls
+                    val pending = worker.invoke(transaction, live, request) as MessageResult
+                    assertFalse(pending.returnedToParent)
+                    assertEquals(result.outcome, pending.outcome)
+                    drain()
+                    deferredDrain = null
+                    result = worker.invoke(transaction, live, request) as MessageResult
+                    assertTrue(result.returnedToParent)
+                    assertEquals(beforeWrites, writes)
+                    assertEquals(beforeSends, sends)
+                    assertEquals(beforeModels, modelCalls)
+                }
                 if (result.returnedToParent) {
                     consumed += result
                     // Repeated calls to the same completed visit cannot run any more work.

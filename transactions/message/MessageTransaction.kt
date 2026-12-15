@@ -1054,7 +1054,7 @@ internal class MessageTransactionImpl(
 
     /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
     private fun confirmReturn(live: () -> Boolean, result: MessageResult): MessageResult {
-        if (result.returnedToParent || !active(live)) return result
+        if (result.returnedToParent || !active(live) || !actionConsumer.isDrained()) return result
         val page = try {
             when (val read = accessibility.readPage(includeText = true)) {
                 is AccessibilityReadResult.Success -> read.value
