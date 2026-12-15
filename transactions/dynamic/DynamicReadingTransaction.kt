@@ -1,8 +1,20 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.accessibility.api.AccessibilityClient
-import com.freedom.accessibility.api.AccessibilityAuthorization
-import com.freedom.accessibility.api.ScreenBounds
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.Display
+import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
@@ -17,7 +29,6 @@ import com.freedom.reading.Richness
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import com.freedom.reading.TimedSwipe
-import com.freedom.accessibility.api.PageSnapshot
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.navigation.Navigation
@@ -40,25 +51,24 @@ interface DynamicDetailTransaction {
 }
 
 fun createDynamicDetailTransaction(
-    accessibility: AccessibilityClient,
+    service: AccessibilityService,
     gestureTool: GestureApi,
-    capture: AccessibilityClient?,
     ocr: com.freedom.ocr.OcrRecognition?,
-    sourceMatches: (PageSnapshot) -> Boolean,
+    sourceMatches: (AccessibilityNodeInfo) -> Boolean,
     // null = target changed; empty = current target temporarily unavailable.
-    locateRegions: (PageSnapshot) -> List<ScreenBounds>?,
+    locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
     observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     diagnosticRoundScope: String? = null
-): DynamicDetailTransaction = DynamicReadingTransaction(accessibility, gestureTool, DynamicText(capture, ocr), sourceMatches, locateRegions, observe = observe, observeAction = observeAction, diagnosticRoundScope = diagnosticRoundScope)
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, observe = observe, observeAction = observeAction, diagnosticRoundScope = diagnosticRoundScope)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
-    private val accessibility: AccessibilityClient,
+    private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val text: DynamicText,
-    private val sourceMatches: (PageSnapshot) -> Boolean,
-    private val locateRegions: (PageSnapshot) -> List<ScreenBounds>?,
+    private val sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     navigationPause: (Long) -> Unit = { Thread.sleep(it) },
@@ -68,24 +78,22 @@ internal class DynamicReadingTransaction(
 ) : DynamicDetailTransaction {
     private val id = "dynamic-detail-" + UUID.randomUUID()
     private val diagnosticScope = diagnosticRoundScope?.let { "$it/$id" } ?: id
-    private val connection = accessibility.status()
     private val running = AtomicBoolean(false)
     private var completed: DynamicDetailTransaction.Result? = null
 
     private enum class Kind { ENTRY, VERTICAL, HORIZONTAL, COMMENTS }
     private class Pending(
-        val version: Long, val id: String, val kind: Kind,
+        val id: String, val kind: Kind,
         val before: ReadingSurface?, val expectedImage: Int?,
         // Only original comment-entry evidence. Losing it does not change the reading/return flow.
-        var commentSourceWindow: com.freedom.accessibility.api.WindowSnapshot? = null
+        var commentSourceWindow: Int? = null
     ) {
         val action = ActionStep()
         var stableAt: Long? = null
-        var stableVersion = 0L
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
-    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { id }, observeAction = observeAction)
-    private val nav = Navigation(accessibility, actionConsumer, navigationPause)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction)
+    private val nav = Navigation(service, actionConsumer, navigationPause)
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     @Volatile private var entered: ReadingKind? = null
@@ -113,14 +121,31 @@ internal class DynamicReadingTransaction(
         actionConsumer.retire(previous.action)
     }
 
-    private fun active(live: () -> Boolean): Boolean {
-        if (Thread.currentThread().isInterrupted || !live()) return false
-        val status = accessibility.status()
-        return status.authorization == AccessibilityAuthorization.GRANTED &&
-            status.bound && status.initialized && status.configurationApplied &&
-            status.connectionGeneration == connection.connectionGeneration &&
-            status.configurationGeneration == connection.configurationGeneration &&
-            status.interruptCount == connection.interruptCount
+    private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
+
+    private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
+
+    @Suppress("DEPRECATION")
+    private fun activeBounds(page: AccessibilityNodeInfo): Rect? {
+        if (page.packageName?.toString() != "com.immomo.momo") return null
+        val window = page.window ?: return null
+        return try {
+            if (!window.isActive || window.id != page.windowId) null
+            else Rect().also { window.getBoundsInScreen(it) }.takeIf { !it.isEmpty }
+        } finally { window.recycle() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readRoot(live: () -> Boolean): AccessibilityNodeInfo? {
+        if (!active(live)) return null
+        val root = service.rootInActiveWindow ?: return null
+        var retained = false
+        try {
+            if (!active(live) || activeBounds(root) == null) return null
+            retained = true
+            return root.owned()
+        } finally { if (!retained) root.recycle() }
     }
 
     private fun report(reason: String, nature: String, actionId: String? = null) {
@@ -156,6 +181,8 @@ internal class DynamicReadingTransaction(
                 DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                     .also { completed = it })
         } finally {
+            roots.forEach { it.recycle() }
+            roots.clear()
             running.set(false)
         }
     }
@@ -166,13 +193,11 @@ internal class DynamicReadingTransaction(
         // The tool owns its physical timeout; this visit does not block on that wait.
         if (pending != null && !actionConsumer.isDrained()) return 250L
         if (pending?.action?.let { it.status == null } == true) return null
-        val after = pending?.let { maxOf(it.version, it.stableVersion) } ?: -1L
-        val page = nav.readCurrentOnce(after) { active(live) } ?: return null
+        val page = readRoot(live) ?: return null
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         pending?.let { p ->
             val status = p.action.status ?: return null
-            if (page.version <= maxOf(p.version, p.stableVersion)) return null
             when (p.kind) {
                 Kind.ENTRY -> when {
                     status == GestureStatus.NOT_DISPATCHED && atSource && locateRegions(page) != null -> retirePending()
@@ -182,7 +207,7 @@ internal class DynamicReadingTransaction(
                         retirePending()
                     }
                     atSource -> {
-                        if (!stable(p, page)) return 500L
+                        if (!stable(p)) return 500L
                         val regions = locateRegions(page)
                         // The source page is confirmed after the action settled. Missing
                         // old target geometry cannot prevent returning the local failure.
@@ -228,7 +253,7 @@ internal class DynamicReadingTransaction(
                         else surface.progress != p.before?.progress
                         if (!progressed && (p.kind == Kind.HORIZONTAL || !surface.bottom)) {
                             val settled = clock() < deadline
-                            if (settled && !stable(p, page)) return 250L
+                            if (settled && !stable(p)) return 250L
                             val unchanged = if (p.kind == Kind.HORIZONTAL)
                                 surface.position == p.before?.position
                             else surface.progress == p.before?.progress
@@ -269,9 +294,9 @@ internal class DynamicReadingTransaction(
                         }
                     }
                     observed?.kind == ReadingKind.IMAGE -> {
-                        if (page.window != p.commentSourceWindow || observed.position != p.before?.position)
+                        if (page.windowId != p.commentSourceWindow || observed.position != p.before?.position)
                             p.commentSourceWindow = null
-                        if (status != GestureStatus.NOT_DISPATCHED && !stable(p, page)) return 500L
+                        if (status != GestureStatus.NOT_DISPATCHED && !stable(p)) return 500L
                         if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null) {
                             val reason = "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS"
                             failureReason = failureReason ?: reason
@@ -298,12 +323,12 @@ internal class DynamicReadingTransaction(
         if (entered == null) {
             if (!atSource) return null
             var source = page
-            var confirmedParent: PageSnapshot? = null
+            var confirmedParent: AccessibilityNodeInfo? = null
             var regions = locateRegions(source)
             if (regions?.isEmpty() == true) {
                 // Re-observe the confirmed parent before treating a temporarily
                 // unavailable local target as an unperformed visit.
-                source = nav.confirmed({ active(live) }, source, sourceMatches) ?: return null
+                source = nav.confirmed({ active(live) }, source, sourceMatches).owned() ?: return null
                 confirmedParent = source
                 regions = locateRegions(source)
             }
@@ -339,7 +364,7 @@ internal class DynamicReadingTransaction(
             if (!plan(live, page, surface)) return null
             // The initial plan is independent of the optional worker.
             // Every action still requires current target evidence.
-            if (!page.isCurrent(accessibility.status())) return null
+            if (activeBounds(page) == null) return null
         }
         var now = clock()
         if (phase != surface.kind) {
@@ -401,7 +426,7 @@ internal class DynamicReadingTransaction(
         return submit(live, page, Kind.VERTICAL, GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L), surface)
     }
 
-    private fun plan(live: () -> Boolean, page: PageSnapshot, surface: ReadingSurface): Boolean {
+    private fun plan(live: () -> Boolean, page: AccessibilityNodeInfo, surface: ReadingSurface): Boolean {
         val native = DynamicText.nativeCounts(surface.body, surface.comments)
         val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
         val richness = ReadingPolicy.assess(content)
@@ -430,10 +455,7 @@ internal class DynamicReadingTransaction(
             else richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH
         if (useful) {
             val originalDeadline = deadline
-            val task = text.start(page, surface.body, surface.comments, native, originalDeadline - clock(),
-                current = { clock() < originalDeadline && active(live) },
-                diagnosticScope = { diagnosticScope }
-            ) { reason ->
+            val task = startAuxiliary(live, page, surface, native, originalDeadline) { reason ->
                 report(reason,
                     if (reason in setOf("DYNAMIC_OCR_REQUEST_CANCELLED", "DYNAMIC_OCR_BUSY_DEFERRED"))
                         "NORMAL" else "ANOMALY")
@@ -483,21 +505,115 @@ internal class DynamicReadingTransaction(
         index = 0
     }
 
-    private fun stable(p: Pending, page: PageSnapshot): Boolean {
+    /** This is local no-progress evidence after actual drain; each advance reads a new root. */
+    private fun stable(p: Pending): Boolean {
+        val now = clock()
         val first = p.stableAt
         if (first == null) {
-            p.stableAt = page.capturedAtMillis
-            p.stableVersion = page.version
+            p.stableAt = now
             return false
         }
-        if (page.version <= p.stableVersion) return false
-        p.stableVersion = page.version
-        return page.capturedAtMillis - first >= 500L
+        return now - first >= 500L
     }
 
-    private fun submit(live: () -> Boolean, page: PageSnapshot, kind: Kind, intent: GestureIntent,
+    /** The existing optional worker is owned by this actual detail task. It reads one
+     * real image only when the current plan can benefit, then passes pixels to OCR.
+     * No native node survives this asynchronous request. */
+    @Suppress("DEPRECATION")
+    private fun startAuxiliary(
+        live: () -> Boolean,
+        page: AccessibilityNodeInfo,
+        surface: ReadingSurface,
+        native: Pair<Int?, Int?>,
+        originalDeadline: Long,
+        onFailure: (String) -> Unit
+    ): FutureTask<Pair<Int?, Int?>>? {
+        if (clock() >= originalDeadline || !active(live)) return null
+        if (!text.available) {
+            onFailure("DYNAMIC_OCR_UNAVAILABLE")
+            return null
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            onFailure("DYNAMIC_CAPTURE_UNAVAILABLE")
+            return null
+        }
+        val windowId = page.windowId
+        val windowBounds = activeBounds(page) ?: return null
+        val isolated = Build.VERSION.SDK_INT >= 34
+        val correlation = id + "-" + UUID.randomUUID()
+        fun current() = active(live) && clock() < originalDeadline
+        fun matchesContent(): Boolean {
+            if (!current()) return false
+            val root = service.rootInActiveWindow ?: return false
+            return try {
+                if (root.windowId != windowId || activeBounds(root) != windowBounds) false
+                else {
+                    val actual = DynamicReadingPage.read(root)
+                    actual != null && actual.kind == surface.kind && actual.position == surface.position &&
+                        actual.body == surface.body && actual.comments == surface.comments &&
+                        actual.progress == surface.progress
+                }
+            } finally { root.recycle() }
+        }
+        val task = FutureTask<Pair<Int?, Int?>> {
+            if (!matchesContent()) return@FutureTask native
+            val display = if (isolated) null else
+                service.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+                    ?.let { DisplayMetrics().also(it::getRealMetrics) }
+            if (!isolated && display == null) return@FutureTask native
+            val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
+            val callback = object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                    if (!future.complete(result)) result.hardwareBuffer.close()
+                }
+                override fun onFailure(errorCode: Int) {
+                    future.completeExceptionally(IllegalStateException("SCREENSHOT_" + errorCode))
+                }
+            }
+            val requestedAt = SystemClock.uptimeMillis()
+            val shot = try {
+                if (!current()) return@FutureTask native
+                if (isolated) service.takeScreenshotOfWindow(windowId, Executor { it.run() }, callback)
+                else service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() }, callback)
+                future.get(minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(1L)), TimeUnit.MILLISECONDS)
+            } catch (failure: Exception) {
+                if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                if (current()) onFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
+                return@FutureTask native
+            }
+            val buffer = shot.hardwareBuffer
+            try {
+                if (!current() || shot.timestamp < requestedAt || shot.timestamp > SystemClock.uptimeMillis() ||
+                    buffer.width !in 8..12000 || buffer.height !in 8..12000 ||
+                    buffer.width.toLong() * buffer.height > 16_777_216L || !matchesContent()) return@FutureTask native
+                val source = if (isolated) windowBounds else {
+                    val metrics = display ?: return@FutureTask native
+                    if (buffer.width != metrics.widthPixels || buffer.height != metrics.heightPixels) return@FutureTask native
+                    Rect(0, 0, buffer.width, buffer.height)
+                }
+                val bitmap = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) ?: return@FutureTask native
+                try {
+                    // On Android 11–13 only display crops are available; their bounds
+                    // remain display-relative and are not represented as isolated pixels.
+                    text.count(bitmap, source, surface.body, surface.comments,
+                        SystemClock.elapsedRealtime() + (originalDeadline - clock()).coerceAtLeast(0L),
+                        native, ::current, correlation, { diagnosticScope }) { if (current()) onFailure(it) }
+                } finally { bitmap.recycle() }
+            } finally { buffer.close() }
+        }
+        return try {
+            auxiliaryWorker.execute(task)
+            task
+        } catch (_: RejectedExecutionException) {
+            onFailure("DYNAMIC_OCR_BUSY_DEFERRED")
+            null
+        }
+    }
+
+    private fun submit(live: () -> Boolean, page: AccessibilityNodeInfo, kind: Kind, intent: GestureIntent,
                        before: ReadingSurface?, expected: Int? = null): Long? {
-        if (!active(live) || !page.isCurrent(accessibility.status())) return null
+        if (!active(live) || activeBounds(page) == null) return null
         val coordinates = gestureTool.coordinates() ?: return null
         if ((kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) &&
             deadline - clock() < (actions.getOrNull(index)?.timing?.durationMs ?: Long.MAX_VALUE)) {
@@ -506,11 +622,11 @@ internal class DynamicReadingTransaction(
         }
         val request = GestureIntentRequest(UUID.randomUUID().toString(), intent,
             GestureExecutionContext(coordinates), "dynamic-" + kind.name.lowercase())
-        val step = Pending(page.version, request.id, kind, before, expected,
-            page.window.takeIf { kind == Kind.COMMENTS && before?.position != null })
+        val step = Pending(request.id, kind, before, expected,
+            page.windowId.takeIf { kind == Kind.COMMENTS && before?.position != null })
         pending = step
         val entryRegion = (intent as? GestureIntent.Tap)?.targetBounds?.let {
-            ScreenBounds(it.left, it.top, it.right, it.bottom)
+            Rect(it.left, it.top, it.right, it.bottom)
         }
         val submitted = actionConsumer.submit({ active(live) }, page, request, step.action,
             awaitReceipt = false) { fresh ->
@@ -539,16 +655,16 @@ internal class DynamicReadingTransaction(
         return 250L
     }
 
-    private fun finish(live: () -> Boolean, confirmedParent: PageSnapshot? = null,
-                       existing: PageSnapshot? = null): Long? {
+    private fun finish(live: () -> Boolean, confirmedParent: AccessibilityNodeInfo? = null,
+                       existing: AccessibilityNodeInfo? = null): Long? {
         retireAuxiliary()
         if (!active(live)) return null
         // Reuse only the independent parent confirmation from this invocation.
         // The return classifier and close locator consume the same exact sample.
         // This projection is local to this invocation, not retained across visits.
-        data class ReturnEvidence(val page: PageSnapshot, val side: Boolean?, val close: ScreenBounds?)
+        data class ReturnEvidence(val page: AccessibilityNodeInfo, val side: Boolean?, val close: Rect?)
         var prepared: ReturnEvidence? = null
-        fun evidence(page: PageSnapshot): ReturnEvidence {
+        fun evidence(page: AccessibilityNodeInfo): ReturnEvidence {
             prepared?.takeIf { it.page === page }?.let { return it }
             val result = if (sourceMatches(page)) ReturnEvidence(page, true, null)
             else {
@@ -560,9 +676,8 @@ internal class DynamicReadingTransaction(
         }
         val page = confirmedParent ?: nav.returnToComponent({ active(live) }, back,
             side = { evidence(it).side },
-            preparedControl = { sample, _ -> evidence(sample).close },
-            freshControl = { evidence(it).close }, existing = existing) ?: return null
-        if (!page.isCurrent(accessibility.status())) return null
+            control = { evidence(it).close }, existing = existing).owned() ?: return null
+        if (activeBounds(page) == null) return null
         val reason = failureReason ?: unconfirmedReason
         val status = when {
             failureReason != null -> DynamicDetailTransaction.Result.Status.FAILED
@@ -579,6 +694,14 @@ internal class DynamicReadingTransaction(
         return null
     }
 
-    private fun rect(b: ScreenBounds) = ScreenRect(b.left, b.top, b.right, b.bottom)
-    private fun tap(b: ScreenBounds) = GestureIntent.Tap(rect(b), rect(b), 90L)
+    private fun rect(b: Rect) = ScreenRect(b.left, b.top, b.right, b.bottom)
+    private fun tap(b: Rect) = GestureIntent.Tap(rect(b), rect(b), 90L)
+
+    private companion object {
+        // Original bounded no-queue optional reading worker. It owns no other business.
+        val auxiliaryWorker = ThreadPoolExecutor(
+            0, 1, 0L, TimeUnit.MILLISECONDS, SynchronousQueue(),
+            { task -> Thread(task, "Freedom-DynamicText").apply { isDaemon = true } }
+        )
+    }
 }

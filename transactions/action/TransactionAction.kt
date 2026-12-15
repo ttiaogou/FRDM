@@ -1,10 +1,9 @@
 package com.freedom.transactions.action
 
-import com.freedom.accessibility.api.AccessibilityClient
-import com.freedom.accessibility.api.AccessibilityReadResult
-import com.freedom.accessibility.api.AccessibilityStatus
-import com.freedom.accessibility.api.PageSnapshot
-import com.freedom.accessibility.api.ScreenBounds
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.GestureApi
@@ -37,9 +36,6 @@ class ActionStep {
     @Volatile private var drainedAtMillis = -1L
     val resultNotBeforeMillis: Long get() =
         if (status == GestureStatus.NOT_DISPATCHED) -1L else drainedAtMillis
-
-    fun hasResultFact(page: PageSnapshot, sourceVersion: Long): Boolean =
-        page.version > sourceVersion && page.capturedAtMillis >= resultNotBeforeMillis
 
     internal fun markDrained(atMillis: Long) { drainedAtMillis = atMillis }
 
@@ -81,7 +77,7 @@ class ActionStep {
 /** Existing per-transaction checkpoint consumes the physical tool's own listener directly.
  * No shared authority, physical queue, cross-task receipt map or physical release. */
 class TransactionAction(
-    private val accessibility: AccessibilityClient,
+    private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val observeWait: ((WaitFact) -> Unit)? = null,
     private val origin: () -> String? = { null },
@@ -93,10 +89,7 @@ class TransactionAction(
         val origin: String?,
         val actionId: String,
         val eventType: String,
-        val pageVersion: Long,
         val windowId: Int,
-        val connectionGeneration: Long,
-        val configurationGeneration: Long,
         val description: String,
         val status: GestureStatus? = null,
         val reason: String? = null,
@@ -159,18 +152,42 @@ class TransactionAction(
     private fun active(current: () -> Boolean) =
         !Thread.currentThread().isInterrupted && current()
 
-    private fun samePlatform(expected: AccessibilityStatus, actual: AccessibilityStatus) =
-        expected.copy(windowRevision = actual.windowRevision,
-            windowTopologyRevision = actual.windowTopologyRevision) == actual
+    /** Inspect only actual windows that could obstruct the requested physical area.
+     * The existing noninteractive, self-owned gesture visualization is the sole exception. */
+    @Suppress("DEPRECATION")
+    private fun permitsWindow(windowId: Int, type: Int, expectedBounds: Rect, area: Rect): Boolean {
+        if (area.isEmpty || !expectedBounds.contains(area)) return false
+        val windows = service.windows
+        try {
+            val target = windows.singleOrNull { it.id == windowId && it.isActive } ?: return false
+            if (target.type != type || Rect().also { target.getBoundsInScreen(it) } != expectedBounds) return false
+            val root = target.root ?: return false
+            try {
+                if (root.packageName?.toString() != "com.immomo.momo" || root.windowId != windowId) return false
+            } finally { root.recycle() }
+            for (other in windows) {
+                if (other.layer <= target.layer || !Rect.intersects(Rect().also { other.getBoundsInScreen(it) }, area)) continue
+                if (other.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || other.isActive || other.isFocused)
+                    return false
+                val overlay = other.root ?: return false
+                try {
+                    if (overlay.windowId != other.id || overlay.packageName?.toString() != service.packageName ||
+                        overlay.contentDescription?.toString() != "FRDM physical gesture visualization" ||
+                        overlay.isClickable || overlay.isLongClickable || overlay.isFocusable || overlay.isEditable) return false
+                } finally { overlay.recycle() }
+            }
+            return true
+        } finally { windows.forEach { it.recycle() } }
+    }
 
     fun tap(
         current: () -> Boolean,
-        page: PageSnapshot,
-        target: ScreenBounds,
+        page: AccessibilityNodeInfo,
+        target: Rect,
         step: ActionStep,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
+        locateTarget: (AccessibilityNodeInfo) -> Rect?
     ): GestureStatus {
-        if (page.window.bounds.intersect(target) != target) return GestureStatus.NOT_DISPATCHED
+        if (target.isEmpty) return GestureStatus.NOT_DISPATCHED
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
         return perform(current, page, GestureIntent.Tap(rect, rect, 90L),
             step, "transaction-tap", locateTarget)
@@ -178,13 +195,13 @@ class TransactionAction(
 
     fun swipeUp(
         current: () -> Boolean,
-        page: PageSnapshot,
-        viewport: ScreenBounds,
+        page: AccessibilityNodeInfo,
+        viewport: Rect,
         step: ActionStep,
         description: String = "profile-id-scroll",
-        locateTarget: (PageSnapshot) -> ScreenBounds?
+        locateTarget: (AccessibilityNodeInfo) -> Rect?
     ): GestureStatus {
-        if (page.window.bounds.intersect(viewport) != viewport) return GestureStatus.NOT_DISPATCHED
+        if (viewport.isEmpty) return GestureStatus.NOT_DISPATCHED
         val rect = ScreenRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
         return perform(current, page, GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520L),
             step, description, locateTarget)
@@ -192,14 +209,14 @@ class TransactionAction(
 
     private fun perform(
         current: () -> Boolean,
-        page: PageSnapshot,
+        page: AccessibilityNodeInfo,
         intent: GestureIntent,
         step: ActionStep,
         description: String,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
+        locateTarget: (AccessibilityNodeInfo) -> Rect?
     ): GestureStatus {
         if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
-        if (!active(current) || !page.isCurrent(accessibility.status())) return step.reject(ActionStep.Reason.STALE_PAGE)
+        if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
         val coordinate = gesture.coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
         return submit(current, page,
             GestureIntentRequest(UUID.randomUUID().toString(), intent, GestureExecutionContext(coordinate), description),
@@ -210,26 +227,39 @@ class TransactionAction(
      * Optional draft proof is the actual caller's existing input comparison, not a second writer. */
     fun submit(
         current: () -> Boolean,
-        page: PageSnapshot,
+        page: AccessibilityNodeInfo,
         request: GestureIntentRequest,
         step: ActionStep,
-        verifyDraft: ((PageSnapshot) -> Boolean)? = null,
+        verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
         awaitReceipt: Boolean = true,
-        locateTarget: (PageSnapshot) -> ScreenBounds?
+        locateTarget: (AccessibilityNodeInfo) -> Rect?
     ): GestureStatus {
+        if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
+        if (!active(current) || page.packageName?.toString() != "com.immomo.momo")
+            return step.reject(ActionStep.Reason.STALE_PAGE)
+        val windowId = page.windowId
+        val window = page.window ?: return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+        val type: Int
+        val bounds: Rect
+        try {
+            if (!window.isActive || window.id != windowId)
+                return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+            type = window.type
+            bounds = Rect().also { window.getBoundsInScreen(it) }
+            if (bounds.isEmpty) return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+        } finally { window.recycle() }
+        // Only the detached physical target identity crosses the gesture queue.
         val p = synchronized(this) {
             if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
             if (pending != null || undrained.isNotEmpty()) return step.reject(ActionStep.Reason.ACTION_CHANNEL_BUSY)
-            if (!active(current) || !page.isCurrent(accessibility.status()))
-                return step.reject(ActionStep.Reason.STALE_PAGE)
+            if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
             Pending(request.id, step).also { pending = it; undrained.add(it); step.reserve() }
         }
         val sourceOrigin = if (observeAction != null) runCatching { origin() }.getOrNull() else null
         fun emit(type: String, status: GestureStatus? = null, reason: String? = null,
                  fault: Boolean = false, limit: Long? = null, segment: GestureSegmentFact? = null) {
             observeAction?.let { sink -> runCatching {
-                sink(Fact(sourceOrigin, request.id, type, page.version, page.window.windowId,
-                    page.finishedStatus.connectionGeneration, page.finishedStatus.configurationGeneration,
+                sink(Fact(sourceOrigin, request.id, type, windowId,
                     request.description, status, reason, fault, limit, segment))
             } }
         }
@@ -240,50 +270,29 @@ class TransactionAction(
             p.rejection = reason
             return false
         }
-        var firstDispatch: AccessibilityStatus? = null
         val guard = GestureRequestGuard { actual, trajectory, segment, dispatch ->
             if (actual !== request || !live()) return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
-            val area = ScreenBounds(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
-            val before = accessibility.status()
-            if (!samePlatform(page.finishedStatus, before))
-                return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
-            val checked = if (segment == 0) {
-                // One actual fresh tree. Never assign a new tree an old or invented version.
-                val fresh = when (val read = accessibility.readPage(includeText = true)) {
-                    is AccessibilityReadResult.Success -> read.value
-                    is AccessibilityReadResult.Partial -> read.value.takeIf {
-                        it.partialReason == read.reason && read.reason.isLocalTreeLimitation() &&
-                            it.sampledRevisionsUnchanged
-                    }
-                    is AccessibilityReadResult.Rejected -> null
-                } ?: return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
-                if (fresh.window != page.window || !samePlatform(page.finishedStatus, fresh.finishedStatus) ||
-                    !fresh.isCurrent(accessibility.status()))
-                    return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
-                val target = locateTarget(fresh)
-                    ?: return@GestureRequestGuard deny(ActionStep.Reason.TARGET_CHANGED)
-                if (target.intersect(area) != area)
-                    return@GestureRequestGuard deny(ActionStep.Reason.TARGET_CHANGED)
-                if (verifyDraft != null && !verifyDraft(fresh))
-                    return@GestureRequestGuard deny(ActionStep.Reason.DRAFT_CHANGED)
-                fresh.finishedStatus
-            } else {
-                // Retained-pointer continuation needs topology, not another tree or business admission.
-                val first = firstDispatch ?: return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
-                if (first.windowTopologyRevision != before.windowTopologyRevision)
-                    return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
-                before
+            val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
+            if (segment == 0) {
+                // The actual target is rechecked immediately before physical dispatch.
+                // Only the caller's necessary locator consumes this native root.
+                val fresh = service.rootInActiveWindow
+                    ?: return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
+                try {
+                    if (fresh.windowId != windowId || fresh.packageName?.toString() != "com.immomo.momo")
+                        return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
+                    val target = locateTarget(fresh)
+                        ?: return@GestureRequestGuard deny(ActionStep.Reason.TARGET_CHANGED)
+                    if (area.isEmpty || !target.contains(area))
+                        return@GestureRequestGuard deny(ActionStep.Reason.TARGET_CHANGED)
+                    if (verifyDraft != null && !verifyDraft(fresh))
+                        return@GestureRequestGuard deny(ActionStep.Reason.DRAFT_CHANGED)
+                } finally { fresh.recycle() }
             }
-            // The existing platform action lane verifies the actual trajectory and obstruction;
-            // topology-only validation does not duplicate the tree read above.
-            if (accessibility.validateActionWindow(page.window, area, includeText = null)
-                !is AccessibilityReadResult.Success)
+            // Retained-pointer continuation checks physical window/obstruction only.
+            if (!permitsWindow(windowId, type, bounds, area))
                 return@GestureRequestGuard deny(ActionStep.Reason.WINDOW_REJECTED)
-            val after = accessibility.status()
-            val unchanged = if (segment == 0) checked == after
-                else checked.copy(windowRevision = after.windowRevision) == after
-            if (!live() || !unchanged) return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
-            if (segment == 0) firstDispatch = after
+            if (!live()) return@GestureRequestGuard deny(ActionStep.Reason.STALE_PAGE)
             dispatch {}
         }
         try {

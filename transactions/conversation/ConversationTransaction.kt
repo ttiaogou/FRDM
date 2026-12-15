@@ -1,17 +1,15 @@
 package com.freedom.transactions.conversation
 
 import android.os.Looper
-import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.accessibility.api.ScreenBounds
-import com.freedom.accessibility.api.AccessibilityClient
-import com.freedom.accessibility.api.PageSnapshot
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationScope
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureApi
 import com.freedom.message.api.*
-import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.transactions.message.*
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.page.*
@@ -31,8 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ConversationEntry(
     val peerName: String,
     val expectedContactId: String?,
-    val sourceMatches: (PageSnapshot) -> Boolean,
-    val locateSelected: (PageSnapshot) -> Selection?,
+    val sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+    val locateSelected: (AccessibilityNodeInfo) -> Selection?,
     val captureListAvatar: Boolean,
     /** The caller persists the verified peer binding before message work. */
     val onCapturedIdentity: (String) -> Unit,
@@ -40,8 +38,15 @@ class ConversationEntry(
     val browsePersonalDynamics: Boolean = false
 ) {
     /** The parent's selected-row facts for this invocation only; not a write grant. */
-    class Selection(val row: NodeSnapshot, val avatar: NodeSnapshot? = null,
-                    val region: ScreenBounds = row.bounds)
+    /** The locator transfers native row/avatar references to the caller of Selection. */
+    @Suppress("DEPRECATION")
+    class Selection(val row: AccessibilityNodeInfo, val avatar: AccessibilityNodeInfo? = null,
+                    val region: Rect = Rect().also { row.getBoundsInScreen(it) }) : AutoCloseable {
+        override fun close() {
+            if (avatar != null && avatar !== row) avatar.recycle()
+            row.recycle()
+        }
+    }
 
     /** Provided only by the admitted private-chat factory. Both thresholds belong
      * to its business intent; the child transactions never read configuration. */
@@ -50,7 +55,7 @@ class ConversationEntry(
         val imageThreshold: Int,
         val interceptionThreshold: Int,
         val imageResourceCount: Int,
-        val readImageStatus: (PageSnapshot, ScreenBounds, Boolean, () -> Boolean) -> MessageParser.ImageStatus
+        val readImageStatus: (AccessibilityNodeInfo, Rect, Boolean, () -> Boolean) -> MessageParser.ImageStatus
     ) {
         init {
             require(imageThreshold >= 0 && interceptionThreshold >= 0 && imageResourceCount >= 0)
@@ -65,41 +70,58 @@ class ConversationEntry(
         require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
         require(matchedContactId == null || captureListAvatar && !browsePersonalDynamics)
     }
-    internal fun entryBounds(page: PageSnapshot, tree: PageTree): ScreenBounds? {
-        val selection = locateSelected(page) ?: return null
-        val exact = tree.entries.singleOrNull {
-            it.node === selection.row && tree.usable(it)
-        } ?: return null
-        return selection.region.takeIf {
-            exact.node.bounds.contains(it) && tree.window.contains(it)
-        }
+    /** Validate the selected node's actual native ancestry; no search of other list rows. */
+    @Suppress("DEPRECATION")
+    private fun selectedEntry(node: AccessibilityNodeInfo, tree: PageTree,
+                              accept: (Entry) -> Boolean): Boolean {
+        val parents = ArrayList<AccessibilityNodeInfo>()
+        var current = node
+        try {
+            while (current != tree.root) {
+                if (current.packageName?.toString() != MOMO || current.windowId != tree.root.windowId ||
+                    parents.size >= 64) return false
+                val parent = current.parent ?: return false
+                parents.add(parent)
+                current = parent
+            }
+            return tree.usable(Entry(node, parents.asReversed())) && accept(Entry(node, parents.asReversed()))
+        } finally { parents.asReversed().forEach { it.recycle() } }
     }
 
-    internal fun avatarBounds(page: PageSnapshot): ScreenBounds? {
-        val tree = PageTree.read(page, requireText = false) ?: return null
+    internal fun entryBounds(page: AccessibilityNodeInfo, tree: PageTree): Rect? =
+        locateSelected(page)?.use { selection ->
+            val region = Rect(selection.region)
+            region.takeIf { it.valid() && selectedEntry(selection.row, tree) {
+                selection.row.bounds.contains(region) && tree.window.contains(region)
+            } }
+        }
+
+    internal fun avatarBounds(page: AccessibilityNodeInfo): Rect? {
         if (!captureListAvatar) return null
-        val selection = locateSelected(page) ?: return null
-        val row = selection.row
-        val avatar = selection.avatar ?: return null
-        return tree.entries.singleOrNull {
-            it.node === avatar && tree.usable(it) &&
-                it.parents.any { parent -> parent === row } && row.bounds.contains(it.node.bounds)
-        }?.node?.bounds
+        return PageTree.read(page)?.use { tree ->
+            locateSelected(page)?.use selection@{ selection ->
+                val avatar = selection.avatar ?: return@selection null
+                if (!selectedEntry(selection.row, tree) { true }) return@selection null
+                avatar.bounds.takeIf { selectedEntry(avatar, tree) { e ->
+                    e.parents.any { it == selection.row } && selection.row.bounds.contains(avatar.bounds)
+                } }
+            }
+        }
     }
 }
 
 internal fun normalizedName(text: String) = Normalizer.normalize(text.trim(), Normalizer.Form.NFC).replace(Regex("\\s+"), " ")
 
 internal class ChatSurface(
-    private val page: PageSnapshot,
+    private val page: AccessibilityNodeInfo,
     val title: String?,
     val structure: ChatPageStructure
 ) {
     val atLatest get() = structure.atLatest
-    val windowId get() = page.window.windowId
-    private val messages by lazy { MessageParser.parse(page, structure) }
+    val windowId get() = page.windowId
+    private val messages by lazy { MessageParser.parse(page) }
 
-    fun peerAvatar(): ScreenBounds? {
+    fun peerAvatar(): Rect? {
         // Use the parser's exact same-root incoming ownership. Never choose the other side
         // by geometry, toolbar avatar alone, or a generic visible image.
         val row = messages.rows.lastOrNull {
@@ -109,17 +131,13 @@ internal class ChatSurface(
         } ?: return null
         // The message parser above has already proved the incoming row and
         // its same-root direction. This remaining search consumes geometry.
-        val tree = PageTree.read(page, requireText = false) ?: return null
-        return tree.visible
-            .singleOrNull { e ->
-                e.id == "message_iv_userphoto" &&
-                    e.kind == "ImageView" &&
-                    tree.usable(e) &&
-                    e.parents.any { it.viewId == "$MOMO:id/message_iv_avatar_container" && it.bounds == row.avatarBounds } &&
-                    e.ancestor("message_root") &&
-                    row.rowBounds.contains(e.node.bounds)
-            }?.node
-            ?.bounds
+        return PageTree.read(page)?.use { tree ->
+            tree.find("message_iv_userphoto")?.singleOrNull { e ->
+                e.kind == "ImageView" && tree.usable(e) &&
+                    e.parents.any { it.viewIdResourceName == "$MOMO:id/message_iv_avatar_container" && it.bounds == row.avatarBounds } &&
+                    e.ancestor("message_root") && row.rowBounds.contains(e.node.bounds)
+            }?.node?.bounds
+        }
     }
 
     // Transient return evidence only; never a persistent identity or a replacement for the profile ID.
@@ -146,18 +164,23 @@ internal fun ChatSurface.matchesOrigin(name: String, window: Int?, anchors: Set<
 internal fun ChatSurface.matchesMessageTarget(name: String, window: Int): Boolean =
     title == normalizedName(name) && windowId == window
 
-internal fun chatBackControl(tree: PageTree): ScreenBounds? {
+internal fun chatBackControl(tree: PageTree): Rect? {
     val w = tree.window
-    return tree.visible.singleOrNull { e ->
-        tree.usable(e) &&
-            e.kind == "ImageButton" &&
-            (e.ancestor("toolbar_id") || e.ancestor("appbar_id")) &&
-            e.node.bounds.right <= w.left + (w.right - w.left) / 3 &&
-            e.node.bounds.bottom <= w.top + (w.bottom - w.top) / 5
-    }?.node?.bounds
+    val matches = ArrayList<Entry>()
+    for (id in listOf("toolbar_id", "appbar_id")) {
+        for (container in tree.find(id) ?: return null) {
+            for (entry in tree.descendants(container) ?: return null) {
+                if (tree.usable(entry) && entry.kind == "ImageButton" && entry.below(container) &&
+                    entry.node.bounds.right <= w.left + w.width() / 3 &&
+                    entry.node.bounds.bottom <= w.top + w.height() / 5 &&
+                    matches.none { it.node == entry.node }) matches.add(entry)
+            }
+        }
+    }
+    return matches.singleOrNull()?.node?.bounds
 }
 
-internal fun chatSurface(page: PageSnapshot): ChatSurface? {
+internal fun chatSurface(page: AccessibilityNodeInfo): ChatSurface? {
     val structure = MessageParser.chatPageStructure(page) ?: return null
     val name = structure.title?.let(::normalizedName)?.let {
         if (it.startsWith("与") && it.endsWith("对话")) it.removePrefix("与").removeSuffix("对话").trim() else it
@@ -180,22 +203,22 @@ class ConversationResult(
  * and retries this same instance on fresh page evidence; no main-business admission here. */
 interface ConversationTransaction {
     data class Fact(val transactionId: String, val reason: String, val nature: String)
-    fun execute(entryFact: PageSnapshot?, live: () -> Boolean): ConversationResult
+    fun execute(entryFact: AccessibilityNodeInfo?, live: () -> Boolean): ConversationResult
 }
 
 fun createConversationTransaction(
-    accessibility: AccessibilityClient,
+    service: AccessibilityService,
     gestureTool: GestureApi,
     selected: ConversationEntry,
     request: MessageRequest,
     createMessage: (MessageTarget) -> MessageTransaction,
     followUps: ConversationEntry.FollowUps? = null,
-    createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
-        { source, locate -> createDynamicDetailTransaction(accessibility, gestureTool, null, null, source, locate) },
+    createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
+        { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
     observe: ((ConversationTransaction.Fact) -> Unit)? = null,
     observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): ConversationTransaction = ConversationTransactionImpl(accessibility, gestureTool, selected, request, createMessage, createDetail, followUps, observe, observeProfile, observeAction)
+): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, request, createMessage, createDetail, followUps, observe, observeProfile, observeAction)
 
 internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }
 
@@ -224,32 +247,45 @@ internal fun nextPrivateFollowUp(progress: PrivateReplyFollowUps.Progress, image
 }
 
 internal class ConversationTransactionImpl(
-    private val accessibility: AccessibilityClient,
+    private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val selected: ConversationEntry,
     private val request: MessageRequest,
     private val createMessage: (MessageTarget) -> MessageTransaction,
-    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
+    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val followUps: ConversationEntry.FollowUps? = null,
     private val observe: ((ConversationTransaction.Fact) -> Unit)? = null,
     private val observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) : ConversationTransaction {
     private val id = "conversation-" + UUID.randomUUID()
-    private val connection = accessibility.status()
 
 
-    private val actionConsumer = TransactionAction(accessibility, gestureTool, origin = { id }, observeAction = observeAction)
-    private val nav = Navigation(accessibility, actionConsumer)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction)
+    private val nav = Navigation(service, actionConsumer)
 
-    private fun active(live: () -> Boolean): Boolean {
-        if (Thread.currentThread().isInterrupted || !live()) return false
-        val status = accessibility.status()
-        return status.authorization == AccessibilityAuthorization.GRANTED &&
-            status.bound && status.initialized && status.configurationApplied &&
-            status.connectionGeneration == connection.connectionGeneration &&
-            status.configurationGeneration == connection.configurationGeneration &&
-            status.interruptCount == connection.interruptCount
+    private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
+
+    private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
+
+    @Suppress("DEPRECATION")
+    private fun nativeActive(page: AccessibilityNodeInfo): Boolean {
+        if (page.packageName?.toString() != MOMO) return false
+        val window = page.window ?: return false
+        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readRoot(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
+        if (!active(current)) return null
+        val root = service.rootInActiveWindow ?: return null
+        var retained = false
+        try {
+            if (!nativeActive(root) || !active(current) || !accept(root)) return null
+            retained = true
+            return root.owned()
+        } finally { if (!retained) root.recycle() }
     }
 
     private fun report(reason: String, nature: String) {
@@ -271,7 +307,7 @@ internal class ConversationTransactionImpl(
     private var final: ConversationResult? = null
     private var completed: ConversationResult? = null
 
-    private fun sameChat(page: PageSnapshot): ChatSurface? {
+    private fun sameChat(page: AccessibilityNodeInfo): ChatSurface? {
         val surface = chatSurface(page) ?: return null
         return surface.takeIf { it.matchesOrigin(selected.peerName, chatWindow, originalAnchors.orEmpty()) }
     }
@@ -280,13 +316,13 @@ internal class ConversationTransactionImpl(
 
     private fun captureIdentity(
         live: () -> Boolean,
-        source: (PageSnapshot) -> Boolean,
-        avatar: (PageSnapshot) -> ScreenBounds?
+        source: (AccessibilityNodeInfo) -> Boolean,
+        avatar: (AccessibilityNodeInfo) -> Rect?
     ): ConversationResult? {
         if (final == null && (contactId == null || profile != null)) {
             if (profile == null) {
                 val child = ProfileTransaction(
-                    accessibility, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observe = observeProfile, observeAction = observeAction
+                    service, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observe = observeProfile, observeAction = observeAction
                 )
                 profile = child
             }
@@ -345,14 +381,14 @@ internal class ConversationTransactionImpl(
                 if (action == PrivateFollowUpAction.IMAGE && progress.imageAttempt == null &&
                     config.imageResourceCount != 1)
                     return ConversationResult(ConversationOutcome.FAILED, "IMAGE_RESOURCE_COUNT_UNAVAILABLE")
-                val parentPage: (PageSnapshot) -> Boolean = { sameChat(it) != null }
-                if (nav.readExistingOrFresh(live, accept = parentPage) == null)
+                val parentPage: (AccessibilityNodeInfo) -> Boolean = { sameChat(it) != null }
+                if (readRoot(live, parentPage) == null)
                     return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_SOURCE_UNCONFIRMED")
                 followUpChild = when (action) {
-                    PrivateFollowUpAction.IMAGE -> ImageSendTransaction(accessibility, gestureTool, config.readImageStatus,
+                    PrivateFollowUpAction.IMAGE -> ImageSendTransaction(service, gestureTool, config.readImageStatus,
                         progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
                         { config.data.releasePrivateImage(scope, it) }, parentPage, observeAction = observeAction)
-                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(accessibility, gestureTool, parentPage, observeAction = observeAction)
+                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(service, gestureTool, parentPage, observeAction = observeAction)
                 }
             }
             val child = checkNotNull(followUpChild)
@@ -407,7 +443,7 @@ internal class ConversationTransactionImpl(
             outcome?.reason ?: reason, finished = true, returnReason = reason).also { completed = it }
     }
 
-    override fun execute(entryFact: PageSnapshot?, live: () -> Boolean): ConversationResult {
+    override fun execute(entryFact: AccessibilityNodeInfo?, live: () -> Boolean): ConversationResult {
         if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true))
             return retry("WORKER_OR_INVOCATION_BUSY")
         try {
@@ -419,16 +455,15 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && chatWindow == null) {
                 if (!entry.submitted) {
-                    val page = nav.readExistingOrFresh({ active(live) }, accept = selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
-                    val tree = PageTree.read(page, requireText = false) ?: return retry("SOURCE_INCOMPLETE")
-                    val region = selected.entryBounds(page, tree)
+                    val page = readRoot({ active(live) }, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
+                    val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
                     if (region == null) {
                         report("SELECTED_ROW_NOT_ACTIONABLE", "NORMAL")
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else {
                         val status = actionConsumer.tap({ active(live) }, page, region, entry) { fresh ->
                             if (selected.sourceMatches(fresh))
-                                PageTree.read(fresh, requireText = false)?.let { selected.entryBounds(fresh, it) }
+                                PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
                             else null
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) final = retry("ENTRY_NOT_DISPATCHED")
@@ -438,7 +473,7 @@ internal class ConversationTransactionImpl(
                 if (final == null) {
                     // Receipt status is not the destination. A verified unchanged source
                     // hands back a deferred visit instead of reserving a child forever.
-                    val page = nav.settledTransition({ active(live) }, selected.sourceMatches) { sameChat(it) != null }
+                    val page = nav.settledTransition({ active(live) }, selected.sourceMatches) { sameChat(it) != null }.owned()
                         ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
                     actionConsumer.retire(entry)
                     if (selected.sourceMatches(page)) {
@@ -447,7 +482,7 @@ internal class ConversationTransactionImpl(
                         final = retry("ENTRY_NO_PROGRESS")
                     } else {
                         val surface = checkNotNull(sameChat(page))
-                        chatWindow = page.window.windowId
+                        chatWindow = page.windowId
                         originalAnchors = surface.anchors
                     }
                 }
@@ -480,25 +515,25 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && (messageResult == null || message != null)) {
                 if (message == null) {
-                    val page = nav.confirmed({ active(live) }) { sameChat(it)?.atLatest == true }
+                    val page = nav.confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
                     if (page == null) {
                         final = retry("LATEST_POSITION_UNCONFIRMED")
                     } else {
-                        val window = page.window.windowId
+                        val window = page.windowId
                         val contact = checkNotNull(contactId)
                         val conversationScope = ConversationScope(MOMO, contact)
                         val target = object : MessageTarget {
                             override val scope = conversationScope
 
-                            private fun current(page: PageSnapshot) = chatSurface(page)?.takeIf {
+                            private fun current(page: AccessibilityNodeInfo) = chatSurface(page)?.takeIf {
                                 it.matchesMessageTarget(selected.peerName, window)
                             }
 
-                            override fun parentMatches(page: PageSnapshot) = sameChat(page) != null
+                            override fun parentMatches(page: AccessibilityNodeInfo) = sameChat(page) != null
 
-                            override fun matches(page: PageSnapshot) = current(page) != null
+                            override fun matches(page: AccessibilityNodeInfo) = current(page) != null
 
-                            override fun prove(page: PageSnapshot) =
+                            override fun prove(page: AccessibilityNodeInfo) =
                                 current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
                         }
                         message = createMessage(target)
@@ -554,15 +589,14 @@ internal class ConversationTransactionImpl(
             // A local action receipt alone cannot finish navigation. A private
             // follow-up may finish with an unknown return, without inventing arrival.
             if (followUpReceipt?.returnedToParent == false &&
-                nav.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) } == null) {
+                nav.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
                 if (!active(live)) return cancel("STOPPED")
                 if (!actionConsumer.isDrained()) return outcome
                 return ConversationResult(outcome.outcome, outcome.reason,
                     finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
             }
             val returned = nav.returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
-                { _, tree -> chatBackControl(tree) },
-                { fresh -> PageTree.read(fresh, requireText = false)?.let(::chatBackControl) })
+                control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
                 ?: run {
                     if (!active(live)) return cancel("STOPPED")
                     // Retain the private deferred exit and greeting's independent return policy.
@@ -572,7 +606,7 @@ internal class ConversationTransactionImpl(
                     return outcome
                 }
             if (!active(live)) return cancel("STOPPED")
-            if (!returned.isCurrent(accessibility.status()) || !actionConsumer.isDrained()) return outcome
+            if (!nativeActive(returned) || !actionConsumer.isDrained()) return outcome
             return ConversationResult(outcome.outcome, outcome.reason, returnedToParent = true)
                 .also { completed = it }
         } catch (_: InterruptedException) {
@@ -591,6 +625,8 @@ internal class ConversationTransactionImpl(
             runCatching { report("TRANSACTION_EXECUTION_UNCONFIRMED", "FAULT") }
             return retry("TRANSACTION_EXECUTION_UNCONFIRMED")
         } finally {
+            roots.forEach { it.recycle() }
+            roots.clear()
             busy.set(false)
         }
     }
