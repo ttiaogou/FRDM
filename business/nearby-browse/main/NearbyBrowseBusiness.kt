@@ -88,7 +88,6 @@ internal class NearbyBrowseBusiness(
     }
 
     private var deadline = 0L
-    private var endingStep = 0
     private var endingAction: PendingAction? = null
     private var closing: PendingAction? = null
     private var closeAttempted = false
@@ -116,7 +115,6 @@ internal class NearbyBrowseBusiness(
         endingAction = null
         closing = null
         swipe = null
-        endingStep = 0
         preferProfile = false
         closeAttempted = false
     }
@@ -224,7 +222,7 @@ internal class NearbyBrowseBusiness(
             return random.nextLong(500, 701)
         }
 
-        if (endingStep != 0 || endingAction != null) return finish(live)
+        if (endingAction != null) return finish(live)
         val page = first ?: currentList(live) ?: return null
         val scope = NearbyPage.listScope(page) ?: run {
             if (NearbyPage.dynamicSelected(page) || page.partialReason == null) {
@@ -319,38 +317,35 @@ internal class NearbyBrowseBusiness(
         endingAction?.let { action ->
             val status = action.status ?: return null
             if (page.version <= action.version) return null
-            if (status == GestureStatus.NOT_DISPATCHED) endingAction = null
-            else if (status != GestureStatus.COMPLETED) {
-                stopRound("ROUND_DEFERRED")
-                return null
-            } else if (endingStep == 0 && NearbyPage.dynamicSelected(page)) {
-                endingAction = null
-                endingStep = 1
-            } else if (endingStep == 1 && NearbyPage.dynamicSelected(page)) {
-                // The original destination contract is dynamic selected. Do not claim that
-                // the double tap physically changed content; it has its own settled receipt.
+            if (status == GestureStatus.COMPLETED && NearbyPage.dynamicSelected(page)) {
                 endingAction = null
                 stopRound("ROUND_COMPLETE")
                 return null
-            } else {
-                if (page.partialReason == null) { stopRound("ROUND_DEFERRED") }
+            }
+            if (status != GestureStatus.COMPLETED && status != GestureStatus.NOT_DISPATCHED) {
+                // Failure or unknown is not a successful arrival; never replay it.
+                stopRound("ROUND_DEFERRED")
                 return null
             }
+            if (status == GestureStatus.COMPLETED || !NearbyPage.matches(page)) {
+                // Do not infer arrival or departure from missing partial evidence.
+                if (NearbyPage.dynamicSelected(page) || page.partialReason == null)
+                    stopRound("ROUND_DEFERRED")
+                return null
+            }
+            // Only a definite non-dispatch on the still-valid nearby page permits another attempt.
+            endingAction = null
         }
-        val target = if (endingStep == 0) NearbyPage.dynamicControl(page) else NearbyPage.homeControl(page)
-        if (target == null) return null
+        val target = NearbyPage.dynamicControl(page) ?: return null
         val coordinate = gesture.coordinates() ?: return null
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
-        val intent = if (endingStep == 0) GestureIntent.Tap(rect, rect, 90L)
-            else GestureIntent.DoubleTap(rect, rect, 90L, 150L)
         val actionId = UUID.randomUUID().toString()
         val checkpoint = PendingAction(page.version)
         endingAction = checkpoint
-        val request = GestureIntentRequest(actionId, intent, GestureExecutionContext(coordinate),
-            if (endingStep == 0) "nearby-close-dynamic" else "nearby-close-home")
-        val locator = if (endingStep == 0) NearbyPage::dynamicControl else NearbyPage::homeControl
+        val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
+            GestureExecutionContext(coordinate), "nearby-close-dynamic")
         actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
-            awaitReceipt = false, locateTarget = locator)
+            awaitReceipt = false, locateTarget = NearbyPage::dynamicControl)
         return random.nextLong(500, 701)
     }
 

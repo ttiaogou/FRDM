@@ -109,32 +109,6 @@ internal object NearbyPage {
         }
     }
 
-    fun homeControl(page: PageSnapshot): ScreenBounds? {
-        if (!page.window.isActive || page.window.packageName != MOMO) return null
-        val partial = page.partialReason != null
-        val home = if (partial) homeCategory(page, "动态") ?: return null else {
-            if (page.nodes.nodes().any { it.truncated }) return null
-            page.nodes.nodes().singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
-        }
-        val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
-        val selected = tabs.nodes().singleOrNull { it.id("tab_title") && it.kind("TextView") && it.selected }
-            ?: return null
-        if (selected.text != "动态") return null
-        val bottom = page.nodes.nodes().singleOrNull { it.id("maintab_bottom_container") } ?: return null
-        if (partial && bottom.nodes().any {
-                it.id("maintab_layout_nearby") && it.classNameRead != FieldRead.COMPLETE ||
-                    it.id("tab_item_tv_label") && it.textRead != FieldRead.COMPLETE
-            }) return null
-        val control = bottom.nodes().singleOrNull { it.id("maintab_layout_nearby") && it.kind("FrameLayout") &&
-            it.selected && it.usable() &&
-            it.nodes().any { label -> label.id("tab_item_tv_label") && label.text == "首页" && label.visibleToUser }
-        } ?: return null
-        return control.bounds.takeIf {
-            bottom.bounds.contains(it) && page.window.bounds.contains(it) &&
-                unobstructed(it, advertisement(home, page.window.bounds, partial))
-        }
-    }
-
     internal data class Advertisement(val close: ScreenBounds?, val bounds: ScreenBounds? = null)
 
     private fun unobstructed(region: ScreenBounds, ad: Advertisement?): Boolean =

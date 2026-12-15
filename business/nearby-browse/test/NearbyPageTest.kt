@@ -259,12 +259,16 @@ class NearbyPageTest {
         check(NearbyPage.dynamicControl(page(nearby(navigationClickable = false))) == ScreenBounds(10,56,126,156))
         val top = page(nearby(popup = true, popupOffsetY = -1260, navigationClickable = false))
         check(NearbyPage.dynamicControl(top) == null)
-        val home = page(nearby(active = "动态", popup = true, popupOffsetY = 100, navigationClickable = false))
-        check(NearbyPage.homeControl(home) == null)
-        check(NearbyPage.homeControl(page(nearby(active = "动态", popup = true))) ==
-            ScreenBounds(0,1486,144,1600))
-        check(NearbyPage.homeControl(page(nearby(active = "动态", navigationClickable = false))) ==
-            ScreenBounds(0,1486,144,1600))
+        // Arrival is independent of the retired bottom-tab control and its obstruction.
+        for (arrival in listOf(
+            page(nearby(active = "动态", popup = true, popupOffsetY = 100, navigationClickable = false)),
+            page(nearby(active = "动态", popup = true)),
+            page(nearby(active = "动态", navigationClickable = false))
+        )) {
+            check(NearbyPage.dynamicSelected(arrival))
+            check(!NearbyPage.matches(arrival) && NearbyPage.dynamicControl(arrival) == null)
+        }
+        check(!NearbyPage.dynamicSelected(initial))
     }
 
     @Test fun popupCloseFailureAllowsSafeVisitAfterPhysicalDrain() {
@@ -732,12 +736,10 @@ class NearbyPageTest {
         check(requests.size == 2)
         snapshot = page(nearby(active = "动态")).copy(version = 3L)
         business.execute(lease)
-        check(requests.size == 3)
-        val second = requests.last().intent as GestureIntent.DoubleTap
-        check(second.targetBounds.left == 0 && second.targetBounds.top == 1486 &&
-            second.targetBounds.right == 144 && second.targetBounds.bottom == 1600)
+        // X07: the first confirmed arrival closes nearby; no second physical request.
+        check(requests.size == 2)
         business.execute(lease)
-        check(requests.size == 3)
+        check(requests.size == 2)
     }
 
     // Both supplied child pages use the personal root and its own pager, not the home shell.
