@@ -712,7 +712,8 @@
         "nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows",
         "listAvatarBelongsToItsOwnCompleteSelectedRow",
         "drainedScrollNoProgressConfirmsFaultOnlyForCompletedReceipt",
-        "successfulBatchYieldsRetainedVisitUntilNextRound"
+        "successfulBatchYieldsRetainedVisitUntilNextRound",
+        "passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches"
       ]
     },
     {
@@ -754,7 +755,8 @@
         "incidentViewportReplayUsesAvailableCardAfterSettledSwipe",
         "incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires",
         "nearbyNavigationUsesCurrentUnobstructedTab",
-        "selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget"
+        "selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget",
+        "passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches"
       ]
     },
     {
@@ -824,7 +826,8 @@
         "pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart",
         "changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered",
         "retainedReplyObligationYieldsAndLostAccountingAckDoesNotCountTwice",
-        "completedContinuationCountsAfterRestartButHistoricalAliasDoesNot"
+        "completedContinuationCountsAfterRestartButHistoricalAliasDoesNot",
+        "passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches"
       ]
     },
     {
@@ -858,7 +861,8 @@
         "popupGeometryRestrictsOnlyVerifiedLocalRegions",
         "popupCloseFailureAllowsSafeVisitAfterPhysicalDrain",
         "popupCloseDoesNotOwnTheRoundDeadline",
-        "popupDisappearanceOrUnavailableCloseAllowsScroll"
+        "popupDisappearanceOrUnavailableCloseAllowsScroll",
+        "passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches"
       ]
     },
     {

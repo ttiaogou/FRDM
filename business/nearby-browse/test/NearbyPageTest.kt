@@ -355,7 +355,7 @@ class NearbyPageTest {
         }, Random(1), { now }, observe = { reason, nature, _ ->
             if (nature == "ANOMALY") facts += reason
         })
-        business.execute { true }
+        business.execute(snapshot) { true }
         val close = requests.single()
         check(close.description == "nearby-ad-close" && close.intent is GestureIntent.Tap)
         val tap = close.intent as GestureIntent.Tap
@@ -363,26 +363,26 @@ class NearbyPageTest {
             tap.targetBounds.right == 680 && tap.targetBounds.bottom == 1413)
         host.receipt(close.id, GestureStatus.UNKNOWN)
         snapshot = page(root).copy(version = 2L)
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(grants == 0 && requests.size == 1)
         host.drained(close.id, "wrong")
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(grants == 0 && requests.size == 1)
         host.drained(close.id)
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(grants == 1 && requests.size == 1)
         check(facts == listOf("NEARBY_AD_STILL_PRESENT_AFTER_CLOSE"))
         check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))
         check(target?.invoke(page(nearby(rows = listOf(person(347,523)),
             popup = true, popupOffsetY = -960))) == null)
         now = 800_000L
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == 1)
         childResult = ProfileVisitTransaction.Result(ProfileVisitTransaction.Outcome.MISSING,
             returnedToParent = true)
         snapshot = page(root).copy(version = 3L)
-        business.execute { true }
-        business.execute { true }
+        business.execute(snapshot) { true }
+        business.execute(snapshot) { true }
         check(requests.size == 2 && grants == 1 && requests.last().description == "nearby-close-dynamic")
     }
 
@@ -394,14 +394,14 @@ class NearbyPageTest {
             val host = NearbyHarness({ snapshot }, requests)
             val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No profile target") },
                 Random(42), { 0L })
-            business.execute { true }
+            business.execute(snapshot) { true }
             if (closeEnabled) {
                 val close = requests.single()
                 check(close.description == "nearby-ad-close")
                 host.receipt(close.id, GestureStatus.COMPLETED)
                 snapshot = page(nearby()).copy(version = 2L)
                 check(NearbyPage.advertisement(snapshot) == null)
-                business.execute { true }
+                business.execute(snapshot) { true }
                 check(requests.size == 2)
             } else {
                 check(requests.size == 1)
@@ -424,28 +424,28 @@ class NearbyPageTest {
                 Random(42), { now }, observe = { reason, nature, _ ->
                     if (nature == "ANOMALY") facts += reason
                 })
-            business.execute { true }
+            business.execute(snapshot) { true }
             val close = requests.single()
             now = 800_000L
-            business.execute { true }
+            business.execute(snapshot) { true }
             check(requests.size == 1)
             host.receipt(close.id, status)
             snapshot = page(nearby(popup = true, popupTextAvailable = false)).copy(version = 2L)
-            business.execute { true }
+            business.execute(snapshot) { true }
             check(requests.size == 1)
             if (status == GestureStatus.UNKNOWN) {
                 check(facts.isEmpty())
                 host.drained(close.id)
-                business.execute { true }
+                business.execute(snapshot) { true }
                 check(requests.size == 1)
             }
             check(facts.single() == if (status == GestureStatus.NOT_DISPATCHED)
                 "NEARBY_AD_CLOSE_NOT_DISPATCHED" else "NEARBY_AD_CLOSE_UNCONFIRMED")
             snapshot = page(nearby(popup = true, popupOffsetY = -1260)).copy(version = 3L)
-            business.execute { true }
+            business.execute(snapshot) { true }
             check(requests.size == 1)
             snapshot = page(nearby(popup = true)).copy(version = 4L)
-            business.execute { true }
+            business.execute(snapshot) { true }
             check(requests.size == 2 && requests.last().description == "nearby-close-dynamic")
         }
     }
@@ -503,55 +503,55 @@ class NearbyPageTest {
             if (nature == "ANOMALY") endingFacts++
             if (reason.startsWith("ROUND_")) roundFacts += reason
         })
-        business.execute { true }
+        business.execute(snapshot) { true }
         val beforeVisitRequests = if (listEnabled) 1 else 0
         if (listEnabled) {
             check(requests.size == 1 && requests[0].intent is GestureIntent.VerticalSwipe)
-            business.execute { true }
+            business.execute(snapshot) { true }
             check(grants == 0)
             host.receipt(requests[0].id, GestureStatus.COMPLETED, drain = false, reportedId = "wrong")
-            business.execute { true }
+            business.execute(snapshot) { true }
             check(grants == 0)
             host.receipt(requests[0].id, status)
-            business.execute { true }
+            business.execute(snapshot) { true }
             check(grants == 0)
             snapshot = initial.copy(version = ++sequence, capturedAtMillis = sequence * 600)
             if (status == GestureStatus.UNKNOWN) {
-                business.execute { true }
+                business.execute(snapshot) { true }
                 check(grants == 0 && requests.size == 1)
                 host.drained(requests.single().id, "wrong")
-                business.execute { true }
+                business.execute(snapshot) { true }
                 check(grants == 0 && requests.size == 1)
                 host.drained(requests.single().id)
             }
-            business.execute { true }
+            business.execute(snapshot) { true }
         }
         check(grants == 1 && advances == 1 && requests.size == beforeVisitRequests)
         check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))
         check(target?.invoke(page(nearby(rows = listOf(person(523,699))))) == null)
         if (expireDuringChild) now = 800_000L
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(advances == 2 && requests.size == beforeVisitRequests && endingFacts == 0)
         // While the child is still on its page, the parent must not issue a new action.
         snapshot = page(personal(false)).copy(version = ++sequence)
         if (contradictoryReturn) {
             childResult = ProfileVisitTransaction.Result(ProfileVisitTransaction.Outcome.CAPTURED,
                 returnedToParent = true)
-            business.execute { true }
-            business.execute { true }
+            business.execute(snapshot) { true }
+            business.execute(snapshot) { true }
             check(requests.size == beforeVisitRequests && grants == 1)
             check(roundFacts == listOf("ROUND_STARTED", "ROUND_DEFERRED"))
             return
         }
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == beforeVisitRequests)
         snapshot = page(nearby(rows = listOf(person(347,523)))).copy(version = ++sequence)
         childResult = ProfileVisitTransaction.Result(ProfileVisitTransaction.Outcome.CAPTURED,
             returnedToParent = true)
-        business.execute { true }
-        business.execute { true }
+        business.execute(snapshot) { true }
+        business.execute(snapshot) { true }
         if (expireDuringChild) {
-            business.execute { true }
+            business.execute(snapshot) { true }
             check(requests.size == beforeVisitRequests + 1 && grants == 1 && endingFacts == 0)
             check(requests.last().intent is GestureIntent.Tap)
         } else {
@@ -593,20 +593,20 @@ class NearbyPageTest {
         val budget = Random(seed).nextLong(600L, 801L) * 1_000L
         val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No valid profile target") },
             Random(seed), { now })
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == 1 && requests.last().intent is GestureIntent.VerticalSwipe)
         host.receipt(requests.last().id, GestureStatus.CANCELLED)
         snapshot = snapshot.copy(version = 2L)
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == 2 && requests.last().intent is GestureIntent.VerticalSwipe)
         host.receipt(requests.last().id, GestureStatus.COMPLETED)
         snapshot = page(nearby(forward = false, listEnabled = false)).copy(version = 3L)
-        business.execute { true }
+        business.execute(snapshot) { true }
         now = budget - 1L
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == 2)
         now = budget
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == 3 && requests.last().intent is GestureIntent.Tap)
     }
 
@@ -625,27 +625,27 @@ class NearbyPageTest {
             Random(seed), { now }, observe = { _, nature, _ ->
                 if (nature == "ANOMALY") facts++
             })
-        business.execute { true }
+        business.execute(snapshot) { true }
         now = budget - 1L
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == 1 && facts == 0)
         now = budget
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(facts == 0) // In-flight action has not settled.
         host.receipt(requests.single().id, GestureStatus.COMPLETED)
         snapshot = initial.copy(version = 2L)
-        business.execute { true }
-        business.execute { true }
+        business.execute(snapshot) { true }
+        business.execute(snapshot) { true }
         check(requests.size == 2 && facts == 0 && requests.last().intent is GestureIntent.Tap)
         val first = requests.last()
         host.receipt(first.id, GestureStatus.COMPLETED)
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == 2)
         snapshot = page(nearby(active = "动态")).copy(version = 3L)
-        business.execute { true }
+        business.execute(snapshot) { true }
         // X07: the first confirmed arrival closes nearby; no second physical request.
         check(requests.size == 2)
-        business.execute { true }
+        business.execute(snapshot) { true }
         check(requests.size == 2)
     }
 
@@ -760,4 +760,50 @@ class NearbyPageTest {
         check(NearbyPage.read(unknownAd)?.scrollRegion == null)
         check(NearbyPage.dynamicControl(unknownAd) == null)
     }
+
+    @Test fun passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches() {
+        val first = page(nearby())
+        val caller = Thread.currentThread()
+        val workerEntered = java.util.concurrent.CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        var closed = false
+        lateinit var receiver: PageFactObserver
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
+            when (method.name) {
+                "subscribePageFacts" -> {
+                    receiver = args[0] as PageFactObserver
+                    AccessibilityReadResult.Success(AutoCloseable { closed = true })
+                }
+                "status" -> if (Thread.currentThread() === caller) first.finishedStatus else {
+                    // Prove that the local worker was actually created, then make its
+                    // initial fact stale before it can run a task or call Android Looper.
+                    workerEntered.countDown()
+                    first.finishedStatus.copy(windowRevision = first.finishedStatus.windowRevision + 1)
+                }
+                "readPage" -> { reads.incrementAndGet(); error("Idle entry must not collect nodes") }
+                else -> error("Unexpected platform call: ${method.name}")
+            }
+        } as AccessibilityClient
+        val business = NearbyBrowseBusiness(platform, unused(GestureApi::class.java), { _, _, _ -> error("Unexpected profile") })
+        check(business.admissionRejection(first) == null)
+        val unrelated = first.copy(nodes = NodeSnapshot("android.widget.FrameLayout", null, null, null,
+            first.window.bounds, true, false, emptyList(), false))
+        check(business.admissionRejection(unrelated) != null)
+        val subscription = business.start { true }
+        try {
+            receiver.onFact(AccessibilityReadResult.Success(unrelated))
+            receiver.onFact(AccessibilityReadResult.Partial(first.copy(partialReason = ReadRejection.STALE), ReadRejection.STALE))
+            receiver.onFact(AccessibilityReadResult.Rejected(ReadRejection.BUSY))
+            check(!workerEntered.await(100, java.util.concurrent.TimeUnit.MILLISECONDS))
+            check(reads.get() == 0)
+            receiver.onFact(AccessibilityReadResult.Success(first))
+            check(workerEntered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            check(reads.get() == 0)
+        } finally {
+            subscription.close()
+        }
+        check(closed)
+    }
+
 }

@@ -749,5 +749,51 @@ class PrivateMessagesBusinessTest {
         val i = checkNotNull(Inbox.read(page(row(200), overlay = overlay)))
         assertEquals(ScreenBounds(0, 100, 400, 600), i.scrollRegion)
     }
+
+    @Test fun passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches() {
+        val first = page(row(200))
+        val caller = Thread.currentThread()
+        val workerEntered = java.util.concurrent.CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        var closed = false
+        lateinit var receiver: PageFactObserver
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
+            when (method.name) {
+                "subscribePageFacts" -> {
+                    receiver = args[0] as PageFactObserver
+                    AccessibilityReadResult.Success(AutoCloseable { closed = true })
+                }
+                "status" -> if (Thread.currentThread() === caller) first.finishedStatus else {
+                    // Prove that the local worker was actually created, then make its
+                    // initial fact stale before it can run a task or call Android Looper.
+                    workerEntered.countDown()
+                    first.finishedStatus.copy(windowRevision = first.finishedStatus.windowRevision + 1)
+                }
+                "readPage" -> { reads.incrementAndGet(); error("Idle entry must not collect nodes") }
+                else -> error("Unexpected platform call: ${method.name}")
+            }
+        } as AccessibilityClient
+        val business = PrivateMessagesBusiness(platform, unused(GestureApi::class.java), unused(ConversationVisits::class.java), { _, _, _ -> error("Unexpected conversation") })
+        check(business.admissionRejection(first) == null)
+        val unrelated = first.copy(nodes = NodeSnapshot("android.widget.FrameLayout", null, null, null,
+            first.window.bounds, true, false, emptyList(), false))
+        check(business.admissionRejection(unrelated) != null)
+        val subscription = business.start { true }
+        try {
+            receiver.onFact(AccessibilityReadResult.Success(unrelated))
+            receiver.onFact(AccessibilityReadResult.Partial(first.copy(partialReason = ReadRejection.STALE), ReadRejection.STALE))
+            receiver.onFact(AccessibilityReadResult.Rejected(ReadRejection.BUSY))
+            check(!workerEntered.await(100, java.util.concurrent.TimeUnit.MILLISECONDS))
+            check(reads.get() == 0)
+            receiver.onFact(AccessibilityReadResult.Success(first))
+            check(workerEntered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            check(reads.get() == 0)
+        } finally {
+            subscription.close()
+        }
+        check(closed)
+    }
+
 }
 

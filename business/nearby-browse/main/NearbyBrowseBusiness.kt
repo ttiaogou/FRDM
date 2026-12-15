@@ -119,57 +119,93 @@ internal class NearbyBrowseBusiness(
         closeAttempted = false
     }
 
-    /** Independent subscription and worker; no node relay or cross-business wakeup. */
+    /** Passive entry facts; only a matching, current fact can start a local task worker. */
     fun start(live: () -> Boolean): AutoCloseable {
         val enabled = AtomicBoolean(true)
+        val lock = Any()
         val wake = ArrayBlockingQueue<Unit>(1)
+        var worker: Thread? = null
+        var latest: PageSnapshot? = null
         fun current() = enabled.get() && live()
-        val worker = Thread({
-            var subscription: AutoCloseable? = null
-            var connection: Long? = null
-            try {
-                while (current()) {
-                    val status = accessibility.status()
-                    if (subscription == null || connection != status.connectionGeneration) {
-                        subscription?.close()
-                        subscription = null
-                        val result = accessibility.subscribe(object : AccessibilityObserver {
-                            override fun onEvent(event: NormalizedAccessibilityEvent) {
-                                if (current()) wake.offer(Unit)
+
+        fun launchLocked() {
+            if (!current() || worker != null) return
+            val first = latest ?: return
+            latest = null
+            if (!first.isCurrent(accessibility.status()) || admissionRejection(first) != null) return
+            wake.clear()
+            val next = Thread({
+                try {
+                    var entry: PageSnapshot? = first
+                    while (current()) {
+                        val candidate = entry
+                        if (candidate != null) {
+                            if (!candidate.isCurrent(accessibility.status())) break
+                            // A prior cancelled physical action must actually drain.
+                            // Waiting here never requests nodes or admits a new task.
+                            if (!actionConsumer.isDrained()) {
+                                wake.poll(500L, TimeUnit.MILLISECONDS)
+                                continue
                             }
-                        })
-                        if (result !is AccessibilityReadResult.Success) {
-                            wake.poll(500L, TimeUnit.MILLISECONDS)
-                            continue
                         }
-                        subscription = result.value
-                        connection = status.connectionGeneration
+                        readDeferred = false
+                        val delay = execute(entry, ::current)
+                        entry = null
+                        if (!current() || scope == null) break
+                        if (delay != null) Thread.sleep(delay.coerceAtLeast(1L))
+                        else if (readDeferred) wake.poll(500L, TimeUnit.MILLISECONDS)
+                        else wake.take()
                     }
-                    readDeferred = false
-                    val delay = execute(::current)
-                    if (!current()) break
-                    if (delay != null && scope != null) Thread.sleep(delay.coerceAtLeast(1L))
-                    else if (delay != null || readDeferred)
-                        wake.poll(delay?.coerceAtLeast(1L) ?: 500L, TimeUnit.MILLISECONDS)
-                    else wake.take()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (_: RuntimeException) {
+                    report("BUSINESS_WORKER_EXCEPTION", "FAULT")
+                } finally {
+                    try {
+                        if (scope != null) execute { false }
+                    } finally {
+                        synchronized(lock) {
+                            worker = null
+                            launchLocked()
+                        }
+                    }
                 }
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            } catch (_: RuntimeException) {
-                report("BUSINESS_WORKER_EXCEPTION", "FAULT")
-            } finally {
-                subscription?.close()
-                execute { false }
+            }, "nearby-browse-worker").apply { isDaemon = true }
+            worker = next
+            next.start()
+        }
+
+        val result = accessibility.subscribePageFacts(PageFactObserver { fact ->
+            synchronized(lock) {
+                if (!current()) return@synchronized
+                latest = when (fact) {
+                    is AccessibilityReadResult.Success -> fact.value
+                    is AccessibilityReadResult.Partial -> fact.value.takeIf {
+                        it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() &&
+                            it.sampledRevisionsUnchanged
+                    }
+                    is AccessibilityReadResult.Rejected -> null
+                }
+                if (worker == null) launchLocked() else wake.offer(Unit)
             }
-        }, "nearby-browse-worker").apply { isDaemon = true }
-        worker.start()
+        })
+        val subscription = (result as? AccessibilityReadResult.Success)?.value
+        if (subscription == null) {
+            enabled.set(false)
+            val reason = (result as? AccessibilityReadResult.Rejected)?.reason?.name ?: "UNAVAILABLE"
+            report("PAGE_FACT_SUBSCRIPTION_$reason", "ANOMALY")
+        }
         return AutoCloseable {
             enabled.set(false)
-            worker.interrupt()
+            subscription?.close()
+            synchronized(lock) {
+                latest = null
+                worker?.interrupt()
+            }
         }
     }
 
-    fun execute(live: () -> Boolean): Long? {
+    fun execute(entry: PageSnapshot? = null, live: () -> Boolean): Long? {
         if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
         try {
             if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
@@ -178,7 +214,7 @@ internal class NearbyBrowseBusiness(
             var first: PageSnapshot? = null
             if (scope == null) {
                 if (!actionConsumer.isDrained()) return 500L
-                first = readPage() ?: return null
+                first = entry?.takeIf { it.isCurrent(accessibility.status()) } ?: return null
                 if (admissionRejection(first) != null) return null
                 scope = first.finishedStatus
                 roundIdentity = UUID.randomUUID().toString()

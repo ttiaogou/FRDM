@@ -203,9 +203,9 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.SWIPE)
         val swipePlan = homePlan(seed)
         val scrollBusiness = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(scrollBusiness.advance(h.live) == ListStep.Waiting)
+        check(scrollBusiness.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + swipePlan.actions.first().timing.startOffsetMs
-        check(scrollBusiness.advance(h.live) == ListStep.Scrolling)
+        check(scrollBusiness.advance(h.live, h.page) == ListStep.Scrolling)
         check(h.requests.single().intent is GestureIntent.VerticalSwipe)
         val swipe = h.requests.single().intent as GestureIntent.VerticalSwipe
         check(swipe.viewport.let { ScreenBounds(it.left, it.top, it.right, it.bottom) } == original.scrollRegion)
@@ -328,19 +328,19 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.CLICK, ListReadingAction.CLICK)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
-        check(h.reads == 1)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
+        check(h.reads == 0) // Entry is supplied; no physical read to discover it.
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
-        val first = business.advance(h.live) as ListStep.Selected
-        check(h.reads == 2)
+        val first = business.advance(h.live, h.page) as ListStep.Selected
+        check(h.reads == 1)
         check(first.card.slot == 2)
         check(first.shape == checkNotNull(DynamicFeed.read(first.page)).shape)
         check(!business.acceptReturned(h.live, first, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false), h.page))
         check(business.acceptReturned(h.live, first, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, true), h.page))
         check(!business.acceptReturned(h.live, first, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, true), h.page))
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs
-        val second = business.advance(h.live) as ListStep.Selected
+        val second = business.advance(h.live, h.page) as ListStep.Selected
         check(second.card == first.card)
         // A failed but actually returned detail consumes a time slot, not a successful read.
         check(business.acceptReturned(h.live, second, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, true), h.page))
@@ -422,9 +422,9 @@ class DynamicFeedTest {
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
         check(business.admissionRejection(h.page) == null)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
-        check(business.advance(h.live) == ListStep.Scrolling)
+        check(business.advance(h.live, h.page) == ListStep.Scrolling)
         val request = h.requests.single()
         check((request.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
         val region = checkNotNull(DynamicFeed.read(h.page)?.scrollRegion)
@@ -434,15 +434,15 @@ class DynamicFeedTest {
         check(h.permits(snapshot(fixture("feed"), 3)))
         val disabled = root.transform { if (it.isList()) it.copyNode(enabled = false) else it }
         check(!h.permits(snapshot(disabled, 4)))
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.receipt(request.id, GestureStatus.COMPLETED, drain = false, reportedId = "wrong")
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.receipt(request.id, GestureStatus.COMPLETED)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.page = snapshot(fixture("mixed-ad"), 2, 2_000)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs
-        check((business.advance(h.live) as ListStep.Selected).card.slot == 2)
+        check((business.advance(h.live, h.page) as ListStep.Selected).card.slot == 2)
         check(h.requests.size == 1)
     }
 
@@ -452,15 +452,15 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
-        check(business.advance(h.live) == ListStep.Scrolling)
+        check(business.advance(h.live, h.page) == ListStep.Scrolling)
         val request = h.requests.single()
         h.receipt(request.id, GestureStatus.COMPLETED)
         h.page = snapshot(root, 2, 2_000)
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs
         // No changed geometry or second stable snapshot is needed for a new legal slot.
-        check(business.advance(h.live) is ListStep.Selected)
+        check(business.advance(h.live, h.page) is ListStep.Selected)
         check(h.requests.size == 1 && h.completed == 0)
     }
 
@@ -471,21 +471,21 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.SWIPE)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
-        check(business.advance(h.live) == ListStep.Scrolling)
+        check(business.advance(h.live, h.page) == ListStep.Scrolling)
         val request = h.requests.single()
         val version = h.page.version
         h.now = 1_000L + plan.totalMs
         h.page = snapshot(unavailable, 2, 2_000)
         check(DynamicFeed.matches(h.page) && DynamicFeed.read(h.page) == null)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.receipt(request.id, GestureStatus.UNKNOWN, drain = false)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.drained(request.id)
         // The root page is current and the old physical slot is drained.
         // Missing list geometry cannot veto the independently due closing navigation.
-        check(business.advance(h.live) == ListStep.Finishing)
+        check(business.advance(h.live, h.page) == ListStep.Finishing)
         check(h.requests.size == 1 && h.completed == 0)
     }
 
@@ -499,17 +499,17 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.SWIPE)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.page = snapshot(unavailable, 2, 2_000)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.page = snapshot(unavailable, 3, 3_000)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         check(h.completed == 0 && h.requests.isEmpty())
         // The same still-due action may run when the live list has a usable region.
         h.page = snapshot(root, 4, 4_000)
-        check(business.advance(h.live) == ListStep.Scrolling)
+        check(business.advance(h.live, h.page) == ListStep.Scrolling)
         check(h.completed == 0 && h.requests.size == 1)
     }
 
@@ -521,15 +521,15 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
-        val selected = business.advance(h.live) as ListStep.Selected
+        val selected = business.advance(h.live, h.page) as ListStep.Selected
         check(selected.card.slot == 2 && h.requests.isEmpty())
         check(!business.acceptReturned(h.live, selected, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false), h.page))
         check(business.acceptReturned(h.live, selected, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, true), h.page))
-        check(business.advance(h.live) == ListStep.Waiting && h.completed == 0)
+        check(business.advance(h.live, h.page) == ListStep.Waiting && h.completed == 0)
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs
-        check((business.advance(h.live) as ListStep.Selected).card.slot == 2)
+        check((business.advance(h.live, h.page) as ListStep.Selected).card.slot == 2)
     }
 
     // Derived from the existing mixed advertising/live-room fixtures by removing
@@ -549,16 +549,16 @@ class DynamicFeedTest {
             val seed = seedFor(ListReadingAction.CLICK, ListReadingAction.CLICK)
             val plan = homePlan(seed)
             val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-            check(business.advance(h.live) == ListStep.Waiting)
+            check(business.advance(h.live, h.page) == ListStep.Waiting)
             h.now = 1_000L + plan.actions.first().timing.startOffsetMs
-            check(business.advance(h.live) == ListStep.Scrolling)
+            check(business.advance(h.live, h.page) == ListStep.Scrolling)
             val request = h.requests.single()
             check((request.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
-            check(business.advance(h.live) == ListStep.Waiting)
+            check(business.advance(h.live, h.page) == ListStep.Waiting)
             h.receipt(request.id, GestureStatus.COMPLETED)
             h.page = snapshot(fixture("mixed-ad"), 2, 2_000)
             h.now = 1_000L + plan.actions[1].timing.startOffsetMs
-            check((business.advance(h.live) as ListStep.Selected).card.slot == 2)
+            check((business.advance(h.live, h.page) as ListStep.Selected).card.slot == 2)
             check(h.requests.size == 1 && h.completed == 0)
         }
     }
@@ -573,12 +573,12 @@ class DynamicFeedTest {
         }
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.totalMs - 1500L
         // The due click is impossible; a swipe needs the original 1800ms allowance.
-        check(business.advance(h.live) == ListStep.Waiting && h.requests.isEmpty())
+        check(business.advance(h.live, h.page) == ListStep.Waiting && h.requests.isEmpty())
         h.now = 1_000L + plan.totalMs
-        check(business.advance(h.live) == ListStep.Finishing && h.completed == 0)
+        check(business.advance(h.live, h.page) == ListStep.Finishing && h.completed == 0)
     }
 
     @Test fun incidentViewportReplayUsesAvailableCardAfterSettledSwipe() {
@@ -593,15 +593,15 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
-        check(business.advance(h.live) == ListStep.Scrolling)
+        check(business.advance(h.live, h.page) == ListStep.Scrolling)
         val swipe = h.requests.single()
         h.page = snapshot(after, 2, 2_000)
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.receipt(swipe.id, GestureStatus.COMPLETED)
-        check(business.advance(h.live) == ListStep.Scrolling)
+        check(business.advance(h.live, h.page) == ListStep.Scrolling)
         check(h.requests.size == 2 && h.completed == 0)
         val second = h.requests.last()
         check((second.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
@@ -611,13 +611,13 @@ class DynamicFeedTest {
         h.receipt(second.id, GestureStatus.COMPLETED)
         h.now = 1_000L + plan.actions[2].timing.startOffsetMs
         h.page = snapshot(after, 3, 3_000)
-        val selected = business.advance(h.live) as ListStep.Selected
+        val selected = business.advance(h.live, h.page) as ListStep.Selected
         check(selected.card.slot == 1 && selected.card.safeRegions == final.cards.single().safeRegions)
         // A returned local failure is consumed, not promoted to success.
         check(!business.acceptReturned(h.live, selected, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false), h.page))
         check(business.acceptReturned(h.live, selected, DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, true), h.page))
         h.now = 1_000L + plan.totalMs
-        check(business.advance(h.live) == ListStep.Finishing)
+        check(business.advance(h.live, h.page) == ListStep.Finishing)
         check(h.requests.size == 2 && h.completed == 0)
     }
 
@@ -627,17 +627,17 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
-        check(business.advance(h.live) == ListStep.Scrolling)
+        check(business.advance(h.live, h.page) == ListStep.Scrolling)
         val swipe = h.requests.single()
         check((swipe.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
         h.receipt(swipe.id, GestureStatus.COMPLETED)
         h.page = snapshot(root, 2, 2_000)
         h.now = 1_000L + plan.actions[1].timing.startOffsetMs
-        check((business.advance(h.live) as ListStep.Selected).card.slot == 1)
+        check((business.advance(h.live, h.page) as ListStep.Selected).card.slot == 1)
         h.now = 1_000L + plan.totalMs
-        check(business.advance(h.live) == ListStep.Finishing)
+        check(business.advance(h.live, h.page) == ListStep.Finishing)
         // The export omits the tab container's class (the observation class-code
         // filter excludes the dollar character. Do not fabricate a missing class or receipt.
         check(DynamicFeed.nearbyControl(h.page) == null)
@@ -679,15 +679,15 @@ class DynamicFeedTest {
         val seed = seedFor(ListReadingAction.SWIPE)
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.platform, h.gesture, clock = { h.now }, random = Random(seed), observe = h.observe)
-        check(business.advance(h.live) == ListStep.Waiting)
+        check(business.advance(h.live, h.page) == ListStep.Waiting)
         h.page = snapshot(root, 2, 1_600)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
-        check(business.advance(h.live) == ListStep.Waiting && h.completed == 0)
+        check(business.advance(h.live, h.page) == ListStep.Waiting && h.completed == 0)
         // Unavailable scrolling does not shorten the chosen root budget.
         h.now = 1_000L + plan.totalMs - 1
-        check(business.advance(h.live) == ListStep.Waiting && h.completed == 0)
+        check(business.advance(h.live, h.page) == ListStep.Waiting && h.completed == 0)
         h.now++
-        check(business.advance(h.live) == ListStep.Finishing && h.completed == 0)
+        check(business.advance(h.live, h.page) == ListStep.Finishing && h.completed == 0)
         var sequence = 2L
         var nearby = false
         h.refresh = { snapshot(if (nearby) nearbyPage(root) else root, ++sequence, sequence * 600) }
@@ -698,12 +698,12 @@ class DynamicFeedTest {
             h.receipt(request.id, GestureStatus.COMPLETED)
         }
         // A successful physical receipt without arrival must not release the root.
-        business.execute(h.live)
+        business.execute(h.page, h.live)
         check(h.requests.size == 1 && h.completed == 0)
         check(!DynamicFeed.nearbySelected(h.page))
         nearby = true
         h.page = checkNotNull(h.refresh).invoke()
-        business.execute(h.live)
+        business.execute(h.page, h.live)
         check(h.completed == 1 && h.requests.size == 1)
         check(business.admissionRejection(h.page) != null)
         check(business.admissionRejection(snapshot(root)) == null)
@@ -779,17 +779,63 @@ class DynamicFeedTest {
             })
         check(business.admissionRejection(snapshot(fixture("video"))) != null)
         check(business.admissionRejection(first) == null)
-        business.execute(h.live)
+        business.execute(h.page, h.live)
         check(childCalls == 0)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
         selectionStart = counted.traversals
-        business.execute(h.live)
+        business.execute(h.page, h.live)
         check(inVideo && childCalls == 1 && h.completed == 0)
         h.now = 1_000L + plan.totalMs + 60_000L
-        repeat(32) { if (h.completed == 0) business.execute(h.live) }
+        repeat(32) { if (h.completed == 0) business.execute(h.page, h.live) }
         check(h.completed == 1 && childCalls == 1 && returns == 1 && taps == 2 && navigationTaps == 1)
         check(business.admissionRejection(h.page) == "DYNAMIC_HOME_UNCONFIRMED")
     }
 
     private fun NodeSnapshot.kindForTest(name: String) = className?.substringAfterLast('.') == name
+
+    @Test fun passiveEntryDoesNotReadOrStartWorkerUntilCurrentStructureMatches() {
+        val first = snapshot(fixture("feed"))
+        val caller = Thread.currentThread()
+        val workerEntered = java.util.concurrent.CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        var closed = false
+        lateinit var receiver: PageFactObserver
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, args ->
+            when (method.name) {
+                "subscribePageFacts" -> {
+                    receiver = args[0] as PageFactObserver
+                    AccessibilityReadResult.Success(AutoCloseable { closed = true })
+                }
+                "status" -> if (Thread.currentThread() === caller) first.finishedStatus else {
+                    // Prove that the local worker was actually created, then make its
+                    // initial fact stale before it can run a task or call Android Looper.
+                    workerEntered.countDown()
+                    first.finishedStatus.copy(windowRevision = first.finishedStatus.windowRevision + 1)
+                }
+                "readPage" -> { reads.incrementAndGet(); error("Idle entry must not collect nodes") }
+                else -> error("Unexpected platform call: ${method.name}")
+            }
+        } as AccessibilityClient
+        val business = DynamicBrowsingBusiness(platform, unused(GestureApi::class.java))
+        check(business.admissionRejection(first) == null)
+        val unrelated = first.copy(nodes = NodeSnapshot("android.widget.FrameLayout", null, null, null,
+            first.window.bounds, true, false, emptyList(), false))
+        check(business.admissionRejection(unrelated) != null)
+        val subscription = business.start { true }
+        try {
+            receiver.onFact(AccessibilityReadResult.Success(unrelated))
+            receiver.onFact(AccessibilityReadResult.Partial(first.copy(partialReason = ReadRejection.STALE), ReadRejection.STALE))
+            receiver.onFact(AccessibilityReadResult.Rejected(ReadRejection.BUSY))
+            check(!workerEntered.await(100, java.util.concurrent.TimeUnit.MILLISECONDS))
+            check(reads.get() == 0)
+            receiver.onFact(AccessibilityReadResult.Success(first))
+            check(workerEntered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            check(reads.get() == 0)
+        } finally {
+            subscription.close()
+        }
+        check(closed)
+    }
+
 }
