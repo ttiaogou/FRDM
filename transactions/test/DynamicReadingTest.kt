@@ -3,6 +3,7 @@ package com.freedom.transactions.dynamic
 import com.freedom.runtime.api.pageOrNull
 import com.freedom.runtime.api.PageDemand
 import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result as DetailResult
 import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.accessibility.api.AccessibilityStatus
 import com.freedom.accessibility.api.AccessibilityTarget
@@ -280,7 +281,7 @@ class DynamicReadingTest {
         h.partialDetail = true
         h.advance()
         h.advance()
-        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(h.requests.size == 2 && h.requests.all { it.intent is GestureIntent.Tap })
 
         // Missing index is not a missing page. Before content preparation it
@@ -289,7 +290,6 @@ class DynamicReadingTest {
         imageVisit.modifyDetail = { missingIndex.nodes }
         imageVisit.partialDetail = true
         imageVisit.advance()
-        check(imageVisit.child.confirmsScopedPage(missingIndex))
         imageVisit.advance()
         check(imageVisit.outcome == null && imageVisit.requests.size == 1)
         check("DYNAMIC_READING_EVIDENCE_UNAVAILABLE" in imageVisit.faults)
@@ -301,7 +301,7 @@ class DynamicReadingTest {
         imageVisit.modifyDetail = { missingIndex.nodes }
         imageVisit.partialDetail = true
         imageVisit.advance()
-        check(imageVisit.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(imageVisit.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(imageVisit.requests.size == 2 && imageVisit.requests.all { it.intent is GestureIntent.Tap })
     }
 
@@ -329,9 +329,11 @@ class DynamicReadingTest {
         var targetRegions: List<ScreenBounds>? = listOf(ScreenBounds(30, 302, 690, 343))
         var locateOverride: (() -> List<ScreenBounds>?)? = null
         var pendingEntry = false
+        var holdDrain = false
+        var releaseDrain: (() -> Unit)? = null
         var entryReceipt = GestureStatus.COMPLETED
         var foreignPage = false
-        var outcome: ChildResult? = null
+        var outcome: DetailResult? = null
         var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
         var partialDetail = false
         val faults = mutableListOf<String>()
@@ -349,29 +351,6 @@ class DynamicReadingTest {
             task.run()
         }
         lateinit var child: DynamicReadingTransaction
-        lateinit var auth: ChildAuthorization
-        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
-            when (method.name) {
-                "isCurrent" -> active && args[0] === auth
-                "completeChild" -> {
-                    check(args[0] === auth && args[1] == evidence?.version && scene == "feed")
-                    outcome = args[2] as ChildResult
-                    active = false
-                    true
-                }
-                "reportPageFact" -> {
-                    faults += args[1] as String
-                    if (args[2] == RuntimeFactNature.FAULT) {
-                        confirmedFaults += args[1] as String
-                        faultActions += (args[1] as String) to (args[3] as String?)
-                    }
-                    Unit
-                }
-                "reportWaitFact" -> Unit
-                else -> error("Unexpected detail runtime call")
-            }
-        } as PublicRuntime
-
         private fun status() = snapshot(fixture("feed"), version = revision).finishedStatus
         private val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
             arrayOf(AccessibilityClient::class.java)) { _, method, args ->
@@ -417,6 +396,7 @@ class DynamicReadingTest {
                 val allowed = guard.dispatchIfAllowed(request, area, 0) { mark -> mark(); true }
                 if (!allowed) {
                     listener.onResult(GestureResult(request.id, GestureStatus.NOT_DISPATCHED))
+                    listener.onDrained(request.id)
                     return true
                 }
                 val status = if (swipe) swipeStatus else entryReceipt
@@ -437,7 +417,8 @@ class DynamicReadingTest {
                     if (next != scene) { scene = next; revision++; evidence = null }
                 }
                 listener.onResult(GestureResult(request.id, status))
-                listener.onDrained(request.id)
+                if (holdDrain) releaseDrain = { listener.onDrained(request.id) }
+                else listener.onDrained(request.id)
                 return true
             }
             override fun cancel(id: String) = true
@@ -473,7 +454,7 @@ class DynamicReadingTest {
                     queuedAuxiliary = it
                 })
             }
-            child = DynamicReadingTransaction(runtime, platform, gesture, text, ::atOrigin,
+            child = DynamicReadingTransaction(platform, gesture, text, ::atOrigin,
                 { page -> if (atOrigin(page)) {
                     val override = locateOverride
                     if (override == null) targetRegions else override()
@@ -481,37 +462,61 @@ class DynamicReadingTest {
                 clock = { now }, random = Random(7), navigationPause = { delay ->
                     check(delay in 500L..700L)
                     navigationElapsed += delay
+                }, observe = { fact ->
+                    faults += fact.reason
+                    if (fact.nature == "FAULT") {
+                        confirmedFaults += fact.reason
+                        faultActions += fact.reason to fact.actionId
+                    }
                 })
-            auth = ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
-                RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
-                .newInstance("root", child.id, RuntimeGeneration(1), "other-authorized-business", "child", "task")
         }
 
-        fun advance() = child.execute(auth)
+        fun advance(): Long? {
+            val step = child.execute { active }
+            step.result?.let { result ->
+                if (result.returnedToParent) check(scene == "feed" && evidence != null)
+                outcome = result
+            }
+            return step.nextDelayMillis
+        }
     }
 
     @Test fun videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe() {
         val video = DetailHarness("video")
         video.advance()
         video.advance()
-        check(video.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(video.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(video.requests.size == 2 && video.requests.all { it.intent is GestureIntent.Tap })
         // The entered detail sample is classified once in execute and once in
         // return preparation. Rechecking its side and locating close must not
         // restart the source classifier or parse the same detail again.
         check(video.originChecks[checkNotNull(video.firstDetailVersion)] == 2)
         check(video.reads >= 4L)
+
+        val undrained = DetailHarness("video")
+        undrained.advance()
+        undrained.holdDrain = true
+        undrained.advance()
+        check(undrained.requests.size == 2 && undrained.outcome == null)
+        val drain = checkNotNull(undrained.releaseDrain)
+        drain()
+        undrained.holdDrain = false
+        undrained.advance()
+        check(undrained.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        val before = undrained.requests.size
+        undrained.advance()
+        check(undrained.requests.size == before)
         val normal = DetailHarness("detail-many")
         normal.advance()
         normal.advance()
         normal.now += 20_000
         normal.advance()
-        check(normal.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(normal.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(normal.requests.size == 2 && normal.requests.all { it.intent is GestureIntent.Tap })
         val cancelled = DetailHarness("video")
         cancelled.active = false
         cancelled.advance()
-        check(cancelled.requests.isEmpty() && cancelled.outcome == null)
+        check(cancelled.requests.isEmpty() && cancelled.outcome == DetailResult(DetailResult.Status.CANCELLED, false, "STOPPED"))
     }
 
     @Test fun richImageOpensCommentOnceAndReturnsDirectlyFromOverlay() {
@@ -523,14 +528,14 @@ class DynamicReadingTest {
         rich.advance()
         rich.now += 20_000
         rich.advance()
-        check(rich.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(rich.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(rich.requests.size == 3 && rich.requests.all { it.intent is GestureIntent.Tap })
         val noComments = DetailHarness("image-empty")
         noComments.advance()
         noComments.advance()
         noComments.now += 60_000
         noComments.advance()
-        check(noComments.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(noComments.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(noComments.requests.size == 2)
     }
 
@@ -550,8 +555,8 @@ class DynamicReadingTest {
             h.advance()
             check(h.requests.size == 3 && h.requests.all { it.intent is GestureIntent.Tap })
             check(h.outcome == if (status == GestureStatus.COMPLETED)
-                ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS")
-            else ChildResult(ChildResult.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
+                DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS")
+            else DetailResult(DetailResult.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
             check(h.confirmedFaults == if (status == GestureStatus.COMPLETED)
                 listOf("DYNAMIC_COMMENT_ENTRY_NO_PROGRESS") else emptyList<String>())
         }
@@ -574,7 +579,7 @@ class DynamicReadingTest {
         h.now += 600L
         h.advance()
         check(h.requests.size == 3 && h.outcome ==
-            ChildResult(ChildResult.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
+            DetailResult(DetailResult.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
         check(h.confirmedFaults.isEmpty())
     }
 
@@ -591,7 +596,7 @@ class DynamicReadingTest {
         } }
         h.advance()
         check(h.requests.size == 3 && h.requests.all { it.intent is GestureIntent.Tap })
-        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"))
+        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"))
         check(h.confirmedFaults.isEmpty())
     }
 
@@ -611,7 +616,7 @@ class DynamicReadingTest {
         h.advance()
         h.now += 20_000
         h.advance()
-        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(h.faults.all { it == "DYNAMIC_CAPTURE_UNAVAILABLE" })
     }
 
@@ -668,7 +673,7 @@ class DynamicReadingTest {
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 2)
-        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_HORIZONTAL_NO_PROGRESS"))
+        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_HORIZONTAL_NO_PROGRESS"))
     }
 
     @Test fun expiredUnconfirmedHorizontalResultIsNotSuccessOrConfirmedFault() {
@@ -679,7 +684,7 @@ class DynamicReadingTest {
         h.advance()
         check(h.swipes().size == 1)
         check(h.confirmedFaults.isEmpty())
-        check(h.outcome == ChildResult(ChildResult.Status.UNKNOWN, true,
+        check(h.outcome == DetailResult(DetailResult.Status.UNKNOWN, true,
             "DYNAMIC_HORIZONTAL_RESULT_UNCONFIRMED"))
     }
 
@@ -697,7 +702,7 @@ class DynamicReadingTest {
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 1 && h.confirmedFaults.isEmpty())
-        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
     }
 
     @Test fun imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary() {
@@ -722,7 +727,7 @@ class DynamicReadingTest {
             }
             check(h.swipes().size == 1)
             check(h.confirmedFaults.isEmpty())
-            check(h.outcome == ChildResult(ChildResult.Status.UNKNOWN, true, "DYNAMIC_HORIZONTAL_RESULT_UNCONFIRMED"))
+            check(h.outcome == DetailResult(DetailResult.Status.UNKNOWN, true, "DYNAMIC_HORIZONTAL_RESULT_UNCONFIRMED"))
         }
     }
 
@@ -735,13 +740,13 @@ class DynamicReadingTest {
         recovering.advance()
         check(recovering.requests.size == 1 && recovering.outcome == null && reads >= 2)
         recovering.advance()
-        check(recovering.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(recovering.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
 
         val h = DetailHarness("video")
         h.targetRegions = null
         h.advance()
         check(h.requests.isEmpty())
-        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_CHANGED"))
+        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_CHANGED"))
     }
 
     @Test fun persistentDetailEntryAbsenceReturnsOnlyConfirmedParent() {
@@ -749,7 +754,7 @@ class DynamicReadingTest {
         unavailable.targetRegions = emptyList()
         unavailable.advance()
         check(unavailable.requests.isEmpty())
-        check(unavailable.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"))
+        check(unavailable.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"))
         check(unavailable.reads == 2L) // Initial parent and independent recheck, no duplicate return pair.
         check(unavailable.confirmedFaults.isEmpty())
 
@@ -761,7 +766,7 @@ class DynamicReadingTest {
         unknown.active = false
         unknown.foreignPage = false
         unknown.advance()
-        check(unknown.outcome == null && unknown.requests.isEmpty())
+        check(unknown.outcome == DetailResult(DetailResult.Status.CANCELLED, false, "STOPPED") && unknown.requests.isEmpty())
 
         val unresolved = DetailHarness("video")
         unresolved.entryArrives = false
@@ -777,7 +782,7 @@ class DynamicReadingTest {
         unresolved.now += 600L
         unresolved.advance()
         check(unresolved.requests.size == 1)
-        check(unresolved.outcome == ChildResult(ChildResult.Status.FAILED, true,
+        check(unresolved.outcome == DetailResult(DetailResult.Status.FAILED, true,
             "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"))
     }
 
@@ -790,7 +795,7 @@ class DynamicReadingTest {
         h.now += 600L
         h.advance()
         check(h.requests.size == 1)
-        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_COMPLETED_NO_PROGRESS"))
+        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_ENTRY_COMPLETED_NO_PROGRESS"))
         check("DYNAMIC_ENTRY_NO_PROGRESS" in h.faults)
     }
 
@@ -804,7 +809,7 @@ class DynamicReadingTest {
         h.now += 600L
         h.advance()
         check(h.requests.size == 1)
-        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"))
+        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"))
         check(h.confirmedFaults.isEmpty())
     }
 
@@ -839,7 +844,7 @@ class DynamicReadingTest {
         h.runAuxiliary()
         check(h.captureCalls > 0 && h.now > 60_000L)
         h.advance()
-        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(h.requests.size == 2)
     }
 
@@ -868,7 +873,7 @@ class DynamicReadingTest {
         check(h.outcome == null && h.requests.size == 1)
         h.now += 10_000L
         h.advance()
-        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(h.requests.size == 2)
         h.runAuxiliary()
         check(h.captureCalls == 0 && h.requests.size == 2)
@@ -895,7 +900,7 @@ class DynamicReadingTest {
         h.now += 10_000L
         h.advance()
         check(h.captureCalls == prepared && h.queuedAuxiliary == null)
-        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
         check(h.requests.size == 2)
     }
 
@@ -1309,8 +1314,7 @@ class DynamicReadingTest {
                 else nodeSnapshot(expected.windowId, includeText,
                     com.freedom.accessibility.api.CapturePurpose.BUSINESS, null)
         }
-        com.freedom.runtime.control.PublicRuntimeImpl(source).use { runtime ->
-            val admitted = java.util.concurrent.atomic.AtomicReference<OperationLease?>()
+        run {
             val requests = mutableListOf<GestureIntentRequest>()
             val host = object : com.freedom.gesture.api.GestureApi {
                 override fun coordinates() = GestureCoordinateContext(0, 720, 1600, 1f, 0)
@@ -1325,41 +1329,23 @@ class DynamicReadingTest {
                 override fun cancel(id: String) = false
                 override fun close() = Unit
             }
-            val parent = object : com.freedom.runtime.api.RuntimeBusiness {
-                override val id = "parent"
-                // Match the real text-consuming parent; granting the child must not change capture mode.
-                override val needsPageText = true
-                override fun admissionRejection(page: PageSnapshot): String? =
-                    if (page.partialReason == null && PersonalFeed.matches(page)) null
-                    else com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
-                override fun execute(lease: OperationLease): Long? {
-                    admitted.compareAndSet(null, lease)
-                    return 60_000L
-                }
-            }
-            check(runtime.register(parent))
-            runtime.start()
-            val deadline = System.nanoTime() + 5_000_000_000L
-            while (admitted.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
-            val root = checkNotNull(admitted.get())
-            val initial = checkNotNull(pageOrNull(runtime.requestPage(root, PageDemand.Existing)))
             var consumed: PageSnapshot? = null
-            val child = DynamicReadingTransaction(runtime, source, host, DynamicText(), PersonalFeed::matches,
+            val child = DynamicReadingTransaction(source, host, DynamicText(), PersonalFeed::matches,
                 { page ->
                     consumed = page
                     PersonalFeed.read(page)?.regions
                 }, random = Random(1))
-            val auth = checkNotNull(runtime.authorizeChild(root, initial.version, child) { _, _ -> })
             // A single source revision selects both the content and its capture identity.
             source.state = source.state.copy(windowRevision = 2)
-            val delay = child.execute(auth)
+            val step = child.execute { true }
+            val delay = step.nextDelayMillis
+            check(step.result == null)
             check(delay == 250L) { "Expected submitted entry, delay=$delay, requests=${requests.size}, consumedRevision=${consumed?.sampledStatus?.windowRevision}, partial=${consumed?.partialReason}" }
             val observed = checkNotNull(consumed)
             check(observed.partialReason == ReadRejection.NODE_UNAVAILABLE)
             check(observed.nodes === partialRoot)
             check(requests.size == 1)
-            check(!runtime.isCurrent(root))
-            check(runtime.isCurrent(auth))
+
         }
     }
 

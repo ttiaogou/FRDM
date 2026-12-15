@@ -289,7 +289,7 @@ internal class ProfileTransaction(
     private val expectedId: String? = null,
     private val browseDynamics: Boolean = false,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
-        { source, locate -> createDynamicDetailTransaction(runtime, accessibility, gestureTool, null, null, source, locate) }
+        { source, locate -> createDynamicDetailTransaction(accessibility, gestureTool, null, null, source, locate) }
 ) : ProfileVisitTransaction {
     override val id = "profile-" + UUID.randomUUID()
     override val needsPageText = true

@@ -124,8 +124,7 @@ internal class PersonalDynamicTransaction(
     private var index = 0
     private var scroll: ActionStep? = null
     private var child: DynamicDetailTransaction? = null
-    private var childAuth: ChildAuthorization? = null
-    @Volatile private var childResult: ChildResult? = null
+    private var childResult: DynamicDetailTransaction.Result? = null
     private var owner: ChildAuthorization? = null
     private var ending = false
     private var failureReason: String? = null
@@ -161,9 +160,9 @@ internal class PersonalDynamicTransaction(
     fun execute(auth: ChildAuthorization) {
         if (Thread.currentThread().isInterrupted || auth.owner != id || owner?.let { it !== auth } == true) return
         owner = auth
-        val detailAuth = childAuth
-        if (detailAuth != null) {
-            if (childResult == null) checkNotNull(child).execute(detailAuth)
+        val detail = child
+        if (detail != null) {
+            if (childResult == null) childResult = detail.execute { active(auth) }.result
             val returned = childResult ?: return
             if (!returned.returnedToParent || !active(auth)) return
             // Consume the returned visit only after the live parent list is confirmed below.
@@ -230,11 +229,10 @@ internal class PersonalDynamicTransaction(
             }
             return
         }
-        if (detailAuth != null) {
+        if (detail != null) {
             // A real returned visit occupies one scheduled slot, not a successful-read count.
             index++
             child = null
-            childAuth = null
             childResult = null
         }
         // The confirmed personal-list page owns this active time, not its local
@@ -272,12 +270,9 @@ internal class PersonalDynamicTransaction(
             // Any current safe content region is eligible for this random reading slot.
             // Missing geometry is temporary unavailability, never a changed fixed target.
             val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
-            val granted = runtime.authorizeChild(auth, page.version, detail) { _, result -> childResult = result }
-                ?: return
             time.pause(clock())
             child = detail
-            childAuth = granted
-            detail.execute(granted)
+            childResult = detail.execute { active(auth) }.result
             return
         }
         val region = scrollRegion ?: return

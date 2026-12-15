@@ -1,6 +1,7 @@
 package com.freedom.transactions.dynamic
 
 import com.freedom.accessibility.api.AccessibilityClient
+import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
@@ -16,12 +17,7 @@ import com.freedom.reading.Richness
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import com.freedom.reading.TimedSwipe
-import com.freedom.runtime.api.RuntimeFactNature
-import com.freedom.runtime.api.ChildAuthorization
-import com.freedom.runtime.api.ChildResult
 import com.freedom.accessibility.api.PageSnapshot
-import com.freedom.runtime.api.PublicRuntime
-import com.freedom.runtime.api.RuntimeTransaction
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.navigation.Navigation
@@ -29,27 +25,33 @@ import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
-/** Only the caller's current list and target evidence are supplied; detail work is autonomous. */
-interface DynamicDetailTransaction : RuntimeTransaction {
-    fun execute(auth: ChildAuthorization): Long?
+/** A direct caller supplies target locators and its real stop condition, not page samples. */
+interface DynamicDetailTransaction {
+    data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
+        enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
+    }
+    /** A local next-step interval is not a completed visit. */
+    data class Step(val nextDelayMillis: Long?, val result: Result? = null)
+    data class Fact(val transactionId: String, val reason: String, val nature: String, val actionId: String? = null)
+    fun execute(live: () -> Boolean): Step
 }
 
 fun createDynamicDetailTransaction(
-    runtime: PublicRuntime,
     accessibility: AccessibilityClient,
     gestureTool: GestureApi,
     capture: AccessibilityClient?,
     ocr: com.freedom.ocr.OcrRecognition?,
     sourceMatches: (PageSnapshot) -> Boolean,
     // null = target changed; empty = current target temporarily unavailable.
-    locateRegions: (PageSnapshot) -> List<ScreenBounds>?
-): DynamicDetailTransaction = DynamicReadingTransaction(runtime, accessibility, gestureTool, DynamicText(capture, ocr), sourceMatches, locateRegions)
+    locateRegions: (PageSnapshot) -> List<ScreenBounds>?,
+    observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null
+): DynamicDetailTransaction = DynamicReadingTransaction(accessibility, gestureTool, DynamicText(capture, ocr), sourceMatches, locateRegions, observe = observe)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
-    private val runtime: PublicRuntime,
     private val accessibility: AccessibilityClient,
     private val gestureTool: GestureApi,
     private val text: DynamicText,
@@ -57,10 +59,13 @@ internal class DynamicReadingTransaction(
     private val locateRegions: (PageSnapshot) -> List<ScreenBounds>?,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    navigationPause: (Long) -> Unit = { Thread.sleep(it) }
+    navigationPause: (Long) -> Unit = { Thread.sleep(it) },
+    private val observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null
 ) : DynamicDetailTransaction {
-    override val id = "dynamic-detail-" + UUID.randomUUID()
-    override val needsPageText = true
+    private val id = "dynamic-detail-" + UUID.randomUUID()
+    private val connection = accessibility.status()
+    private val running = AtomicBoolean(false)
+    private var completed: DynamicDetailTransaction.Result? = null
 
     private enum class Kind { ENTRY, VERTICAL, HORIZONTAL, COMMENTS }
     private class Pending(
@@ -78,7 +83,6 @@ internal class DynamicReadingTransaction(
     private val nav = Navigation(accessibility, actionConsumer, navigationPause)
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
-    private var owner: ChildAuthorization? = null
     @Volatile private var entered: ReadingKind? = null
     private var phase: ReadingKind? = null
     private var started = 0L
@@ -104,18 +108,19 @@ internal class DynamicReadingTransaction(
         actionConsumer.retire(previous.action)
     }
 
-    override fun confirmsScopedPage(page: PageSnapshot): Boolean {
-        val source = sourceMatches(page)
-        val observed = DynamicReadingPage.read(page)
-        val destination = owns(observed) ||
-            (entered == null && pending?.kind == Kind.ENTRY &&
-                observed != null && observed.kind != ReadingKind.IMAGE_COMMENTS)
-        return source != destination
+    private fun active(live: () -> Boolean): Boolean {
+        if (Thread.currentThread().isInterrupted || !live()) return false
+        val status = accessibility.status()
+        return status.authorization == AccessibilityAuthorization.GRANTED &&
+            status.bound && status.initialized && status.configurationApplied &&
+            status.connectionGeneration == connection.connectionGeneration &&
+            status.configurationGeneration == connection.configurationGeneration &&
+            status.interruptCount == connection.interruptCount
     }
 
-    private fun active(auth: ChildAuthorization) =
-        !Thread.currentThread().isInterrupted && auth.owner == id &&
-            runtime.isCurrent(auth)
+    private fun report(reason: String, nature: String, actionId: String? = null) {
+        observe?.let { sink -> runCatching { sink(DynamicDetailTransaction.Fact(id, reason, nature, actionId)) } }
+    }
 
     private fun owns(surface: ReadingSurface?) =
         surface != null && when (entered) {
@@ -123,21 +128,37 @@ internal class DynamicReadingTransaction(
             else -> surface.kind == entered
         }
 
-    override fun execute(auth: ChildAuthorization): Long? {
-        if (!active(auth) || (owner != null && owner !== auth)) {
-            if (owner === auth) {
+    override fun execute(live: () -> Boolean): DynamicDetailTransaction.Step {
+        if (!running.compareAndSet(false, true)) return DynamicDetailTransaction.Step(null)
+        try {
+            if (!active(live)) {
                 retirePending()
                 actionConsumer.retire(back)
                 retireAuxiliary()
+                return DynamicDetailTransaction.Step(null,
+                    DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED"))
             }
-            return null
+            completed?.let { return DynamicDetailTransaction.Step(null, it) }
+            val delay = advance(live)
+            return DynamicDetailTransaction.Step(delay, completed)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            retirePending()
+            actionConsumer.retire(back)
+            retireAuxiliary()
+            return DynamicDetailTransaction.Step(null,
+                DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED"))
+        } finally {
+            running.set(false)
         }
+    }
+
+    private fun advance(live: () -> Boolean): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        owner = auth
         // The exact action receipt must be available before reading its result page.
         // The tool owns its physical timeout; this visit does not block on that wait.
         if (pending?.action?.let { it.status == null } == true) return null
-        val page = nav.readCurrentOnce { active(auth) } ?: return null
+        val page = nav.readCurrentOnce { active(live) } ?: return null
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         pending?.let { p ->
@@ -161,12 +182,12 @@ internal class DynamicReadingTransaction(
                             regions.isEmpty() -> "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"
                             else -> "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
                         }
-                        if (regions?.isNotEmpty() == true) runtime.reportPageFact(auth, "DYNAMIC_ENTRY_NO_PROGRESS",
-                            if (status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)
+                        if (regions?.isNotEmpty() == true) report("DYNAMIC_ENTRY_NO_PROGRESS",
+                            if (status == GestureStatus.COMPLETED) "FAULT" else "ANOMALY")
                         retirePending()
                         returnRequested = true
                     }
-                    else -> return pageUnconfirmed(auth, "DYNAMIC_ENTRY_UNCONFIRMED")
+                    else -> return pageUnconfirmed("DYNAMIC_ENTRY_UNCONFIRMED")
                 }
                 Kind.VERTICAL, Kind.HORIZONTAL -> {
                     if (atSource) {
@@ -175,7 +196,7 @@ internal class DynamicReadingTransaction(
                         returnRequested = true
                     } else {
                         val surface = observed?.takeIf(::owns)
-                            ?: return pageUnconfirmed(auth, "DYNAMIC_READING_PHASE_CHANGED")
+                            ?: return pageUnconfirmed("DYNAMIC_READING_PHASE_CHANGED")
                         if (!surface.readingEvidenceComplete || surface.kind != phase ||
                             (p.kind == Kind.HORIZONTAL && surface.position == null)
                         ) {
@@ -185,11 +206,11 @@ internal class DynamicReadingTransaction(
                                 unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
                             retirePending()
                             returnRequested = true
-                            return finish(auth, existing = page)
+                            return finish(live, existing = page)
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) {
                             // No physical action consumed this scheduled opportunity.
-                            // Let the existing runtime recheck/backoff drive the next step.
+                            // The direct caller will revisit this same step on actual facts.
                             retirePending()
                             return null
                         }
@@ -205,7 +226,7 @@ internal class DynamicReadingTransaction(
                             if (settled && status == GestureStatus.COMPLETED && unchanged) {
                                 val reason = "DYNAMIC_${p.kind.name}_NO_PROGRESS"
                                 failureReason = failureReason ?: reason
-                                runtime.reportPageFact(auth, reason, RuntimeFactNature.FAULT, actionId = p.id)
+                                report(reason, "FAULT", actionId = p.id)
                             } else {
                                 // Missing or unexpected progress is not a confirmed fault,
                                 // but cannot be promoted to a successful detail result.
@@ -245,7 +266,7 @@ internal class DynamicReadingTransaction(
                         if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null) {
                             val reason = "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS"
                             failureReason = failureReason ?: reason
-                            runtime.reportPageFact(auth, reason, RuntimeFactNature.FAULT)
+                            report(reason, "FAULT")
                         } else if (status != GestureStatus.NOT_DISPATCHED) {
                             unconfirmedReason = unconfirmedReason ?: "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"
                         }
@@ -259,12 +280,12 @@ internal class DynamicReadingTransaction(
                     }
                     else -> {
                         p.commentSourceWindow = null
-                        return pageUnconfirmed(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
+                        return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
                     }
                 }
             }
         }
-        if (returnRequested) return finish(auth, existing = page)
+        if (returnRequested) return finish(live, existing = page)
         if (entered == null) {
             if (!atSource) return null
             var source = page
@@ -273,7 +294,7 @@ internal class DynamicReadingTransaction(
             if (regions?.isEmpty() == true) {
                 // Re-observe the confirmed parent before treating a temporarily
                 // unavailable local target as an unperformed visit.
-                source = nav.confirmed({ active(auth) }, source, sourceMatches) ?: return null
+                source = nav.confirmed({ active(live) }, source, sourceMatches) ?: return null
                 confirmedParent = source
                 regions = locateRegions(source)
             }
@@ -281,34 +302,34 @@ internal class DynamicReadingTransaction(
                 failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
                     else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
                 returnRequested = true
-                return finish(auth, confirmedParent)
+                return finish(live, confirmedParent)
             }
-            return submit(auth, source, Kind.ENTRY, tap(regions.random(random)), null)
+            return submit(live, source, Kind.ENTRY, tap(regions.random(random)), null)
         }
         if (atSource) {
             failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
             returnRequested = true
-            return finish(auth, existing = page)
+            return finish(live, existing = page)
         }
-        val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed(auth, "DYNAMIC_DETAIL_UNCONFIRMED")
+        val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
         if (surface.kind == ReadingKind.VIDEO) {
             returnRequested = true
-            return finish(auth, existing = page)
+            return finish(live, existing = page)
         }
         if (!surface.readingEvidenceComplete) {
             // Before preparation, missing content cannot create a reading plan.
             // Once the existing interval is running, its expiry is independent
             // of content completeness. The verified close still needs a live page.
-            if (phase == null) return pageUnconfirmed(auth, "DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
+            if (phase == null) return pageUnconfirmed("DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
             val remaining = deadline - clock()
             if (remaining > 0) return minOf(250L, remaining)
             returnRequested = true
-            return finish(auth, existing = page)
+            return finish(live, existing = page)
         }
         if (phase == null) {
-            if (!plan(auth, page, surface)) return null
+            if (!plan(live, page, surface)) return null
             // The initial plan is independent of the optional worker.
-            // Every action still requires current authorized page evidence.
+            // Every action still requires current target evidence.
             if (!page.isCurrent(accessibility.status())) return null
         }
         var now = clock()
@@ -316,22 +337,22 @@ internal class DynamicReadingTransaction(
             retireAuxiliary()
             if (now < deadline) return 250L
             returnRequested = true
-            return finish(auth, existing = page)
+            return finish(live, existing = page)
         }
         if (surface.bottom) index = actions.size
         // Expire superseded slots before any update so none can be replayed.
         while (index + 1 < actions.size && now >= started + actions[index + 1].timing.startOffsetMs) index++
-        if (now < deadline) consumeAuxiliary(auth, surface, now)
+        if (now < deadline) consumeAuxiliary(live, surface, now)
         now = clock()
         if (now >= deadline) {
             retireAuxiliary()
             val comment = surface.commentControl
             if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
                 commentAttempted = true
-                return submit(auth, page, Kind.COMMENTS, tap(comment), surface)
+                return submit(live, page, Kind.COMMENTS, tap(comment), surface)
             }
             returnRequested = true
-            return finish(auth, existing = page)
+            return finish(live, existing = page)
         }
         // If the index was absent at plan creation, use the existing image
         // algorithm when it returns, without extending the approved interval.
@@ -366,16 +387,16 @@ internal class DynamicReadingTransaction(
             }
             val expected = pos.current + if (left) 1 else -1
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
-            return submit(auth, page, Kind.HORIZONTAL, GestureIntent.HorizontalPagingSwipe(rect(viewport), direction), surface, expected)
+            return submit(live, page, Kind.HORIZONTAL, GestureIntent.HorizontalPagingSwipe(rect(viewport), direction), surface, expected)
         }
-        return submit(auth, page, Kind.VERTICAL, GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L), surface)
+        return submit(live, page, Kind.VERTICAL, GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L), surface)
     }
 
-    private fun plan(auth: ChildAuthorization, page: PageSnapshot, surface: ReadingSurface): Boolean {
+    private fun plan(live: () -> Boolean, page: PageSnapshot, surface: ReadingSurface): Boolean {
         val native = DynamicText.nativeCounts(surface.body, surface.comments)
         val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
         val richness = ReadingPolicy.assess(content)
-        if (!active(auth)) return false
+        if (!active(live)) return false
         val start = clock()
         started = start
         phase = surface.kind
@@ -401,12 +422,12 @@ internal class DynamicReadingTransaction(
         if (useful) {
             val originalDeadline = deadline
             val task = text.start(page, surface.body, surface.comments, native, originalDeadline - clock(),
-                current = { clock() < originalDeadline && runtime.isCurrent(auth) },
-                diagnosticScope = { auth.diagnosticWaitScope }
+                current = { clock() < originalDeadline && active(live) },
+                diagnosticScope = { id }
             ) { reason ->
-                runtime.reportPageFact(auth, reason,
+                report(reason,
                     if (reason in setOf("DYNAMIC_OCR_REQUEST_CANCELLED", "DYNAMIC_OCR_BUSY_DEFERRED"))
-                        RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY)
+                        "NORMAL" else "ANOMALY")
             }
             if (task != null) auxiliary = Auxiliary(task, content, richness)
         }
@@ -421,7 +442,7 @@ internal class DynamicReadingTransaction(
         task.future.cancel(true)
     }
 
-    private fun consumeAuxiliary(auth: ChildAuthorization, surface: ReadingSurface, now: Long) {
+    private fun consumeAuxiliary(live: () -> Boolean, surface: ReadingSurface, now: Long) {
         val task = auxiliary ?: return
         if (!task.future.isDone) return
         auxiliary = null
@@ -431,13 +452,13 @@ internal class DynamicReadingTransaction(
         } catch (_: CancellationException) {
             return
         } catch (_: ExecutionException) {
-            runtime.reportPageFact(auth, "DYNAMIC_OCR_UNEXPECTED_EXCEPTION", RuntimeFactNature.ANOMALY)
+            report("DYNAMIC_OCR_UNEXPECTED_EXCEPTION", "ANOMALY")
             return
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return
         }
-        if (!active(auth) || clock() >= deadline) return
+        if (!active(live) || clock() >= deadline) return
         val richness = ReadingPolicy.assess(task.content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
         if (phase == ReadingKind.IMAGE) commentWanted = commentWanted || richness.readComments
         if (richness.tier <= task.initial.tier ||
@@ -465,9 +486,9 @@ internal class DynamicReadingTransaction(
         return page.capturedAtMillis - first >= 500L
     }
 
-    private fun submit(auth: ChildAuthorization, page: PageSnapshot, kind: Kind, intent: GestureIntent,
+    private fun submit(live: () -> Boolean, page: PageSnapshot, kind: Kind, intent: GestureIntent,
                        before: ReadingSurface?, expected: Int? = null): Long? {
-        if (!active(auth) || !page.isCurrent(accessibility.status())) return null
+        if (!active(live) || !page.isCurrent(accessibility.status())) return null
         val coordinates = gestureTool.coordinates() ?: return null
         if ((kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) &&
             deadline - clock() < (actions.getOrNull(index)?.timing?.durationMs ?: Long.MAX_VALUE)) {
@@ -482,7 +503,7 @@ internal class DynamicReadingTransaction(
         val entryRegion = (intent as? GestureIntent.Tap)?.targetBounds?.let {
             ScreenBounds(it.left, it.top, it.right, it.bottom)
         }
-        val submitted = actionConsumer.submit({ active(auth) }, page, request, step.action,
+        val submitted = actionConsumer.submit({ active(live) }, page, request, step.action,
             awaitReceipt = false) { fresh ->
             if (kind == Kind.ENTRY) {
                 if (sourceMatches(fresh)) locateRegions(fresh)?.singleOrNull { it == entryRegion } else null
@@ -509,10 +530,10 @@ internal class DynamicReadingTransaction(
         return 250L
     }
 
-    private fun finish(auth: ChildAuthorization, confirmedParent: PageSnapshot? = null,
+    private fun finish(live: () -> Boolean, confirmedParent: PageSnapshot? = null,
                        existing: PageSnapshot? = null): Long? {
         retireAuxiliary()
-        if (!active(auth)) return null
+        if (!active(live)) return null
         // Reuse only the independent parent confirmation from this invocation.
         // The return classifier and close locator consume the same exact sample.
         // This projection is local to this invocation, not retained across visits.
@@ -528,22 +549,24 @@ internal class DynamicReadingTransaction(
             prepared = result
             return result
         }
-        val page = confirmedParent ?: nav.returnToComponent({ active(auth) }, back,
+        val page = confirmedParent ?: nav.returnToComponent({ active(live) }, back,
             side = { evidence(it).side },
             preparedControl = { sample, _ -> evidence(sample).close },
             freshControl = { evidence(it).close }, existing = existing) ?: return null
         if (!page.isCurrent(accessibility.status())) return null
         val reason = failureReason ?: unconfirmedReason
         val status = when {
-            failureReason != null -> ChildResult.Status.FAILED
-            unconfirmedReason != null -> ChildResult.Status.UNKNOWN
-            else -> ChildResult.Status.COMPLETED
+            failureReason != null -> DynamicDetailTransaction.Result.Status.FAILED
+            unconfirmedReason != null -> DynamicDetailTransaction.Result.Status.UNKNOWN
+            else -> DynamicDetailTransaction.Result.Status.COMPLETED
         }
-        return if (runtime.completeChild(auth, page.version, ChildResult(status, true, reason))) 500L else null
+        if (!actionConsumer.isDrained() || !active(live)) return null
+        completed = DynamicDetailTransaction.Result(status, true, reason)
+        return 500L
     }
 
-    private fun pageUnconfirmed(auth: ChildAuthorization, code: String): Long? {
-        runtime.reportPageFact(auth, code, RuntimeFactNature.ANOMALY)
+    private fun pageUnconfirmed(code: String): Long? {
+        report(code, "ANOMALY")
         return null
     }
 
