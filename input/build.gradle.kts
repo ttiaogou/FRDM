@@ -20,6 +20,5 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":accessibility"))
     testImplementation("junit:junit:4.13.2")
 }
