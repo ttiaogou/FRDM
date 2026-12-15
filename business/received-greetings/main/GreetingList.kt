@@ -1,29 +1,58 @@
 package com.freedom.business.receivedgreetings
 
-import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.accessibility.api.NodeSnapshot.FieldRead
-import com.freedom.accessibility.api.ReadRejection
-import com.freedom.accessibility.api.ScreenBounds
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
-import com.freedom.accessibility.api.PageSnapshot
 
 private const val MOMO = "com.immomo.momo"
-private fun NodeSnapshot.id(id: String) = viewId == "$MOMO:id/$id"
-private fun NodeSnapshot.kind(kind: String) = className?.substringAfterLast('.') == kind
-private fun NodeSnapshot.label() = text?.trim()?.takeIf { it.isNotEmpty() }
-    ?: contentDescription?.trim().orEmpty()
-private fun ScreenBounds.valid() = left < right && top < bottom
-private fun ScreenBounds.contains(b: ScreenBounds) = valid() && b.valid() &&
-    left <= b.left && top <= b.top && right >= b.right && bottom >= b.bottom
-private fun ScreenBounds.overlaps(b: ScreenBounds) = valid() && b.valid() &&
+private fun AccessibilityNodeInfo.id(id: String) = viewIdResourceName == "$MOMO:id/$id"
+private fun AccessibilityNodeInfo.kind(kind: String) = className?.toString()?.substringAfterLast('.') == kind
+private fun AccessibilityNodeInfo.label() = text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    ?: contentDescription?.toString()?.trim().orEmpty()
+private fun Rect.valid() = left < right && top < bottom
+private fun Rect.overlaps(b: Rect) = valid() && b.valid() &&
     left < b.right && b.left < right && top < b.bottom && b.top < bottom
-private fun NodeSnapshot.visibleIn(bounds: ScreenBounds) =
-    visibleToUser && !password && !editable && bounds.contains(this.bounds)
-private fun NodeSnapshot.usable(bounds: ScreenBounds) = enabled && visibleIn(bounds)
-private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
-    yield(this@nodes)
-    children.forEach { yieldAll(it.nodes()) }
+private fun AccessibilityNodeInfo.visibleIn(bounds: Rect) =
+    isVisibleToUser && !isPassword && !isEditable && this.bounds.valid() && bounds.contains(this.bounds)
+private fun AccessibilityNodeInfo.usable(bounds: Rect) = isEnabled && visibleIn(bounds)
+private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
+private fun AccessibilityNodeInfo.protected() = isPassword || isEditable ||
+    className?.toString() == "android.widget.EditText" ||
+    actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+private fun AccessibilityNodeInfo.labelAvailable() = !protected() &&
+    (text?.length ?: 0) <= 4096 && (contentDescription?.length ?: 0) <= 4096
+
+/** Scoped reads only. Each native reference acquired here ends with this parser invocation. */
+@Suppress("DEPRECATION")
+private class GreetingRead(private val root: AccessibilityNodeInfo) : AutoCloseable {
+    class Unavailable : RuntimeException()
+    private val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    private fun accept(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        if (node !== root) owned.add(node)
+        if (node.packageName?.toString() != MOMO || node.windowId != root.windowId) throw Unavailable()
+        return node
+    }
+    fun find(scope: AccessibilityNodeInfo, id: String): List<AccessibilityNodeInfo> {
+        val found = scope.findAccessibilityNodeInfosByViewId("$MOMO:id/$id")
+        found.forEach { if (it !== root) owned.add(it) }
+        return found.map(::accept)
+    }
+    fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        if (node.childCount > 5000) throw Unavailable()
+        return (0 until node.childCount).map { accept(node.getChild(it) ?: throw Unavailable()) }
+    }
+    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
+        var count = 0
+        fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
+            if (depth >= 64 || ++count > 5000) throw Unavailable()
+            yield(node)
+            if (!node.protected() && descend(node)) for (child in children(node)) yieldAll(visit(child, depth + 1))
+        }
+        return visit(scope, 0)
+    }
+    override fun close() { owned.forEach { it.recycle() } }
 }
 private val title = Regex("""^收到的招呼(?:\s*[（(]\d+\+?[）)])?$""")
 private val distance = Regex("""^(\d+(?:\.\d+)?)\s*km$""", RegexOption.IGNORE_CASE)
@@ -62,9 +91,9 @@ internal data class GreetingRow(
     val name: String,
     val preview: String,
     val greetingTime: String,
-    val bounds: ScreenBounds,
-    val target: NodeSnapshot?,
-    val targetRegion: ScreenBounds?,
+    val bounds: Rect,
+    val target: Rect?,
+    val targetRegion: Rect?,
     val badge: Badge,
     val age: Int?,
     val facts: GreetingFacts
@@ -89,10 +118,8 @@ internal data class GreetingRow(
 
 /** Read-only list evidence; actual scroll capability is distinct from a gesture result. */
 internal class GreetingList(
-    val list: NodeSnapshot,
     val rows: List<GreetingRow>,
-    val back: NodeSnapshot?,
-    val scrollRegion: ScreenBounds?,
+    val scrollRegion: Rect?,
     val forward: Boolean?,
     val backward: Boolean?,
     val loading: Boolean,
@@ -101,115 +128,103 @@ internal class GreetingList(
     val position = rows.map { it.rowKey to it.bounds }
 
     companion object {
-        private fun workspace(
-            page: PageSnapshot,
-            onExcluded: () -> Unit = {}
-        ): Pair<NodeSnapshot, NodeSnapshot>? {
-            val window = page.window
-            if (!window.isActive || window.packageName != MOMO || !window.bounds.valid()) return null
-            val nodes = page.nodes.nodes().toList()
-            if (page.partialReason != null) {
-                if (page.partialReason != ReadRejection.BUDGET_FIELD || page.sampledRevisionsUnchanged != true ||
-                    page.nodes.subtreeStructureComplete != true || nodes.any {
-                        it.childGaps.isNotEmpty() || it.viewIdRead != FieldRead.COMPLETE
-                    } || nodes.none { it.classNameRead == FieldRead.TRUNCATED ||
-                        it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
-                ) return null
-            } else if (nodes.any { it.truncated }) return null
-            // The covered raw search may exclude the required list structure.
-            // Missing title, disabled list and uncertain candidate are not exclusion.
-            val listIds = nodes.filter { it.id("listview") }
-            if (listIds.none { it.kind("RecyclerView") } &&
-                (page.partialReason == null || listIds.all { it.classNameRead == FieldRead.COMPLETE })
-            ) {
-                onExcluded()
-                return null
-            }
-            val bar = nodes.singleOrNull { it.id("appbar_id") && it.usable(window.bounds) } ?: return null
-            if (page.partialReason != null && (bar.nodes().any {
-                    it.id("toolbar_id") && it.usable(bar.bounds) && it.classNameRead != FieldRead.COMPLETE
-                } || listIds.any { it.usable(window.bounds) && it.classNameRead != FieldRead.COMPLETE })
-            ) return null
-            val toolbar = bar.nodes().singleOrNull { it.id("toolbar_id") && it.kind("ViewGroup") &&
-                it.usable(bar.bounds) } ?: return null
-            if (page.partialReason != null && toolbar.nodes().any {
-                    it.visibleIn(toolbar.bounds) && it.classNameRead != FieldRead.COMPLETE
-                }) return null
-            val titles = toolbar.nodes().filter { it.kind("TextView") && it.visibleIn(toolbar.bounds) }.toList()
-            if (page.partialReason != null && titles.any {
-                    it.textRead != FieldRead.COMPLETE || it.contentDescriptionRead != FieldRead.COMPLETE
-                }) return null
-            if (titles.count { title.matches(it.label()) } != 1) return null
-            val list = listIds.singleOrNull { it.kind("RecyclerView") &&
-                it.usable(window.bounds) && it.bounds.top >= toolbar.bounds.bottom } ?: return null
-            return list to toolbar
+        @Suppress("DEPRECATION")
+        private fun <T> workspace(page: AccessibilityNodeInfo, onExcluded: () -> Unit = {},
+                                  consume: (GreetingRead, AccessibilityNodeInfo, AccessibilityNodeInfo) -> T): T? {
+            if (page.packageName?.toString() != MOMO) return null
+            val window = page.window ?: return null
+            val bounds = try {
+                if (!window.isActive || window.id != page.windowId) return null
+                Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() } ?: return null
+            } finally { window.recycle() }
+            return try {
+                GreetingRead(page).use { read ->
+                    val listIds = read.find(page, "listview")
+                    if (listIds.none { it.kind("RecyclerView") }) {
+                        onExcluded()
+                        return@use null
+                    }
+                    val bar = read.find(page, "appbar_id").singleOrNull { it.usable(bounds) } ?: return@use null
+                    val toolbar = read.find(bar, "toolbar_id").singleOrNull {
+                        it.kind("ViewGroup") && it.usable(bar.bounds)
+                    } ?: return@use null
+                    val titles = read.walk(toolbar).filter { it.kind("TextView") && it.visibleIn(toolbar.bounds) }.toList()
+                    if (titles.any { !it.labelAvailable() } || titles.count { title.matches(it.label()) } != 1)
+                        return@use null
+                    val list = listIds.singleOrNull {
+                        it.kind("RecyclerView") && it.usable(bounds) && it.bounds.top >= toolbar.bounds.bottom
+                    } ?: return@use null
+                    consume(read, list, toolbar)
+                }
+            } catch (_: GreetingRead.Unavailable) { null }
         }
 
-        fun matches(page: PageSnapshot): Boolean = workspace(page) != null
-
-        fun excludes(page: PageSnapshot): Boolean {
+        fun matches(page: AccessibilityNodeInfo): Boolean = workspace(page) { _, _, _ -> true } == true
+        fun excludes(page: AccessibilityNodeInfo): Boolean {
             var excluded = false
-            workspace(page) { excluded = true }
+            workspace(page, { excluded = true }) { _, _, _ -> true }
             return excluded
         }
 
-        private fun back(toolbar: NodeSnapshot) = toolbar.children.singleOrNull {
-            it.kind("ImageButton") && it.usable(toolbar.bounds) &&
-                it.bounds.right <= toolbar.bounds.left + (toolbar.bounds.right - toolbar.bounds.left) / 3
+        fun backControl(page: AccessibilityNodeInfo): Rect? = workspace(page) { read, _, toolbar ->
+            read.children(toolbar).singleOrNull {
+                it.kind("ImageButton") && it.usable(toolbar.bounds) &&
+                    it.bounds.right <= toolbar.bounds.left + toolbar.bounds.width() / 3
+            }?.bounds
         }
 
-        fun backControl(page: PageSnapshot): ScreenBounds? = workspace(page)?.second?.let(::back)?.bounds
+        fun read(page: AccessibilityNodeInfo): GreetingList? = inspect(page) { result, _ -> result }
 
-        fun read(page: PageSnapshot): GreetingList? {
-            val (list, toolbar) = workspace(page) ?: return null
-            // All list types can affect nested-list, holder or loading detection.
-            // Text is consumed only by named row fields and potential age labels.
-            if (page.partialReason != null) {
-                val nodes = list.nodes().toList()
-                if (nodes.any { it.classNameRead != FieldRead.COMPLETE }) return null
-                fun unknownLabel(node: NodeSnapshot) = node.textRead != FieldRead.COMPLETE ||
-                    node.contentDescriptionRead != FieldRead.COMPLETE
-                if (nodes.any {
-                        (it.id("userlist_item_tv_name") || it.id("hilist_tv_msgcontent") ||
-                            it.id("hilist_tv_distance") || it.id("hi_message_timestamp") ||
-                            it.id("hilist_tv_red")) && unknownLabel(it)
-                    } || nodes.filter { it.id("view_badge") }.any { badge ->
-                        badge.nodes().any { it.kind("TextView") && unknownLabel(it) }
-                    }) return null
+        @Suppress("DEPRECATION")
+        fun selection(page: AccessibilityNodeInfo, choose: (GreetingList) -> GreetingRow?): ConversationEntry.Selection? =
+            inspect(page) { result, native ->
+                val row = choose(result) ?: return@inspect null
+                val target = native[row] ?: return@inspect null
+                val region = row.targetRegion ?: return@inspect null
+                ConversationEntry.Selection(AccessibilityNodeInfo.obtain(target), region = Rect(region))
             }
-            val back = back(toolbar)
-            val rows = list.children.mapNotNull { holder ->
-                if (!holder.kind("ViewGroup") || !holder.visibleToUser ||
+
+        private fun <T> inspect(page: AccessibilityNodeInfo,
+                                consume: (GreetingList, Map<GreetingRow, AccessibilityNodeInfo>) -> T): T? =
+            workspace(page) { read, list, _ ->
+            val native = java.util.IdentityHashMap<GreetingRow, AccessibilityNodeInfo>()
+            val holders = read.children(list)
+            val rows = holders.mapNotNull { holder ->
+                if (!holder.kind("ViewGroup") || !holder.isVisibleToUser ||
                     !holder.bounds.overlaps(list.bounds)) return@mapNotNull null
                 // Do not enter nested recommendation/card lists.
-                val fields = holder.nodes().toList()
+                val fields = read.walk(holder) { !it.kind("RecyclerView") }.toList()
                 if (fields.any { it.kind("RecyclerView") }) return@mapNotNull null
                 fun field(id: String) = fields.singleOrNull { it.id(id) }
                 val profile = field("profile_container")?.takeIf { it.kind("LinearLayout") }
                     ?: return@mapNotNull null
                 val avatar = field("userlist_item_iv_face")?.takeIf { it.kind("FrameLayout") }
                     ?: return@mapNotNull null
-                val name = profile.nodes().singleOrNull { it.id("userlist_item_tv_name") && it.kind("TextView") }
+                val name = read.walk(profile).singleOrNull { it.id("userlist_item_tv_name") && it.kind("TextView") }
                     ?: return@mapNotNull null
                 val message = field("hi_message_msg_container")?.takeIf { it.kind("LinearLayout") }
                     ?: return@mapNotNull null
-                val preview = message.nodes().singleOrNull { it.id("hilist_tv_msgcontent") && it.kind("TextView") }
+                val preview = read.walk(message).singleOrNull { it.id("hilist_tv_msgcontent") && it.kind("TextView") }
                     ?: return@mapNotNull null
-                val time = message.nodes().singleOrNull { it.id("hilist_tv_distance") && it.kind("TextView") }
+                val time = read.walk(message).singleOrNull { it.id("hilist_tv_distance") && it.kind("TextView") }
                     ?: return@mapNotNull null
                 val timestamp = field("hi_message_timestamp")?.takeIf { it.kind("TextView") }
-                val badgeRoot = profile.nodes().singleOrNull { it.id("view_badge") && it.kind("LinearLayout") }
-                val age = badgeRoot?.nodes()?.filter { it.kind("TextView") && it.usable(holder.bounds) &&
-                    it.label().matches(Regex("""^\d{1,3}$""")) }?.mapNotNull { it.label().toIntOrNull() }
-                    ?.filter { it in 1..120 }?.toList()?.singleOrNull()
-                val markers = message.nodes().filter { it.id("hilist_tv_red") }.toList()
+                val badgeRoot = read.walk(profile).singleOrNull { it.id("view_badge") && it.kind("LinearLayout") }
+                if (listOfNotNull(name, preview, time, timestamp).any { !it.labelAvailable() }) return@mapNotNull null
+                val ageLabels = badgeRoot?.let { read.walk(it).filter { n ->
+                    n.kind("TextView") && n.usable(holder.bounds)
+                }.toList() }.orEmpty()
+                val age = if (ageLabels.any { !it.labelAvailable() }) null else ageLabels
+                    .mapNotNull { it.label().takeIf { label -> label.matches(Regex("""^\d{1,3}$""")) }?.toIntOrNull() }
+                    .filter { it in 1..120 }.singleOrNull()
+                val markers = read.walk(message).filter { it.id("hilist_tv_red") }.toList()
                 val full = holder.usable(list.bounds) && listOf(avatar, name, message, preview, time)
                     .all { it.usable(holder.bounds) && it.usable(list.bounds) } && name.label().isNotBlank()
                 val marker = markers.singleOrNull()
                 val badge = when {
                     !full -> Badge(Unread.UNKNOWN)
                     markers.isEmpty() -> Badge(Unread.READ, 0)
-                    marker == null || !marker.usable(message.bounds) -> Badge(Unread.UNKNOWN)
+                    marker == null || !marker.usable(message.bounds) || !marker.labelAvailable() -> Badge(Unread.UNKNOWN)
                     marker.kind("ImageView") && marker.label().isBlank() -> Badge(Unread.UNREAD)
                     marker.kind("ImageView") || marker.kind("TextView") -> {
                         val raw = marker.label()
@@ -224,25 +239,29 @@ internal class GreetingList(
                     else -> Badge(Unread.UNKNOWN)
                 }
                 GreetingRow(name.label(), preview.label(), time.label(), holder.bounds,
-                    holder.takeIf { full }, preview.bounds.takeIf { full && !preview.clickable &&
-                        preview.nodes().none { it.clickable || it.longClickable || it.editable || it.password } }, badge, age,
-                    GreetingFacts.read(timestamp?.takeIf { it.usable(holder.bounds) }?.label().orEmpty()))
+                    holder.bounds.takeIf { full }, preview.bounds.takeIf { full && !preview.isClickable &&
+                        read.walk(preview).none { it.isClickable || it.isLongClickable || it.isEditable || it.isPassword } }, badge, age,
+                    GreetingFacts.read(timestamp?.takeIf { it.usable(holder.bounds) }?.label().orEmpty())).also {
+                    if (full) native[it] = holder
+                }
             }.sortedBy { it.bounds.top }
-            val visibleHolders = list.children.filter { it.visibleToUser && it.bounds.overlaps(list.bounds) }
+            val visibleHolders = holders.filter { it.isVisibleToUser && it.bounds.overlaps(list.bounds) }
             val recommendationBottom = visibleHolders.filter { holder ->
-                holder.nodes().any { it.id("card_list") && it.kind("RecyclerView") && it.visibleToUser }
+                read.walk(holder) { !it.kind("RecyclerView") }.any { it.id("card_list") && it.kind("RecyclerView") && it.isVisibleToUser }
             }.maxOfOrNull { it.bounds.bottom } ?: list.bounds.top
-            val scroll = ScreenBounds(list.bounds.left, maxOf(list.bounds.top, recommendationBottom),
+            val scroll = Rect(list.bounds.left, maxOf(list.bounds.top, recommendationBottom),
                 list.bounds.right, list.bounds.bottom).takeIf {
                 it.valid() && it.bottom - it.top >= (list.bounds.bottom - list.bounds.top) / 4
             }
-            val loading = list.nodes().any { it.kind("ProgressBar") && it.visibleToUser && it.bounds.overlaps(list.bounds) }
+            val loading = read.walk(list) { it == list || !it.kind("RecyclerView") }.any { it.kind("ProgressBar") && it.isVisibleToUser && it.bounds.overlaps(list.bounds) }
             val unresolved = visibleHolders.any { holder ->
-                holder.nodes().any { it.id("profile_container") || it.id("hilist_tv_red") } &&
+                read.walk(holder) { !it.kind("RecyclerView") }.any { it.id("profile_container") || it.id("hilist_tv_red") } &&
                     rows.none { it.bounds == holder.bounds && it.target != null && it.badge.status != Unread.UNKNOWN }
             }
-            return GreetingList(list, rows, back, scroll,
-                list.canScrollForward, list.canScrollBackward, loading, unresolved)
+            val result = GreetingList(rows, scroll,
+                list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD },
+                list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }, loading, unresolved)
+            consume(result, native)
         }
     }
 }

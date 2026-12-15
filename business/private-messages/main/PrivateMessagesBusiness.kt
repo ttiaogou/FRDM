@@ -1,7 +1,10 @@
 package com.freedom.business.privatemessages
 
 import android.os.Looper
-import com.freedom.accessibility.api.NodeSnapshot
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import android.os.SystemClock
 import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
@@ -10,11 +13,9 @@ import com.freedom.transactions.conversation.ConversationOutcome
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
-import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.accessibility.api.*
 import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
@@ -45,7 +46,7 @@ internal sealed interface Decision {
 
     data class Scroll(
         val direction: VerticalSwipeDirection,
-        val bounds: ScreenBounds
+        val bounds: Rect
     ) : Decision
 
     data class Select(
@@ -63,18 +64,14 @@ internal sealed interface Decision {
     data object Done : Decision
 }
 
-private fun scope(inbox: Inbox): List<Any> =
-    listOf(
-        inbox.page.finishedStatus.connectionGeneration, inbox.page.finishedStatus.configurationGeneration,
-        inbox.page.finishedStatus.interruptCount, inbox.page.window
-    )
+private fun scope(inbox: Inbox): Int = inbox.page.windowId
 
 private fun scrollDecision(
     inbox: Inbox,
     direction: VerticalSwipeDirection
 ): Decision {
-    val available = if (direction == VerticalSwipeDirection.UP) inbox.list.canScrollForward
-    else inbox.list.canScrollBackward
+    val available = if (direction == VerticalSwipeDirection.UP) inbox.forward
+    else inbox.backward
     val b = inbox.scrollRegion ?: return Decision.Deferred("SCROLL_REGION_UNAVAILABLE")
     return if (available != false) Decision.Scroll(direction, b)
     else Decision.Deferred("SCROLL_CAPABILITY_UNCONFIRMED")
@@ -246,26 +243,27 @@ internal class Traversal {
 internal class CompletedInbox(inbox: Inbox) {
     private val scope = scope(inbox)
     private val signature = inbox.signature
-    private val completedAt = inbox.page.capturedAtMillis
+    private val completedAt = SystemClock.elapsedRealtime()
 
     fun shouldRescan(inbox: Inbox): Boolean =
         scope != scope(inbox) ||
-            signature != inbox.signature || inbox.page.capturedAtMillis - completedAt >= 30_000L
+            signature != inbox.signature || SystemClock.elapsedRealtime() - completedAt >= 30_000L
 }
 
 /** One private inbox worker step, driven by this business's real facts and user lifetime. */
 fun createPrivateMessagesBusiness(
-    accessibility: AccessibilityClient,
+    service: AccessibilityService,
+    registerEvent: (() -> Unit) -> AutoCloseable,
     gesture: GestureApi,
     data: ConversationVisits,
     createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
     live: () -> Boolean,
     observe: ((String, String, String?) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): AutoCloseable = PrivateMessagesBusiness(accessibility, gesture, data, createConversation, observe, observeAction).start(live)
+): AutoCloseable = PrivateMessagesBusiness(service, gesture, data, createConversation, observe, observeAction).start(live, registerEvent)
 
 internal class PrivateMessagesBusiness(
-    private val accessibility: AccessibilityClient,
+    private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val data: ConversationVisits,
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
@@ -273,195 +271,144 @@ internal class PrivateMessagesBusiness(
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) {
     private val id = "private-messages"
-    private val actionConsumer = TransactionAction(accessibility, gesture, origin = { roundIdentity }, observeAction = observeAction)
+    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction)
     private val busy = AtomicBoolean(false)
-    private var roundIdentity: String? = null
+    @Volatile private var roundIdentity: String? = null
     @Volatile private var completed: CompletedInbox? = null
-    @Volatile private var round: AccessibilityStatus? = null
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
-    internal fun departureConfirmed(page: PageSnapshot): Boolean {
-        if (!page.isCurrent(accessibility.status())) return false
+    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
+        if (!nativeActive(page)) return false
         if (selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true) return true
         var reason = ""
         Inbox.matches(page) { reason = it }
         return reason == "INBOX_OTHER_TAB_CONFIRMED"
     }
 
-    /** Passive entry facts; only a matching, current fact can start a local task worker. */
-    fun start(live: () -> Boolean): AutoCloseable {
+    /** A minimal event notification wakes this business. No nodes are delivered or retained. */
+    fun start(live: () -> Boolean, registerEvent: (() -> Unit) -> AutoCloseable): AutoCloseable {
         val enabled = AtomicBoolean(true)
-        val departed = AtomicBoolean(false)
         val lock = Any()
         val wake = ArrayBlockingQueue<Unit>(1)
         var worker: Thread? = null
-        var latest: AccessibilityReadResult<PageSnapshot>? = null
         fun current() = enabled.get() && live()
 
         fun launchLocked() {
-            if (!current() || worker != null) return
-            val first = latest ?: return
-            latest = null
-            val page = factPage(first) ?: return
-            if (!page.isCurrent(accessibility.status()) || admissionRejection(page) != null) return
-            wake.clear()
-            departed.set(false)
+            if (!current() || worker != null || wake.poll() == null) return
             val next = Thread({
                 try {
-                    var observed = first
                     while (current()) {
-                        synchronized(lock) {
-                            // A new entry belongs to the next round after departure.
-                            if (!departed.get()) latest?.let { observed = it; latest = null }
+                        // A retired request still owns its physical slot until actual drain.
+                        // Do not acquire a new root just to wait for that receipt.
+                        if (roundIdentity == null && !actionConsumer.isDrained()) {
+                            wake.poll(500L, TimeUnit.MILLISECONDS)
+                            continue
                         }
-                        if (departed.get()) {
-                            stopRound("ROUND_DEFERRED")
-                            break
-                        }
-                        val entry = factPage(observed)
-                        if (round == null) {
-                            val candidate = entry ?: break
-                            if (!candidate.isCurrent(accessibility.status())) break
-                            // A prior cancelled physical action must actually drain.
-                            // Waiting here never requests nodes or admits a new task.
-                            if (!actionConsumer.isDrained()) {
-                                wake.poll(500L, TimeUnit.MILLISECONDS)
-                                continue
-                            }
-                        }
-                        val delay = execute(entry) { current() && !departed.get() }
-                        if (!current() || round == null) break
-                        if (delay != null) {
-                            // Preserve the original business due time. Only a confirmed
-                            // departure (or user stop) interrupts the local timed wait.
+                        val delay = execute { current() }
+                        if (!current() || roundIdentity == null) break
+                        if (delay == null) wake.take()
+                        else {
                             val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))
-                            while (current() && !departed.get()) {
+                            while (current()) {
                                 val left = due - System.nanoTime()
                                 if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
+                                if (departureNow()) { stopRound("ROUND_DEFERRED"); completed = null; break }
                             }
-                        } else if (!departed.get()) wake.take()
+                        }
+                        if (roundIdentity == null) break
                     }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: RuntimeException) {
                     report("BUSINESS_WORKER_EXCEPTION", FactNature.FAULT)
                 } finally {
-                    try {
-                        if (round != null) {
-                            if (departed.get()) stopRound("ROUND_DEFERRED") else execute { false }
-                        }
-                    } finally {
-                        synchronized(lock) {
-                            if (departed.get()) completed = null
-                            worker = null
-                            launchLocked()
-                        }
-                    }
+                    try { if (roundIdentity != null) stopRound() }
+                    finally { synchronized(lock) { worker = null; launchLocked() } }
                 }
             }, "private-messages-worker").apply { isDaemon = true }
             worker = next
             next.start()
         }
-
-        val result = accessibility.subscribePageFacts(PageFactObserver { fact ->
+        val notify: () -> Unit = {
             synchronized(lock) {
-                if (!current()) return@synchronized
-                latest = fact
-                val departure = (round != null || completed != null) && when (fact) {
-                    is AccessibilityReadResult.Rejected ->
-                        fact.reason == ReadRejection.NOT_TARGET && fact.queryStage == "ROOT_IDENTITY"
-                    else -> factPage(fact)?.let(::departureConfirmed) == true
-                }
-                if (departure) {
-                    completed = null
-                    departed.set(true)
-                }
-                if (worker == null) launchLocked() else wake.offer(Unit)
+                if (current()) { wake.offer(Unit); launchLocked() }
             }
-        })
-        val subscription = (result as? AccessibilityReadResult.Success)?.value
-        if (subscription == null) {
-            enabled.set(false)
-            val reason = (result as? AccessibilityReadResult.Rejected)?.reason?.name ?: "UNAVAILABLE"
-            report("PAGE_FACT_SUBSCRIPTION_$reason", FactNature.ANOMALY)
         }
+        val subscription = registerEvent(notify)
+        notify()
         return AutoCloseable {
             enabled.set(false)
-            subscription?.close()
-            synchronized(lock) {
-                latest = null
-                worker?.interrupt()
-            }
+            subscription.close()
+            synchronized(lock) { wake.clear(); worker?.interrupt() }
         }
     }
 
-    fun execute(entry: PageSnapshot? = null, live: () -> Boolean): Long? {
+    @Suppress("DEPRECATION")
+    private fun departureNow(): Boolean {
+        val root = service.rootInActiveWindow ?: return false
+        return try { root.packageName?.toString() != "com.immomo.momo" || departureConfirmed(root) }
+        finally { root.recycle() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun nativeActive(page: AccessibilityNodeInfo): Boolean {
+        if (page.packageName?.toString() != "com.immomo.momo") return false
+        val window = page.window ?: return false
+        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
+    }
+
+    /** Read only at the actual local decision, after the business's physical action drains. */
+    @Suppress("DEPRECATION")
+    fun execute(live: () -> Boolean): Long? {
         if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
+        var page: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) {
                 stopRound()
                 completed = null
                 return null
             }
-            val status = accessibility.status()
-            if (round != null && !active(live)) stopRound()
-            if (!usable(status)) return null
-            // A cancelled scroll still belongs to the physical tool until its actual drain.
-            if (round == null && !actionConsumer.isDrained()) return 500L
-            if (round == null) {
+            if (!actionConsumer.isDrained()) return 500L
+            val root = service.rootInActiveWindow ?: return null
+            page = root
+            if (root.packageName?.toString() != "com.immomo.momo" ||
+                (roundIdentity != null || completed != null) && departureConfirmed(root)) {
+                if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+                completed = null
+                return null
+            }
+            if (!nativeActive(root)) return null
+            if (roundIdentity == null) {
                 pending = null
-                val first = entry?.takeIf { it.isCurrent(status) } ?: return null
-                val rejection = admissionRejection(first)
+                val rejection = admissionRejection(root)
                 if (rejection != null) return if (rejection == "ADMISSION_IDLE") 30_000L else null
-                round = first.finishedStatus
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED")
                 traversal = Traversal()
-                return if (drive(live, first)) 500L else if (round != null) 500L else 30_000L
             }
-            val again = drive(live, entry)
-            if (!active(live) && round != null) stopRound()
-            return if (again || round != null) 500L else if (completed != null) 30_000L else null
+            val again = drive(live, root)
+            if (!active(live) && roundIdentity != null) stopRound()
+            return if (again || roundIdentity != null) 500L else if (completed != null) 30_000L else null
         } finally {
+            page?.recycle()
             busy.set(false)
         }
     }
 
-    private fun usable(status: AccessibilityStatus) =
-        status.authorization == AccessibilityAuthorization.GRANTED && status.bound &&
-            status.initialized && status.configurationApplied
-
-    private fun samePlatform(expected: AccessibilityStatus, now: AccessibilityStatus) =
-        usable(now) && expected.copy(windowRevision = now.windowRevision,
-            windowTopologyRevision = now.windowTopologyRevision) == now
-
     private fun active(live: () -> Boolean) =
-        !Thread.currentThread().isInterrupted && live() &&
-            round?.let { samePlatform(it, accessibility.status()) } == true
+        !Thread.currentThread().isInterrupted && live() && roundIdentity != null
 
-    private fun current(live: () -> Boolean, page: PageSnapshot) =
-        active(live) && page.isCurrent(accessibility.status())
-
-    private fun factPage(fact: AccessibilityReadResult<PageSnapshot>): PageSnapshot? = when (fact) {
-        is AccessibilityReadResult.Success -> fact.value
-        is AccessibilityReadResult.Partial -> fact.value.takeIf {
-            it.partialReason == fact.reason && fact.reason.isLocalTreeLimitation() && it.sampledRevisionsUnchanged
-        }
-        is AccessibilityReadResult.Rejected -> null
-    }
+    private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
+        active(live) && nativeActive(page)
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
         observe?.let { sink -> runCatching { sink(reason, nature.name, roundIdentity) } }
     }
 
-    fun admissionRejection(page: PageSnapshot): String? {
+    fun admissionRejection(page: AccessibilityNodeInfo): String? {
         var reason = "INBOX_ANCHOR_STRUCTURE"
         val previous = completed
-        fun unmatched(): String =
-            if (reason != "INBOX_OTHER_TAB_CONFIRMED" && page.partialReason != null &&
-                (page.sampledRevisionsUnchanged != true ||
-                page.nodes.viewIdPresence("com.immomo.momo:id/recyclerview") != false)
-            ) "ADMISSION_EVIDENCE_UNKNOWN" else reason
+        fun unmatched(): String = reason
         if (previous == null) return if (Inbox.matches(page) { reason = it }) null else unmatched()
         val inbox = Inbox.read(page) { reason = it }
         if (inbox == null) {
@@ -478,34 +425,27 @@ internal class PrivateMessagesBusiness(
     private class Flight(
         val selection: SessionSelection,
         val visit: VisitCheckpoint,
-        val child: ConversationTransaction,
-        val sourceVersion: Long
+        val child: ConversationTransaction
     ) {
         var receipt: ConversationResult? = null
     }
 
     private var flight: Flight? = null
 
-    private fun list(page: PageSnapshot) = Inbox.read(page)
+    private fun list(page: AccessibilityNodeInfo) = Inbox.read(page)
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
     /** Existing scroll checkpoint: physical receipt and fresh viewport evidence are separate. */
     internal class Pending(
-        val pageVersion: Long,
         val actionId: String,
-        val position: List<Pair<RowHint, ScreenBounds>>,
+        val position: List<Pair<RowHint, Rect>>,
         val direction: VerticalSwipeDirection
     ) {
         val action = ActionStep()
         val status: GestureStatus? get() = action.status
-        fun needsConfirmation(page: PageSnapshot?): Boolean =
-            page == null || !action.hasResultFact(page, pageVersion)
-
         /** Called after the exact physical request drains and a fresh page is read. */
         fun check(inbox: Inbox): Decision? {
-            val page = inbox.page
-            if (!action.hasResultFact(page, pageVersion)) return Decision.Wait("SCROLL_RESULT_PENDING")
             val edge = if (direction == VerticalSwipeDirection.UP) inbox.bottom else inbox.top
             if (status == GestureStatus.NOT_DISPATCHED || position != inbox.position || edge) return null
             // The drained action and actual post-action viewport show no progress.
@@ -520,7 +460,6 @@ internal class PrivateMessagesBusiness(
     private fun stopRound(reason: String = "ROUND_ABORTED") {
         if (roundIdentity != null) report(reason)
         roundIdentity = null
-        round = null
         flight?.child?.execute(null) { false }
         flight = null
         pending?.let { actionConsumer.retire(it.action) }
@@ -546,7 +485,7 @@ internal class PrivateMessagesBusiness(
         val coordinates = gesture.coordinates() ?: return false
         val b = next.bounds
         val action = UUID.randomUUID().toString()
-        val p = Pending(page.version, action, inbox.position, next.direction)
+        val p = Pending(action, inbox.position, next.direction)
         pending = p
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), next.direction, 520L),
@@ -576,14 +515,14 @@ internal class PrivateMessagesBusiness(
         if (reason?.startsWith("SCROLL_") == true) report(reason, nature)
         val complete = !traversal.deferred && runCatching { visits().isEmpty() }.getOrDefault(false)
         completed = CompletedInbox(inbox)
-        round = null
+        // End the round after its result is recorded below.
         report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
         roundIdentity = null
         return false
     }
 
     /** The inbox owns its traversal, the selected child, and the actual terminal result. */
-    private fun drive(live: () -> Boolean, first: PageSnapshot? = null): Boolean {
+    private fun drive(live: () -> Boolean, first: AccessibilityNodeInfo? = null): Boolean {
         try {
             if (!active(live)) return false
             val visiting = flight
@@ -593,13 +532,15 @@ internal class PrivateMessagesBusiness(
             }
             if (visiting != null) {
                 if (visiting.receipt == null) {
-                    val result = visiting.child.execute(first) { active(live) }
+                    val result = visiting.child.execute(null) { active(live) }
                     if (!result.finished) return false
                     visiting.receipt = result
+                    // The next decision reads the actual parent after the child result.
+                    return true
                 }
                 val receipt = checkNotNull(visiting.receipt)
                 if (!active(live)) return false
-                val page = first?.takeIf { current(live, it) && it.version > visiting.sourceVersion }
+                val page = first?.takeIf { current(live, it) }
                 if (page == null && receipt.returnedToParent) return false
                 if (page == null || !Inbox.matches(page) || !current(live, page)) {
                     if (!receipt.returnedToParent || page?.let(::departureConfirmed) == true) {
@@ -623,9 +564,6 @@ internal class PrivateMessagesBusiness(
             }
 
             val supplied = first?.takeIf { current(live, it) }
-            val scroll = pending
-            if (scroll != null && scroll.status != null &&
-                actionConsumer.isDrained() && scroll.needsConfirmation(supplied)) return false
             val page = supplied ?: return false
             if (!current(live, page)) return false
             val inbox = list(page) ?: run {
@@ -702,10 +640,9 @@ internal class PrivateMessagesBusiness(
                 val entry = ConversationEntry(
                     selected.hint.name, visit.contactId,
                     { Inbox.matches(it) },
-                    { freshPage -> list(freshPage)?.takeIf {
-                        matched == null || it.uniqueNickname(selected.hint.name)
-                    }?.let { locateSelectedRow(selected, it) }?.let { row ->
-                        row.target?.let { ConversationEntry.Selection(it, row.avatar) }
+                    { freshPage -> Inbox.selection(freshPage) { candidate ->
+                        if (matched == null || candidate.uniqueNickname(selected.hint.name))
+                            locateSelectedRow(selected, candidate) else null
                     } },
                     true,
                     { contact ->
@@ -720,9 +657,9 @@ internal class PrivateMessagesBusiness(
                 traversal.defer()
                 return true
             }
-            val started = Flight(selected, visit, child, page.version)
+            val started = Flight(selected, visit, child)
             flight = started
-            val result = child.execute(page) { active(live) }
+            val result = child.execute(null) { active(live) }
             if (result.finished) started.receipt = result
             return true
         } catch (_: RuntimeException) {
