@@ -2,6 +2,15 @@ package com.freedom.transactions.conversation
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.Display
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.gesture.api.GestureStatus
@@ -19,7 +28,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class ImageSendTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
-    private val readImageStatus: (AccessibilityNodeInfo, Rect, Boolean, () -> Boolean) -> MessageParser.ImageStatus,
     private val restoredCheckpoint: String?,
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
@@ -92,6 +100,76 @@ internal class ImageSendTransaction(
     private fun pending(reason: String) = PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, reason, finished = false)
     private fun proof(page: AccessibilityNodeInfo): ImageSendEvidence.Proof? =
         if (original(page)) baseline?.let { ImageSendEvidence.appended(page, it) } else null
+
+    /** Only an unresolved status icon requires pixels; verify the same actual row
+     * before and after capture. The parser receives pixels, never a service. */
+    @Suppress("DEPRECATION")
+    private fun readImageStatus(page: AccessibilityNodeInfo, evidence: ImageSendEvidence.Proof,
+                                live: () -> Boolean): MessageParser.ImageStatus {
+        val unknown = MessageParser.ImageStatus.UNKNOWN
+        if (Build.VERSION.SDK_INT < 30) return unknown
+        val windowId = page.windowId
+        fun bounds(root: AccessibilityNodeInfo): Rect? {
+            if (!nativeActive(root) || root.windowId != windowId) return null
+            val window = root.window ?: return null
+            return try {
+                if (!window.isActive || window.id != windowId) null
+                else Rect().also { window.getBoundsInScreen(it) }.takeIf { !it.isEmpty }
+            } finally { window.recycle() }
+        }
+        val region = bounds(page) ?: return unknown
+        if (!region.contains(evidence.bounds)) return unknown
+        fun current(): Boolean {
+            if (!active(live)) return false
+            val fresh = service.rootInActiveWindow ?: return false
+            return try { bounds(fresh) == region && proof(fresh) == evidence }
+            finally { fresh.recycle() }
+        }
+        if (!current()) return unknown
+        val isolated = Build.VERSION.SDK_INT >= 34
+        val display = if (isolated) null else service.getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)?.let { DisplayMetrics().also(it::getRealMetrics) }
+        if (!isolated && display == null) return unknown
+        val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
+        val callback = object : AccessibilityService.TakeScreenshotCallback {
+            override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                if (!future.complete(result)) result.hardwareBuffer.close()
+            }
+            override fun onFailure(errorCode: Int) {
+                future.completeExceptionally(IllegalStateException("SCREENSHOT_" + errorCode))
+            }
+        }
+        val requestedAt = SystemClock.uptimeMillis()
+        val shot = try {
+            if (isolated) service.takeScreenshotOfWindow(windowId, Executor { it.run() }, callback)
+            else service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() }, callback)
+            future.get(2_000L, TimeUnit.MILLISECONDS)
+        } catch (failure: Exception) {
+            if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            return unknown
+        }
+        val buffer = shot.hardwareBuffer
+        try {
+            if (shot.timestamp < requestedAt || shot.timestamp > SystemClock.uptimeMillis() ||
+                buffer.width !in 8..12000 || buffer.height !in 8..12000 ||
+                buffer.width.toLong() * buffer.height > 16_777_216L || !current()) return unknown
+            val source = if (isolated) region else {
+                val metrics = display ?: return unknown
+                if (buffer.width != metrics.widthPixels || buffer.height != metrics.heightPixels) return unknown
+                Rect(0, 0, buffer.width, buffer.height)
+            }
+            val bitmap = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) ?: return unknown
+            try {
+                val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return unknown
+                try {
+                    if (!current()) return unknown
+                    return MessageParser.imageStatus(pixels, source, evidence.bounds, evidence.clickable, ::current)
+                        .takeIf { current() } ?: unknown
+                } finally { pixels.recycle() }
+            } finally { bitmap.recycle() }
+        } finally { buffer.close() }
+    }
 
     private fun releaseKnownNonDispatch(): Boolean {
         val reserved = checkpoint ?: return true
@@ -295,7 +373,7 @@ internal class ImageSendTransaction(
                             }
                             ImageSendEvidence.Status.UNKNOWN -> {
                                 // The historical crop classifier only promotes positive success here.
-                                val visual = readImageStatus(page, evidence.bounds, evidence.clickable) { active(live) && nativeActive(page) }
+                                val visual = readImageStatus(page, evidence, live)
                                 if (visual != MessageParser.ImageStatus.SUCCESS) return handBackUnknown(live, page)
                                 val fresh = readRoot({ active(live) }, ::original) ?: return finishUnavailable(live, "IMAGE_RESULT_UNKNOWN")
                                 if (proof(fresh) != evidence) return handBackUnknown(live, fresh)

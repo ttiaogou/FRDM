@@ -9,7 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** System connection and change notification only. The receiver reads native nodes itself. */
 class FreedomAccessibilityService : AccessibilityService() {
     companion object {
-        private const val TARGET = "com.immomo.momo"
+        private const val DEFAULT_TARGET = "com.immomo.momo"
         private const val TAG = "FreedomAccessibility"
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
@@ -18,18 +18,35 @@ class FreedomAccessibilityService : AccessibilityService() {
         @Volatile
         var connected: FreedomAccessibilityService? = null
             private set
+
+        @Volatile
+        var targetPackage: String = DEFAULT_TARGET
+            private set
+
+        var connectionChanged: ((FreedomAccessibilityService?) -> Unit)? = null
+
+        fun setTargetPackage(packageName: String) {
+            if (packageName == targetPackage) return
+            connected?.applyTarget(packageName)
+            targetPackage = packageName
+        }
     }
 
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        applyTarget(targetPackage)
+        connected = this
+        Log.i(TAG, "connected target=$targetPackage events=$EVENTS")
+        connectionChanged?.invoke(this)
+    }
+
+    private fun applyTarget(packageName: String) {
         val config = serviceInfo
-        config.packageNames = arrayOf(TARGET)
+        config.packageNames = arrayOf(packageName)
         config.eventTypes = EVENTS
         serviceInfo = config
-        connected = this
-        Log.i(TAG, "connected target=$TARGET events=$EVENTS")
     }
 
     /** No page data, replay, background worker or event queue. */
@@ -44,7 +61,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (connected !== this || event.packageName?.toString() != TARGET ||
+        if (connected !== this || event.packageName?.toString() != targetPackage ||
             event.eventType and EVENTS == 0) return
         Log.d(TAG, "event type=${event.eventType}")
         for (listener in listeners) {
@@ -61,9 +78,10 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun disconnect() {
         if (connected === this) {
             connected = null
+            listeners.clear()
             Log.i(TAG, "disconnected")
-        }
-        listeners.clear()
+            connectionChanged?.invoke(null)
+        } else listeners.clear()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

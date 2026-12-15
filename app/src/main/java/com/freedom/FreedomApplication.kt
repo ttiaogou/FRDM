@@ -2,28 +2,18 @@ package com.freedom
 
 import android.app.Activity
 import android.app.Application
-import com.freedom.accessibility.api.AccessibilityReadResult
-import com.freedom.accessibility.api.AccessibilityClient
-import com.freedom.accessibility.api.PageSnapshot
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationFailureClass
 import java.util.concurrent.atomic.AtomicLong
-import com.freedom.accessibility.api.AccessibilityFaultScreenshot
-import com.freedom.accessibility.api.AccessibilityFaultNodes
-import com.freedom.observation.api.ObservationFaultBounds
-import com.freedom.observation.api.ObservationFaultNode
-import com.freedom.observation.api.ObservationFaultImage
-import com.freedom.observation.api.ObservationFaultScene
-import com.freedom.observation.api.ObservationFaultRequest
-import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
 import com.freedom.conversation.api.DataFact
 import com.freedom.input.api.TextInput
-import com.freedom.message.api.MessageParser
 import com.freedom.input.api.InputStatus
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
@@ -43,7 +33,6 @@ import com.freedom.business.receivedgreetings.createReceivedGreetingsBusiness
 import com.freedom.business.nearbybrowse.createNearbyBrowseBusiness
 import com.freedom.transactions.profile.createProfileVisitTransaction
 import com.freedom.business.receivedgreetings.GreetingConfiguration
-import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationCycle
@@ -86,7 +75,7 @@ class FreedomApplication : Application() {
 
     @Volatile private var gestureHost: GestureApi? = null
 
-    private val platform: AccessibilityClient by lazy { AccessibilityAccess.client(this) }
+    private var nativeService: FreedomAccessibilityService? = null
     private val sessionGeneration = AtomicLong()
     @Volatile private var running = false
     // These are resource handles, not a business registry or execution loop.
@@ -102,7 +91,7 @@ class FreedomApplication : Application() {
         val generation = sessionGeneration.incrementAndGet()
         running = true
         if (floatingFeedback.start(generation)) FloatingWindowService.feedbackChanged()
-        gestureHost?.let { attachBusinesses(it, generation) }
+        nativeService?.let { service -> gestureHost?.let { attachBusinesses(service, it, generation) } }
     }
 
     internal fun stop() {
@@ -126,7 +115,7 @@ class FreedomApplication : Application() {
     private val floatingFeedback = FloatingRunFeedback()
 
     internal fun floatingPresentation() =
-        floatingFeedback.presentation(AccessibilityAccess.controls(this).status().bound)
+        floatingFeedback.presentation(FreedomAccessibilityService.connected != null)
 
     private fun publishFloating(
         scope: FloatingFactScope?,
@@ -271,7 +260,7 @@ class FreedomApplication : Application() {
 
     private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val source = observationOwner
-        TextInput(platform,
+        TextInput(
             onStarted = source?.let { observation ->
                 { scope: String, requestId: String, expectedLength: Int ->
                     val origin = parseRoundScope(scope)
@@ -315,10 +304,10 @@ class FreedomApplication : Application() {
     }
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
-    private fun messageTransaction(generation: Long, gesture: GestureApi, target: MessageTarget,
+    private fun messageTransaction(service: FreedomAccessibilityService, generation: Long, gesture: GestureApi, target: MessageTarget,
                                    business: String, round: String): MessageTransaction =
         createMessageTransaction(
-            generation, platform, gesture, textInput, aiOwner, conversationData, ocrOwner, target,
+            generation, service, gesture, textInput, aiOwner, conversationData, ocrOwner, target,
             uiSink = { fact ->
                 val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
                 val scope = origin?.scope
@@ -367,8 +356,6 @@ class FreedomApplication : Application() {
             if (fact.status == GestureStatus.UNKNOWN || fact.status == GestureStatus.FAILED)
                 ObservationNature.ANOMALY else ObservationNature.NORMAL
         val attributes = buildMap {
-            put("connection_generation", fact.connectionGeneration.toString())
-            put("configuration_generation", fact.configurationGeneration.toString())
             put("gesture_description", fact.description)
             fact.status?.let { put("gesture_status", it.name) }
             when (type) {
@@ -415,23 +402,22 @@ class FreedomApplication : Application() {
             reason = fact.reason, correlation = ObservationCorrelation(runId = "run-$generation",
                 generation = generation, taskId = task, transactionId = transaction,
                 actionId = fact.actionId, requestId = if (type.startsWith("WAIT_")) "wait-${fact.actionId}" else null,
-                pageIdentity = "page-${fact.pageVersion}", windowIdentity = "window-${fact.windowId}"),
+                windowIdentity = "window-${fact.windowId}"),
             attributes = attributes, nonSensitiveContentConfirmed = true,
             cycle = task?.let { ObservationCycle(business, it, ObservationCyclePhase.STEP) },
             faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
             nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }
         )
         observationOwner?.submit(record, occurredAtNanos = fact.occurredAtNanos, runtimeHandoff = true)
-        publishFloating(FloatingFactScope(generation, task, transaction, fact.actionId,
-            connectionGeneration = fact.connectionGeneration, configurationGeneration = fact.configurationGeneration),
+        publishFloating(FloatingFactScope(generation, task, transaction, fact.actionId),
             "transactions.action", type, fact.reason, nature.name.toSourceEventNature(),
             normalEvidence = type == "ACTION_RESULT" && fact.status == GestureStatus.COMPLETED,
             boundary = "ACTION_ENDED".takeIf { type == "ACTION_CHANNEL_RELEASED" })
     }
 
-    private fun detailTransaction(generation: Long, gesture: GestureApi, business: String, round: String,
-        source: (PageSnapshot) -> Boolean, locate: (PageSnapshot) -> List<ScreenBounds>?): DynamicDetailTransaction =
-        createDynamicDetailTransaction(platform, gesture, platform, ocrOwner, source, locate,
+    private fun detailTransaction(service: FreedomAccessibilityService, generation: Long, gesture: GestureApi, business: String, round: String,
+        source: (AccessibilityNodeInfo) -> Boolean, locate: (AccessibilityNodeInfo) -> List<Rect>?): DynamicDetailTransaction =
+        createDynamicDetailTransaction(service, gesture, ocrOwner, source, locate,
             observe = { fact -> sourceFact(generation, "transactions.dynamic", fact.reason, fact.nature,
                 round, fact.transactionId, fact.actionId, business) },
             observeAction = { fact -> actionFact(generation, business, round, fact) },
@@ -439,18 +425,16 @@ class FreedomApplication : Application() {
 
     /** Factories bind concrete tools and this actual user session, never a business controller. */
     private fun conversationTransaction(
-        generation: Long, gesture: GestureApi, business: String, round: String,
+        service: FreedomAccessibilityService, generation: Long, gesture: GestureApi, business: String, round: String,
         entry: ConversationEntry, request: MessageRequest, privateReply: Boolean = false
     ): ConversationTransaction {
         val followUps = if (!privateReply) null else {
             val config = PrivateReplyConfiguration(this).read() ?: error("PRIVATE_REPLY_CONFIGURATION_UNAVAILABLE")
-            ConversationEntry.FollowUps(conversationData, config.image, config.interception, config.resources.size) {
-                page, region, clickable, current -> MessageParser.imageStatus(page, platform, region, clickable, current)
-            }
+            ConversationEntry.FollowUps(conversationData, config.image, config.interception, config.resources.size)
         }
-        return createConversationTransaction(platform, gesture, entry, request,
-            { target -> messageTransaction(generation, gesture, target, business, round) }, followUps,
-            createDetail = { source, locate -> detailTransaction(generation, gesture, business, round, source, locate) },
+        return createConversationTransaction(service, gesture, entry, request,
+            { target -> messageTransaction(service, generation, gesture, target, business, round) }, followUps,
+            createDetail = { source, locate -> detailTransaction(service, generation, gesture, business, round, source, locate) },
             observe = { fact -> sourceFact(generation, "transactions.conversation", fact.reason,
                 fact.nature, round, fact.transactionId, business = business) },
             observeProfile = { fact -> sourceFact(generation, "transactions.profile", fact.reason,
@@ -458,9 +442,10 @@ class FreedomApplication : Application() {
             observeAction = { fact -> actionFact(generation, business, round, fact) })
     }
 
-    private fun attachBusinesses(gesture: GestureApi, generation: Long) {
-        if (!running || gestureHost !== gesture) return
-        val live = { running && sessionGeneration.get() == generation && gestureHost === gesture }
+    private fun attachBusinesses(service: FreedomAccessibilityService, gesture: GestureApi, generation: Long) {
+        if (!running || gestureHost !== gesture || FreedomAccessibilityService.connected !== service) return
+        val live = { running && sessionGeneration.get() == generation && gestureHost === gesture &&
+            FreedomAccessibilityService.connected === service }
         fun observer(component: String): (String, String, String?) -> Unit = { reason, nature, round ->
             sourceFact(generation, component, reason, nature, round)
         }
@@ -468,22 +453,22 @@ class FreedomApplication : Application() {
             actionFact(generation, business, null, fact)
         }
         try {
-            privateMessages = createPrivateMessagesBusiness(platform, gesture, conversationData,
-                { round, entry, request -> conversationTransaction(generation, gesture, "private-messages", round, entry, request, true) },
+            privateMessages = createPrivateMessagesBusiness(service, service::registerEvent, gesture, conversationData,
+                { round, entry, request -> conversationTransaction(service, generation, gesture, "private-messages", round, entry, request, true) },
                 live, observer("business.private-messages"), actions("private-messages"))
-            receivedGreetings = createReceivedGreetingsBusiness(platform, gesture, conversationData,
+            receivedGreetings = createReceivedGreetingsBusiness(service, service::registerEvent, gesture, conversationData,
                 GreetingConfiguration(this),
-                { round, entry, request -> conversationTransaction(generation, gesture, "received-greetings", round, entry, request) },
+                { round, entry, request -> conversationTransaction(service, generation, gesture, "received-greetings", round, entry, request) },
                 live, observer("business.received-greetings"), actions("received-greetings"))
-            dynamicBrowsing = createDynamicBrowsingBusiness(platform, gesture, ocrOwner, live,
+            dynamicBrowsing = createDynamicBrowsingBusiness(service, service::registerEvent, gesture, ocrOwner, live,
                 observer("business.dynamic-browsing"), actions("dynamic-browsing"),
                 createDetail = { round, source, locate ->
-                    detailTransaction(generation, gesture, "dynamic-browsing", round, source, locate)
+                    detailTransaction(service, generation, gesture, "dynamic-browsing", round, source, locate)
                 })
-            nearbyBrowse = createNearbyBrowseBusiness(platform, gesture,
+            nearbyBrowse = createNearbyBrowseBusiness(service, service::registerEvent, gesture,
                 { round, source, locate ->
-                    createProfileVisitTransaction(platform, gesture, source, locate,
-                        createDetail = { from, regions -> detailTransaction(generation, gesture, "nearby-browse", round, from, regions) },
+                    createProfileVisitTransaction(service, gesture, source, locate,
+                        createDetail = { from, regions -> detailTransaction(service, generation, gesture, "nearby-browse", round, from, regions) },
                         observe = { fact -> sourceFact(generation, "transactions.profile", fact.reason,
                             fact.nature, round, fact.transactionId, business = "nearby-browse") },
                         observeAction = { fact -> actionFact(generation, "nearby-browse", round, fact) })
@@ -496,121 +481,24 @@ class FreedomApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        AccessibilityAccess.installGestureHost { service, _ ->
+        FreedomAccessibilityService.connectionChanged = ::serviceChanged
+        FreedomAccessibilityService.connected?.let(::serviceChanged)
+    }
+
+    private fun serviceChanged(service: FreedomAccessibilityService?) {
+        if (nativeService === service) return
+        val old = gestureHost
+        gestureHost = null
+        detachBusinesses()
+        old?.close()
+        nativeService = service
+        if (service != null) {
             val engine = AndroidGestureSystem.create(service)
             gestureHost = engine
-            if (running) attachBusinesses(engine, sessionGeneration.get())
-            AutoCloseable {
-                if (gestureHost === engine) {
-                    gestureHost = null
-                    detachBusinesses()
-                }
-                engine.close()
-            }
+            if (running) attachBusinesses(service, engine, sessionGeneration.get())
         }
-    }
-
-
-}
-
-private fun ScreenBounds.toObservationBounds() = ObservationFaultBounds(left, top, right, bottom)
-
-// The actual process-host archive projection, separate from the UI consumer.
-private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = ObservationFaultNode(
-    className, viewId, bounds.toObservationBounds(), visibleToUser, clickable,
-    children.map { it.toObservationNode() }, truncated, editable, enabled, password,
-    longClickable, scrollable, selected, canScrollForward, canScrollBackward, focusable, hasClickAction,
-    text, contentDescription,
-    originalChildCount = originalChildCount,
-    indexInParent = indexInParent,
-    depth = depth,
-    boundsInParent = boundsInParent?.toObservationBounds(),
-    focused = focused,
-    accessibilityFocused = accessibilityFocused,
-    checkable = checkable,
-    checked = checked,
-    contextClickable = contextClickable,
-    dismissable = dismissable,
-    drawingOrder = drawingOrder,
-    importantForAccessibility = importantForAccessibility,
-    rowCount = rowCount,
-    columnCount = columnCount,
-    rowIndex = rowIndex,
-    columnIndex = columnIndex,
-    rowSpan = rowSpan,
-    columnSpan = columnSpan,
-    actionIds = actionIds,
-    classNameRead = classNameRead.name,
-    viewIdRead = viewIdRead.name,
-    textRead = textRead.name,
-    contentDescriptionRead = contentDescriptionRead.name,
-    childGaps = childGaps.map {
-        ObservationFaultNode.ChildGap(it.firstIndex, it.endIndexExclusive, it.reason.name)
-    }
-)
-
-private fun AccessibilityFaultNodes.toObservationScene(): ObservationFaultScene {
-    val root = when (val result = nodes) {
-        is AccessibilityReadResult.Success -> result.value
-        is AccessibilityReadResult.Partial -> result.value
-        is AccessibilityReadResult.Rejected -> null
-    }
-    val reason = when (val result = nodes) {
-        is AccessibilityReadResult.Success -> null
-        is AccessibilityReadResult.Partial -> result.reason.name
-        is AccessibilityReadResult.Rejected -> result.reason.name
-    }
-    return ObservationFaultScene(
-        windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
-        nodes = root?.let { { it.toObservationNode() } },
-        nodeReason = reason, nodePartial = nodes is AccessibilityReadResult.Partial,
-        capturedRevision = capturedRevision, finishedRevision = finishedRevision,
-        nodeCapturedElapsedMillis = capturedAtMillis.takeIf { root != null },
-        nodeCapturedLive = true,
-        nodeStage = when (val result = nodes) {
-            is AccessibilityReadResult.Rejected -> result.queryStage
-            is AccessibilityReadResult.Partial -> result.queryStage
-            is AccessibilityReadResult.Success -> null
-        }
-    )
-}
-
-private fun AccessibilityFaultScreenshot.toObservationScene(
-    prior: PageSnapshot?, sourceEventType: String? = null
-): ObservationFaultScene {
-    val imageResult = screenshot
-    val image = (imageResult as? AccessibilityReadResult.Success)?.value
-    val partial = (imageResult as? AccessibilityReadResult.Partial)?.value
-    try {
-        val rejected = imageResult as? AccessibilityReadResult.Rejected
-        return ObservationFaultScene(
-            windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
-            pageVersion = pageVersion,
-            image = image?.let { ObservationFaultImage(it.bitmap, it.bounds.toObservationBounds(), it::close) },
-            screenshotReason = rejected?.reason?.name
-                ?: (imageResult as? AccessibilityReadResult.Partial)?.reason?.name,
-            screenshotStage = rejected?.captureStage?.name,
-            screenshotErrorCode = rejected?.screenshotErrorCode,
-            captureStartedAtNanos = captureStartedAtNanos,
-            capturedRevision = capturedRevision,
-            finishedRevision = finishedRevision,
-            screenshotWindowIsolated = image?.windowIsolated,
-            screenshotUptimeMillis = image?.frameUptimeMillis
-        ).withPriorSnapshot(
-            sourceEventType = sourceEventType,
-            priorWindowId = prior?.window?.windowId,
-            priorPageVersion = prior?.version,
-            priorRevision = prior?.finishedStatus?.windowRevision,
-            priorCapturedAtMillis = prior?.capturedAtMillis,
-            priorPartialReason = prior?.partialReason?.name,
-            priorQueryStage = null,
-            prior = prior?.let { snapshot -> { snapshot.nodes.toObservationNode() } }
-        )
-    } catch (failure: Throwable) {
-        image?.close()
-        throw failure
-    } finally {
-        partial?.close()
+        onAccessibilityConnectionChanged?.invoke()
+        FloatingWindowService.feedbackChanged()
     }
 }
 

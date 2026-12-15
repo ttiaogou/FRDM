@@ -54,8 +54,7 @@ class ConversationEntry(
         val data: PrivateReplyFollowUps,
         val imageThreshold: Int,
         val interceptionThreshold: Int,
-        val imageResourceCount: Int,
-        val readImageStatus: (AccessibilityNodeInfo, Rect, Boolean, () -> Boolean) -> MessageParser.ImageStatus
+        val imageResourceCount: Int
     ) {
         init {
             require(imageThreshold >= 0 && interceptionThreshold >= 0 && imageResourceCount >= 0)
@@ -385,7 +384,7 @@ internal class ConversationTransactionImpl(
                 if (readRoot(live, parentPage) == null)
                     return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_SOURCE_UNCONFIRMED")
                 followUpChild = when (action) {
-                    PrivateFollowUpAction.IMAGE -> ImageSendTransaction(service, gestureTool, config.readImageStatus,
+                    PrivateFollowUpAction.IMAGE -> ImageSendTransaction(service, gestureTool,
                         progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
                         { config.data.releasePrivateImage(scope, it) }, parentPage, observeAction = observeAction)
                     PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(service, gestureTool, parentPage, observeAction = observeAction)
