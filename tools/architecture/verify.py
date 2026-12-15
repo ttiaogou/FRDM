@@ -818,7 +818,7 @@ def input_boundary(root):
     assert '\":input\"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Input module not registered"
     assert "implementation project(':input')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Input not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":accessibility"}, "Input dependency boundary"
+    assert not re.findall(r'project\s*\(\s*"([^"]+)"', build), "Input dependency boundary"
     required = {module / "api/TextInput.kt", module / "execution/InputExecution.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing input contract"
@@ -827,7 +827,7 @@ def input_boundary(root):
         source = code_without_comments(path.read_text(encoding="utf-8"))
         execution_public_symbols(path.relative_to(root).as_posix(), source)
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
-            assert imp.startswith(("com.freedom.input.", "com.freedom.accessibility.api.")), f"Input dependency bypass: {imp}"
+            assert imp.startswith("com.freedom.input."), f"Input dependency bypass: {imp}"
         assert not re.search(r"\b(?:GestureIntentRequest|dispatchGesture|AccessibilityAccess|ClipboardManager|RuntimeBusiness)\b", source), "Input must not send or control business"
     assert (module / "test/TextInputTest.kt").is_file(), "Missing input contract protection"
 
@@ -1357,7 +1357,7 @@ MODULE_DEPENDENCIES = {
     ":accessibility": (),
     ":gesture": (),
     ":observation": (),
-    ":input": (":accessibility",),
+    ":input": (),
     ":message": (":accessibility", ":ocr"),
     ":ai": (),
     ":conversation": (),

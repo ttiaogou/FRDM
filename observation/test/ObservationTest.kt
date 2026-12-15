@@ -62,11 +62,9 @@ class ObservationTest {
         unverified: Boolean,
         status: String? = null,
         started: Boolean = false,
-        readReason: String? = null,
-        queryStage: String? = null,
         nature: ObservationNature = ObservationNature.NORMAL
     ): ObservationRecord = fromInput(requestId, expectedLength, confirmedLength, attempted, unverified,
-        status, started, readReason, queryStage, nature).inRound(identity)
+        status, started, nature).inRound(identity)
 
     private class FakeClock : ObservationPipeline.Clock {
         private val elapsed = AtomicLong(10)
@@ -122,9 +120,9 @@ class ObservationTest {
             ObservationRecord.fromRuntime("OWNERSHIP_RELEASED", "SUCCESS", null, owner, emptyMap(),
                 ObservationNature.NORMAL, null, businessId = "private-messages", roundOutcome = "COMPLETE"),
             ObservationRecord.fromStorage("CAPACITY_REACHED", ObservationCorrelation(taskId = "storage-task"), false),
-            ObservationRecord.fromAccessibility("QUERY_REJECTED", "PLATFORM_ERROR",
-                ObservationCorrelation(generation = 1),
-                mapOf("configuration_generation" to "2", "count" to "1"), false),
+            ObservationRecord(ObservationLevel.WARN, "transactions.profile", "PAGE_ISSUE",
+                ObservationResult.UNKNOWN, reason = "PROFILE_ID_MISSING", correlation = owner,
+                nonFaultNature = ObservationNature.ANOMALY, nonSensitiveContentConfirmed = true),
             ObservationRecord.fromRuntime("UNKNOWN_EVENT", "UNKNOWN", "INVALIDATION_ONLY",
                 ObservationCorrelation(runId = "run-8", generation = 8, taskId = "other-task", transactionId = "other-leaf"),
                 mapOf("event_origin" to "UNKNOWN"), ObservationNature.UNKNOWN, null)
@@ -797,42 +795,6 @@ class ObservationTest {
         } finally {
             root.deleteRecursively()
         }
-    }
-
-    @Test fun sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults() {
-        val root = Files.createTempDirectory("obs-accessibility-source-semantics").toFile()
-        val scope = ObservationCorrelation(generation = 1)
-        val attributes = mapOf("configuration_generation" to "2", "count" to "1")
-        try {
-            Observation(root, FakeClock(), startWorker = false).use { observation ->
-                fun check(kind: String, reason: String?, result: ObservationResult, level: ObservationLevel,
-                    nature: ObservationNature, fault: Boolean = false) {
-                    val receipt = observation.submit(ObservationRecord.fromAccessibility(kind, reason, scope, attributes, fault))
-                        as ObservationSubmission.Accepted
-                    val event = observation.recent().single { it.eventId == receipt.eventId }
-                    assertEquals("accessibility.foundation", event.component)
-                    assertEquals(kind, event.eventType)
-                    assertEquals(reason, event.reason)
-                    assertEquals(scope, event.correlation)
-                    assertEquals(attributes, event.attributes)
-                    assertEquals(result, event.result)
-                    assertEquals(level, event.level)
-                    assertEquals(nature, event.nature)
-                    assertEquals(fault, event.incident != null)
-                }
-                listOf("CONNECTED", "CONFIGURATION_APPLIED", "INTERRUPTED", "DISCONNECTED").forEach {
-                    check(it, null, ObservationResult.SUCCESS, ObservationLevel.INFO, ObservationNature.NORMAL)
-                }
-                check("CONFIGURATION_FAILED", "PLATFORM_ERROR", ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.FAULT, true)
-                check("SCREENSHOT_REJECTED", "PLATFORM_ERROR", ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.NORMAL)
-                listOf("PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT").forEach {
-                    check("QUERY_REJECTED", it, ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.ANOMALY)
-                }
-                check("QUERY_REJECTED", "NOT_CONNECTED", ObservationResult.UNKNOWN, ObservationLevel.WARN, ObservationNature.NORMAL)
-                check("QUERY_PARTIAL", "BUDGET_NODES", ObservationResult.UNKNOWN, ObservationLevel.WARN, ObservationNature.NORMAL)
-                check("EVENT_OVERFLOW", null, ObservationResult.UNKNOWN, ObservationLevel.WARN, ObservationNature.ANOMALY)
-            }
-        } finally { root.deleteRecursively() }
     }
 
     @Test fun rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes() {

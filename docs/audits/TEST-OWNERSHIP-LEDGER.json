@@ -200,7 +200,6 @@
         "runtimeArchiveLabelsFollowOnlyAuthorityFacts",
         "runtimeSourceWaitAndCycleLabelsPreserveAuthorityAndMissingFacts",
         "runtimeActionResultFitsOriginalCapacityWithoutRedundantFacts",
-        "sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults",
         "exactAdmissionPreservesByteLimitIncludingOneByteOver",
         "delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff",
         "rejectedWaitEndAndRoundAbortStillRetireSourceWaitContext",
@@ -213,8 +212,6 @@
       "report": "input/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.input.TextInputTest",
       "cases": [
-        "inputRefreshPreservesSourceFailureWithoutInventingTargetLoss",
-        "directEditorReturnsRealReadbackAndRejectsCancelledOrStaleDispatch",
         "packsOneToThreeGraphemesWithoutWholeMultiCharacterWrite",
         "preservesExtendedGraphemeClusters",
         "confirmsEveryCumulativeWriteAndFinalText",
@@ -506,7 +503,7 @@
       "cases": [
         "producerRoundScopeOwnsParsingAndRejectsConflictingFactIdentity",
         "storageCommitAndReceiptDoNotAwaitObservationValidation",
-        "actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked",
+        "actualInputExecutionReturnsWhileWriterValidationIsBlocked",
         "actualAiGenerationAndCancellationDoNotAwaitObservationValidation",
         "actualMessageFrameSendAndParentConsumptionDoNotAwaitObservationValidation",
         "actualActivityReportMethodsReturnWhileObservationWriterIsBlocked",

@@ -236,8 +236,8 @@ class RuntimeObservationContractTest {
         }
     }
 
-    @Test fun actualInputExecutionAndDiagnosticReadReturnWhileWriterValidationIsBlocked() {
-        val root = Files.createTempDirectory("input-accessibility-observation").toFile()
+    @Test fun actualInputExecutionReturnsWhileWriterValidationIsBlocked() {
+        val root = Files.createTempDirectory("input-observation").toFile()
         val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
             .apply { isAccessible = true }.newInstance(root)
         val pipeline = Observation::class.java.getDeclaredField("pipeline")
@@ -247,7 +247,6 @@ class RuntimeObservationContractTest {
         val blockOnce = AtomicBoolean(true)
         val executor = Executors.newSingleThreadExecutor()
         val inputReceipts = mutableListOf<ObservationSubmission>()
-        val diagnosticReceipts = mutableListOf<ObservationSubmission>()
         val rootId = "a".repeat(64)
         val leaf = "b".repeat(64)
         val scope = "private-messages/7/$rootId/$leaf"
@@ -315,27 +314,6 @@ class RuntimeObservationContractTest {
             report(ObservationRecord.fromInput(requestId, text.length, confirmed, attempted, false)
                 .withRoundOrigin(roundOrigin))
         }
-        val diagnosticType = Class.forName("com.freedom.accessibility.service.AccessibilityDiagnostics")
-        val diagnostics = diagnosticType.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
-        val sink: (AccessibilityDiagnostic) -> Unit = { fact ->
-            diagnosticReceipts += observation.submit(ObservationRecord.fromAccessibility(
-                fact.kind.name, fact.reason?.name, ObservationCorrelation(generation = fact.connectionGeneration),
-                buildMap {
-                    put("configuration_generation", fact.configurationGeneration.toString())
-                    put("count", fact.count.toString())
-                    fact.capturePurpose?.let { put("capture_purpose", it.name) }
-                    fact.captureStage?.let { put("screenshot_stage", it.name) }
-                    fact.screenshotErrorCode?.let { put("screenshot_error_code", it.toString()) }
-                    fact.requestedWindowId?.let { put("requested_window", "window-$it") }
-                }, fact.faultConfirmed), runtimeHandoff = true)
-        }
-        // Exercise the current composition entry with an archive consumer only.
-        diagnosticType.getDeclaredMethod("install", Function0::class.java, Function1::class.java)
-            .apply { isAccessible = true }.invoke(diagnostics, null, sink)
-        val captureRejected = diagnosticType.getDeclaredMethod(
-            "captureRejected", AccessibilityStatus::class.java, CapturePurpose::class.java,
-            Int::class.javaObjectType, AccessibilityReadResult.Rejected::class.java
-        ).apply { isAccessible = true }
         try {
             assertValidated(observation.submit(ObservationRecord(
                 ObservationLevel.INFO, "business.private-messages", "ROUND_STARTED", ObservationResult.SUCCESS,
@@ -374,20 +352,11 @@ class RuntimeObservationContractTest {
             assertEquals(InputStatus.COMPLETE, next.status)
             assertEquals(text.length, next.confirmedUtf16Length)
 
-            val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
-                AccessibilityTarget("com.example.target"), 2L, 3L, true, 4L)
-            val original = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
-                captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
-            val returned = executor.submit<Any> {
-                captureRejected.invoke(diagnostics, status, CapturePurpose.BUSINESS, 9, original)
-            }.get(5, TimeUnit.SECONDS)
-            assertSame(original, returned)
-            assertEquals(1, diagnosticReceipts.size)
-            val receipts = (inputReceipts + diagnosticReceipts).map { it as ObservationSubmission.Accepted }
+            val receipts = inputReceipts.map { it as ObservationSubmission.Accepted }
             assertTrue(receipts.zipWithNext().all { it.first.sequence < it.second.sequence })
             val association = receipts.first().javaClass.getDeclaredField("association")
                 .apply { isAccessible = true }.get(receipts.first()) as CompletableFuture<*>
-            assertFalse("Actual execution and platform return must not await writer validation", association.isDone)
+            assertFalse("Actual input execution must not await writer validation", association.isDone)
             release.countDown()
             receipts.forEach(::assertValidated)
         } finally {
