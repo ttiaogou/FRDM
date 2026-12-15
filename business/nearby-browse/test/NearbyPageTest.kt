@@ -1,23 +1,16 @@
 package com.freedom.business.nearbybrowse
 
-import com.freedom.runtime.api.PageDemand
-import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.*
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.api.WindowSnapshot
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.RuntimeGeneration
-import com.freedom.runtime.api.RuntimeFactNature
-import com.freedom.runtime.api.PublicRuntime
 import com.freedom.accessibility.api.AccessibilityReadResult
-import com.freedom.runtime.api.OperationLease
-import com.freedom.runtime.api.ChildAuthorization
-import com.freedom.runtime.api.ChildResult
-import com.freedom.runtime.api.RuntimeActionReceipt
-import com.freedom.runtime.api.ActionResult
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.GestureListener
+import com.freedom.gesture.api.GestureRequestGuard
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureResult
 import com.freedom.transactions.profile.ProfileVisitTransaction
@@ -29,8 +22,59 @@ class NearbyPageTest {
     private val screen = ScreenBounds(0, 0, 720, 1600)
     private val viewport = ScreenBounds(0, 156, 720, 1486)
 
-    private fun runtime() = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-        arrayOf(PublicRuntime::class.java)) { _, _, _ -> error("Admission must not invoke runtime") } as PublicRuntime
+    private fun <T> unused(type: Class<T>): T = type.cast(
+        Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+            error("Unexpected admission dependency: ${method.name}")
+        })
+
+    private fun admissionBusiness() = NearbyBrowseBusiness(
+        unused(AccessibilityClient::class.java), unused(GestureApi::class.java),
+        { _, _, _ -> error("Admission must not construct a child") })
+
+    /** Script detached page facts and physical callbacks, never central business authority. */
+    private class NearbyHarness(private val page: () -> PageSnapshot,
+                                val requests: MutableList<GestureIntentRequest>) {
+        private val listeners = mutableMapOf<String, GestureListener>()
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            when (method.name) {
+                "status" -> page().finishedStatus
+                "readPage" -> page().let { p ->
+                    p.partialReason?.let { AccessibilityReadResult.Partial(p, it) }
+                        ?: AccessibilityReadResult.Success(p)
+                }
+                "validateActionWindow" -> AccessibilityReadResult.Success(null)
+                else -> error("Unexpected nearby platform call: ${method.name}")
+            }
+        } as AccessibilityClient
+        val gesture = object : GestureApi {
+            override fun coordinates() = GestureCoordinateContext(0, 720, 1600, 1f, 0)
+            override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard,
+                                listener: GestureListener): Boolean {
+                requests += request
+                listeners[request.id] = listener
+                val area = when (val intent = request.intent) {
+                    is GestureIntent.Tap -> intent.targetBounds
+                    is GestureIntent.VerticalSwipe -> intent.viewport
+                    else -> error("Unexpected nearby gesture")
+                }
+                if (!guard.dispatchIfAllowed(request, area, 0) { mark -> mark(); true })
+                    receipt(request.id, GestureStatus.NOT_DISPATCHED)
+                return true
+            }
+            override fun cancel(id: String) = false
+            override fun close() = Unit
+        }
+        fun receipt(id: String, status: GestureStatus, drain: Boolean = status != GestureStatus.UNKNOWN,
+                    reportedId: String = id) {
+            checkNotNull(listeners[id]).onResult(GestureResult(reportedId, status))
+            if (drain) drained(id)
+        }
+        fun drained(id: String, reportedId: String = id) {
+            checkNotNull(listeners[id]).onDrained(reportedId)
+            if (id == reportedId) listeners.remove(id)
+        }
+    }
 
     private fun node(
         kind: String,
@@ -274,135 +318,70 @@ class NearbyPageTest {
     @Test fun popupCloseFailureAllowsSafeVisitAfterPhysicalDrain() {
         val root = nearby(rows = listOf(person(347,523)), popup = true, forward = false, listEnabled = false)
         var snapshot = page(root)
-        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-test")
-        var auth: ChildAuthorization? = null
-        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+
+        var childResult = ProfileVisitTransaction.Result(ProfileVisitTransaction.Outcome.RETRYABLE)
         var target: ((PageSnapshot) -> ScreenBounds?)? = null
         val requests = mutableListOf<GestureIntentRequest>()
         val facts = mutableListOf<String>()
         var grants = 0
         var now = 0L
-        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, method, args ->
-            when (method.name) {
-                "isCurrent" -> args[0] === (auth ?: lease)
-                "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
-                "requestPage" -> {
-                    val demand = args[1] as PageDemand
-                    val existing = snapshot.takeIf { args[0] === (auth ?: lease) }
-                    if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
-                            ?: AccessibilityReadResult.Success(existing)
-                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    else AccessibilityReadResult.Success(snapshot)
-                }
-                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                "submitAction", "submitClosingNavigation" -> {
-                    check(args[0] === lease && args[1] == snapshot.version)
-                    val request = args[2] as GestureIntentRequest
-                    requests += request
-                    ActionResult.Submitted(request.id)
-                }
-                "reportPageFact" -> {
-                    check(args[0] === lease && args[2] == RuntimeFactNature.ANOMALY)
-                    facts += args[1] as String
-                    Unit
-                }
-                "authorizeChild" -> {
-                    check(args[0] === lease && args[1] == snapshot.version && auth == null)
-                    val child = args[2] as ProfileVisitTransaction
-                    @Suppress("UNCHECKED_CAST")
-                    val consumer = args[3] as (ChildAuthorization, ChildResult) -> Unit
-                    callback = consumer
-                    grants++
-                    ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
-                        RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
-                        .newInstance(lease.token, child.id, lease.generation, lease.businessId, "popup-child", lease.rootTaskId)
-                        .also { auth = it }
-                }
-                else -> error("Unexpected runtime call: ${method.name}")
-            }
-        } as PublicRuntime
-        val business = NearbyBrowseBusiness(runtime, { _, locate ->
+        val host = NearbyHarness({ snapshot }, requests)
+        val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, locate ->
+            grants++
             target = locate
             object : ProfileVisitTransaction {
-                override val id = "test-profile"
-                override fun advance(auth: ChildAuthorization) = Unit
+                override fun execute(live: () -> Boolean): ProfileVisitTransaction.Result = childResult
             }
-        }, Random(1), { now })
-        business.execute(lease)
+        }, Random(1), { now }, observe = { reason, nature, _ ->
+            if (nature == "ANOMALY") facts += reason
+        })
+        business.execute { true }
         val close = requests.single()
         check(close.description == "nearby-ad-close" && close.intent is GestureIntent.Tap)
         val tap = close.intent as GestureIntent.Tap
         check(tap.targetBounds.left == 620 && tap.targetBounds.top == 1353 &&
             tap.targetBounds.right == 680 && tap.targetBounds.bottom == 1413)
-        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
-            GestureResult(close.id, GestureStatus.UNKNOWN)))
+        host.receipt(close.id, GestureStatus.UNKNOWN)
         snapshot = page(root).copy(version = 2L)
-        business.execute(lease)
+        business.execute { true }
         check(grants == 0 && requests.size == 1)
-        business.onActionChannelReleased("wrong")
-        business.execute(lease)
+        host.drained(close.id, "wrong")
+        business.execute { true }
         check(grants == 0 && requests.size == 1)
-        business.onActionChannelReleased(close.id)
-        business.execute(lease)
+        host.drained(close.id)
+        business.execute { true }
         check(grants == 1 && requests.size == 1)
         check(facts == listOf("NEARBY_AD_STILL_PRESENT_AFTER_CLOSE"))
         check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))
         check(target?.invoke(page(nearby(rows = listOf(person(347,523)),
             popup = true, popupOffsetY = -960))) == null)
-        val child = checkNotNull(auth)
         now = 800_000L
-        business.execute(lease)
+        business.execute { true }
         check(requests.size == 1)
-        auth = null
-        checkNotNull(callback)(child, ChildResult(ChildResult.Status.FAILED, true, "LOCAL_FAILURE"))
+        childResult = ProfileVisitTransaction.Result(ProfileVisitTransaction.Outcome.MISSING,
+            returnedToParent = true)
         snapshot = page(root).copy(version = 3L)
-        business.execute(lease)
-        business.execute(lease)
+        business.execute { true }
+        business.execute { true }
         check(requests.size == 2 && grants == 1 && requests.last().description == "nearby-close-dynamic")
     }
 
     @Test fun popupDisappearanceOrUnavailableCloseAllowsScroll() {
         for (closeEnabled in listOf(false, true)) {
             var snapshot = page(nearby(popup = true, popupCloseEnabled = closeEnabled))
-            val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-                RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-scroll")
+
             val requests = mutableListOf<GestureIntentRequest>()
-            val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-                arrayOf(PublicRuntime::class.java)) { _, method, args ->
-                when (method.name) {
-                    "isCurrent" -> args[0] === lease
-                    "isPageCurrent" -> args[0] === lease && args[1] === snapshot
-                    "requestPage" -> {
-                        val demand = args[1] as PageDemand
-                        val existing = snapshot.takeIf { args[0] === lease }
-                        if (demand !is PageDemand.Independent && existing != null) {
-                            existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
-                                ?: AccessibilityReadResult.Success(existing)
-                        } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                        else AccessibilityReadResult.Success(snapshot)
-                    }
-                    "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                    "submitAction" -> {
-                        requests += args[2] as GestureIntentRequest
-                        ActionResult.Submitted(requests.last().id)
-                    }
-                    else -> error("Unexpected runtime call: ${method.name}")
-                }
-            } as PublicRuntime
-            val business = NearbyBrowseBusiness(runtime, { _, _ -> error("No profile target") },
+            val host = NearbyHarness({ snapshot }, requests)
+            val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No profile target") },
                 Random(42), { 0L })
-            business.execute(lease)
+            business.execute { true }
             if (closeEnabled) {
                 val close = requests.single()
                 check(close.description == "nearby-ad-close")
-                business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
-                    GestureResult(close.id, GestureStatus.COMPLETED)))
+                host.receipt(close.id, GestureStatus.COMPLETED)
                 snapshot = page(nearby()).copy(version = 2L)
                 check(NearbyPage.advertisement(snapshot) == null)
-                business.execute(lease)
+                business.execute { true }
                 check(requests.size == 2)
             } else {
                 check(requests.size == 1)
@@ -416,58 +395,37 @@ class NearbyPageTest {
     @Test fun popupCloseDoesNotOwnTheRoundDeadline() {
         for (status in listOf(GestureStatus.COMPLETED, GestureStatus.NOT_DISPATCHED, GestureStatus.UNKNOWN)) {
             var snapshot = page(nearby(popup = true))
-            val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-                RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-deadline")
+
             var now = 0L
             val requests = mutableListOf<GestureIntentRequest>()
             val facts = mutableListOf<String>()
-            val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-                arrayOf(PublicRuntime::class.java)) { _, method, args ->
-                when (method.name) {
-                    "isCurrent" -> args[0] === lease
-                    "isPageCurrent" -> args[0] === lease && args[1] === snapshot
-                    "requestPage" -> {
-                        val demand = args[1] as PageDemand
-                        val existing = snapshot.takeIf { args[0] === lease }
-                        if (demand !is PageDemand.Independent && existing != null) {
-                            existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
-                                ?: AccessibilityReadResult.Success(existing)
-                        } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                        else AccessibilityReadResult.Success(snapshot)
-                    }
-                    "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                    "submitAction", "submitClosingNavigation" -> {
-                        requests += args[2] as GestureIntentRequest
-                        ActionResult.Submitted(requests.last().id)
-                    }
-                    "reportPageFact" -> { facts += args[1] as String; Unit }
-                    else -> error("Unexpected runtime call: ${method.name}")
-                }
-            } as PublicRuntime
-            val business = NearbyBrowseBusiness(runtime, { _, _ -> error("No visit after expiry") },
-                Random(42), { now })
-            business.execute(lease)
+            val host = NearbyHarness({ snapshot }, requests)
+            val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No visit after expiry") },
+                Random(42), { now }, observe = { reason, nature, _ ->
+                    if (nature == "ANOMALY") facts += reason
+                })
+            business.execute { true }
             val close = requests.single()
             now = 800_000L
-            business.execute(lease)
+            business.execute { true }
             check(requests.size == 1)
-            business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult(close.id, status)))
+            host.receipt(close.id, status)
             snapshot = page(nearby(popup = true, popupTextAvailable = false)).copy(version = 2L)
-            business.execute(lease)
+            business.execute { true }
             check(requests.size == 1)
             if (status == GestureStatus.UNKNOWN) {
                 check(facts.isEmpty())
-                business.onActionChannelReleased(close.id)
-                business.execute(lease)
+                host.drained(close.id)
+                business.execute { true }
                 check(requests.size == 1)
             }
             check(facts.single() == if (status == GestureStatus.NOT_DISPATCHED)
                 "NEARBY_AD_CLOSE_NOT_DISPATCHED" else "NEARBY_AD_CLOSE_UNCONFIRMED")
             snapshot = page(nearby(popup = true, popupOffsetY = -1260)).copy(version = 3L)
-            business.execute(lease)
+            business.execute { true }
             check(requests.size == 1)
             snapshot = page(nearby(popup = true)).copy(version = 4L)
-            business.execute(lease)
+            business.execute { true }
             check(requests.size == 2 && requests.last().description == "nearby-close-dynamic")
         }
     }
@@ -495,107 +453,70 @@ class NearbyPageTest {
     ) {
         val root = nearby(rows = listOf(person(347,523)), forward = forward, listEnabled = listEnabled)
         val initial = page(root)
-        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", initial.generation, "root-test")
+
         var snapshot = initial
         var sequence = initial.version
-        var auth: ChildAuthorization? = null
-        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        var childResult = ProfileVisitTransaction.Result(ProfileVisitTransaction.Outcome.RETRYABLE)
         val requests = mutableListOf<GestureIntentRequest>()
         var advances = 0
         var grants = 0
         var now = 0L
         var endingFacts = 0
         var target: ((PageSnapshot) -> ScreenBounds?)? = null
-        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, method, args ->
-            when (method.name) {
-                "isCurrent" -> args[0] === (auth ?: lease)
-                "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
-                "requestPage" -> {
-                    val demand = args[1] as PageDemand
-                    val existing = snapshot.takeIf { args[0] === (auth ?: lease) }
-                    if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
-                            ?: AccessibilityReadResult.Success(existing)
-                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    else AccessibilityReadResult.Success(snapshot)
-                }
-                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                "reportPageFact" -> {
-                    check(args[0] === lease && args[2] == RuntimeFactNature.ANOMALY)
-                    endingFacts++
-                    Unit
-                }
-                "submitAction", "submitClosingNavigation" -> {
-                    check(args[0] === lease && args[1] == snapshot.version)
-                    val request = args[2] as GestureIntentRequest
-                    requests += request
-                    ActionResult.Submitted(request.id)
-                }
-                "authorizeChild" -> {
-                    check(args[0] === lease && args[1] == snapshot.version && auth == null)
-                    val child = args[2] as ProfileVisitTransaction
-                    @Suppress("UNCHECKED_CAST")
-                    val consumer = args[3] as (ChildAuthorization, ChildResult) -> Unit
-                    callback = consumer
-                    grants++
-                    ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
-                        RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
-                        .newInstance(lease.token, child.id, lease.generation, lease.businessId, "child-$grants", lease.rootTaskId)
-                        .also { auth = it }
-                }
-                else -> error("Unexpected runtime call: ${method.name}")
-            }
-        } as PublicRuntime
-        val business = NearbyBrowseBusiness(runtime, { source, locate ->
+        val host = NearbyHarness({ snapshot }, requests)
+        val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, source, locate ->
             check(source(snapshot))
+            grants++
             target = locate
             object : ProfileVisitTransaction {
-                override val id = "test-profile"
-                override fun advance(auth: ChildAuthorization) { advances++ }
+                override fun execute(live: () -> Boolean): ProfileVisitTransaction.Result {
+                    advances++
+                    return childResult
+                }
             }
-        }, Random(1), { now })
-        business.execute(lease)
+        }, Random(1), { now }, observe = { _, nature, _ ->
+            if (nature == "ANOMALY") endingFacts++
+        })
+        business.execute { true }
         val beforeVisitRequests = if (listEnabled) 1 else 0
         if (listEnabled) {
             check(requests.size == 1 && requests[0].intent is GestureIntent.VerticalSwipe)
-            business.execute(lease)
+            business.execute { true }
             check(grants == 0)
-            business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult("wrong", GestureStatus.COMPLETED)))
-            business.execute(lease)
+            host.receipt(requests[0].id, GestureStatus.COMPLETED, drain = false, reportedId = "wrong")
+            business.execute { true }
             check(grants == 0)
-            business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult(requests[0].id, status)))
-            business.execute(lease)
+            host.receipt(requests[0].id, status)
+            business.execute { true }
             check(grants == 0)
             snapshot = initial.copy(version = ++sequence, capturedAtMillis = sequence * 600)
             if (status == GestureStatus.UNKNOWN) {
-                business.execute(lease)
+                business.execute { true }
                 check(grants == 0 && requests.size == 1)
-                business.onActionChannelReleased("wrong")
-                business.execute(lease)
+                host.drained(requests.single().id, "wrong")
+                business.execute { true }
                 check(grants == 0 && requests.size == 1)
-                business.onActionChannelReleased(requests.single().id)
+                host.drained(requests.single().id)
             }
-            business.execute(lease)
+            business.execute { true }
         }
         check(grants == 1 && advances == 1 && requests.size == beforeVisitRequests)
         check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))
         check(target?.invoke(page(nearby(rows = listOf(person(523,699))))) == null)
         if (expireDuringChild) now = 800_000L
-        business.execute(lease)
+        business.execute { true }
         check(advances == 2 && requests.size == beforeVisitRequests && endingFacts == 0)
-        val child = checkNotNull(auth)
-        auth = null
-        checkNotNull(callback)(child, ChildResult(ChildResult.Status.COMPLETED, true))
+        // While the child is still on its page, the parent must not issue a new action.
         snapshot = page(personal(false)).copy(version = ++sequence)
-        business.execute(lease)
+        business.execute { true }
         check(requests.size == beforeVisitRequests)
         snapshot = page(nearby(rows = listOf(person(347,523)))).copy(version = ++sequence)
-        business.execute(lease)
-        business.execute(lease)
+        childResult = ProfileVisitTransaction.Result(ProfileVisitTransaction.Outcome.CAPTURED,
+            returnedToParent = true)
+        business.execute { true }
+        business.execute { true }
         if (expireDuringChild) {
-            business.execute(lease)
+            business.execute { true }
             check(requests.size == beforeVisitRequests + 1 && grants == 1 && endingFacts == 0)
             check(requests.last().intent is GestureIntent.Tap)
         } else {
@@ -629,116 +550,67 @@ class NearbyPageTest {
 
     @Test fun noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline() {
         var snapshot = page(nearby(forward = true))
-        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "no-target-test")
+
         var now = 0L
         val requests = mutableListOf<GestureIntentRequest>()
-        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, method, args ->
-            when (method.name) {
-                "isCurrent" -> args[0] === lease
-                "isPageCurrent" -> args[0] === lease && args[1] === snapshot
-                "requestPage" -> {
-                    val demand = args[1] as PageDemand
-                    val existing = snapshot.takeIf { args[0] === lease }
-                    if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
-                            ?: AccessibilityReadResult.Success(existing)
-                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    else AccessibilityReadResult.Success(snapshot)
-                }
-                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                "submitAction", "submitClosingNavigation" -> {
-                    val request = args[2] as GestureIntentRequest
-                    requests += request
-                    ActionResult.Submitted(request.id)
-                }
-                else -> error("Unexpected runtime call: ${method.name}")
-            }
-        } as PublicRuntime
+        val host = NearbyHarness({ snapshot }, requests)
         val seed = 42
         val budget = Random(seed).nextLong(600L, 801L) * 1_000L
-        val business = NearbyBrowseBusiness(runtime, { _, _ -> error("No valid profile target") },
+        val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No valid profile target") },
             Random(seed), { now })
-        business.execute(lease)
+        business.execute { true }
         check(requests.size == 1 && requests.last().intent is GestureIntent.VerticalSwipe)
-        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
-            GestureResult(requests.last().id, GestureStatus.CANCELLED)))
+        host.receipt(requests.last().id, GestureStatus.CANCELLED)
         snapshot = snapshot.copy(version = 2L)
-        business.execute(lease)
+        business.execute { true }
         check(requests.size == 2 && requests.last().intent is GestureIntent.VerticalSwipe)
-        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
-            GestureResult(requests.last().id, GestureStatus.COMPLETED)))
+        host.receipt(requests.last().id, GestureStatus.COMPLETED)
         snapshot = page(nearby(forward = false, listEnabled = false)).copy(version = 3L)
-        business.execute(lease)
+        business.execute { true }
         now = budget - 1L
-        business.execute(lease)
+        business.execute { true }
         check(requests.size == 2)
         now = budget
-        business.execute(lease)
+        business.execute { true }
         check(requests.size == 3 && requests.last().intent is GestureIntent.Tap)
     }
 
     @Test fun expiryWhileSwipePendingPreventsNewProfileAuthorization() {
         val initial = page(nearby(rows = listOf(person(347,523))))
-        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
-            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", initial.generation, "time-test")
+
         var snapshot = initial
         var now = 0L
         var facts = 0
         val requests = mutableListOf<GestureIntentRequest>()
-        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, method, args ->
-            when (method.name) {
-                "isCurrent" -> args[0] === lease
-                "isPageCurrent" -> args[0] === lease && args[1] === snapshot
-                "requestPage" -> {
-                    val demand = args[1] as PageDemand
-                    val existing = snapshot.takeIf { args[0] === lease }
-                    if (demand !is PageDemand.Independent && existing != null) {
-                        existing.partialReason?.let { AccessibilityReadResult.Partial(existing, it, queryStage = existing.queryStage) }
-                            ?: AccessibilityReadResult.Success(existing)
-                    } else if (demand === PageDemand.Existing) AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    else AccessibilityReadResult.Success(snapshot)
-                }
-                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                "submitAction", "submitClosingNavigation" -> {
-                    val request = args[2] as GestureIntentRequest
-                    requests += request
-                    ActionResult.Submitted(request.id)
-                }
-                "reportPageFact" -> { facts++; Unit }
-                else -> error("Unexpected runtime call: ${method.name}")
-            }
-        } as PublicRuntime
+        val host = NearbyHarness({ snapshot }, requests)
         val seed = 42
         val budget = Random(seed).nextLong(600L, 801L) * 1_000L
         check(budget in 600_000L..800_000L)
-        val business = NearbyBrowseBusiness(runtime, { _, _ -> error("No new visit after deadline") },
-            Random(seed), { now })
-        business.execute(lease)
+        val business = NearbyBrowseBusiness(host.platform, host.gesture, { _, _, _ -> error("No new visit after deadline") },
+            Random(seed), { now }, observe = { _, nature, _ ->
+                if (nature == "ANOMALY") facts++
+            })
+        business.execute { true }
         now = budget - 1L
-        business.execute(lease)
+        business.execute { true }
         check(requests.size == 1 && facts == 0)
         now = budget
-        business.execute(lease)
+        business.execute { true }
         check(facts == 0) // In-flight action has not settled.
-        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
-            GestureResult(requests.single().id, GestureStatus.COMPLETED)))
+        host.receipt(requests.single().id, GestureStatus.COMPLETED)
         snapshot = initial.copy(version = 2L)
-        business.execute(lease)
-        business.execute(lease)
+        business.execute { true }
+        business.execute { true }
         check(requests.size == 2 && facts == 0 && requests.last().intent is GestureIntent.Tap)
         val first = requests.last()
-        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
-            GestureResult(first.id, GestureStatus.COMPLETED)))
-        business.execute(lease)
+        host.receipt(first.id, GestureStatus.COMPLETED)
+        business.execute { true }
         check(requests.size == 2)
         snapshot = page(nearby(active = "动态")).copy(version = 3L)
-        business.execute(lease)
+        business.execute { true }
         // X07: the first confirmed arrival closes nearby; no second physical request.
         check(requests.size == 2)
-        business.execute(lease)
+        business.execute { true }
         check(requests.size == 2)
     }
 
@@ -758,11 +630,15 @@ class NearbyPageTest {
 
     private fun page(root: NodeSnapshot, pkg: String = "com.immomo.momo",
                      active: Boolean = true, partial: ReadRejection? = null) =
-        PageSnapshot(1, RuntimeGeneration(1), 1, 1,
-            WindowSnapshot(1, pkg, 1, screen, active, active), 1000, root, 1, partial)
+        run {
+            val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                AccessibilityTarget("com.immomo.momo"), 1, 1, true, windowRevision = 1)
+            PageSnapshot(WindowSnapshot(1, pkg, 1, screen, active, active),
+                root, 1, 1000, status, status, partial)
+        }
 
     @Test fun nearbyEntryIgnoresRowsAndAdvertisement() {
-        val business = createNearbyBrowseBusiness(runtime()) { _, _ -> error("Admission must not construct a child") }
+        val business = admissionBusiness()
         val row = node("FrameLayout", children = listOf(node("ViewGroup")))
         val live = node("FrameLayout", children = listOf(node("TextView", text = "直播")))
         val room = node("FrameLayout", children = listOf(node("TextView", text = "聊天室")))
@@ -770,12 +646,10 @@ class NearbyPageTest {
                 nearby(rows = listOf(row, live)), nearby(rows = listOf(row, room)), nearby(popup = true))) {
             check(business.admissionRejection(page(root)) == null)
         }
-        check(business.needsPageText)
-        check(business.id == "nearby-browse")
     }
 
     @Test fun otherMainTabsAndMissingListCannotAdmit() {
-        val business = createNearbyBrowseBusiness(runtime()) { _, _ -> error("Admission must not construct a child") }
+        val business = admissionBusiness()
         for (root in listOf(nearby(active = "动态"), nearby(active = "AI小陌"),
                 nearby(mainSelected = false), nearby(listPresent = false))) {
             check(business.admissionRejection(page(root)) != null)
@@ -783,13 +657,13 @@ class NearbyPageTest {
     }
 
     @Test fun coldStartOnPersonalPagesCannotAdmit() {
-        val business = createNearbyBrowseBusiness(runtime()) { _, _ -> error("Admission must not construct a child") }
+        val business = admissionBusiness()
         check(business.admissionRejection(page(personal(false))) != null)
         check(business.admissionRejection(page(personal(true))) != null)
     }
 
     @Test fun incompleteOrForeignEvidenceCannotAdmit() {
-        val business = createNearbyBrowseBusiness(runtime()) { _, _ -> error("Admission must not construct a child") }
+        val business = admissionBusiness()
         val root = nearby()
         check(business.admissionRejection(page(root, pkg = "other.app")) != null)
         check(business.admissionRejection(page(root, active = false)) != null)
@@ -822,7 +696,6 @@ class NearbyPageTest {
                     contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
             }
             return page(copy(root, -1), partial = ReadRejection.BUDGET_FIELD)
-                .copy(windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
         }
         val local = sampled(root, { false })
         check(business.admissionRejection(local) == null && NearbyPage.read(local) != null)
@@ -841,11 +714,11 @@ class NearbyPageTest {
         check(!NearbyPage.matches(sampled(root, { it.selected && it.viewId?.endsWith("/tab_title") == true }, classCut = true)))
         check(business.admissionRejection(sampled(nearby(active = "动态"), { false })) == "NEARBY_HOME_UNCONFIRMED")
         val unknownTitle = sampled(root, { it.selected && it.viewId?.endsWith("/tab_title") == true })
-        check(business.admissionRejection(unknownTitle) == com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN)
+        check(business.admissionRejection(unknownTitle) == "ADMISSION_EVIDENCE_UNKNOWN")
         check(business.admissionRejection(sampled(root, { false }, unknown = true)) ==
-            com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN)
-        check(business.admissionRejection(local.copy(windowRevisionAtDeliveryCheck = 2L)) ==
-            com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN)
+            "ADMISSION_EVIDENCE_UNKNOWN")
+        check(business.admissionRejection(local.copy(finishedStatus = local.finishedStatus.copy(windowRevision = 2L))) ==
+            "ADMISSION_EVIDENCE_UNKNOWN")
         val unknownAd = sampled(nearby(popup = true), { it.text == "帮我找" })
         check(NearbyPage.matches(unknownAd))
         check(NearbyPage.advertisement(unknownAd)?.close == null)
