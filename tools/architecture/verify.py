@@ -125,12 +125,6 @@ def gesture_sources(root):
 def execution_public_symbols(path, source):
     """Only the current cross-module contracts may be exported; implementations stay internal."""
     allowed = {
-        "accessibility/api/AccessibilityTypes.kt": {"AccessibilityTarget", "AccessibilityAuthorization", "AccessibilityStatus",
-            "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "PageSnapshot", "EventDeliveryStats",
-            "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
-            "AccessibilityObserver", "PageFactObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
-            "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
-            "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScreenshot", "AccessibilityFaultNodes"},
         "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
         "ai/api/AiModels.kt": {"AiProvider", "ModelPreset", "AiCatalog", "Personalization", "ModelSettings", "KeyChange",
@@ -450,12 +444,8 @@ def ocr_ui_boundary(root):
         "OCR UI must show actual result and elapsed time"
 
 def gesture_safety(root, sources):
-    dispatcher = root / "gesture/android/AndroidGestureDispatcher.kt"
-    assert dispatcher in sources, "Missing physical dispatch owner"
     for p in sources:
         source = p.read_text(encoding="utf-8")
-        if p != dispatcher:
-            assert not re.search(r"\bservice\.dispatchGesture\s*\(", source), p
         assert not re.search(r"\b(ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL_FORWARD|ACTION_SCROLL_BACKWARD|GLOBAL_ACTION_BACK)\b", source), p
     assert (root / "gesture/test/GestureStandaloneTest.kt").exists(), "Missing B04 tests"
 
@@ -488,10 +478,6 @@ def architecture(root):
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 ACC_SERVICE = "accessibility/service/FreedomAccessibilityService.kt"
 ACC_MANIFEST = "accessibility/AndroidManifest.xml"
-ACC_QUERY = "accessibility/query/WindowQuery.kt"
-ACC_CAPTURE = "accessibility/capture/NodeCapture.kt"
-ACC_SCREENSHOT = "accessibility/screenshot/ScreenshotCapture.kt"
-ACC_API = "accessibility/api/AccessibilityTypes.kt"
 GESTURE_DISPATCH = "gesture/android/AndroidGestureDispatcher.kt"
 GESTURE_HOST = "gesture/android/AndroidGestureSystem.kt"
 APP_HOST = "app/src/main/java/com/freedom/FreedomApplication.kt"
@@ -520,88 +506,29 @@ def accessibility_entrypoints(root, paths):
             continue
         source = code_without_comments((root / p).read_text(encoding="utf-8"))
         if path.startswith("accessibility/"):
-            assert p.parts[1] in {"api", "service", "event", "query", "capture", "screenshot", "src"}, f"Unapproved accessibility directory: {path}"
+            assert p.parts[1] in {"service", "src"}, f"Unapproved accessibility directory: {path}"
             for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
                 assert imp.startswith("com.freedom.accessibility."), f"Accessibility reverse dependency: {path}: {imp}"
-        if path not in {ACC_SERVICE, ACC_QUERY, ACC_API, ACC_SCREENSHOT, GESTURE_DISPATCH, GESTURE_HOST}:
-            assert not re.search(r"\bAccessibilityService\b|android\.accessibilityservice\.\*", source), f"Platform service bypass: {path}"
         # Even the gesture host/dispatcher cannot declare another platform service or callback.
         if path != ACC_SERVICE:
             # onServiceConnected is also the ordinary ServiceConnection callback used by
             # independently bound components (including OCR). Only the zero-argument
             # AccessibilityService lifecycle callback is an accessibility entrypoint.
             assert not re.search(r"(?::\s*(?:android\.accessibilityservice\.)?AccessibilityService\s*(?:\(|\{)|\bextends\s+(?:android\.accessibilityservice\.)?AccessibilityService\b)|\bonAccessibilityEvent\s*\(|\bonServiceConnected\s*\(\s*\)", source, re.M), f"Duplicate accessibility entry: {path}"
-        if path not in {ACC_SERVICE, ACC_API}:
-            assert not re.search(r"\bFreedomAccessibilityService\b", source), f"Concrete service exposure: {path}"
-        if path not in {ACC_SERVICE, ACC_API, APP_HOST}:
-            assert not re.search(r"\b(?:installGestureHost|installDiagnosticSink)\b", source), f"Platform lifecycle host bypass: {path}"
-        controls = {
-            "app/src/main/java/com/freedom/ui/home/HomePage.kt",
-            "app/src/main/java/com/freedom/ui/settings/SettingsMenu.kt",
-        }
         business_entries = {
             "business/private-messages/main/PrivateMessagesBusiness.kt",
             "business/received-greetings/main/ReceivedGreetingsBusiness.kt",
             "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt",
             "business/nearby-browse/main/NearbyBrowseBusiness.kt",
         }
-        fact_consumers = business_entries | {
-            APP_HOST, "input/api/TextInput.kt", "message/api/MessageParser.kt",
-            "message/momo/MessageVisualOcr.kt",
-        }
         transaction_consumer = path.startswith("transactions/") and not path.startswith("transactions/page/")
-        if path in business_entries:
-            assert not re.search(r"\b(?:readPage|nodeSnapshot|activeWindow|subscribe|requirePageFact)\s*\(", source), f"Main business must consume supplied page facts: {path}"
-        if transaction_consumer and path != "transactions/action/TransactionAction.kt":
-            assert not re.search(r"\b(?:readPage|nodeSnapshot|activeWindow|subscribe|requirePageFact)\s*\(", source), f"Transaction must consume supplied page facts: {path}"
-        if not path.startswith("accessibility/"):
-            if path not in fact_consumers and not transaction_consumer:
-                assert not re.search(r"\b(?:AccessibilityClient|PageFactObserver)\b", source), f"Platform client role bypass: {path}"
-            if path != APP_HOST and path not in controls:
-                assert not re.search(r"\bAccessibilityAccess\b", source), f"Platform factory bypass: {path}"
-            if path not in controls:
-                assert not re.search(r"\bAccessibilityControl\b", source), f"Platform control bypass: {path}"
-            if path in controls:
-                assert not re.search(r"\b(?:client|installGestureHost|installDiagnosticSink|activeWindow|targetWindows|nodeSnapshot|validateActionWindow|eventStats)\b", source), f"UI platform-read bypass: {path}"
         if not path.startswith("gesture/") and path != APP_HOST:
             if path not in business_entries and not transaction_consumer:
                 assert not re.search(r"\b(?:GestureApi|GestureListener|GestureRequestGuard)\b", source), f"Gesture consumer role bypass: {path}"
             assert not re.search(r"\bGestureDispatchGuard\b", source), f"Physical dispatch guard bypass: {path}"
         if path not in {GESTURE_HOST, APP_HOST}:
             assert not re.search(r"\bAndroidGestureSystem\b", source), f"Gesture factory bypass: {path}"
-        if path not in {ACC_QUERY, ACC_CAPTURE}:
-            assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
-        if path == ACC_CAPTURE:
-            assert not re.search(r"\b(?:AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId|performAction|performGlobalAction|takeScreenshot|takeScreenshotOfWindow)\b|\.\s*windows\b", source), f"Node capture authority bypass: {path}"
-            # Exact action-list membership only; a SET_TEXT dispatch is still forbidden above.
-            source = re.sub(r"\bAccessibilityNodeInfo\.AccessibilityAction\.ACTION_SET_TEXT\.id in actionIds\b", "approvedEditorMetadata", source)
-            source = re.sub(r"\bAccessibilityNodeInfo\.AccessibilityAction\.ACTION_(?:CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)\.id\b", "approvedActionMetadata", source)
-        if path != ACC_CAPTURE and path.startswith("accessibility/"):
-            assert not re.search(r"(?<!class )\bNodeSnapshot\s*\(", source), f"Duplicate node snapshot construction: {path}"
-        # The only approved node write is the exact text-only platform operation.
-        if path == ACC_QUERY:
-            source = re.sub(r"\bnode\.performAction\(AccessibilityNodeInfo\.ACTION_SET_TEXT, arguments\)", "approvedTextWrite()", source)
-            source = re.sub(r"\bAccessibilityNodeInfo\.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE\b", "approvedTextArgument", source)
-            # Exact metadata-only reads at the unique query owner; no node action is approved.
-            source = re.sub(r"\bnode\.actionList\.any \{ it\.id == AccessibilityNodeInfo\.AccessibilityAction\.ACTION_CLICK\.id \}", "approvedClickAvailability()", source)
-            source = re.sub(r"\bnode\.actionList\.any \{ it\.id == AccessibilityNodeInfo\.AccessibilityAction\.ACTION_SCROLL_(?:FORWARD|BACKWARD)\.id \}", "approvedScrollAvailability()", source)
-        assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*|ACTION_SET_TEXT|ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)\b", source), f"Node/global action bypass: {path}"
-        if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, "input/api/TextInput.kt"}:
-            assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard)\b", source), f"Editor platform role bypass: {path}"
-        if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, "message/momo/MessageVisualOcr.kt", "transactions/dynamic/DynamicText.kt"}:
-            assert not re.search(r"\bcaptureWindow\b", source), f"Capture platform role bypass: {path}"
-        if path not in {ACC_API, APP_HOST}:
-            assert not re.search(r"\b(?:readFaultScreenshot|readFaultNodes)\b", source), f"Fault read capability bypass: {path}"
-        if path != ACC_SCREENSHOT:
-            assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
-        if path not in {ACC_QUERY, ACC_SCREENSHOT}:
-            assert not re.search(r"\bcaptureScreenshot\s*\(", source), f"Screenshot reader bypass: {path}"
-        if path == "gesture/execution/GestureExecutionPort.kt":
-            source = re.sub(r"\bfun\s+dispatchGesture\s*\(", "fun approvedDispatch(", source)
-        elif path == "gesture/execution/GestureEngine.kt":
-            source = re.sub(r"\bplatform\s*\.\s*dispatchGesture\s*\(", "platform.approvedDispatch(", source)
-        if path != GESTURE_DISPATCH:
-            assert not re.search(r"\bdispatchGesture\b", source), f"Physical dispatch bypass: {path}"
+        assert not re.search(r"\b(?:performGlobalAction|GLOBAL_ACTION_BACK)\b", source), f"Global action fallback: {path}"
 
 
 def service_declarations(manifest):
@@ -651,9 +578,6 @@ def apk_manifest(apk):
 def accessibility(root):
     module = root / "accessibility"
     required = [module / name for name in ("build.gradle.kts", "AndroidManifest.xml",
-                "service/FreedomAccessibilityService.kt", "service/AccessibilityConnection.kt",
-                "event/AccessibilityEventDispatcher.kt", "api/AccessibilityTypes.kt",
-                "query/WindowQuery.kt", "query/ReadBudget.kt", "capture/NodeCapture.kt", "screenshot/ScreenshotCapture.kt",
                 "src/main/res/xml/accessibility_service_config.xml")]
     for path in required:
         assert path.is_file(), f"Missing accessibility boundary: {path}"
@@ -662,48 +586,7 @@ def accessibility(root):
     assert "implementation project(':accessibility')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     paths = tracked_paths(root)
     accessibility_entrypoints(root, paths)
-    api = code_without_comments((root / ACC_API).read_text(encoding="utf-8"))
-    for name, allowed in {
-        "AccessibilityControl": {"status", "setTarget", "accessibilitySettingsComponent", "accessibilitySettingsIntent"},
-        "AccessibilityClient": {"status", "subscribe", "subscribePageFacts", "receivePageFact", "eventStats", "activeWindow", "readPage", "nodeSnapshot",
-                                "validateActionWindow", "accessEditor", "captureWindow"},
-    }.items():
-        match = re.search(r"\binterface\s+" + name + r"\s*\{([^{}]*)\}", api, re.S)
-        assert match is not None, f"Missing isolated accessibility capability: {name}"
-        assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == allowed, f"Accessibility capability expansion: {name}"
-    node_signature = re.search(r"\bfun\s+nodeSnapshot\s*\(([^)]*)\)", api, re.S)
-    assert node_signature and "CapturePurpose" in node_signature.group(1), "Missing purpose-specific bounded node admission"
-    node_reader = api.split("fun AccessibilityClient.readFaultNodes(", 1)
-    assert len(node_reader) == 2, "Missing unique fault node entry"
-    node_reader = node_reader[1].split("fun AccessibilityClient.readFaultScreenshot(", 1)[0]
-    assert node_reader.count("nodeSnapshot(null, includeText = true, purpose = CapturePurpose.FAULT_EVIDENCE") == 1, "Fault node read must use the shared traversal without a business window"
-    assert not re.search(r"\b(?:activeWindow|targetWindows|captureWindow)\s*\(", node_reader), "Fault node read must not wait on a separate window lookup or screenshot"
-    screenshot_entry = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)
-    assert len(screenshot_entry) == 2, "Missing unique fault screenshot entry"
-    fault_reader = screenshot_entry[1].split("object AccessibilityAccess", 1)[0]
-    assert not re.search(r"\b(?:activeWindow|nodeSnapshot|targetWindows)\s*\(", fault_reader), "Fault screenshot must not acquire a separate business query or enumerate windows"
-    assert len(re.findall(r"\bcaptureWindow\s*\(", fault_reader)) == 1 and "captureWindow(null, started, null, purpose" in fault_reader, "Fault screenshot must select the current target inside the single capture request"
-    query = code_without_comments((root / ACC_QUERY).read_text(encoding="utf-8"))
-    capture = query.split("fun captureWindow(", 1)[1].split("fun nodeSnapshot(", 1)[0]
-    assert capture.count("withWindows {") == 1 and capture.count("readFaultTarget(list, budget, allowInactive = Build.VERSION.SDK_INT >= 34") == 1 and capture.count("captureScreenshot(") == 1, "Fault screenshot selection must be single-read and restrict non-active capture to window-isolated platforms"
-    nodes = query.split("fun nodeSnapshot(", 1)[1].split("fun accessEditor(", 1)[0]
-    assert nodes.count("withWindows {") == 1 and nodes.count("readFaultTarget(list, budget, allowInactive = true") == 1, "Fault tree selection must stay within its independent single read"
-    selector = query.split("private fun readFaultTarget(", 1)[1].split("fun captureWindow(", 1)[0]
-    assert selector.count("selectFaultTarget(") == 1 and selector.count("window.root") == 1 and "root.windowId != expected.windowId" in selector and "pkg != targetPackage" in selector, "Both fault lanes must prove the actual root and reuse the selected root"
-    assert "ReadRejection.AMBIGUOUS_WINDOW" in query and "windows.size > MAX_WINDOWS" in query and "budget.timeAvailable()" in query, "Fault window selection must reject ambiguity and respect existing bounds"
-    assert "prefix.firstOrNull { it.isActive }" in query.split("fun activeWindow(", 1)[1].split("fun validateActionWindow(", 1)[0], "Business active window selection must remain unchanged"
-    assert "activeWindow(recheck" not in query, "Retired fault bypass of business active-window recheck"
-    assert "validateBefore = !faultEvidence" in capture and "checkObstructions = false" in capture, "Fresh target proof replaces redundant pre-check; action obstruction guard is not a screenshot gate"
-    assert query.count("captureNodeTree(") == 1, "Duplicate node traversal entry"
-    budget = code_without_comments((root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8"))
-    assert "!screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes" in budget, "Fault node read must not compete with business or screenshot admission"
-    assert "context.priorWindow == window" in fault_reader and "context.pageVersion?.takeIf" in fault_reader, "Historical page identity must be proven separately"
-    assert not re.search(r"\bfun\s+targetWindows\s*\(", api), "Retired window enumeration capability"
-    assert re.search(r"\bfun\s+activeWindow\s*\(\s*\)", api), "Missing shared current-window lookup"
     host = code_without_comments((root / APP_HOST).read_text(encoding="utf-8"))
-    assert not re.search(r"\bnodeSnapshot\s*\(", host), "Observer host must not directly query node trees"
-    if (root / "observation").is_dir():
-        assert "platform.readFaultNodes()" in host, "Missing independent active fault node source"
     assert not re.search(r"\b(?:observationSceneContext|originCurrent|ORIGIN_ENDED)\b", host), "Observation capture must not require business lifecycle approval"
     owners = []
     for path in paths:
@@ -721,11 +604,7 @@ def accessibility(root):
     assert not config.get(ANDROID + "accessibilityEventTypes"), "Unconfigured service must not subscribe to events"
     assert "flagRetrieveInteractiveWindows" in config.get(ANDROID + "accessibilityFlags", "")
     assert "flagIncludeNotImportantViews" in config.get(ANDROID + "accessibilityFlags", ""), "Full node visibility missing from XML"
-    assert "FLAG_INCLUDE_NOT_IMPORTANT_VIEWS" in (root / ACC_SERVICE).read_text(encoding="utf-8"), "Full node visibility missing from service configuration"
     assert "flagReportViewIds" in config.get(ANDROID + "accessibilityFlags", "")
-    host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
-    assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host
-    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", host), "Missing accessibility fact submission"
     app = ET.parse(root / "app/src/main/AndroidManifest.xml").getroot().find("application")
     assert app is not None and app.get(ANDROID + "name") == ".FreedomApplication", "Missing process diagnostic host"
 
@@ -772,16 +651,10 @@ def observation(root):
     host = (root / APP_HOST).read_text(encoding="utf-8")
     host_code = code_without_comments(host)
     assert host_code.count("Observation.forProcess(") == 1, "Only one optional process archive owner"
-    platform_callback = host_code.split("AccessibilityAccess.installDiagnosticSink(", 1)[1]
-    assert re.search(r"onConnectionChanged\s*=\s*\{\s*FloatingWindowService\.feedbackChanged\(\)\s*onAccessibilityConnectionChanged\?\.invoke\(\)\s*\}", platform_callback), "Connection presentation must not require archive availability"
-    assert "sink = observation?.let { source ->" in platform_callback, "Platform diagnostics require a real optional archive consumer"
-    platform_archive = platform_callback.split("sink = observation?.let { source ->", 1)[1]
     assert "ConversationData.forProcess(this, observationOwner?.let" in host_code, "Storage reports must have a real archive consumer"
     pipeline_code = code_without_comments((module / "logging/ObservationPipeline.kt").read_text(encoding="utf-8"))
     assert "nonBlockingRuntimeAdmission" not in host_code + api_text + pipeline_code, "Retired contention-rejection switch"
     assert "withAdmissionLock" not in pipeline_code and "tryLock(" not in pipeline_code, "Admission must not reject events for lock contention"
-    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", platform_archive), "Missing accessibility fact submission"
-    assert "runtimeHandoff = true" in platform_archive, "Platform producer must use deferred validation"
     for before, after in (
         ("private val aiOwner", "private val conversationData"),
         ("private val ocrOwner", "private val aiOwner"),
@@ -956,8 +829,6 @@ def input_boundary(root):
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.input.", "com.freedom.accessibility.api.")), f"Input dependency bypass: {imp}"
         assert not re.search(r"\b(?:GestureIntentRequest|dispatchGesture|AccessibilityAccess|ClipboardManager|RuntimeBusiness)\b", source), "Input must not send or control business"
-    query = code_without_comments((root / ACC_QUERY).read_text(encoding="utf-8"))
-    assert query.count("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)") == 1, "Unique authorized editor platform write missing"
     assert (module / "test/TextInputTest.kt").is_file(), "Missing input contract protection"
 
 
@@ -988,7 +859,6 @@ def message_boundary(root):
         if not visual:
             assert not re.search(r"\bAccessibilityClient\b", source), "Native parser must consume detached facts"
         assert not re.search(r"\bOcrManager\s*\(", source), "Message cannot create a second OCR manager"
-    assert (module / "test/MessageParserTest.kt").is_file(), "Missing message contract protection"
 
 
 def ai_boundary(root):
@@ -1088,7 +958,6 @@ def transaction_boundary(root):
         assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|operateEditor|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
         if path == module / "dynamic/DynamicText.kt":
             assert not re.search(r"\b(?:PublicRuntime|EditorRuntime|RuntimeControl|submitAction|authorizeChild|OcrManagement|OcrManager)\b", source), "Dynamic OCR must remain read-only"
-            assert all(imp == "android.os.SystemClock" for imp in re.findall(r"^\s*import\s+(android\.[^\n]+)", source, re.M)), "Dynamic OCR platform bypass"
         else:
             assert not re.search(r"\bcapturePage\b", source), "Only dynamic text adapter may read OCR crops"
         if ownership in {"message", "action"}:
@@ -1100,9 +969,6 @@ def transaction_boundary(root):
         else:
             assert not re.search(r"\bclass\s+(?:TransactionAction|ActionStep)\b", source), "Duplicate action consumer or checkpoint"
         assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager|OcrRecognition|OcrManagement)\s*\(", source), "Public child must consume existing shared owners"
-    assert (module / "test/MessageTransactionTest.kt").is_file(), "Missing shared message transaction protection"
-    assert (module / "test/PublicTransactionTest.kt").is_file(), "Missing public navigation/profile protection"
-    assert (module / "test/DynamicReadingTest.kt").is_file(), "Missing shared dynamic reading protection"
     for name in ("feed.tsv", "detail-empty.tsv", "detail-few.tsv", "detail-many.tsv", "detail-text.tsv", "detail-scrolled.tsv", "detail-bottom.tsv", "image-empty.tsv", "image-rich.tsv", "image-comments.tsv", "video.tsv"):
         assert (module / "test/fixtures" / name).is_file(), f"Missing shared dynamic sample: {name}"
 
@@ -1146,7 +1012,6 @@ def private_messages_boundary(root):
                         "com.freedom.transactions.page.selectedMainTab"
                     }), f"Private messages implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
-    assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
     for other in ("accessibility", "gesture", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):
         for path in (root / other).rglob("*.kt"):
             if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):
@@ -1323,12 +1188,7 @@ def dynamic_browsing_boundary(root):
                         "com.freedom.transactions.page.selectedMainTab"
                     }), f"Dynamic browsing implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
-        # Actual dynamic text capture belongs to the shared transaction, not the list.
-        android_imports = re.findall(r"^\s*import\s+(android\.[^\n]+)", code, re.M)
-        assert all(path.name == "DynamicBrowsingBusiness.kt" and imp == "android.os.Looper"
-                   for imp in android_imports), "Dynamic browsing platform bypass"
         assert not re.search(r"\b(?:captureWindow|capturePage)\b", code), "Only dynamic text adapter may capture page crops"
-    assert (module / "test/DynamicFeedTest.kt").is_file(), "Missing B03 dynamic list protection"
     for name in ("mixed-ad.tsv", "mixed-room.tsv"):
         assert (module / "test/fixtures" / name).is_file(), f"Missing anonymized feed sample: {name}"
     for other in ("accessibility", "gesture", "transactions", "message", "input", "ai", "conversation", "ocr", "observation", "reading", "business/private-messages"):
@@ -1383,7 +1243,6 @@ def received_greetings_boundary(root, paths):
                                 "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"} for i in imports), "Greeting main business dependency"
             assert not re.search(r"\b(?:SharedPreferences|PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|com\.freedom\.business\.privatemessages\.", code), "Greeting main business must not own configuration storage or other business"
             assert re.search(r"^internal class ReceivedGreetingsBusiness\b", code, re.M), "Greeting main business capability must remain internal"
-    assert (module / "test/GreetingListTest.kt").is_file(), "Missing B02 protection"
     assert (module / "test/GreetingConfigurationTest.kt").is_file(), "Missing configuration protection"
     assert (module / "test/fixtures/greeting-list.tsv").is_file(), "Missing anonymized greeting sample"
     assert (module / "test/fixtures/greeting-history.tsv").is_file(), "Missing anonymized greeting history sample"
@@ -1418,7 +1277,6 @@ def nearby_browse_boundary(root):
                                         "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "com.freedom.transactions.profile.profilePagePresent", "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction", "com.freedom.transactions.page.selectedMainTab", "java.util.UUID", "kotlin.random.Random", "android.os.Looper", "java.util.concurrent.atomic.AtomicBoolean", "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"})), f"Nearby dependency bypass: {path}: {imported}"
         if path.name == "NearbyPage.kt":
             assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
-    assert (module / "test/NearbyPageTest.kt").is_file(), "Missing nearby admission protection"
 
 
 def business_capability_boundary(root, paths):

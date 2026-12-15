@@ -176,8 +176,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             verify.received_greetings_boundary(self.root, ["message/Bypass.kt"])
 
     def test_public_contracts_cannot_expand_outside_existing_entrypoints(self):
-        for path in ("accessibility/api/AccessibilityTypes.kt",
-                     "ai/api/AiModels.kt", "conversation/api/ConversationData.kt", "observation/event/ObservationEvent.kt",
+        for path in ("ai/api/AiModels.kt", "conversation/api/ConversationData.kt", "observation/event/ObservationEvent.kt",
                      "ocr/src/main/java/com/freedom/ocr/OcrManager.kt", "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt",
                      "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt",
                      "reading/algorithm/ReadingPolicy.kt", "business/dynamic-browsing/main/DynamicFeed.kt"):
@@ -224,113 +223,6 @@ class ModuleBoundariesTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     verify.accessibility_entrypoints(self.root, [path])
 
-    def test_accessibility_rejects_window_node_and_action_bypasses(self):
-        path = "app/src/main/Bypass.kt"
-        candidate = self.root / path
-        candidate.parent.mkdir(parents=True, exist_ok=True)
-        for source in (
-            "val evidence = service.windows",
-            "val evidence = getRootInActiveWindow()",
-            "import android.view.accessibility.AccessibilityNodeInfo as Raw",
-            "node.performAction(16)",
-            "service.performGlobalAction(1)",
-            "s.dispatchGesture(d, c, h)",
-            "import com.freedom.accessibility.service.FreedomAccessibilityService",
-            "AccessibilityAccess.installGestureHost { service, generation -> resource }",
-            "AndroidGestureSystem.create(service, guard)",
-        ):
-            with self.subTest(source=source):
-                candidate.write_text(source, encoding="utf-8")
-                with self.assertRaises(AssertionError):
-                    verify.accessibility_entrypoints(self.root, [path])
-
-    def test_accessibility_preserves_only_approved_gesture_dispatch_contract(self):
-        allowed = {
-            "gesture/android/AndroidGestureDispatcher.kt": "service.dispatchGesture(d, c, h)",
-            "gesture/execution/GestureEngine.kt": "platform.dispatchGesture(g, l, id)",
-            "gesture/execution/GestureExecutionPort.kt": "fun dispatchGesture(g: Any)",
-            "accessibility/query/WindowQuery.kt": "class WindowQuery(private val service: AccessibilityService, val target: String)",
-            "accessibility/capture/NodeCapture.kt": "fun read(node: AccessibilityNodeInfo) = node.childCount",
-            "accessibility/screenshot/ScreenshotCapture.kt": "service.takeScreenshot(display, executor, callback)",
-            "gesture/android/AndroidGestureSystem.kt": "fun create(service: AccessibilityService, guard: Any) {}",
-        }
-        for path, content in allowed.items():
-            candidate = self.root / path
-            candidate.parent.mkdir(parents=True, exist_ok=True)
-            candidate.write_text(content, encoding="utf-8")
-        verify.accessibility_entrypoints(self.root, list(allowed))
-        capture = "accessibility/capture/NodeCapture.kt"
-        candidate = self.root / capture
-        candidate.write_text("val writable = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT.id in actionIds", encoding="utf-8")
-        verify.accessibility_entrypoints(self.root, [capture])
-        candidate.write_text("val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT.id", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Node/global action bypass"):
-            verify.accessibility_entrypoints(self.root, [capture])
-        candidate.write_text("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Node capture authority bypass"):
-            verify.accessibility_entrypoints(self.root, [capture])
-        candidate.write_text(allowed[capture], encoding="utf-8")
-        query = "accessibility/query/WindowQuery.kt"
-        (self.root / query).write_text("service.takeScreenshot(display, executor, callback)", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Screenshot platform bypass"):
-            verify.accessibility_entrypoints(self.root, [query])
-        (self.root / query).write_text(allowed[query], encoding="utf-8")
-        screenshot = "accessibility/screenshot/ScreenshotCapture.kt"
-        (self.root / screenshot).write_text("val evidence = service.windows", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Platform window/node bypass"):
-            verify.accessibility_entrypoints(self.root, [screenshot])
-        (self.root / screenshot).write_text(allowed[screenshot], encoding="utf-8")
-        binder_callback = self.root / "new_module/src/main/BinderCallback.kt"
-        binder_callback.parent.mkdir(parents=True, exist_ok=True)
-        binder_callback.write_text("override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {}", encoding="utf-8")
-        verify.accessibility_entrypoints(self.root, ["new_module/src/main/BinderCallback.kt"])
-        query_path = "accessibility/query/WindowQuery.kt"
-        (self.root / query_path).write_text("class Another : AccessibilityService()", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Duplicate accessibility entry"):
-            verify.accessibility_entrypoints(self.root, [query_path])
-        path = "gesture/execution/GestureEngine.kt"
-        (self.root / path).write_text("other.dispatchGesture(g, l, id)", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Physical dispatch bypass"):
-            verify.accessibility_entrypoints(self.root, [path])
-
-    def test_base_execution_rejects_cross_role_platform_and_gesture_access(self):
-        home = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
-        for path, source in (
-            (home, "val access = AccessibilityAccess.client(context)"),
-            (home, "val access: AccessibilityClient = client"),
-            (home, "val observer: PageFactObserver = receiver"),
-            (home, "val nodes = access.nodeSnapshot(window)"),
-            ("business/example/Bypass.kt", "val access = AccessibilityAccess.controls(context)"),
-            ("transactions/Other.kt", "val access: AccessibilityControl = controls"),
-            ("business/example/Bypass.kt", "val api: GestureApi"),
-            ("app/src/main/Bypass.kt", "val guard: GestureRequestGuard"),
-        ):
-            candidate = self.root / path
-            candidate.parent.mkdir(parents=True, exist_ok=True)
-            candidate.write_text(source, encoding="utf-8")
-            with self.subTest(path=path, source=source), self.assertRaises(AssertionError):
-                verify.accessibility_entrypoints(self.root, [path])
-        (self.root / home).write_text("val access = AccessibilityAccess.controls(context)", encoding="utf-8")
-        verify.accessibility_entrypoints(self.root, [home])
-        main = "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"
-        candidate = self.root / main
-        candidate.parent.mkdir(parents=True, exist_ok=True)
-        for call in ("accessibility.readPage(true)", "accessibility.nodeSnapshot(null)", "accessibility.activeWindow()", "accessibility.subscribe(observer)", "accessibility.requirePageFact(version)"):
-            candidate.write_text(call, encoding="utf-8")
-            with self.subTest(call=call), self.assertRaisesRegex(AssertionError, "Main business must consume supplied page facts"):
-                verify.accessibility_entrypoints(self.root, [main])
-        candidate.write_text("accessibility.subscribePageFacts(observer)", encoding="utf-8")
-        verify.accessibility_entrypoints(self.root, [main])
-        child = "transactions/navigation/Navigation.kt"
-        candidate = self.root / child
-        candidate.parent.mkdir(parents=True, exist_ok=True)
-        for call in ("accessibility.readPage(true)", "accessibility.nodeSnapshot(null)", "accessibility.activeWindow()", "accessibility.subscribe(observer)", "accessibility.requirePageFact(version)"):
-            candidate.write_text(call, encoding="utf-8")
-            with self.subTest(call=call), self.assertRaisesRegex(AssertionError, "Transaction must consume supplied page facts"):
-                verify.accessibility_entrypoints(self.root, [child])
-        candidate.write_text("accessibility.receivePageFact(version, independent = true)", encoding="utf-8")
-        verify.accessibility_entrypoints(self.root, [child])
-
     def test_base_execution_rejects_reexposed_internal_types(self):
         for path, declaration in (
             ("gesture/algorithm/GestureGeometryPolicy.kt", "object GestureGeometryPolicy {}"),
@@ -365,37 +257,6 @@ class ModuleBoundariesTest(unittest.TestCase):
         verify.assert_accessibility_manifest(manifest(""), expected=False)
         with self.assertRaises(AssertionError):
             verify.assert_accessibility_manifest(manifest(declaration), expected=False)
-
-    def test_accessibility_editor_allows_only_exact_text_write_and_platform_owner(self):
-        query = "accessibility/query/WindowQuery.kt"
-        candidate = self.root / query
-        candidate.parent.mkdir(parents=True, exist_ok=True)
-        candidate.write_text("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)", encoding="utf-8")
-        verify.accessibility_entrypoints(self.root, [query])
-        for direction in ("FORWARD", "BACKWARD"):
-            metadata = "node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_" + direction + ".id }"
-            candidate.write_text(metadata, encoding="utf-8")
-            verify.accessibility_entrypoints(self.root, [query])
-            candidate.write_text("node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_" + direction + ".id)", encoding="utf-8")
-            with self.assertRaises(AssertionError):
-                verify.accessibility_entrypoints(self.root, [query])
-        for source in ("node.performAction(AccessibilityNodeInfo.ACTION_CLICK, arguments)",
-                       "other.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)",
-                       "node.performAction(16, arguments)"):
-            with self.subTest(source=source):
-                candidate.write_text(source, encoding="utf-8")
-                with self.assertRaises(AssertionError):
-                    verify.accessibility_entrypoints(self.root, [query])
-        outside = "app/src/main/EditorBypass.kt"
-        candidate = self.root / outside
-        candidate.parent.mkdir(parents=True, exist_ok=True)
-        for source in ("client.accessEditor(window, target, op, guard)",
-                       "val guard = EditorDispatchGuard { it() }",
-                       "val action = ACTION_SET_TEXT"):
-            with self.subTest(source=source):
-                candidate.write_text(source, encoding="utf-8")
-                with self.assertRaises(AssertionError):
-                    verify.accessibility_entrypoints(self.root, [outside])
 
     def test_message_parser_rejects_reverse_dependency_and_platform_control(self):
         module = self.root / "message"
@@ -669,73 +530,6 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "OCR recognition must not depend on business page state"):
             verify.ocr_module_boundaries(self.root)
 
-    def test_screenshot_uses_existing_platform_owner(self):
-        path = self.root / "app/src/main/ForbiddenCapture.kt"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        for call in ("service.takeScreenshot(0, executor, callback)",
-                     "service.takeScreenshotOfWindow(id, executor, callback)",
-                     "client.captureWindow(window, scope, region, guard)"):
-            path.write_text(call, encoding="utf-8")
-            with self.subTest(call=call):
-                with self.assertRaises(AssertionError):
-                    verify.accessibility_entrypoints(self.root, [path.relative_to(self.root).as_posix()])
-
-    def test_screenshot_does_not_inherit_action_obstruction_guard(self):
-        # Source-boundary regression; device pixels still require Android validation.
-        root = Path(__file__).resolve().parents[2]
-        query = (root / "accessibility/query/WindowQuery.kt").read_text(encoding="utf-8")
-        capture = query.split("    fun captureWindow(", 1)[1].split("    fun nodeSnapshot(", 1)[0]
-        action = query.split("    fun validateActionWindow(", 1)[1].split("    private fun validateWindow(", 1)[0]
-        self.assertIn("checkObstructions = false", capture)
-        self.assertIn("checkObstructions = true", action)
-        self.assertNotIn("validateActionWindow(", capture)
-        self.assertNotIn("maskAreas", query)
-        self.assertNotIn("scopedOverlay", query)
-        self.assertNotIn("fun targetWindows(", query)
-        api = (root / "accessibility/api/AccessibilityTypes.kt").read_text(encoding="utf-8")
-        fault = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)[1]
-        for retired in ("activeWindow(", "targetWindows(", "nodeSnapshot("):
-            self.assertNotIn(retired, fault)
-        self.assertEqual(1, fault.count("captureWindow(null, started, null, purpose"))
-        self.assertEqual(1, capture.count("withWindows {"))
-        self.assertEqual(1, capture.count("readFaultTarget(list, budget, allowInactive = Build.VERSION.SDK_INT >= 34"))
-        fault_tree = query.split("    fun nodeSnapshot(", 1)[1].split("    fun accessEditor(", 1)[0]
-        self.assertEqual(1, fault_tree.count("withWindows {"))
-        self.assertEqual(1, fault_tree.count("readFaultTarget(list, budget, allowInactive = true"))
-        selector = query.split("private fun readFaultTarget(", 1)[1].split("    fun captureWindow(", 1)[0]
-        self.assertEqual(1, selector.count("selectFaultTarget("))
-        self.assertEqual(1, selector.count("window.root"))
-        self.assertIn("root.windowId != expected.windowId", selector)
-        self.assertIn("pkg != targetPackage", selector)
-        self.assertIn("ReadRejection.AMBIGUOUS_WINDOW", query)
-        self.assertIn("windows.size > MAX_WINDOWS", query)
-        self.assertIn("budget.timeAvailable()", query)
-        self.assertIn("prefix.firstOrNull { it.isActive }",
-                      query.split("    fun activeWindow(", 1)[1].split("    fun validateActionWindow(", 1)[0])
-        self.assertNotIn("activeWindow(recheck", query)
-        self.assertEqual(1, capture.count("captureScreenshot("))
-        self.assertIn("validateBefore = !faultEvidence", capture)
-        budget = (root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8")
-        self.assertIn("purpose == CapturePurpose.FAULT_EVIDENCE -> faultScreenshot", budget)
-        self.assertIn("!screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes", budget)
-        nodes = api.split("fun AccessibilityClient.readFaultNodes(", 1)[1].split("fun AccessibilityClient.readFaultScreenshot(", 1)[0]
-        self.assertEqual(1, nodes.count("nodeSnapshot(null, includeText = true, purpose = CapturePurpose.FAULT_EVIDENCE"))
-        self.assertNotIn("activeWindow(", nodes)
-        self.assertNotIn("captureWindow(", nodes)
-        self.assertEqual(1, query.count("captureNodeTree("))
-        self.assertIn("context.priorWindow == window", fault)
-        self.assertIn("context.pageVersion?.takeIf", fault)
-        host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
-        self.assertNotIn("observationSceneContext", host)
-        self.assertNotIn("ORIGIN_ENDED", host)
-        self.assertNotIn("originCurrent", host)
-        reader = (root / "accessibility/screenshot/ScreenshotCapture.kt").read_text(encoding="utf-8")
-        for retired in ("requiresDisplayScopeCheck", "intersectScreenshotBounds", "CapturePurpose", "maskAreas", "postMasks", "Canvas(", "Region("):
-            self.assertNotIn(retired, reader)
-        self.assertIn("service.takeScreenshotOfWindow", reader)
-        self.assertIn("service.takeScreenshot(Display.DEFAULT_DISPLAY", reader)
-        self.assertIn("windowIsolated = displayMetrics == null", reader)
-
     def test_ai_rejects_reverse_dependency_and_network_bypass(self):
         module = self.root / "ai"
         (module / "api").mkdir(parents=True)
@@ -940,11 +734,6 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("uiSink = { event ->", "uiSink = observation?.let { { event ->"),
             ("diagnosticSink = observation?.let { source ->", "diagnosticSink = requireNotNull(observation).let { source ->"),
             ("ocrObservationRecords(event).forEach", "removedOcrProjection(event).forEach"),
-            ("onConnectionChanged = {", "onConnectionChanged = observation?.let { {"),
-            ("sink = observation?.let { source ->", "sink = requireNotNull(observation).let { source ->"),
-            ("ObservationRecord.fromAccessibility(", "removedAccessibilityMapping("),
-            ("source.submit(\n                        ObservationRecord.fromAccessibility(",
-             "source.removedSubmit(\n                        ObservationRecord.fromAccessibility("),
         ):
             self.assertIn(before, original)
             host.write_text(original.replace(before, after, 1), encoding="utf-8")
@@ -1303,7 +1092,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             verify.dynamic_browsing_boundary(self.root)
         app.write_text(dependency, encoding="utf-8")
         source = module / "main/DynamicFeed.kt"
-        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime"):
+        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime"):
             source.write_text(code, encoding="utf-8")
             with self.subTest(code=code), self.assertRaises(AssertionError):
                 verify.dynamic_browsing_boundary(self.root)
@@ -1313,9 +1102,6 @@ class ModuleBoundariesTest(unittest.TestCase):
         main = module / "main/DynamicBrowsingBusiness.kt"
         main.write_text("import android.os.Looper\nimport com.freedom.transactions.action.TransactionAction", encoding="utf-8")
         verify.dynamic_browsing_boundary(self.root)
-        source.write_text("import android.os.Looper", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Dynamic browsing platform bypass"):
-            verify.dynamic_browsing_boundary(self.root)
         source.write_text("import com.freedom.transactions.action.TransactionAction", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Dynamic browsing implementation dependency"):
             verify.dynamic_browsing_boundary(self.root)

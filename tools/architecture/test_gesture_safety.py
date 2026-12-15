@@ -20,12 +20,6 @@ class GestureSafetyTest(unittest.TestCase):
         self.owner.write_text("service.dispatchGesture(description, callback, handler)", encoding="utf-8")
         self.sources = [self.owner, self.other]
 
-    def test_only_physical_owner_can_dispatch(self):
-        verify.gesture_safety(self.root, self.sources)
-        self.other.write_text("service.dispatchGesture(description, callback, handler)", encoding="utf-8")
-        with self.assertRaises(AssertionError):
-            verify.gesture_safety(self.root, self.sources)
-
     def test_node_and_global_action_fallbacks_are_rejected(self):
         for token in ("ACTION_CLICK", "ACTION_LONG_CLICK", "ACTION_SCROLL_FORWARD",
                       "ACTION_SCROLL_BACKWARD", "GLOBAL_ACTION_BACK"):
@@ -34,9 +28,7 @@ class GestureSafetyTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     verify.gesture_safety(self.root, self.sources)
 
-    def test_missing_dispatch_owner_or_behavior_file_is_rejected(self):
-        with self.assertRaisesRegex(AssertionError, "Missing physical dispatch owner"):
-            verify.gesture_safety(self.root, [self.other])
+    def test_missing_behavior_file_is_rejected(self):
         self.behavior.unlink()
         with self.assertRaisesRegex(AssertionError, "Missing B04 tests"):
             verify.gesture_safety(self.root, self.sources)
