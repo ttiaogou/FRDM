@@ -281,7 +281,7 @@ class DynamicReadingTest {
         h.partialDetail = true
         h.advance()
         h.advance()
-        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(h.requests.size == 2 && h.requests.all { it.intent is GestureIntent.Tap })
 
         // Missing index is not a missing page. Before content preparation it
@@ -301,7 +301,7 @@ class DynamicReadingTest {
         imageVisit.modifyDetail = { missingIndex.nodes }
         imageVisit.partialDetail = true
         imageVisit.advance()
-        check(imageVisit.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(imageVisit.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(imageVisit.requests.size == 2 && imageVisit.requests.all { it.intent is GestureIntent.Tap })
     }
 
@@ -485,7 +485,7 @@ class DynamicReadingTest {
         val video = DetailHarness("video")
         video.advance()
         video.advance()
-        check(video.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(video.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(video.requests.size == 2 && video.requests.all { it.intent is GestureIntent.Tap })
         // The entered detail sample is classified once in execute and once in
         // return preparation. Rechecking its side and locating close must not
@@ -502,7 +502,7 @@ class DynamicReadingTest {
         drain()
         undrained.holdDrain = false
         undrained.advance()
-        check(undrained.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(undrained.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         val before = undrained.requests.size
         undrained.advance()
         check(undrained.requests.size == before)
@@ -511,12 +511,12 @@ class DynamicReadingTest {
         normal.advance()
         normal.now += 20_000
         normal.advance()
-        check(normal.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(normal.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(normal.requests.size == 2 && normal.requests.all { it.intent is GestureIntent.Tap })
         val cancelled = DetailHarness("video")
         cancelled.active = false
         cancelled.advance()
-        check(cancelled.requests.isEmpty() && cancelled.outcome == DetailResult(DetailResult.Status.CANCELLED, false, "STOPPED"))
+        check(cancelled.requests.isEmpty() && cancelled.outcome == DetailResult(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED"))
     }
 
     @Test fun richImageOpensCommentOnceAndReturnsDirectlyFromOverlay() {
@@ -528,14 +528,14 @@ class DynamicReadingTest {
         rich.advance()
         rich.now += 20_000
         rich.advance()
-        check(rich.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(rich.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(rich.requests.size == 3 && rich.requests.all { it.intent is GestureIntent.Tap })
         val noComments = DetailHarness("image-empty")
         noComments.advance()
         noComments.advance()
         noComments.now += 60_000
         noComments.advance()
-        check(noComments.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(noComments.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(noComments.requests.size == 2)
     }
 
@@ -555,8 +555,8 @@ class DynamicReadingTest {
             h.advance()
             check(h.requests.size == 3 && h.requests.all { it.intent is GestureIntent.Tap })
             check(h.outcome == if (status == GestureStatus.COMPLETED)
-                DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS")
-            else DetailResult(DetailResult.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
+                DetailResult(DynamicDetailTransaction.Result.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS")
+            else DetailResult(DynamicDetailTransaction.Result.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
             check(h.confirmedFaults == if (status == GestureStatus.COMPLETED)
                 listOf("DYNAMIC_COMMENT_ENTRY_NO_PROGRESS") else emptyList<String>())
         }
@@ -579,7 +579,7 @@ class DynamicReadingTest {
         h.now += 600L
         h.advance()
         check(h.requests.size == 3 && h.outcome ==
-            DetailResult(DetailResult.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
+            DetailResult(DynamicDetailTransaction.Result.Status.UNKNOWN, true, "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"))
         check(h.confirmedFaults.isEmpty())
     }
 
@@ -596,7 +596,7 @@ class DynamicReadingTest {
         } }
         h.advance()
         check(h.requests.size == 3 && h.requests.all { it.intent is GestureIntent.Tap })
-        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"))
         check(h.confirmedFaults.isEmpty())
     }
 
@@ -616,7 +616,7 @@ class DynamicReadingTest {
         h.advance()
         h.now += 20_000
         h.advance()
-        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(h.faults.all { it == "DYNAMIC_CAPTURE_UNAVAILABLE" })
     }
 
@@ -673,7 +673,7 @@ class DynamicReadingTest {
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 2)
-        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_HORIZONTAL_NO_PROGRESS"))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.FAILED, true, "DYNAMIC_HORIZONTAL_NO_PROGRESS"))
     }
 
     @Test fun expiredUnconfirmedHorizontalResultIsNotSuccessOrConfirmedFault() {
@@ -684,7 +684,7 @@ class DynamicReadingTest {
         h.advance()
         check(h.swipes().size == 1)
         check(h.confirmedFaults.isEmpty())
-        check(h.outcome == DetailResult(DetailResult.Status.UNKNOWN, true,
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.UNKNOWN, true,
             "DYNAMIC_HORIZONTAL_RESULT_UNCONFIRMED"))
     }
 
@@ -702,7 +702,7 @@ class DynamicReadingTest {
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 1 && h.confirmedFaults.isEmpty())
-        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
     }
 
     @Test fun imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary() {
@@ -727,7 +727,7 @@ class DynamicReadingTest {
             }
             check(h.swipes().size == 1)
             check(h.confirmedFaults.isEmpty())
-            check(h.outcome == DetailResult(DetailResult.Status.UNKNOWN, true, "DYNAMIC_HORIZONTAL_RESULT_UNCONFIRMED"))
+            check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.UNKNOWN, true, "DYNAMIC_HORIZONTAL_RESULT_UNCONFIRMED"))
         }
     }
 
@@ -740,13 +740,13 @@ class DynamicReadingTest {
         recovering.advance()
         check(recovering.requests.size == 1 && recovering.outcome == null && reads >= 2)
         recovering.advance()
-        check(recovering.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(recovering.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
 
         val h = DetailHarness("video")
         h.targetRegions = null
         h.advance()
         check(h.requests.isEmpty())
-        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_CHANGED"))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_CHANGED"))
     }
 
     @Test fun persistentDetailEntryAbsenceReturnsOnlyConfirmedParent() {
@@ -754,7 +754,7 @@ class DynamicReadingTest {
         unavailable.targetRegions = emptyList()
         unavailable.advance()
         check(unavailable.requests.isEmpty())
-        check(unavailable.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"))
+        check(unavailable.outcome == DetailResult(DynamicDetailTransaction.Result.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"))
         check(unavailable.reads == 2L) // Initial parent and independent recheck, no duplicate return pair.
         check(unavailable.confirmedFaults.isEmpty())
 
@@ -766,7 +766,7 @@ class DynamicReadingTest {
         unknown.active = false
         unknown.foreignPage = false
         unknown.advance()
-        check(unknown.outcome == DetailResult(DetailResult.Status.CANCELLED, false, "STOPPED") && unknown.requests.isEmpty())
+        check(unknown.outcome == DetailResult(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED") && unknown.requests.isEmpty())
 
         val unresolved = DetailHarness("video")
         unresolved.entryArrives = false
@@ -782,7 +782,7 @@ class DynamicReadingTest {
         unresolved.now += 600L
         unresolved.advance()
         check(unresolved.requests.size == 1)
-        check(unresolved.outcome == DetailResult(DetailResult.Status.FAILED, true,
+        check(unresolved.outcome == DetailResult(DynamicDetailTransaction.Result.Status.FAILED, true,
             "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"))
     }
 
@@ -795,7 +795,7 @@ class DynamicReadingTest {
         h.now += 600L
         h.advance()
         check(h.requests.size == 1)
-        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_ENTRY_COMPLETED_NO_PROGRESS"))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.FAILED, true, "DYNAMIC_ENTRY_COMPLETED_NO_PROGRESS"))
         check("DYNAMIC_ENTRY_NO_PROGRESS" in h.faults)
     }
 
@@ -809,7 +809,7 @@ class DynamicReadingTest {
         h.now += 600L
         h.advance()
         check(h.requests.size == 1)
-        check(h.outcome == DetailResult(DetailResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"))
         check(h.confirmedFaults.isEmpty())
     }
 
@@ -844,7 +844,7 @@ class DynamicReadingTest {
         h.runAuxiliary()
         check(h.captureCalls > 0 && h.now > 60_000L)
         h.advance()
-        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(h.requests.size == 2)
     }
 
@@ -873,7 +873,7 @@ class DynamicReadingTest {
         check(h.outcome == null && h.requests.size == 1)
         h.now += 10_000L
         h.advance()
-        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(h.requests.size == 2)
         h.runAuxiliary()
         check(h.captureCalls == 0 && h.requests.size == 2)
@@ -900,7 +900,7 @@ class DynamicReadingTest {
         h.now += 10_000L
         h.advance()
         check(h.captureCalls == prepared && h.queuedAuxiliary == null)
-        check(h.outcome == DetailResult(DetailResult.Status.COMPLETED, true))
+        check(h.outcome == DetailResult(DynamicDetailTransaction.Result.Status.COMPLETED, true))
         check(h.requests.size == 2)
     }
 

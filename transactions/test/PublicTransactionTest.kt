@@ -143,20 +143,20 @@ class PublicTransactionTest {
 
     @Test fun capturedProfileIdentityAndDynamicCompletionRemainIndependent() {
         val captured = ProfileResult(ProfileOutcome.CAPTURED, "12345678")
-        assertEquals(ChildResult.Status.COMPLETED, captured.completion().status)
-        for (status in listOf(ChildResult.Status.FAILED, ChildResult.Status.CANCELLED, ChildResult.Status.UNKNOWN)) {
-            val dynamic = ChildResult(status, true, "DYNAMIC_RESULT")
+        assertEquals(ProfileVisitTransaction.Status.COMPLETED, captured.completion().status)
+        for (status in listOf(ProfileVisitTransaction.Status.FAILED, ProfileVisitTransaction.Status.CANCELLED, ProfileVisitTransaction.Status.UNKNOWN)) {
+            val dynamic = ProfileVisitTransaction.VisitResult(status, true, "DYNAMIC_RESULT")
             val result = ProfileResult(ProfileOutcome.CAPTURED, "12345678", dynamicResult = dynamic)
             assertEquals(ProfileOutcome.CAPTURED, result.outcome)
             assertEquals("12345678", result.contactId)
             assertSame(dynamic, result.dynamicResult)
-            assertEquals(ChildResult.Status.FAILED, result.completion().status)
+            assertEquals(ProfileVisitTransaction.Status.FAILED, result.completion().status)
             assertEquals("PROFILE_DYNAMICS_" + status.name, result.completion().reason)
         }
         val success = ProfileResult(ProfileOutcome.CAPTURED, "12345678",
-            dynamicResult = ChildResult(ChildResult.Status.COMPLETED, true))
-        assertEquals(ChildResult.Status.COMPLETED, success.completion().status)
-        assertEquals(ChildResult.Status.FAILED, ProfileResult(ProfileOutcome.CONFLICT).completion().status)
+            dynamicResult = ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true))
+        assertEquals(ProfileVisitTransaction.Status.COMPLETED, success.completion().status)
+        assertEquals(ProfileVisitTransaction.Status.FAILED, ProfileResult(ProfileOutcome.CONFLICT).completion().status)
     }
 
     @Test fun profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions() {

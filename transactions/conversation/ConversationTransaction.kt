@@ -245,7 +245,6 @@ internal class ConversationTransactionImpl(
     @Volatile private var originalAnchors: Set<String>? = null
     @Volatile private var chatWindow: Int? = null
     private var profile: ProfileTransaction? = null
-    private var profileAuth: ChildAuthorization? = null
     private var contactId: String? = selected.matchedContactId
     private var message: MessageTransaction? = null
     private var messageResult: MessageResult? = null
@@ -273,25 +272,18 @@ internal class ConversationTransactionImpl(
         source: (PageSnapshot) -> Boolean,
         avatar: (PageSnapshot) -> ScreenBounds?
     ): ConversationResult? {
-        if (final == null && (contactId == null || profileAuth != null)) {
+        if (final == null && (contactId == null || profile != null)) {
             if (profile == null) {
-                val page = nav.readExistingOrFresh({ active(auth) }, accept = source) ?: return retry("SOURCE_NOT_CONFIRMED")
+                nav.readExistingOrFresh({ active(auth) }, accept = source) ?: return retry("SOURCE_NOT_CONFIRMED")
                 val child = ProfileTransaction(
-                    runtime, accessibility, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail
+                    accessibility, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail
                 )
-                val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
-                    contactId = child.resultFor(owner)
-                        ?.takeIf { it.outcome == ProfileOutcome.CAPTURED }
-                        ?.contactId
-                } ?: return retry("PROFILE_AUTHORIZATION_PENDING")
                 profile = child
-                profileAuth = granted
             }
             val child = checkNotNull(profile)
-            val owner = checkNotNull(profileAuth)
-            val result = child.execute(owner)
+            val result = child.execute { active(auth) }
             if (!result.returnedToParent || !active(auth)) return retry("PROFILE_" + result.outcome.name)
-            profileAuth = null
+            contactId = result.takeIf { it.outcome == ProfileOutcome.CAPTURED }?.contactId
             profile = null
             val captured = contactId
             if (captured == null) {
@@ -394,7 +386,7 @@ internal class ConversationTransactionImpl(
             if (authorization != null && authorization !== auth)
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_CHANGED")
             authorization = auth
-            if (profileAuth == null && message == null && followUpChild == null && !active(auth))
+            if (profile == null && message == null && followUpChild == null && !active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
             if (selected.captureListAvatar) {
                 captureIdentity(auth, selected.sourceMatches, selected::avatarBounds)?.let { return it }
