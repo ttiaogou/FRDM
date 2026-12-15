@@ -3002,7 +3002,7 @@ class ObservationTest {
         }
     }
 
-    @Test fun waitDurationFollowsLeafAndIgnoresRepeatedDriverCalls() {
+    @Test fun independentSourceWaitDurationIgnoresRepeatedStarts() {
         val root = Files.createTempDirectory("obs-leaf-watch").toFile()
         val elapsed = AtomicLong(0)
         val clock = object : ObservationPipeline.Clock {
@@ -3015,7 +3015,7 @@ class ObservationTest {
                     transactionId = "parent-1")
                 val child = scope.copy(transactionId = "child-1")
                 fun fact(type: String, owner: ObservationCorrelation, fields: Map<String, String> = emptyMap()) {
-                    assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                    assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "transactions.action",
                         type, ObservationResult.SUCCESS, correlation = owner, attributes = fields,
                         nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
                 }
@@ -3027,41 +3027,49 @@ class ObservationTest {
                 fun end(owner: ObservationCorrelation) = fact("WAIT_ENDED", owner, mapOf(
                     "wait_phase" to "ENDED", "wait_end_reason" to "RESULT_RECEIVED"))
                 fun lastMetric() = pipeline.recent(0, 256).last().metric
+                fun round(owner: ObservationCorrelation, phase: ObservationCyclePhase) {
+                    val result = if (phase == ObservationCyclePhase.ABORT) ObservationResult.CANCELLED
+                        else ObservationResult.SUCCESS
+                    val event = when (phase) {
+                        ObservationCyclePhase.START -> "ROUND_STARTED"
+                        ObservationCyclePhase.ABORT -> "ROUND_ABORTED"
+                        else -> "ROUND_COMPLETE"
+                    }
+                    assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO,
+                        "business.private-messages", event, result, correlation = owner,
+                        cycle = ObservationCycle("private-messages", checkNotNull(owner.taskId), phase),
+                        nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+                }
                 val parentWait = scope.copy(requestId = "parent-wait")
                 val childWait = child.copy(requestId = "child-wait")
-                fact("ADMISSION", scope)
+                round(scope, ObservationCyclePhase.START)
                 start(parentWait)
                 tick(6000)
-                fact("CHILD_AUTHORIZED", child, mapOf("parent_transaction_id" to "parent-1"))
                 start(childWait)
                 tick(5000)
-                fact("EXECUTION_STARTED", child.copy(requestId = "call-1"))
-                fact("EXECUTION_ENDED", child.copy(requestId = "call-1"))
-                fact("PAGE_AVAILABLE", child)
                 start(parentWait)
                 end(parentWait)
-                assertNull(lastMetric())
+                assertEquals(ObservationMetric("observed_operation_duration", 11000.0, "ms"), lastMetric())
                 tick(35000)
                 end(childWait)
                 assertEquals(ObservationMetric("observed_operation_duration", 40000.0, "ms"), lastMetric())
-                fact("CHILD_RESULT_CONSUMED", child, mapOf("parent_transaction_id" to "parent-1"))
                 end(childWait)
                 assertNull(lastMetric())
                 start(parentWait)
                 tick(1000)
                 end(parentWait)
                 assertEquals(ObservationMetric("observed_operation_duration", 1000.0, "ms"), lastMetric())
-                fact("OWNERSHIP_RELEASED", scope)
+                round(scope, ObservationCyclePhase.COMPLETE)
                 val next = scope.copy(runId = "run-2", generation = 2, taskId = "root-2", transactionId = "parent-2")
                 val nextWait = next.copy(requestId = "new-wait")
-                fact("ADMISSION", next)
+                round(next, ObservationCyclePhase.START)
                 start(nextWait)
-                fact("STOPPED", scope)
+                round(scope, ObservationCyclePhase.ABORT)
                 tick(10000)
                 end(nextWait)
                 assertEquals(ObservationMetric("observed_operation_duration", 10000.0, "ms"), lastMetric())
                 start(nextWait)
-                fact("STOPPED", next)
+                round(next, ObservationCyclePhase.ABORT)
                 end(nextWait)
                 assertNull(lastMetric())
                 assertTrue(pipeline.recent(0, 256).all { it.nature == ObservationNature.NORMAL && it.incident == null })
@@ -4394,8 +4402,8 @@ class ObservationTest {
     }
 
 
-    @Test fun rejectedWaitEndAndStopStillRetireSourceWaitContext() {
-        for (terminal in listOf("WAIT_ENDED", "STOPPED")) {
+    @Test fun rejectedWaitEndAndRoundAbortStillRetireSourceWaitContext() {
+        for (terminal in listOf("WAIT_ENDED", "ROUND_ABORTED")) {
             val root = Files.createTempDirectory("obs-rejected-source-terminal").toFile()
             try {
                 ObservationPipeline(root, FakeClock(), 2, 1, false).use { pipeline ->
@@ -4404,15 +4412,21 @@ class ObservationTest {
                     val request = leaf.copy(requestId = "wait-1")
                     fun fact(type: String, owner: ObservationCorrelation, fields: Map<String, String> = emptyMap(),
                         result: ObservationResult = ObservationResult.SUCCESS) = ObservationRecord(
-                        ObservationLevel.INFO, "runtime.foundation", type, result, correlation = owner,
+                        ObservationLevel.INFO, "transactions.action", type, result, correlation = owner,
                         attributes = fields, nonSensitiveContentConfirmed = true)
-                    assertTrue(pipeline.submit(fact("ADMISSION", leaf)).isAccepted())
+                    fun round(phase: ObservationCyclePhase) = ObservationRecord(
+                        ObservationLevel.INFO, "business.private-messages",
+                        if (phase == ObservationCyclePhase.START) "ROUND_STARTED" else "ROUND_ABORTED",
+                        if (phase == ObservationCyclePhase.START) ObservationResult.SUCCESS else ObservationResult.CANCELLED,
+                        correlation = leaf, cycle = ObservationCycle("private-messages",
+                            checkNotNull(leaf.taskId), phase), nonSensitiveContentConfirmed = true)
+                    assertTrue(pipeline.submit(round(ObservationCyclePhase.START)).isAccepted())
                     assertTrue(pipeline.submit(fact("WAIT_STARTED", request, mapOf(
                         "wait_phase" to "STARTED", "wait_object" to "AI_GENERATION",
                         "wait_reason" to "WAITING"))).isAccepted())
                     val end = if (terminal == "WAIT_ENDED") fact(terminal, request,
                         mapOf("wait_phase" to "ENDED", "wait_end_reason" to "RESULT_RECEIVED"))
-                    else fact(terminal, leaf)
+                    else round(ObservationCyclePhase.ABORT)
                     assertEquals(ObservationRejectReason.QUEUE_FULL,
                         (pipeline.submit(end) as ObservationSubmission.Rejected).reason)
                     // The important-event reserve is still free. No false wait

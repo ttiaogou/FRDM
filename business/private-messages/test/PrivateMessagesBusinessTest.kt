@@ -5,13 +5,11 @@ import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
-import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.runtime.api.*
-import com.freedom.runtime.control.PublicRuntimeImpl
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.gesture.*
+import com.freedom.gesture.api.*
+import com.freedom.transactions.action.TransactionAction
 import java.lang.reflect.Proxy
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -71,10 +69,11 @@ class PrivateMessagesBusinessTest {
         val bottomTab = if (bottom) node("maintab_layout_chat", "FrameLayout",
             ScreenBounds(160, 750, 240, 800), click = true, selected = true) else null
         val header = if (flat) actions else listOf(bar)
-        return PageSnapshot(version, RuntimeGeneration(1), 1, 1,
-            WindowSnapshot(1, "com.immomo.momo", 1, screen, true, true), time,
-            node("", "FrameLayout", children = header + listOfNotNull(tabs, pager, bottomTab, overlay)), version,
-            if (partial) ReadRejection.BUDGET_EXCEEDED else null)
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0L,
+            AccessibilityTarget("com.immomo.momo"), 1L, 1L, true, windowRevision = version)
+        return PageSnapshot(WindowSnapshot(1, "com.immomo.momo", 1, screen, true, true),
+            node("", "FrameLayout", children = header + listOfNotNull(tabs, pager, bottomTab, overlay)),
+            version, time, status, status, if (partial) ReadRejection.BUDGET_EXCEEDED else null)
     }
     private fun inbox(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
                       forward: Boolean? = true, backward: Boolean? = true) =
@@ -141,9 +140,7 @@ class PrivateMessagesBusinessTest {
                     contentDescriptionRead = complete)
             }
             return snapshot.copy(nodes = sample(snapshot.nodes, -1),
-                partialReason = ReadRejection.BUDGET_FIELD,
-                windowRevisionAfterCapture = snapshot.windowRevision,
-                windowRevisionAtDeliveryCheck = snapshot.windowRevision)
+                partialReason = ReadRejection.BUDGET_FIELD)
         }
         val full = page(row(200), top = "消息", overlay = node("unrelated_text", "TextView", text = "长文字"))
         val local = sampled(full, "unrelated_text")
@@ -165,15 +162,15 @@ class PrivateMessagesBusinessTest {
         assertTrue(Inbox.matches(missingRow))
         assertNull(Inbox.read(sampled(full, "tab_title")))
         assertFalse(Inbox.matches(sampled(full, "tab_title")))
-        assertNull(Inbox.read(local.copy(windowRevisionAtDeliveryCheck = local.windowRevision + 1)))
-        val runtime = java.lang.reflect.Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
-            arrayOf(PublicRuntime::class.java)) { _, _, _ -> error("Admission must not call runtime") } as PublicRuntime
+        assertNull(Inbox.read(local.copy(finishedStatus = local.finishedStatus.copy(windowRevision = local.finishedStatus.windowRevision + 1))))
+        val platform = unused(AccessibilityClient::class.java)
+        val gesture = unused(GestureApi::class.java)
         val visits = java.lang.reflect.Proxy.newProxyInstance(
             com.freedom.conversation.api.ConversationVisits::class.java.classLoader,
             arrayOf(com.freedom.conversation.api.ConversationVisits::class.java)) { _, _, _ ->
             error("Admission must not read storage")
         } as com.freedom.conversation.api.ConversationVisits
-        val business = createPrivateMessagesBusiness(runtime, visits) { _, _ -> error("Not admitted yet") }
+        val business = PrivateMessagesBusiness(platform, gesture, visits, { _, _, _ -> error("Not admitted yet") })
         assertNull(business.admissionRejection(local))
         assertNull(business.admissionRejection(missingRow))
         val otherTab = sampled(page(row(200), top = "招呼", bottom = true,
@@ -191,18 +188,18 @@ class PrivateMessagesBusinessTest {
             assertFalse(Inbox.matches(known))
             assertNull(Inbox.read(known))
             // Truncated selected title is unknown, even with otherwise positive anchors.
-            assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+            assertEquals("ADMISSION_EVIDENCE_UNKNOWN",
                 business.admissionRejection(sampled(disabledOther, "tab_title")))
-            assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+            assertEquals("ADMISSION_EVIDENCE_UNKNOWN",
                 business.admissionRejection(sampled(disabledOther, "tab_title", classCut = true)))
         }
-        assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+        assertEquals("ADMISSION_EVIDENCE_UNKNOWN",
             business.admissionRejection(sampled(page(row(200), search = false, top = "消息",
                 topEnabled = false), "tab_title")))
-        assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
+        assertEquals("ADMISSION_EVIDENCE_UNKNOWN",
             business.admissionRejection(sampled(full, "tab_title")))
-        assertEquals(RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN,
-            business.admissionRejection(local.copy(windowRevisionAtDeliveryCheck = local.windowRevision + 1)))
+        assertEquals("ADMISSION_EVIDENCE_UNKNOWN",
+            business.admissionRejection(local.copy(finishedStatus = local.finishedStatus.copy(windowRevision = local.finishedStatus.windowRevision + 1))))
     }
 
     @Test fun admissionRejectionExplainsActualStructureWithoutRelaxingRules() {
@@ -322,12 +319,13 @@ class PrivateMessagesBusinessTest {
         assertFalse(completed.shouldRescan(inbox(read, version = 3, time = 30_999)))
         assertTrue(completed.shouldRescan(inbox(read, version = 4, time = 31_000)))
         assertTrue(completed.shouldRescan(inbox(row(200, count = "1"), version = 2, time = 1600)))
-        val newRun = page(read, time = 1600).copy(generation = RuntimeGeneration(2))
+        val next = page(read, time = 1600)
+        val status = next.finishedStatus.copy(connectionGeneration = 2)
+        val newRun = next.copy(sampledStatus = status, finishedStatus = status)
         assertTrue(completed.shouldRescan(checkNotNull(Inbox.read(newRun))))
     }
 
-    /** Actual root admission and runtime lease handoff, with a scripted driver.
-     * Does not pretend to execute the Android Looper-bound private visit worker. */
+    /** Traversal is evaluated from current inbox facts. */
     @Test fun readBoundaryImmediatelyReversesEvenAtStartup() {
         val read = row(200, count = null)
         val initial = inbox(read)
@@ -686,14 +684,45 @@ class PrivateMessagesBusinessTest {
         assertTrue(t.deferred)
     }
 
+    private fun <T> unused(type: Class<T>): T = type.cast(
+        Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+            error("Unexpected dependency: ${method.name}")
+        })
+
+    private fun scrollReceipt(pending: PrivateMessagesBusiness.Pending, page: PageSnapshot,
+                              status: GestureStatus) {
+        val platform = object : AccessibilityClient by unused(AccessibilityClient::class.java) {
+            override fun status() = page.finishedStatus
+        }
+        val gesture = object : GestureApi {
+            override fun submit(request: GestureIntentRequest, guard: GestureRequestGuard,
+                                listener: GestureListener): Boolean {
+                assertEquals(pending.actionId, request.id)
+                // This fixture exercises receipt consumption, not platform dispatch.
+                listener.onResult(GestureResult(request.id, status))
+                listener.onDrained(request.id)
+                return true
+            }
+            override fun cancel(id: String): Boolean = error("Unexpected cancel")
+            override fun close() = Unit
+        }
+        val action = TransactionAction(platform, gesture)
+        val request = GestureIntentRequest(pending.actionId,
+            GestureIntent.VerticalSwipe(ScreenRect(0, 100, 400, 750), pending.direction, 520L),
+            GestureExecutionContext(GestureCoordinateContext(0, 400, 800, 1f, 0)), "private-list-scroll")
+        action.submit({ true }, page, request, pending.action, awaitReceipt = false) { viewport }
+        assertEquals(status, pending.status)
+        assertTrue(action.isDrained())
+    }
+
     @Test fun drainedUnknownScrollUsesFreshEvidenceWithoutBlindReplay() {
         val first = inbox(row(200), version = 1, time = 1000)
         val pending = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
-        pending.status = GestureStatus.UNKNOWN
+        scrollReceipt(pending, first.page, GestureStatus.UNKNOWN)
         assertTrue(pending.check(first) is Decision.Wait)
         assertTrue(pending.check(inbox(row(200), version = 2, time = 1600)) is Decision.Wait)
         assertTrue(pending.check(inbox(row(200), version = 2, time = 2400)) is Decision.Wait)
-        assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS", RuntimeFactNature.ANOMALY),
+        assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS", FactNature.ANOMALY),
             pending.check(inbox(row(200), version = 3, time = 2400)))
         assertNull(pending.check(inbox(row(200, "已变化"), version = 4, time = 3000)))
         assertNull(pending.check(inbox(row(200), version = 4, time = 3000, forward = false)))
@@ -703,14 +732,14 @@ class PrivateMessagesBusinessTest {
         val first = inbox(row(200), version = 1, time = 1000)
         for (status in listOf(GestureStatus.COMPLETED, GestureStatus.UNKNOWN, GestureStatus.CANCELLED, null)) {
             val pending = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
-            pending.status = status
+            if (status != null) scrollReceipt(pending, first.page, status)
             assertTrue(pending.check(inbox(row(200), version = 2, time = 1600)) is Decision.Wait)
             assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS",
-                nature = if (status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY),
+                nature = if (status == GestureStatus.COMPLETED) FactNature.FAULT else FactNature.ANOMALY),
                 pending.check(inbox(row(200), version = 3, time = 2400)))
         }
         val completed = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
-        completed.status = GestureStatus.COMPLETED
+        scrollReceipt(completed, first.page, GestureStatus.COMPLETED)
         assertNull(completed.check(inbox(row(200), version = 2, time = 1600, forward = false)))
         assertNull(completed.check(inbox(row(200, "已变化"), version = 3, time = 2400)))
     }
@@ -722,11 +751,3 @@ class PrivateMessagesBusinessTest {
     }
 }
 
-/** Exercise the runtime's actual internal observation owner after the root has released. */
-@Suppress("UNCHECKED_CAST")
-private fun observeUnownedFixture(runtime: PublicRuntimeImpl): AccessibilityReadResult<PageSnapshot> {
-    val method = PublicRuntimeImpl::class.java.declaredMethods.single {
-        it.name.substringBefore('$') == "observePage" && it.parameterCount == 2
-    }.apply { isAccessible = true }
-    return method.invoke(runtime, null, false) as AccessibilityReadResult<PageSnapshot>
-}

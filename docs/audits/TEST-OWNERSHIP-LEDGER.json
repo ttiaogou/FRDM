@@ -118,7 +118,7 @@
         "retiredThresholdCannotEnterLiveQueue",
         "faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary",
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
-        "waitDurationFollowsLeafAndIgnoresRepeatedDriverCalls",
+        "independentSourceWaitDurationIgnoresRepeatedStarts",
         "waitFactsPreserveActualLimitsAndIndependentDurations",
         "inputProgressPreservesOriginalOperationDuration",
         "retiredThresholdHistoryRemainsDecodable",
@@ -221,7 +221,7 @@
         "sourceAccessibilitySemanticsPreserveActualReadAndConfigurationResults",
         "exactAdmissionPreservesByteLimitIncludingOneByteOver",
         "delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff",
-        "rejectedWaitEndAndStopStillRetireSourceWaitContext",
+        "rejectedWaitEndAndRoundAbortStillRetireSourceWaitContext",
         "concurrentPayloadPressurePreservesBudgetReceiptsAndDetachedBytes"
       ]
     },
