@@ -234,7 +234,6 @@ internal class ConversationTransactionImpl(
     private var profileAuth: ChildAuthorization? = null
     private var contactId: String? = selected.matchedContactId
     private var message: MessageTransaction? = null
-    private var messageAuth: ChildAuthorization? = null
     private var messageResult: MessageResult? = null
     private var messageRequest = request
     private var followUpChild: RuntimeTransaction? = null
@@ -397,7 +396,7 @@ internal class ConversationTransactionImpl(
             if (authorization != null && authorization !== auth)
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_CHANGED")
             authorization = auth
-            if (profileAuth == null && messageAuth == null && followUpAuth == null && !active(auth))
+            if (profileAuth == null && message == null && followUpAuth == null && !active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
             if (selected.captureListAvatar) {
                 captureIdentity(auth, selected.sourceMatches, selected::avatarBounds)?.let { return it }
@@ -439,7 +438,7 @@ internal class ConversationTransactionImpl(
             if (!selected.captureListAvatar) {
                 captureIdentity(auth, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
             }
-            if (final == null && followUps != null && messageResult == null && messageAuth == null) {
+            if (final == null && followUps != null && messageResult == null && message == null) {
                 val scope = ConversationScope(MOMO, checkNotNull(contactId))
                 val result = advanceFollowUps(auth, scope, followUps)
                 if (result?.outcome == ConversationOutcome.RETRYABLE) return result
@@ -462,7 +461,7 @@ internal class ConversationTransactionImpl(
                     }
                 }
             }
-            if (final == null && (messageResult == null || messageAuth != null)) {
+            if (final == null && (messageResult == null || message != null)) {
                 if (message == null) {
                     val page = nav.confirmed({ active(auth) }) { sameChat(it)?.atLatest == true }
                     if (page == null) {
@@ -485,21 +484,16 @@ internal class ConversationTransactionImpl(
                             override fun prove(page: PageSnapshot) =
                                 current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
                         }
-                        val child = createMessage(target)
-                        val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
-                            messageResult = child.resultFor(owner)
-                        } ?: return retry("MESSAGE_AUTHORIZATION_PENDING")
-                        message = child
-                        messageAuth = granted
+                        message = createMessage(target)
                     }
                 }
                 if (final == null) {
                     val child = checkNotNull(message)
-                    val owner = checkNotNull(messageAuth)
-                    // A failed handoff must not run message generation or send a second time.
-                    val result = child.execute(owner, messageRequest)
-                    if (!result.returnedToParent || !active(auth)) return retry("MESSAGE_HANDOFF_PENDING")
-                    messageAuth = null
+                    // Consume the direct result only after the actual same-page return is proved.
+                    val result = child.execute({ active(auth) }, messageRequest)
+                    if (!result.returnedToParent || !active(auth)) return retry("MESSAGE_RETURN_PENDING")
+                    messageResult = result
+                    message = null
                 }
             }
             if (final == null) {

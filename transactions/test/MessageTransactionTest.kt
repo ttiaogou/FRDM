@@ -15,12 +15,9 @@ import com.freedom.ai.api.AiMetadata
 import com.freedom.ai.api.AiProvider
 import com.freedom.input.api.TextInput
 import com.freedom.ocr.OcrRecognition
-import com.freedom.runtime.control.PublicRuntimeImpl
-import java.util.concurrent.atomic.AtomicReference
 import com.freedom.conversation.api.*
 import com.freedom.message.api.MessageParser
 import com.freedom.message.api.ProjectionStatus
-import com.freedom.runtime.api.*
 import com.freedom.transactions.conversation.ImageAlbumPage
 import org.junit.Assert.*
 import org.junit.Test
@@ -228,17 +225,10 @@ class MessageTransactionTest {
         fun <T> unused(type: Class<T>): T = type.cast(java.lang.reflect.Proxy.newProxyInstance(
             type.classLoader, arrayOf(type)
         ) { _, method, _ -> error("Unexpected dependency access: " + method.name) })
-        PublicRuntimeImpl(source).use { runtime ->
-            val admitted = AtomicReference<OperationLease?>()
-            val root = object : RuntimeBusiness {
-                override val id = "generation-root"
-                override fun admissionRejection(page: PageSnapshot): String? = null
-                override fun execute(lease: OperationLease): Long? {
-                    admitted.compareAndSet(null, lease)
-                    return null
-                }
-            }
-            // Script only the transaction's refresh results; real runtime owns authorization.
+        run {
+            var running = true
+            val live = { running }
+            // Script only the real transaction's refresh results; no central controller.
             val reads = java.util.ArrayDeque<AccessibilityReadResult<PageSnapshot>>()
             val samplingWaits = mutableListOf<Long>()
             val facts = mutableListOf<MessageFact>()
@@ -259,41 +249,31 @@ class MessageTransactionTest {
                 }
             }
             val transaction = MessageTransactionImpl(
-                runtime, scriptedSource, unused(GestureApi::class.java), TextInput(scriptedSource), AiReplyGenerator { error("not used") },
+                1L, scriptedSource, unused(GestureApi::class.java), TextInput(scriptedSource), AiReplyGenerator { error("not used") },
                 unused(ConversationReplies::class.java), unused(OcrRecognition::class.java), target,
                 samplingPause = { delay ->
                     assertTrue(delay in 500L..700L)
                     samplingWaits += delay
                 }, observe = { fact -> facts.add(fact) }
             )
-            assertTrue(runtime.register(root))
-            runtime.start()
-            val deadline = System.nanoTime() + 5_000_000_000L
-            while (admitted.get() == null && System.nanoTime() < deadline)
-                Thread.sleep(10)
-            val parent = checkNotNull(admitted.get())
-            val current = checkNotNull(pageOrNull(runtime.requestPage(parent, PageDemand.Existing)))
-            val auth = checkNotNull(runtime.authorizeChild(parent,
-                current.version, transaction) { _, _ -> })
+            assertTrue(live())
             val before = initial.copy(version = 2, sampledStatus = source.state, finishedStatus = source.state)
-            val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")), setOf(0))
+            val request = transaction.generationRequest(live, "task", listOf(AiMessage(AiRole.USER, "stored text")), setOf(0))
             assertTrue(request.isCurrent())
             assertEquals("stored text", request.messages.single().text)
             assertEquals(setOf(0), request.replyTargetIndices)
-            assertEquals(auth.diagnosticWaitScope, request.diagnosticScope?.invoke())
+            assertEquals(transaction.id, request.diagnosticScope?.invoke())
 
             // A changed page or a temporarily absent target invalidates UI evidence,
             // not the still-owned generation request.
             source.shown = page(emptyList()).nodes
             source.state = source.state.copy(windowRevision = 2)
-            runtime.requestPage(auth, PageDemand.Independent())
-            assertFalse(runtime.isPageCurrent(auth, before))
-            assertTrue(runtime.isCurrent(auth))
+            assertFalse(before.isCurrent(source.state))
+            assertTrue(live())
             assertTrue(request.isCurrent())
             source.unavailable = true
             source.state = source.state.copy(windowRevision = 3)
-            runtime.requestPage(auth, PageDemand.Independent())
-            assertTrue(runtime.isCurrent(auth))
+            assertTrue(live())
             assertTrue(request.isCurrent())
 
             // Exercise the actual private frame loop, without weakening the public
@@ -302,7 +282,7 @@ class MessageTransactionTest {
             val frame = MessageTransactionImpl::class.java.declaredMethods.single {
                 it.name == "frame" && it.parameterCount == 8
             }.apply { isAccessible = true }
-            fun beforeInput() = frame.invoke(transaction, auth, "task", "BEFORE_INPUT",
+            fun beforeInput() = frame.invoke(transaction, live, "task", "BEFORE_INPUT",
                 false, false, null, null, null)
             reads.add(AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET))
             reads.add(AccessibilityReadResult.Success(before.copy(version = 10001L)))
@@ -315,7 +295,7 @@ class MessageTransactionTest {
             assertEquals(listOf(null, 10001L, 10002L), facts.map { it.pageVersion })
             assertEquals(2, samplingWaits.size)
             assertTrue(facts.all { it.outcome == null && it.framePhase == "BEFORE_INPUT" &&
-                it.taskDigest == messageHash("task") && it.transactionId == messageHash(auth.token) })
+                it.taskDigest == messageHash("task") && it.transactionId == messageHash(transaction.id) })
 
             // The same genuine old page object is now stale; target proof alone cannot
             // make it current. No parser, data owner or input dependency may be entered.
@@ -329,9 +309,9 @@ class MessageTransactionTest {
 
             // Actual stop/revocation invalidates the original authorization and stops
             // the real frame loop before it requests another platform read.
-            runtime.stop()
+            running = false
             assertFalse(request.isCurrent())
-            assertFalse(runtime.isPageCurrent(auth, before))
+            assertFalse(before.isCurrent(source.state))
             facts.clear()
             assertNull(beforeInput())
             assertTrue(reads.isEmpty())
@@ -522,25 +502,14 @@ class MessageTransactionTest {
                 state = state.copy(windowRevision = state.windowRevision + 1)
             }
         }
-        PublicRuntimeImpl(source).use { runtime ->
-            val lease = AtomicReference<OperationLease?>()
-            val root = object : RuntimeBusiness {
-                override val id = "recovery-root"
-                override fun admissionRejection(page: PageSnapshot): String? = null
-                override fun execute(auth: OperationLease): Long? {
-                    lease.compareAndSet(null, auth)
-                    return null
-                }
-            }
-            assertTrue(runtime.register(root))
-            runtime.start()
-            val deadline = System.nanoTime() + 5_000_000_000L
-            while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
-            var parent = checkNotNull(lease.get())
+        run {
+            var sessionGeneration = 1L
+            var running = true
+            val live = { running }
             val facts = mutableListOf<MessageFact>()
             val visualFacts = mutableListOf<MessageFact>()
             val samplingWaits = mutableListOf<Long>()
-            val consumed = mutableListOf<Pair<ChildResult, MessageResult>>()
+            val consumed = mutableListOf<MessageResult>()
             val writes = mutableListOf<String>()
             var typed = ""
             var sends = 0
@@ -599,7 +568,7 @@ class MessageTransactionTest {
                 it.name == "executeWorker" && it.parameterCount == 2
             }.apply { isAccessible = true }
             fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean,
-                       readOnlyRecovery: Boolean = false): Pair<ChildAuthorization, MessageResult> {
+                       readOnlyRecovery: Boolean = false): Pair<Pair<Long, String>, MessageResult> {
                 // The real data owner returns authoritative results. Simulate a page
                 // change after successful persistence or positive continuation reuse,
                 // independently of whether any observation fact is emitted.
@@ -642,7 +611,7 @@ class MessageTransactionTest {
                         return result
                     }
                 }
-                transaction = MessageTransactionImpl(runtime, source, actions,
+                transaction = MessageTransactionImpl(sessionGeneration, source, actions,
                     TextInput(source),
                     AiReplyGenerator { request ->
                         modelCalls++
@@ -671,24 +640,21 @@ class MessageTransactionTest {
                         samplingWaits += delay
                     },
                     observe = if (reportFacts) ({ fact -> facts += fact }) else null)
-                // The fixture can change content while the real passive capture is in flight.
-                // A detached stale observation is not authority for the next child.
-                val sampled = runtime.requestPage(parent, PageDemand.Independent())
-                val fresh = if (sampled is AccessibilityReadResult.Partial && sampled.reason == ReadRejection.STALE) {
-                    assertTrue(sampled.value.sampledStatus.windowRevision < source.state.windowRevision)
-                    runtime.requestPage(parent, PageDemand.Independent())
-                } else sampled
-                assertTrue("Expected a complete current page before child authorization: $fresh",
-                    fresh is AccessibilityReadResult.Success)
-                val current = (fresh as AccessibilityReadResult.Success).value
-                assertEquals(source.state.windowRevision, current.sampledStatus.windowRevision)
-                assertTrue(runtime.isPageCurrent(parent, current))
-                val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
-                    consumed += result to checkNotNull(transaction.resultFor(owner))
-                })
                 val mode = if (fixedMode) MessageMode.Fixed("回") else MessageMode.Generated(includeHistory)
-                return auth to (worker.invoke(transaction, auth,
-                    MessageRequest(taskId, mode, resumeOnly, readOnlyRecovery)) as MessageResult)
+                val request = MessageRequest(taskId, mode, resumeOnly, readOnlyRecovery)
+                val result = worker.invoke(transaction, live, request) as MessageResult
+                if (result.returnedToParent) {
+                    consumed += result
+                    // Repeated calls to the same completed visit cannot run any more work.
+                    val beforeWrites = writes.toList()
+                    val beforeSends = sends
+                    val beforeModels = modelCalls
+                    assertSame(result, worker.invoke(transaction, live, request))
+                    assertEquals(beforeWrites, writes)
+                    assertEquals(beforeSends, sends)
+                    assertEquals(beforeModels, modelCalls)
+                }
+                return (sessionGeneration to transaction.id) to result
             }
 
             if (fixedMode) {
@@ -757,10 +723,10 @@ class MessageTransactionTest {
                 assertEquals(MessageOutcome.SENT, result.outcome)
                 assertEquals(1, result.confirmedSegments)
                 assertTrue(result.returnedToParent)
-                assertFalse(runtime.isCurrent(auth))
-                assertTrue(runtime.isCurrent(parent))
-                assertEquals(ChildResult.Status.COMPLETED, consumed.single().first.status)
-                assertEquals(MessageOutcome.SENT, consumed.single().second.outcome)
+                assertTrue(result.returnedToParent)
+                assertTrue(live())
+                assertEquals(MessageOutcome.SENT, consumed.single().outcome)
+                assertEquals(MessageOutcome.SENT, consumed.single().outcome)
                 assertEquals(listOf("回"), writes)
                 assertEquals(1, sends)
                 assertEquals(0, modelCalls)
@@ -775,12 +741,12 @@ class MessageTransactionTest {
                 assertEquals("COMPOSER_UNAVAILABLE", refused.reason)
                 assertEquals(0, refused.confirmedSegments)
                 assertTrue(refused.returnedToParent)
-                assertFalse(runtime.isCurrent(refusedAuth))
-                assertTrue(runtime.isCurrent(parent))
+                assertNotEquals(auth, refusedAuth)
+                assertTrue(live())
                 assertEquals(2, consumed.size)
-                assertEquals(ChildResult.Status.FAILED, consumed.last().first.status)
-                assertEquals(MessageOutcome.RETRYABLE, consumed.last().second.outcome)
-                assertEquals(refused.reason, consumed.last().second.reason)
+                assertEquals(MessageOutcome.RETRYABLE, consumed.last().outcome)
+                assertEquals(MessageOutcome.RETRYABLE, consumed.last().outcome)
+                assertEquals(refused.reason, consumed.last().reason)
                 assertEquals(listOf("回"), writes)
                 assertEquals(1, sends)
                 assertEquals(0, modelCalls)
@@ -812,14 +778,11 @@ class MessageTransactionTest {
                     // contact. The real worker consumes the old unknown ticket.
                     val newcomer = saved.bindVisit(saved.rememberVisit(VisitCheckpoint("received-greetings",
                         scope.platform, "later-visit", messageHash("peer"), messageHash("later"))), scope.contactId)
-                    runtime.stop()
-                    lease.set(null)
+                    running = false
                     source.display(chat(true, sent = true))
                     typed = ""
-                    runtime.start()
-                    val deadline = System.nanoTime() + 5_000_000_000L
-                    while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
-                    parent = checkNotNull(lease.get())
+                    sessionGeneration++
+                    running = true
                     val durable = restart()
                     val (_, checked) = invoke(durable, newcomer.taskId, false)
                     assertEquals(MessageOutcome.RETRYABLE, checked.outcome)
@@ -841,7 +804,7 @@ class MessageTransactionTest {
                 }
                 assertEquals(MessageOutcome.SENT, completed.outcome)
                 assertTrue(completed.returnedToParent)
-                assertEquals(ChildResult.Status.COMPLETED, consumed.single().first.status)
+                assertEquals(MessageOutcome.SENT, consumed.single().outcome)
                 assertEquals(1, modelCalls)
                 assertEquals(1, sends)
                 assertEquals(listOf("回"), writes)
@@ -896,13 +859,10 @@ class MessageTransactionTest {
                     val firstTargets = data.task(scope, visit.taskId)!!.completedReplyTargets
                     // New root admission after restart; the same visit supplies the
                     // original canonical task, not a new unread hint or a new visit.
-                    runtime.stop()
-                    lease.set(null)
+                    running = false
                     val restored = restart()
-                    runtime.start()
-                    val restartDeadline = System.nanoTime() + 5_000_000_000L
-                    while (lease.get() == null && System.nanoTime() < restartDeadline) Thread.sleep(10)
-                    parent = checkNotNull(lease.get())
+                    sessionGeneration++
+                    running = true
                     val saved = restored.pendingVisits("parent", scope.platform).single()
                     val (_, next) = invoke(restored, saved.replyTaskId ?: saved.taskId, true)
                     assertEquals(MessageOutcome.SENT, next.outcome)
@@ -940,8 +900,8 @@ class MessageTransactionTest {
             val (oldAuth, deferred) = invoke(data, visit.taskId, false)
             assertEquals("COMPOSER_UNAVAILABLE", deferred.reason)
             assertTrue(deferred.returnedToParent)
-            assertEquals(ChildResult.Status.FAILED, consumed.single().first.status)
-            assertEquals(deferred.reason, consumed.single().second.reason)
+            assertEquals(MessageOutcome.RETRYABLE, consumed.single().outcome)
+            assertEquals(deferred.reason, consumed.single().reason)
             val pending = data.pendingVisits("parent", scope.platform).single()
             assertEquals("original", pending.replyTaskId ?: pending.taskId)
             assertEquals(TaskState.FAILED, data.task(scope, "original")!!.state)
@@ -957,7 +917,7 @@ class MessageTransactionTest {
             }
             assertTrue(writes.isEmpty())
             assertEquals(0, sends)
-            assertFalse(runtime.isCurrent(oldAuth))
+            assertTrue(deferred.returnedToParent)
 
             // A full list scan that cannot find this locator must not detach
             // the admitted, recoverable saved draft before the next visit.
@@ -965,21 +925,18 @@ class MessageTransactionTest {
             assertEquals(listOf(pending), restart().pendingVisits("parent", scope.platform))
             // Another legitimate authorization, with current composer evidence.
             // Use the original durable association after a simulated restart.
-            runtime.stop()
-            lease.set(null)
+            running = false
             source.display(chat(true))
             val restored = restart()
-            runtime.start()
-            val restartDeadline = System.nanoTime() + 5_000_000_000L
-            while (lease.get() == null && System.nanoTime() < restartDeadline) Thread.sleep(10)
-            parent = checkNotNull(lease.get())
+            sessionGeneration++
+            running = true
             val (newAuth, completed) = invoke(restored, pending.replyTaskId ?: pending.taskId, true)
-            assertNotEquals(oldAuth.token, newAuth.token)
-            assertNotEquals(oldAuth.generation, newAuth.generation)
+            assertNotEquals(oldAuth.second, newAuth.second)
+            assertNotEquals(oldAuth.first, newAuth.first)
             assertEquals(MessageOutcome.SENT, completed.outcome)
             assertTrue(completed.returnedToParent)
-            assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
-            assertEquals(MessageOutcome.SENT, consumed.last().second.outcome)
+            assertEquals(MessageOutcome.SENT, consumed.last().outcome)
+            assertEquals(MessageOutcome.SENT, consumed.last().outcome)
             assertEquals(listOf("回"), writes)
             assertEquals(1, sends)
             assertEquals(if (generateFirst) 1 else 0, modelCalls)
@@ -993,7 +950,7 @@ class MessageTransactionTest {
             assertTrue(already.returnedToParent)
             assertEquals(1, sends)
             assertEquals(if (generateFirst) 1 else 0, modelCalls)
-            assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
+            assertEquals(MessageOutcome.ALREADY_COMPLETED, consumed.last().outcome)
             assertTrue(facts.any { it.framePhase == "DRAFT_RECOVERY" && it.reason == "FRAME_READY" })
             assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
             assertTrue(facts.any { it.outcome == MessageOutcome.ALREADY_COMPLETED && it.normalProgressEvidence })

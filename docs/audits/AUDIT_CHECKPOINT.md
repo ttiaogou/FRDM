@@ -1,5 +1,9 @@
 # Main 检查点
 
+## 独立去中心化｜05A 消息事务直接调用及结果（候选，未验收）
+
+- 05A 消息末端事务及直接会话调用候选：CI49430242695 拦截两处参数错位消除，动态详情84→43，TransactionAction 无直接诊断，剩旧生命周期/观测阻断；04工具接线候选未组合验收。MessageTransaction 不再实现 RuntimeTransaction，不持 PublicRuntime/ChildAuthorization、不申请中央许可/回执归还，实例独占任务，调用者传真实停止条件及装配阶段实际用户会话关联代次；自身从无障碍读取与复核，实际连接/配置/中断代次变化隔离；直接返回 MessageResult，同页实际确认不足只复核已算结果而不再次执行。ConversationTransaction 直接调用并消费该结果，其他父子链待05B等。原生成、持久化、输入、发送、未知防重不改。旧AI等待/页面事实改为现有 MessageFact 可选只读字段提交，App真实观察映射和用户会话关联装配待07/09，不宣称已闭合观测。MessageTransactionTest 移除中央测试夹具，原具名用例保留，直接结果、同实例重复调用不得再写/派发/生成，重启新实例/会话隔离；其他文件混合夹具待迁移。当前静态差异核验，CI PENDING、设备 NOT_RUN；禁止交付。独立性验收：隔离其他主业务及一切中央控制，仅实际入口事实、必要工具和用户全局启停即可自行判断、执行、读取后续事实、消费结果、结束；05/06落实，11独立性反证，禁止父级节点供应机制。
+
 ## 独立去中心化｜04B-4B 动态详情非阻塞动作与拦截编译修复（候选，未验收）
 
 - 04B-4B 动态详情非阻塞动作直连候选：CI49428200601 发现 InterceptionTransaction 两处返回定位函数因新增可选样本参数位置错误，改为具名 control 参数；五个其他事务的报错显著减少，仍有旧生命周期与观测阻断。DynamicReadingTransaction 直接用现有 Navigation.readCurrentOnce、GestureApi.coordinates、TransactionAction 同一请求/守卫/精确回执，非阻塞 awaitReceipt=false，不新设等待线程、物理队列或8秒同步等待。Pending 持真实 ActionStep，独立结果页版本、原阅读预算、250ms等原局部步进值、回执状态区分、进展判定和取消隔离保留；返回可复用本事务同一有效样本，无父级节点供应。实际 locator 校验所需范围，当前且局部缺失的树不因 BUDGET_FIELD 之外的局部限制被一律拒绝；仍要求同窗口/平台、局部目标、实际遮挡及必要文本。原 PublicTransactionTest 增加异步、局部证据与精确回执断言；DynamicReadingTest 的详情工具夹具改用直接无障碍/手势，旧父子生命周期夹具、PersonalHarness 与其他组合测试待05迁移及工程核验。此处仅完成04工具接线候选；05必须退役剩余旧执行/授权/结果归还与诊断依赖（09装配观测），不新增中央接口。确认子事务自己从无障碍唯一入口按需读取，父级只调用与消费结果。静态核验，CI PENDING、设备 NOT_RUN，不核销或交付。
