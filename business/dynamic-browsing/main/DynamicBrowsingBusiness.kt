@@ -152,8 +152,6 @@ internal class DynamicBrowsingBusiness(
                 ending = true
                 return ListStep.Finishing
             }
-            val feed = home.read() ?: return ListStep.Waiting
-            if (feed.loading) return ListStep.Waiting
             while (index + 1 < current.actions.size &&
                 elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
             val action = current.actions.getOrNull(index) ?: return ListStep.Waiting
@@ -162,30 +160,34 @@ internal class DynamicBrowsingBusiness(
             // safe target region excludes only its own action; an alternative must fit the
             // original round budget using its own serial gesture allowance.
             val remaining = current.totalMs - elapsed
-            fun scrollTarget(candidate: DynamicFeed) = candidate.scrollRegion?.takeIf {
-                !candidate.loading
+            // Scheduled swipes need no card content. Parse cards only for an eligible click.
+            var region = if (action.action != ListReadingAction.CLICK && remaining >= LIST_SWIPE_MS)
+                home.scrollRegion() else null
+            if (region == null && remaining >= LIST_CLICK_MS) {
+                val feed = home.read() ?: return ListStep.Waiting
+                if (feed.loading) return ListStep.Waiting
+                if (feed.cards.isNotEmpty()) {
+                    val card = feed.cards.random(random)
+                    return ListStep.Selected(card, feed.shape).also { selection = it }
+                }
+                region = feed.scrollRegion?.takeIf { remaining >= LIST_SWIPE_MS }
+            } else if (region == null && remaining >= LIST_SWIPE_MS && action.action == ListReadingAction.CLICK) {
+                region = home.scrollRegion()
             }
-            val scrollRegion = scrollTarget(feed)?.takeIf { remaining >= LIST_SWIPE_MS }
-            val canClick = feed.cards.isNotEmpty() && remaining >= LIST_CLICK_MS
-            if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
-                // Random current card; the shared detail chooses a safe region and reconfirms it.
-                val card = feed.cards.random(random)
-                return ListStep.Selected(card, feed.shape).also { selection = it }
-            }
-            val region = scrollRegion ?: return ListStep.Waiting
+            val target = region ?: return ListStep.Waiting
             val coordinates = gesture.coordinates() ?: return ListStep.Waiting
             val actionId = UUID.randomUUID().toString()
             val checkpoint = Pending()
             pending = checkpoint
             val request = GestureIntentRequest(
                 actionId,
-                GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
+                GestureIntent.VerticalSwipe(ScreenRect(target.left, target.top, target.right, target.bottom),
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
             val result = actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
                 awaitReceipt = false) { fresh ->
-                DynamicFeed.read(fresh)?.let(::scrollTarget)
+                DynamicFeed.scrollRegion(fresh)
             }
             return if (result == GestureStatus.NOT_DISPATCHED) ListStep.Waiting else ListStep.Scrolling
         }

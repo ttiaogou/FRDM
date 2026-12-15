@@ -166,7 +166,7 @@ def execution_public_symbols(path, source):
         "ocr-plugin/src/main/java/com/paddle/ocr/util/OpenCVUtils.kt": {"OpenCVUtils"},
         "reading/algorithm/ReadingPolicy.kt": {"ReadingContent", "Richness", "ContentRichness", "TimedSwipe", "ReadingPlan",
             "ImagePosition", "ImageDirection", "ImageTurn", "ImageReadingPlan", "ReadingPolicy", "ListReadingAction", "TimedListAction", "ListReadingPlan"},
-        "transactions/dynamic/DynamicContent.kt": {"ScreenBounds", "dynamicContentRegions", "dynamicObstacles"},
+        "transactions/dynamic/DynamicContent.kt": {"valid", "dynamicContentRegions", "dynamicObstacles"},
         "transactions/dynamic/DynamicReadingTransaction.kt": {"DynamicDetailTransaction", "createDynamicDetailTransaction"},
         "gesture/android/AndroidGestureSystem.kt": {"AndroidGestureSystem"},
         "gesture/api/GestureApi.kt": {"GestureStatus", "GestureResult", "GestureSegmentFact", "GestureListener", "GestureRequestGuard", "GestureApi"},
@@ -197,7 +197,7 @@ def execution_public_symbols(path, source):
     }.get(path, set())
     exported = set(re.findall(
         r"^(?:(?:public|open|abstract|sealed|data|enum|annotation|value|final|suspend|inline|tailrec|operator|infix|lateinit|const|expect|actual)\s+)*"
-        r"(?:fun\s+interface|class|object|interface|typealias|fun|val|var)\s+(\w+)",
+        r"(?:fun\s+interface|class|object|interface|typealias|fun|val|var)\s+(?:\w+\.)?(\w+)",
         code_without_comments(source), re.M))
     assert exported <= allowed, f"Unexpected public execution implementation: {path}: {sorted(exported - allowed)}"
 
@@ -811,6 +811,7 @@ def retired_runtime_boundary(root, paths):
         if file.suffix in {".kt", ".java"} and not test_source(path) and file.is_file():
             source = code_without_comments(file.read_text(encoding="utf-8"))
             assert not re.search(r"\bcom\.freedom\.runtime\.", source), f"Retired central runtime reference; reconnect actual owner: {path}"
+            assert not re.search(r"\bcom\.freedom\.accessibility\.api\.|\b(?:PageSnapshot|NodeSnapshot|AccessibilityClient|AccessibilityStatus|AccessibilityAuthorization|receivePageFact|subscribePageFacts)\b", source), f"Retired accessibility dependency; reconnect actual native owner: {path}"
 
 
 def input_boundary(root):
@@ -848,7 +849,7 @@ def message_boundary(root):
         execution_public_symbols(path.relative_to(root).as_posix(), source)
         visual = relative in {"api/MessageParser.kt", "momo/MessageVisualOcr.kt"}
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
-            assert imp.startswith(("com.freedom.message.", "com.freedom.accessibility.api.")) or (
+            assert imp.startswith("com.freedom.message.") or (
                 (visual and imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrLineResult"}) or
                 (relative == "separation/ContentSeparation.kt" and imp in {"com.freedom.ocr.OcrLineResult", "com.freedom.ocr.ContentSemantics"})), f"Message reverse dependency: {imp}"
         if not visual:
@@ -946,12 +947,11 @@ def transaction_boundary(root):
         if ownership == "navigation":
             assert not re.search(r"\b(?:chatBackControl|profileBackControl)\b|\bfun\s+backControl\s*\(", source), "Navigation must not own dedicated return locators"
         if ownership == "page":
-            assert all(imp.startswith("com.freedom.accessibility.api.")
-                for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Shared page dependency bypass"
+            assert not re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M), "Shared page dependency bypass"
             assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|submitAction|refreshPage|currentPage|requestPage|PageDemand|observePage|RuntimeTransaction|GestureIntentRequest)\b", source), "Shared page must remain detached evidence"
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.transactions.",
-                "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
+                "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
                 "com.freedom.core.accessibility.gesture.", "com.freedom.input.api.", "com.freedom.message.api.",
                 "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition" or (ownership == "dynamic" and imp.startswith("com.freedom.reading.")) or (path == module / "dynamic/DynamicText.kt" and imp in {"com.freedom.ocr.OcrPluginException", "com.freedom.ocr.ContentSemantics"}), \
                 f"Transaction implementation dependency: {imp}"
@@ -963,7 +963,7 @@ def transaction_boundary(root):
         if ownership in {"message", "action"}:
             assert not re.search(r"\bcom\.freedom\.transactions\.navigation\b|\bNavigation\b", source), "Non-navigation action consumer must not depend on navigation"
         if ownership == "action":
-            assert all(imp.startswith(("com.freedom.accessibility.api.", "com.freedom.core.accessibility.api.",
+            assert all(imp.startswith(("com.freedom.core.accessibility.api.",
                 "com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api."))
                 for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M)), "Action consumer dependency bypass"
         else:
@@ -1003,7 +1003,7 @@ def private_messages_boundary(root):
         code = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", code, re.M):
             assert imp.startswith(("com.freedom.business.privatemessages.",
-                "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
+                "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 "com.freedom.conversation.api.", "com.freedom.transactions.conversation.",
                 "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.page.messageInboxWorkspace" or (
@@ -1173,7 +1173,7 @@ def dynamic_browsing_boundary(root):
         code = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", code, re.M):
             assert imp.startswith(("com.freedom.business.dynamicbrowsing.",
-                "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
+                "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 )) or imp in {
                     "com.freedom.transactions.dynamic.dynamicContentRegions", "com.freedom.transactions.dynamic.dynamicObstacles",
@@ -1234,13 +1234,15 @@ def received_greetings_boundary(root, paths):
             assert all(i in {"android.content.Context", "android.content.SharedPreferences"} for i in imports), "Greeting configuration dependency"
         elif name == "main/GreetingList.kt":
             assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|submitAction|authorizeChild|SharedPreferences)\b", code), "Greeting parser cannot execute business"
-            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
+            assert all(i.startswith(("com.freedom.conversation.api.", "kotlin.")) or i in {
+                "android.graphics.Rect", "android.view.accessibility.AccessibilityNodeInfo",
+                "com.freedom.transactions.conversation.ConversationEntry"} for i in imports), "Greeting parser dependency"
         else:
-            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
+            assert all(i.startswith(("com.freedom.conversation.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
                        or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.page.messageInboxWorkspace", "com.freedom.transactions.page.selectedMainTab",
                                 "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction",
                                 "android.os.Looper", "java.util.concurrent.atomic.AtomicBoolean",
-                                "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"} for i in imports), "Greeting main business dependency"
+                                "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit", "android.accessibilityservice.AccessibilityService", "android.graphics.Rect", "android.view.accessibility.AccessibilityNodeInfo"} for i in imports), "Greeting main business dependency"
             assert not re.search(r"\b(?:SharedPreferences|PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|com\.freedom\.business\.privatemessages\.", code), "Greeting main business must not own configuration storage or other business"
             assert re.search(r"^internal class ReceivedGreetingsBusiness\b", code, re.M), "Greeting main business capability must remain internal"
     assert (module / "test/GreetingConfigurationTest.kt").is_file(), "Missing configuration protection"
@@ -1273,8 +1275,8 @@ def nearby_browse_boundary(root):
         assert path.relative_to(module).parts[0] == "main", "Nearby source ownership"
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imported in re.findall(r"^import\s+([\w.]+)", source, re.M):
-            assert imported.startswith(("com.freedom.accessibility.api.",
-                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "com.freedom.transactions.profile.profilePagePresent", "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction", "com.freedom.transactions.page.selectedMainTab", "java.util.UUID", "kotlin.random.Random", "android.os.Looper", "java.util.concurrent.atomic.AtomicBoolean", "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"})), f"Nearby dependency bypass: {path}: {imported}"
+            assert imported.startswith("com.freedom.business.nearbybrowse.") or imported in {
+                "android.graphics.Rect", "android.view.accessibility.AccessibilityNodeInfo"} or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.profile.ProfileVisitTransaction", "com.freedom.transactions.profile.profilePagePresent", "com.freedom.transactions.action.ActionStep", "com.freedom.transactions.action.TransactionAction", "com.freedom.transactions.page.selectedMainTab", "java.util.UUID", "kotlin.random.Random", "android.os.Looper", "android.accessibilityservice.AccessibilityService", "java.util.concurrent.atomic.AtomicBoolean", "java.util.concurrent.ArrayBlockingQueue", "java.util.concurrent.TimeUnit"})), f"Nearby dependency bypass: {path}: {imported}"
         if path.name == "NearbyPage.kt":
             assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
 

@@ -305,7 +305,14 @@ internal class PrivateMessagesBusiness(
                             continue
                         }
                         val delay = execute { current() }
-                        if (!current() || roundIdentity == null) break
+                        if (!current()) break
+                        // Consume the existing completed-inbox check interval, not a global
+                        // polling rule. A real event may trigger the next local decision sooner.
+                        if (roundIdentity == null) {
+                            if (delay == null) break
+                            wake.poll(delay, TimeUnit.MILLISECONDS)
+                            continue
+                        }
                         if (delay == null) wake.take()
                         else {
                             val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))

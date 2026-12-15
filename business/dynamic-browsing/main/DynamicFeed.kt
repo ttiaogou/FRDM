@@ -46,7 +46,13 @@ internal class HomeRead(private val root: AccessibilityNodeInfo) : AutoCloseable
         fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
             if (depth >= 64 || ++count > 5000) throw Unavailable()
             yield(node)
-            if (!node.protected() && descend(node)) for (child in children(node)) yieldAll(visit(child, depth + 1))
+            if (!node.protected() && descend(node)) {
+                if (node.childCount > 5000) throw Unavailable()
+                for (i in 0 until node.childCount) {
+                    val child = accept(node.getChild(i) ?: throw Unavailable())
+                    yieldAll(visit(child, depth + 1))
+                }
+            }
         }
         return visit(scope, 0)
     }
@@ -90,6 +96,14 @@ internal data class DynamicFeed(
     ) : AutoCloseable {
         fun read(): DynamicFeed? = try { DynamicFeed.read(page, bounds, reader, pager) }
             catch (_: HomeRead.Unavailable) { null }
+        /** A swipe needs geometry, actual obstructions and loading evidence, not card text. */
+        fun scrollRegion(): Rect? = try {
+            withList(page, bounds, reader, pager) { list, viewport, outside ->
+                if (list.isEnabled && !loading(reader, list))
+                    uncovered(viewport, outside).maxByOrNull { it.width().toLong() * it.height() }
+                else null
+            }
+        } catch (_: HomeRead.Unavailable) { null }
         override fun close() = reader.close()
     }
 
@@ -157,7 +171,17 @@ internal data class DynamicFeed(
         /** Action geometry is independent from the positive home identity. */
         fun read(page: AccessibilityNodeInfo): DynamicFeed? = homeScope(page)?.use { it.read() }
 
-        private fun read(page: AccessibilityNodeInfo, w: Rect, read: HomeRead, pager: AccessibilityNodeInfo): DynamicFeed? {
+        fun scrollRegion(page: AccessibilityNodeInfo): Rect? = homeScope(page)?.use { it.scrollRegion() }
+
+        private fun uncovered(rect: Rect, outside: List<Rect>): List<Rect> =
+            outside.fold(listOf(rect)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
+
+        private fun loading(read: HomeRead, list: AccessibilityNodeInfo) =
+            read.walk(list).any { it.kind("ProgressBar") && it.visibleRegion() }
+
+        private fun <T> withList(page: AccessibilityNodeInfo, w: Rect, read: HomeRead,
+                                 pager: AccessibilityNodeInfo,
+                                 consume: (AccessibilityNodeInfo, Rect, List<Rect>) -> T): T? {
             val visible = pager.bounds.intersection(w) ?: return null
             val bar = read.find(page, "appbar_id").singleOrNull { it.visibleRegion() }
             val bottom = read.find(page, "maintab_bottom_container").singleOrNull { it.visibleRegion() }
@@ -169,9 +193,11 @@ internal data class DynamicFeed(
                 .singleOrNull() ?: return null
             val viewport = list.bounds.intersection(listSpace) ?: return null
             val outside = dynamicObstacles(page, list, viewport) ?: return null
-            fun uncovered(rect: Rect): List<Rect> = outside.fold(listOf(rect)) { regions, cut ->
-                regions.flatMap { it.subtract(cut) }
-            }
+            return consume(list, viewport, outside)
+        }
+
+        private fun read(page: AccessibilityNodeInfo, w: Rect, read: HomeRead, pager: AccessibilityNodeInfo): DynamicFeed? =
+            withList(page, w, read, pager) { list, viewport, outside ->
             val rows = read.children(list).filter { it.visibleRegion() && it.bounds.intersection(viewport) != null }
                 .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
             val projections = ArrayList<Int>()
@@ -186,14 +212,14 @@ internal data class DynamicFeed(
                 val bounds = row.bounds.intersection(viewport) ?: return@mapIndexedNotNull null
                 if (!row.usable() || nodes.any { it.isClickable && it.kind("TextView") && !it.protected() &&
                         (it.text?.length ?: 0) > 4096 }) return@mapIndexedNotNull null
-                val areas = dynamicContentRegions(row).mapNotNull { it.intersection(bounds) }.flatMap(::uncovered)
+                val areas = dynamicContentRegions(row).mapNotNull { it.intersection(bounds) }.flatMap { uncovered(it, outside) }
                     .filter { it.width() > 2 && it.height() > 2 }
                 if (areas.isEmpty()) null else DynamicCard(index, bounds, areas.distinct())
             }
             val scroll = if (list.isEnabled)
-                uncovered(viewport).maxByOrNull { it.width().toLong() * it.height() } else null
-            return DynamicFeed(viewport, scroll, cards, FeedShape(viewport, rows.map { it.bounds }, projections),
-                read.walk(list).any { it.kind("ProgressBar") && it.visibleRegion() })
+                uncovered(viewport, outside).maxByOrNull { it.width().toLong() * it.height() } else null
+            DynamicFeed(viewport, scroll, cards, FeedShape(viewport, rows.map { it.bounds }, projections),
+                loading(read, list))
         }
     }
 }
