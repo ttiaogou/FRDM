@@ -53,28 +53,40 @@ class OcrPreviewScreensContractTest {
 
     @Test
     fun messageOcrEvidenceCorrelatesExactOriginatingPageWithoutAttributingManagementCalls() {
-        val origin = ocrObservationRecord(event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED").copy(correlationId = "message-7-24-2"))
-        assertEquals("run-7", origin.correlation.runId)
-        assertEquals(7L, origin.correlation.generation)
+        // The message trace carries platform connection/configuration, not the user run.
+        val trace = "message-7-3-24-2"
+        val event = event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED").copy(correlationId = trace)
+        val origin = ocrObservationRecord(event)
+        assertNull(origin.correlation.runId)
+        assertNull(origin.correlation.generation)
         assertEquals("page-24", origin.correlation.pageIdentity)
-        assertEquals("message-7-24-2", origin.correlation.traceId)
-        assertEquals(null, origin.correlation.taskId)
+        assertEquals(trace, origin.correlation.traceId)
+        assertNull(origin.correlation.taskId)
         val root = "a".repeat(64)
-        val scoped = event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED").copy(
-            correlationId = "message-7-24-2", diagnosticScope = "private-messages/7/$root",
+        val transaction = "b".repeat(64)
+        val scoped = event.copy(
+            diagnosticScope = "direct/private-messages/8/$root/$transaction",
             performanceFields = mapOf("decodeMs" to "7", "recognitionMs" to "19"),
             hostFacts = (1..8).associate { "fact_$it" to it.toString() })
         val groups = ocrObservationRecords(scoped)
-        assertTrue(groups.all { it.cycle?.id == root && it.correlation.taskId == root && it.attributes.size <= 11 })
+        assertTrue(groups.isNotEmpty())
+        assertTrue(groups.all { it.cycle?.id == root && it.correlation.taskId == root &&
+            it.correlation.transactionId == transaction && it.correlation.generation == 8L &&
+            it.correlation.runId == "run-8" && it.correlation.pageIdentity == "page-24" &&
+            it.correlation.traceId == trace && it.attributes.size <= 11 })
         assertEquals("19", groups.flatMap { it.attributes.entries }.associate { it.key to it.value }["recognition_ms"])
         assertEquals("8", groups.flatMap { it.attributes.entries }.associate { it.key to it.value }["fact_8"])
-        val mismatchedScope = event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED").copy(
-            correlationId = "message-7-24-2", diagnosticScope = "private-messages/8/$root")
-        val unscoped = ocrObservationRecord(mismatchedScope)
-        assertEquals("run-7", unscoped.correlation.runId)
+        val invalidScope = event.copy(diagnosticScope = "direct/private-messages/8/$root")
+        val unscoped = ocrObservationRecord(invalidScope)
+        assertNull(unscoped.correlation.runId)
+        assertNull(unscoped.correlation.generation)
         assertEquals("page-24", unscoped.correlation.pageIdentity)
         assertNull(unscoped.correlation.taskId)
+        assertNull(unscoped.correlation.transactionId)
         assertNull(unscoped.cycle)
+        val oldTrace = ocrObservationRecord(event.copy(correlationId = "message-7-24-2"))
+        assertNull(oldTrace.correlation.runId)
+        assertNull(oldTrace.correlation.pageIdentity)
         val management = ocrObservationRecord(event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED"))
         assertEquals(null, management.correlation.runId)
         assertEquals(null, management.correlation.pageIdentity)

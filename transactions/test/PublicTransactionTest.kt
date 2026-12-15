@@ -414,7 +414,7 @@ class PublicTransactionTest {
             override fun cancel(id: String): Boolean { cancelled += id; return true }
             override fun close() = Unit
         }
-        val consumer = TransactionAction(platform, tool) { waits += it }
+        val consumer = TransactionAction(platform, tool, observeWait = { waits += it })
         val live = { taskCurrent }
         assertEquals(GestureStatus.UNKNOWN, consumer.submit(live, evidence, request("late"), late) { screen })
         assertTrue(late.submitted)
@@ -926,10 +926,10 @@ class PublicTransactionTest {
             override fun cancel(id: String) = false
             override fun close() = Unit
         }
-        val actionConsumer = TransactionAction(source, api) {
+        val actionConsumer = TransactionAction(source, api, observeWait = {
             waits += it
             if (it.started) waitStarted.add(it)
-        }
+        })
         val nav = Navigation(source, actionConsumer, pause = { delay ->
             assertTrue(delay in 500L..700L)
             now += delay
