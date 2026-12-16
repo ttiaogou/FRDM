@@ -205,17 +205,17 @@ internal class DynamicBrowsingBusiness(
 
     private fun nextWake(): Long? {
         if (roundIdentity == null) return null
-        if (pending != null) return 500L
+        if (pending != null) return null
         val current = plan ?: return null
         val elapsed = (clock() - started).coerceAtLeast(0L)
         val remaining = current.totalMs - elapsed
         if (remaining <= 0) return null
         val due = current.actions.getOrNull(index)?.timing?.startOffsetMs ?: current.totalMs
-        return minOf(remaining, if (due > elapsed) due - elapsed else 500L)
+        return minOf(remaining, if (due > elapsed) due - elapsed else 0L)
     }
 
     private fun finish(live: () -> Boolean): Long? {
-        if (!actionConsumer.isDrained()) return 500L
+        if (!actionConsumer.isDrained()) return null
         val arrived = exitNavigation.returnTo({ active(live) }, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {
@@ -223,7 +223,7 @@ internal class DynamicBrowsingBusiness(
                 stopRound("ROUND_COMPLETE")
                 return null
             }
-            return 500L
+            return null
         } finally { arrived?.recycle() }
     }
 
@@ -263,9 +263,9 @@ internal class DynamicBrowsingBusiness(
                 if (visiting.result == null) {
                     val step = visiting.child.execute { active(live) }
                     visiting.result = step.result
-                    if (step.result == null) return step.nextDelayMillis ?: 500L
+                    if (step.result == null) return step.nextDelayMillis
                     // Read the parent after the child has actually finished, on the next step.
-                    return 1L
+                    return null
                 }
                 val result = checkNotNull(visiting.result)
                 if (!result.returnedToParent) {
@@ -273,20 +273,20 @@ internal class DynamicBrowsingBusiness(
                     return null
                 }
                 val page = entry.takeIf { current(live, it) }
-                if (page == null) return 500L
+                if (page == null) return null
                 if (!acceptReturned(live, visiting.chosen, result, page)) {
                     if (departureConfirmed(page)) {
                         stopRound("ROUND_DEFERRED")
                         return null
                     }
-                    return 500L
+                    return null
                 }
                 flight = null
-                return nextWake() ?: 1L
+                return nextWake()
             }
             if (ending) return finish(live)
             return when (val next = advance(live, entry)) {
-                ListStep.Scrolling -> 500L
+                ListStep.Scrolling -> null
                 ListStep.Finishing -> finish(live)
                 ListStep.Waiting -> nextWake()
                 is ListStep.Selected -> {
@@ -298,7 +298,7 @@ internal class DynamicBrowsingBusiness(
                     flight = started
                     val step = child.execute { active(live) }
                     started.result = step.result
-                    step.nextDelayMillis ?: 1L
+                    step.nextDelayMillis
                 }
             }
         } catch (_: InterruptedException) {

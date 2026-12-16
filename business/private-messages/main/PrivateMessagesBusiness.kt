@@ -288,34 +288,33 @@ internal class PrivateMessagesBusiness(
 
     /** Read at the actual local decision. */
     @Suppress("DEPRECATION")
-    private fun execute(live: () -> Boolean): Long? {
+    private fun execute(live: () -> Boolean) {
         var page: AccessibilityNodeInfo? = null
         try {
-            val root = service.rootInActiveWindow ?: return null
+            val root = service.rootInActiveWindow ?: return
             page = root
             if (!live()) {
                 stopRound()
                 completed = null
-                return null
+                return
             }
             if (root.packageName?.toString() != "com.immomo.momo" ||
                 (roundIdentity != null || completed != null) && departureConfirmed(root)) {
                 if (roundIdentity != null) stopRound("ROUND_DEFERRED")
                 completed = null
-                return null
+                return
             }
-            if (!nativeActive(root)) return null
+            if (!nativeActive(root)) return
             if (roundIdentity == null) {
                 pending = null
                 val rejection = admissionRejection(root)
-                if (rejection != null) return if (rejection == "ADMISSION_IDLE") 30_000L else null
+                if (rejection != null) return
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 traversal = Traversal()
             }
-            val again = drive(live, root)
+            drive(live, root)
             if (!active(live) && roundIdentity != null) stopRound()
-            return if (again || roundIdentity != null) 500L else if (completed != null) 30_000L else null
         } finally {
             page?.recycle()
         }
