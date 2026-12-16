@@ -137,11 +137,11 @@ internal class NearbyBrowseBusiness(
                 drive(live, root)
                 if (roundIdentity != null && !active(live)) stopRound()
                 if (roundIdentity == null) return
-                if (actionConsumer.isDrained() && (
+                if (
                     swipe?.let { it !== previousSwipe && it.status != null && it.status != GestureStatus.NOT_DISPATCHED } == true ||
                     closing?.let { it !== previousClose && it.status != null } == true ||
                     endingAction?.let { it !== previousEnding && it.status != null &&
-                        it.status != GestureStatus.NOT_DISPATCHED } == true)) continue
+                        it.status != GestureStatus.NOT_DISPATCHED } == true) continue
                 val currentChild = visit
                 // Continue on a newly settled action or confirmed child transition.
                 if (currentChild?.result != null && (currentChild !== previousChild || previousResult == null)) continue
@@ -200,7 +200,7 @@ internal class NearbyBrowseBusiness(
         }
         scope.use {
             swipe?.let { action ->
-                if (action.status == null || !actionConsumer.isDrained()) return
+                if (action.status == null) return
                 swipe = null
                 // The attempt is settled, not necessarily dispatched or successful.
                 // Re-evaluate current targets; no historical swipe result grants or denies a visit.
@@ -210,7 +210,6 @@ internal class NearbyBrowseBusiness(
             val ad = scope.advertisement()
             closing?.let { action ->
                 val status = action.status ?: return
-                if (!actionConsumer.isDrained()) return
                 closing = null
                 when {
                     status == GestureStatus.NOT_DISPATCHED ->
@@ -274,14 +273,14 @@ internal class NearbyBrowseBusiness(
             val submitted = actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.scrollRegion(fresh) }
             if (submitted == GestureStatus.NOT_DISPATCHED) {
                 preferProfile = true
-                if (actionConsumer.isDrained()) swipe = null
+                swipe = null
             }
             return
         }
     }
 
     private fun finish(live: () -> Boolean, supplied: AccessibilityNodeInfo?) {
-        if (!active(live) || !actionConsumer.isDrained()) return
+        if (!active(live)) return
         val current = supplied?.takeIf { current(live, it) }
         val page = current ?: return
         endingAction?.let { action ->
@@ -317,7 +316,7 @@ internal class NearbyBrowseBusiness(
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
         val status = actionConsumer.submit({ active(live) }, page, request, checkpoint.action, locateTarget = NearbyPage::dynamicControl)
-        if (status == GestureStatus.NOT_DISPATCHED && actionConsumer.isDrained()) endingAction = null
+        if (status == GestureStatus.NOT_DISPATCHED) endingAction = null
         return
     }
 

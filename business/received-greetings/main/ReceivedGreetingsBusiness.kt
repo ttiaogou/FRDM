@@ -235,7 +235,7 @@ internal class ReceivedGreetingsBusiness(
         flight?.child?.execute(null) { false }
         flight = null
         scroll?.let { actionConsumer.retire(it.action) }
-        if (actionConsumer.isDrained()) scroll = null
+        scroll = null
         // Cancel only this navigation's local request. Durable checkpoint is retained.
         returnNavigation.returnTo({ false }, { false }, { false }) { null }
         round = null
@@ -266,7 +266,7 @@ internal class ReceivedGreetingsBusiness(
     }
 
     private fun finish(live: () -> Boolean, work: GreetingRound) {
-        if (!active(live) || !actionConsumer.isDrained()) return
+        if (!active(live)) return
         if (ending == null) {
             val outstanding = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull() ?: return
             val outcome = work.closing ?: if (work.deferred || outstanding.isNotEmpty())
@@ -305,7 +305,7 @@ internal class ReceivedGreetingsBusiness(
 
     private fun settleScroll(list: GreetingList): Boolean {
         val pending = scroll ?: return true
-        if (!actionConsumer.isDrained() || pending.status == null || list.loading) return false
+        if (pending.status == null || list.loading) return false
         if (pending.status == GestureStatus.NOT_DISPATCHED || list.forward == false ||
             pending.position != list.position) {
             scroll = null
@@ -334,7 +334,7 @@ internal class ReceivedGreetingsBusiness(
         val status = actionConsumer.submit({ active(live) }, page, request, pending.action) { fresh ->
             GreetingList.read(fresh)?.let(::scrollTarget)
         }
-        if (status == GestureStatus.NOT_DISPATCHED && actionConsumer.isDrained()) scroll = null
+        if (status == GestureStatus.NOT_DISPATCHED) scroll = null
         return
     }
 
@@ -380,8 +380,7 @@ internal class ReceivedGreetingsBusiness(
                 if (roundIdentity == null) return
                 val currentScroll = scroll
                 if (currentScroll != null && currentScroll !== previousScroll &&
-                    currentScroll.status != null && currentScroll.status != GestureStatus.NOT_DISPATCHED &&
-                    actionConsumer.isDrained()) continue
+                    currentScroll.status != null && currentScroll.status != GestureStatus.NOT_DISPATCHED) continue
                 val currentChild = flight
                 // Continue only on a newly settled action or confirmed child transition.
                 if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue

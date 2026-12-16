@@ -324,8 +324,7 @@ internal class PrivateMessagesBusiness(
                 if (roundIdentity == null) return
                 val currentScroll = pending
                 if (currentScroll != null && currentScroll !== previousScroll &&
-                    currentScroll.status != null && currentScroll.status != GestureStatus.NOT_DISPATCHED &&
-                    actionConsumer.isDrained()) continue
+                    currentScroll.status != null && currentScroll.status != GestureStatus.NOT_DISPATCHED) continue
                 val currentChild = flight
                 // Continue only on a newly settled action or confirmed child transition.
                 if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue
@@ -416,13 +415,13 @@ internal class PrivateMessagesBusiness(
         flight?.child?.execute(null) { false }
         flight = null
         pending?.let { actionConsumer.retire(it.action) }
-        if (actionConsumer.isDrained()) pending = null
+        pending = null
         traversal = Traversal()
     }
 
     @Synchronized private fun settleScroll(inbox: Inbox): Decision? {
         val p = pending ?: return null
-        if (!actionConsumer.isDrained() || p.status == null) return Decision.Wait("SCROLL_RECEIPT_PENDING")
+        if (p.status == null) return Decision.Wait("SCROLL_RECEIPT_PENDING")
         val result = p.check(inbox)
         if (result is Decision.Wait) return result
         pending = null
@@ -446,7 +445,7 @@ internal class PrivateMessagesBusiness(
         val status = actionConsumer.submit({ active(live) }, page, request, p.action) { fresh ->
             list(fresh)?.let { scrollDecision(it, next.direction) as? Decision.Scroll }?.bounds
         }
-        if (status == GestureStatus.NOT_DISPATCHED && actionConsumer.isDrained()) pending = null
+        if (status == GestureStatus.NOT_DISPATCHED) pending = null
         return status != GestureStatus.NOT_DISPATCHED
     }
 
@@ -464,7 +463,7 @@ internal class PrivateMessagesBusiness(
     private fun finishRound(live: () -> Boolean, inbox: Inbox, reason: String? = null,
                             nature: FactNature = FactNature.NORMAL): Boolean {
         if (reason != null) traversal.defer()
-        if (!current(live, inbox.page) || !actionConsumer.isDrained()) return false
+        if (!current(live, inbox.page)) return false
         if (reason != null) report(reason, nature)
         val complete = !traversal.deferred && runCatching { visits().isEmpty() }.getOrDefault(false)
         completed = CompletedInbox(inbox)
