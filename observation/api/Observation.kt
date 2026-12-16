@@ -331,27 +331,21 @@ class Observation internal constructor(
     @Suppress("DEPRECATION")
     private fun detachNodes(root: AccessibilityNodeInfo): ObservationFaultNode {
         val target = root.packageName?.toString()
-        fun visit(node: AccessibilityNodeInfo, depth: Int, index: Int?, sensitiveParent: Boolean): ObservationFaultNode {
+        class Frame(val node: AccessibilityNodeInfo, val depth: Int, val index: Int?, sensitiveParent: Boolean) {
             val sensitive = sensitiveParent || node.isEditable || node.isPassword
             val childCount = node.childCount
             val children = ArrayList<ObservationFaultNode>()
             val gaps = ArrayList<ObservationFaultNode.ChildGap>()
-            for (i in 0 until childCount) {
-                if (depth >= 32) {
-                    gaps += ObservationFaultNode.ChildGap(i, childCount, "NODE_BUDGET")
-                    break
-                }
-                val child = node.getChild(i)
-                if (child == null) {
-                    gaps += ObservationFaultNode.ChildGap(i, i + 1, "CHILD_UNAVAILABLE")
-                    continue
-                }
-                try {
-                    if (child.packageName?.toString() != target)
-                        gaps += ObservationFaultNode.ChildGap(i, i + 1, "OUTSIDE_TARGET")
-                    else children += visit(child, depth + 1, i, sensitive)
-                } finally { child.recycle() }
-            }
+            var next = 0
+        }
+        fun detach(frame: Frame): ObservationFaultNode {
+            val node = frame.node
+            val depth = frame.depth
+            val index = frame.index
+            val sensitive = frame.sensitive
+            val childCount = frame.childCount
+            val children = frame.children
+            val gaps = frame.gaps
             val actions = node.actionList.map { it.id }
             fun text(value: CharSequence?): String? = value?.toString()
             val collection = node.collectionInfo
@@ -377,7 +371,41 @@ class Observation internal constructor(
                 contentDescriptionRead = if (sensitive) "SUPPRESSED" else "COMPLETE", childGaps = gaps
             )
         }
-        return visit(root, 0, null, false)
+        val stack = java.util.ArrayDeque<Frame>()
+        stack.addLast(Frame(root, 0, null, false))
+        try {
+            while (true) {
+                val frame = stack.last
+                if (frame.next == frame.childCount) {
+                    val detached = detach(frame)
+                    stack.removeLast()
+                    if (frame.node !== root) frame.node.recycle()
+                    if (stack.isEmpty()) return detached
+                    stack.last.children += detached
+                    continue
+                }
+                val i = frame.next++
+                val child = frame.node.getChild(i)
+                if (child == null) {
+                    frame.gaps += ObservationFaultNode.ChildGap(i, i + 1, "CHILD_UNAVAILABLE")
+                    continue
+                }
+                var retained = false
+                try {
+                    if (child.packageName?.toString() != target)
+                        frame.gaps += ObservationFaultNode.ChildGap(i, i + 1, "OUTSIDE_TARGET")
+                    else {
+                        stack.addLast(Frame(child, frame.depth + 1, i, frame.sensitive))
+                        retained = true
+                    }
+                } finally { if (!retained) child.recycle() }
+            }
+        } finally {
+            while (stack.isNotEmpty()) {
+                val node = stack.removeLast().node
+                if (node !== root) node.recycle()
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -462,7 +490,7 @@ class Observation internal constructor(
         val fieldReadCodes = setOf("COMPLETE", "TRUNCATED", "NOT_REQUESTED", "SUPPRESSED", "UNKNOWN")
         val reasonCode = Regex("[A-Z][A-Z0-9_]{0,47}")
         JsonWriter(OutputStreamWriter(output, Charsets.UTF_8)).use { writer ->
-            fun node(n: ObservationFaultNode, sensitiveParent: Boolean = false) {
+            fun beginNode(n: ObservationFaultNode, sensitiveParent: Boolean): Boolean {
                 val sensitive = sensitiveParent || n.editable || n.password
                 writer.beginObject()
                 writer.name("class").value(n.className?.takeIf(classCode::matches))
@@ -552,27 +580,30 @@ class Observation internal constructor(
                 n.actionIds.forEach { writer.value(it.toLong()) }
                 writer.endArray()
                 writer.name("children").beginArray()
-                n.children.forEach { node(it, sensitive) }
-                writer.endArray().endObject()
+                return sensitive
             }
-            node(root)
+            class Frame(val node: ObservationFaultNode, val sensitive: Boolean, var next: Int = 0)
+            val stack = java.util.ArrayDeque<Frame>()
+            stack.addLast(Frame(root, beginNode(root, false)))
+            while (stack.isNotEmpty()) {
+                val frame = stack.last
+                if (frame.next == frame.node.children.size) {
+                    writer.endArray().endObject()
+                    stack.removeLast()
+                } else {
+                    val child = frame.node.children[frame.next++]
+                    stack.addLast(Frame(child, beginNode(child, frame.sensitive)))
+                }
+            }
         }
         return output.toByteArray()
     }
 
     /** Encode the actual captured image within the existing attachment budget. */
     private fun sceneScreenshot(image: ObservationFaultImage): ByteArray? {
-        val raw = image.bitmap
-        val scale = minOf(1.0, 1024.0 / maxOf(raw.width, raw.height))
-        val scaled = Bitmap.createScaledBitmap(raw, maxOf(1, (raw.width * scale).toInt()),
-            maxOf(1, (raw.height * scale).toInt()), true)
-        try {
-            val output = ByteArrayOutputStream()
-            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 80, output)) return null
-            return output.toByteArray()
-        } finally {
-            if (scaled !== raw) scaled.recycle()
-        }
+        val output = ByteArrayOutputStream()
+        if (!image.bitmap.compress(Bitmap.CompressFormat.JPEG, 80, output)) return null
+        return output.toByteArray()
     }
 
     internal fun recent(
