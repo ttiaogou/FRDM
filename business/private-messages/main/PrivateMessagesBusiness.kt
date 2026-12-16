@@ -291,13 +291,13 @@ internal class PrivateMessagesBusiness(
     private fun execute(live: () -> Boolean): Long? {
         var page: AccessibilityNodeInfo? = null
         try {
-            if (!live() || Thread.currentThread().isInterrupted) {
+            val root = service.rootInActiveWindow ?: return null
+            page = root
+            if (!live()) {
                 stopRound()
                 completed = null
                 return null
             }
-            val root = service.rootInActiveWindow ?: return null
-            page = root
             if (root.packageName?.toString() != "com.immomo.momo" ||
                 (roundIdentity != null || completed != null) && departureConfirmed(root)) {
                 if (roundIdentity != null) stopRound("ROUND_DEFERRED")
@@ -322,7 +322,7 @@ internal class PrivateMessagesBusiness(
     }
 
     private fun active(live: () -> Boolean) =
-        !Thread.currentThread().isInterrupted && live() && roundIdentity != null
+        live() && roundIdentity != null
 
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && nativeActive(page)

@@ -165,7 +165,7 @@ internal class ReceivedGreetingsBusiness(
             observation, RoundOrigin("received-greetings", generation, null, null))
 
     private fun active(live: () -> Boolean) =
-        !Thread.currentThread().isInterrupted && live() && roundIdentity != null
+        live() && roundIdentity != null
 
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && nativeActive(page)
@@ -358,12 +358,12 @@ internal class ReceivedGreetingsBusiness(
     private fun execute(live: () -> Boolean): Long? {
         var page: AccessibilityNodeInfo? = null
         try {
-            if (!live() || Thread.currentThread().isInterrupted) {
+            val root = service.rootInActiveWindow ?: return null
+            page = root
+            if (!live()) {
                 stopRound()
                 return null
             }
-            val root = service.rootInActiveWindow ?: return null
-            page = root
             if (root.packageName?.toString() != "com.immomo.momo" ||
                 roundIdentity != null && departureConfirmed(root)) {
                 if (roundIdentity != null) stopRound("ROUND_DEFERRED")

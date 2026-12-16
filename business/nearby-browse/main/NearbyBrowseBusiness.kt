@@ -41,7 +41,7 @@ internal class NearbyBrowseBusiness(
         observation = observation, observationOrigin = RoundOrigin("nearby-browse", generation, null, null))
 
     private fun active(live: () -> Boolean) =
-        !Thread.currentThread().isInterrupted && live() && roundIdentity != null
+        live() && roundIdentity != null
 
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && nativeActive(page)
@@ -113,9 +113,9 @@ internal class NearbyBrowseBusiness(
     private fun execute(live: () -> Boolean): Long? {
         var owned: AccessibilityNodeInfo? = null
         try {
-            if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
             val root = service.rootInActiveWindow ?: return null
             owned = root
+            if (!live()) { stopRound(); return null }
             if (root.packageName?.toString() != "com.immomo.momo" ||
                 roundIdentity != null && departureConfirmed(root)) {
                 if (roundIdentity != null) stopRound("ROUND_DEFERRED")

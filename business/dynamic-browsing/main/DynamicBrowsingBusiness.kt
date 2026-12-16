@@ -56,7 +56,7 @@ internal class DynamicBrowsingBusiness(
         observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", generation, null, null))
 
     private fun active(live: () -> Boolean) =
-        !Thread.currentThread().isInterrupted && live() && roundIdentity != null
+        live() && roundIdentity != null
 
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && nativeActive(page)
@@ -246,10 +246,9 @@ internal class DynamicBrowsingBusiness(
     private fun execute(live: () -> Boolean): Long? {
         var owned: AccessibilityNodeInfo? = null
         try {
-            if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
-            if (roundIdentity != null && !active(live)) stopRound()
             val entry = service.rootInActiveWindow ?: return null
             owned = entry
+            if (!live()) { stopRound(); return null }
             if (entry.packageName?.toString() != "com.immomo.momo" || roundIdentity != null && departureConfirmed(entry)) {
                 if (roundIdentity != null) stopRound("ROUND_DEFERRED")
                 return null
