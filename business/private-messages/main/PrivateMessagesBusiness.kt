@@ -322,7 +322,8 @@ internal class PrivateMessagesBusiness(
                 if (roundIdentity == null) return
                 val currentScroll = pending
                 if (currentScroll != null && currentScroll !== previousScroll &&
-                    currentScroll.status != null && actionConsumer.isDrained()) continue
+                    currentScroll.status != null && currentScroll.status != GestureStatus.NOT_DISPATCHED &&
+                    actionConsumer.isDrained()) continue
                 val currentChild = flight
                 // Continue only on a newly settled action or confirmed child transition.
                 if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue
@@ -442,6 +443,7 @@ internal class PrivateMessagesBusiness(
         val status = actionConsumer.submit({ active(live) }, page, request, p.action) { fresh ->
             list(fresh)?.let { scrollDecision(it, next.direction) as? Decision.Scroll }?.bounds
         }
+        if (status == GestureStatus.NOT_DISPATCHED && actionConsumer.isDrained()) pending = null
         return status != GestureStatus.NOT_DISPATCHED
     }
 

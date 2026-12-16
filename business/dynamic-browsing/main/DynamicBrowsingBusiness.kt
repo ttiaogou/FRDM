@@ -188,7 +188,11 @@ internal class DynamicBrowsingBusiness(
             val result = actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh ->
                 DynamicFeed.scrollRegion(fresh)
             }
-            return if (result == GestureStatus.NOT_DISPATCHED) ListStep.Waiting else ListStep.Scrolling
+            if (result == GestureStatus.NOT_DISPATCHED) {
+                if (actionConsumer.isDrained()) pending = null
+                return ListStep.Waiting
+            }
+            return ListStep.Scrolling
         }
     }
 

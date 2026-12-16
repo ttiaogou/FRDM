@@ -138,7 +138,7 @@ internal class NearbyBrowseBusiness(
                 if (roundIdentity != null && !active(live)) stopRound()
                 if (roundIdentity == null) return
                 if (actionConsumer.isDrained() && (
-                    swipe?.let { it !== previousSwipe && it.status != null } == true ||
+                    swipe?.let { it !== previousSwipe && it.status != null && it.status != GestureStatus.NOT_DISPATCHED } == true ||
                     closing?.let { it !== previousClose && it.status != null } == true ||
                     endingAction?.let { it !== previousEnding && it.status != null &&
                         it.status != GestureStatus.NOT_DISPATCHED } == true)) continue
@@ -272,7 +272,10 @@ internal class NearbyBrowseBusiness(
                 GestureExecutionContext(coordinates), "nearby-list-scroll"
             )
             val submitted = actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.scrollRegion(fresh) }
-            if (submitted == GestureStatus.NOT_DISPATCHED) preferProfile = true
+            if (submitted == GestureStatus.NOT_DISPATCHED) {
+                preferProfile = true
+                if (actionConsumer.isDrained()) swipe = null
+            }
             return
         }
     }
@@ -313,7 +316,8 @@ internal class NearbyBrowseBusiness(
         endingAction = checkpoint
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        actionConsumer.submit({ active(live) }, page, request, checkpoint.action, locateTarget = NearbyPage::dynamicControl)
+        val status = actionConsumer.submit({ active(live) }, page, request, checkpoint.action, locateTarget = NearbyPage::dynamicControl)
+        if (status == GestureStatus.NOT_DISPATCHED && actionConsumer.isDrained()) endingAction = null
         return
     }
 

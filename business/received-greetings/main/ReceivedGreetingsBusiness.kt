@@ -331,9 +331,10 @@ internal class ReceivedGreetingsBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        actionConsumer.submit({ active(live) }, page, request, pending.action) { fresh ->
+        val status = actionConsumer.submit({ active(live) }, page, request, pending.action) { fresh ->
             GreetingList.read(fresh)?.let(::scrollTarget)
         }
+        if (status == GestureStatus.NOT_DISPATCHED && actionConsumer.isDrained()) scroll = null
         return
     }
 
@@ -379,7 +380,8 @@ internal class ReceivedGreetingsBusiness(
                 if (roundIdentity == null) return
                 val currentScroll = scroll
                 if (currentScroll != null && currentScroll !== previousScroll &&
-                    currentScroll.status != null && actionConsumer.isDrained()) continue
+                    currentScroll.status != null && currentScroll.status != GestureStatus.NOT_DISPATCHED &&
+                    actionConsumer.isDrained()) continue
                 val currentChild = flight
                 // Continue only on a newly settled action or confirmed child transition.
                 if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue
