@@ -180,15 +180,13 @@ internal class DynamicReadingTransaction(
             }
             while (true) {
                 val previousPending = pending
-                val previousIndex = index
                 val delay = try { advance(live) } finally {
                     roots.forEach { it.recycle() }
                     roots.clear()
                 }
                 if (completed != null) return completed
                 if (pending?.let { it !== previousPending && it.action.status != null &&
-                        it.action.status != GestureStatus.NOT_DISPATCHED } == true ||
-                    (pending == null && index > previousIndex && delay == null)) continue
+                        it.action.status != GestureStatus.NOT_DISPATCHED } == true) continue
                 if (delay == null) return null
                 if (!active(live)) return null
                 navigationPause(delay)
@@ -656,7 +654,6 @@ internal class DynamicReadingTransaction(
         if (submitted == GestureStatus.NOT_DISPATCHED && step.action.receipt == null) {
             retirePending()
             if (kind == Kind.COMMENTS) returnRequested = true
-            return null
         }
         return null
     }
