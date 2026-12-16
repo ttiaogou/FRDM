@@ -86,8 +86,8 @@ internal class DynamicBrowsingBusiness(
     fun admissionRejection(page: AccessibilityNodeInfo): String? =
         if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
 
-    private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (roundIdentity != null) report(reason, nature, phase = when (reason) {
+    private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
+        if (plan != null) report(reason, nature, phase = when (reason) {
             "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
             "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
             else -> ObservationCyclePhase.ABORT
@@ -108,7 +108,7 @@ internal class DynamicBrowsingBusiness(
         if (!live() || !nativeActive(page)) return ListStep.Waiting
         val home = DynamicFeed.homeScope(page) ?: run {
             if (plan != null && departureConfirmed(page)) {
-                stopRound("ROUND_DEFERRED")
+                finishTask("ROUND_DEFERRED")
             }
             return ListStep.Waiting
         }
@@ -116,14 +116,11 @@ internal class DynamicBrowsingBusiness(
             if (plan == null) {
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED", phase = ObservationCyclePhase.START)
-                ending = false
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
-                pending = null
-                selection = null
             }
-            if (!current(live, page)) return ListStep.Waiting
+            if (!live()) return ListStep.Waiting
             val current = checkNotNull(plan)
             pending?.let { action ->
                 val status = action.status ?: return ListStep.Waiting
@@ -187,7 +184,7 @@ internal class DynamicBrowsingBusiness(
     /** A verified returned visit occupies its scheduled slot, not a successful-read count. */
     internal fun acceptReturned(live: () -> Boolean, chosen: ListStep.Selected,
                                 result: DynamicDetailTransaction.Result, page: AccessibilityNodeInfo): Boolean {
-        if (selection !== chosen || !current(live, page) || !result.returnedToParent ||
+        if (selection !== chosen || !live() || !result.returnedToParent ||
             !DynamicFeed.matches(page)) return false
         index++
         selection = null
@@ -201,7 +198,7 @@ internal class DynamicBrowsingBusiness(
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {
             if (arrived != null && current(live, arrived)) {
-                stopRound("ROUND_COMPLETE")
+                finishTask("ROUND_COMPLETE")
             }
         } finally { arrived?.recycle() }
     }
@@ -228,9 +225,9 @@ internal class DynamicBrowsingBusiness(
             try {
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
-                if (!live()) { stopRound(); return }
+                if (!live()) { finishTask(); return }
                 if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
-                    if (plan != null) stopRound("ROUND_DEFERRED")
+                    if (plan != null) finishTask("ROUND_DEFERRED")
                     return
                 }
                 if (!nativeActive(entry)) return
@@ -244,12 +241,12 @@ internal class DynamicBrowsingBusiness(
                     }
                     val result = checkNotNull(visiting.result)
                     if (!result.returnedToParent) {
-                        stopRound("ROUND_DEFERRED")
+                        finishTask("ROUND_DEFERRED")
                         return
                     }
                     if (!acceptReturned(live, visiting.chosen, result, entry)) {
                         if (departureConfirmed(entry)) {
-                            stopRound("ROUND_DEFERRED")
+                            finishTask("ROUND_DEFERRED")
                             return
                         }
                         return
@@ -281,7 +278,7 @@ internal class DynamicBrowsingBusiness(
                 }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                stopRound()
+                finishTask()
                 return
             } finally {
                 owned?.recycle()
