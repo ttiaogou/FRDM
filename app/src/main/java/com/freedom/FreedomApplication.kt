@@ -88,7 +88,6 @@ class FreedomApplication : Application() {
         old?.close()
         nativeService = service
         observationOwner?.bindNativeService(service)
-        reportLifecycle(if (service == null) "SERVICE_DISCONNECTED" else "SERVICE_CONNECTED")
         if (service != null) {
             val engine = AndroidGestureSystem.create(service)
             gestureHost = engine
