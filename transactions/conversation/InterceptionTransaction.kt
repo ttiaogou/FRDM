@@ -289,7 +289,6 @@ internal object InterceptionPage {
         val status = tree.find("tv_harass_status")?.singleOrNull {
             it.kind == "TextView" && it.below(row) && tree.usable(it)
         } ?: return@use null
-        if (!status.textAvailable()) return@use null
         when (status.text()?.trim().orEmpty()) {
             "已开启" -> true
             "" -> false

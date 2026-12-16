@@ -548,7 +548,7 @@ internal object ImageAlbumPage {
                         current = parent
                     }
                     val entry = Entry(node, parents.asReversed())
-                    if (tree.usable(entry) && entry.textAvailable() &&
+                    if (tree.usable(entry) &&
                         entry.text()?.trim()?.equals("Freedom", true) == true) candidates += node.bounds
                     if (candidates.size > 1) return@use null
                 } finally { acquired.asReversed().forEach { if (it !== page) it.recycle() } }
