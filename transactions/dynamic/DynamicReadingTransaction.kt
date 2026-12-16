@@ -251,7 +251,7 @@ internal class DynamicReadingTransaction(
                             regions.isEmpty() -> "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"
                             else -> "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
                         }
-                        if (regions?.isNotEmpty() == true) report("DYNAMIC_ENTRY_NO_PROGRESS",
+                        report(failureReason ?: "DYNAMIC_ENTRY_NO_PROGRESS",
                             if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                         retirePending()
                         returnRequested = true
@@ -371,6 +371,7 @@ internal class DynamicReadingTransaction(
             if (regions.isNullOrEmpty()) {
                 failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
                     else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
+                report(checkNotNull(failureReason), "FAULT")
                 returnRequested = true
                 return finish(live, confirmedParent)
             }
@@ -710,7 +711,7 @@ internal class DynamicReadingTransaction(
     }
 
     private fun pageUnconfirmed(code: String): Long? {
-        report(code, "NORMAL")
+        report(code, "FAULT")
         return null
     }
 

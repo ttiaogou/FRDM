@@ -529,9 +529,8 @@ internal class ProfileTransaction(
             }
             val captured = checkNotNull(readout)
             val result = ProfileResult(captured.outcome, captured.contactId, dynamicResult = dynamicResult)
-            if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
-                runCatching { report("PROFILE_ID_" + result.outcome.name,
-                    "NORMAL") }
+            if (result.outcome == ProfileOutcome.CONFLICT)
+                runCatching { report("PROFILE_ID_CONFLICT", "FAULT") }
             val returned = nav.returnToComponent(
                 { active(live) }, back,
                 { it.windowId == profileWindow && profileSurface(it)?.use { true } == true }, origin,

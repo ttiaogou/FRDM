@@ -1156,12 +1156,12 @@ internal class MessageTransactionImpl(
             // Local safety refusals and recovery waits are not new faults. Input execution
             // owns its result and fault declaration; send verification reports at its boundary.
             val pageNature = when (result.reason) {
-                "BEFORE_INPUT_UNAVAILABLE", "CONVERSATION_CHANGED", "BEFORE_SEND_UNAVAILABLE",
-                "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE", "CURRENT_REPLY_RANGE_UNPROVEN" -> "NORMAL"
-                "LATEST_IDENTITY_NOT_PROVEN", "REMAINDER_CHECKPOINT_NOT_PROVEN",
+                "CONVERSATION_CHANGED", "FINAL_EVIDENCE_STALE", "CURRENT_REPLY_RANGE_UNPROVEN" -> "NORMAL"
+                "REMAINDER_CHECKPOINT_NOT_PROVEN",
                 "CURRENT_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
                 "READ_ONLY_RECOVERY_UNCONFIRMED" -> "NORMAL"
-                "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED" ->
+                "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
+                "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED" ->
                     if (active(live)) "FAULT" else "NORMAL"
                 else -> null
             }
