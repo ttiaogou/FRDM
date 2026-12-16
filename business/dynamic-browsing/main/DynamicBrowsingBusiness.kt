@@ -185,8 +185,7 @@ internal class DynamicBrowsingBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
-                awaitReceipt = false) { fresh ->
+            val result = actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh ->
                 DynamicFeed.scrollRegion(fresh)
             }
             return if (result == GestureStatus.NOT_DISPATCHED) ListStep.Waiting else ListStep.Scrolling
@@ -287,7 +286,10 @@ internal class DynamicBrowsingBusiness(
                 }
                 if (ending) return finish(live)
                 return when (val next = advance(live, entry)) {
-                    ListStep.Scrolling -> null
+                    ListStep.Scrolling -> {
+                        if (pending?.action?.status != null && actionConsumer.isDrained()) continue
+                        null
+                    }
                     ListStep.Finishing -> finish(live)
                     ListStep.Waiting -> nextWake()
                     is ListStep.Selected -> {
@@ -309,6 +311,7 @@ internal class DynamicBrowsingBusiness(
                 return null
             } finally {
                 owned?.recycle()
-        }        }
+            }
+        }
     }
 }
