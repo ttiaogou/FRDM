@@ -210,7 +210,7 @@ internal class DynamicReadingTransaction(
     }
 
     private fun advance(live: () -> Boolean): Long? {
-        if (clock() >= deadline) retireAuxiliary()
+        if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         // Resume a pending action on its actual result.
         if (pending?.action?.let { it.status == null } == true) return null
         val page = readRoot(live) ?: return null
@@ -473,8 +473,8 @@ internal class DynamicReadingTransaction(
         val useful = if (knownImage) richness.readComments != upper.readComments
             else richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH
         if (useful) {
-            val task = startAuxiliary(live, page, surface, native, deadline)
-            if (task != null) auxiliary = Auxiliary(task, content, richness)
+            auxiliary = startAuxiliary(live, page, surface, native, deadline)
+                ?.let { Auxiliary(it, content, richness) }
         }
         return true
     }
