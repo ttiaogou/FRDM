@@ -212,7 +212,7 @@ internal class DynamicReadingTransaction(
     }
 
     private fun advance(live: () -> Boolean): Long? {
-        if (auxiliary != null && clock() >= deadline) retireAuxiliary()
+        if (clock() >= deadline) retireAuxiliary()
         // Resume a pending action on its actual result.
         if (pending?.action?.let { it.status == null } == true) return null
         val page = readRoot(live) ?: return null
@@ -474,12 +474,7 @@ internal class DynamicReadingTransaction(
         val useful = if (knownImage) richness.readComments != upper.readComments
             else richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH
         if (useful) {
-            val originalDeadline = deadline
-            val task = startAuxiliary(live, page, surface, native, originalDeadline) { reason ->
-                report(reason,
-                    if (reason in setOf("DYNAMIC_OCR_REQUEST_CANCELLED", "DYNAMIC_OCR_BUSY_DEFERRED"))
-                        "NORMAL" else "FAULT")
-            }
+            val task = startAuxiliary(live, page, surface, native, deadline)
             if (task != null) auxiliary = Auxiliary(task, content, richness)
         }
         return true
@@ -534,16 +529,18 @@ internal class DynamicReadingTransaction(
         page: AccessibilityNodeInfo,
         surface: ReadingSurface,
         native: Pair<Int?, Int?>,
-        originalDeadline: Long,
-        onFailure: (String) -> Unit
+        originalDeadline: Long
     ): FutureTask<Pair<Int?, Int?>>? {
+        fun reportFailure(reason: String) = report(reason,
+            if (reason == "DYNAMIC_OCR_REQUEST_CANCELLED" || reason == "DYNAMIC_OCR_BUSY_DEFERRED")
+                "NORMAL" else "FAULT")
         if (clock() >= originalDeadline || !active(live)) return null
         if (!text.available) {
-            onFailure("DYNAMIC_OCR_UNAVAILABLE")
+            reportFailure("DYNAMIC_OCR_UNAVAILABLE")
             return null
         }
         if (Build.VERSION.SDK_INT < 30) {
-            onFailure("DYNAMIC_CAPTURE_UNAVAILABLE")
+            reportFailure("DYNAMIC_CAPTURE_UNAVAILABLE")
             return null
         }
         val windowId = page.windowId
@@ -588,7 +585,7 @@ internal class DynamicReadingTransaction(
             } catch (failure: Exception) {
                 if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
                 if (failure is InterruptedException) Thread.currentThread().interrupt()
-                if (current()) onFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
+                if (current()) reportFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
                 return@FutureTask native
             }
             val buffer = shot.hardwareBuffer
@@ -607,7 +604,7 @@ internal class DynamicReadingTransaction(
                     // remain display-relative and are not represented as isolated pixels.
                     text.count(bitmap, source, surface.body, surface.comments,
                         SystemClock.elapsedRealtime() + (originalDeadline - clock()).coerceAtLeast(0L),
-                        native, ::current, correlation, { diagnosticScope }) { if (current()) onFailure(it) }
+                        native, ::current, correlation, { diagnosticScope }) { if (current()) reportFailure(it) }
                 } finally { bitmap.recycle() }
             } finally { buffer.close() }
         }
@@ -615,7 +612,7 @@ internal class DynamicReadingTransaction(
             auxiliaryWorker.execute(task)
             task
         } catch (_: RejectedExecutionException) {
-            onFailure("DYNAMIC_OCR_BUSY_DEFERRED")
+            reportFailure("DYNAMIC_OCR_BUSY_DEFERRED")
             null
         }
     }
