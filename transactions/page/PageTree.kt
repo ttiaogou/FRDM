@@ -83,7 +83,7 @@ internal class PageTree private constructor(
         val stack = ArrayDeque<Pair<Entry, Iterator<Int>>>()
         fun enter(entry: Entry): Boolean {
             val node = entry.node
-            if (!sameWindow(node)) return false
+            if (!sameWindow(node) || entry.parents.any { it == node }) return false
             if (node.isPassword) return true
             entries += entry
             if (!node.protectedText())
