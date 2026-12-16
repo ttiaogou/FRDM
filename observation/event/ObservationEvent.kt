@@ -352,12 +352,6 @@ data class ObservationRecord(
             )
         }
 
-        fun fromFloating(event: String, success: Boolean, reason: String): ObservationRecord = ObservationRecord(
-            if (success) ObservationLevel.INFO else ObservationLevel.WARN,
-            "app.floating", event, if (success) ObservationResult.SUCCESS else ObservationResult.FAILURE,
-            reason = reason, nonSensitiveContentConfirmed = true
-        )
-
         /** Convert source-reported facts; this is record construction, never a second write entry. */
         fun fromAi(
             code: String,

@@ -29,9 +29,6 @@ import com.freedom.FreedomApplication
 import com.freedom.R
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.runButtonBackground
-import com.freedom.ui.components.RunVisual
-import com.freedom.ui.components.renderRunVisual
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -45,7 +42,6 @@ class FloatingWindowService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private var capsule: View? = null
     private val clicks = FloatingClickPair()
-    private var displayedVisual: FloatingPresentation? = null
     private var animation: ValueAnimator? = null
     private var screen = Point()
     private var right = true
@@ -63,20 +59,10 @@ class FloatingWindowService : Service() {
     private val idle = Runnable {
         if (!pressed && launcher != null) dock(true)
     }
-    private val refreshPosted = AtomicBoolean()
-    private val refresh = Runnable {
-        refreshPosted.set(false)
-        if (launcher != null) refreshIndicator()
-    }
-
-    private fun requestRefresh() {
-        if (refreshPosted.compareAndSet(false, true)) main.post(refresh)
-    }
     private val permissionChanged = AppOpsManager.OnOpChangedListener { op, pkg ->
         if (active === this && op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && pkg == packageName) {
             main.post {
                 if (active === this && !Settings.canDrawOverlays(this)) {
-                    report("permission.revoked", false, "OVERLAY_PERMISSION_REVOKED")
                     stopSelf()
                 }
             }
@@ -104,20 +90,16 @@ class FloatingWindowService : Service() {
         return try {
             startForeground(NOTIFICATION_ID, notification())
             if (!Settings.canDrawOverlays(this)) {
-                report("permission.denied", false, "OVERLAY_PERMISSION_REQUIRED")
                 stopSelf()
                 return START_NOT_STICKY
             }
             attachLauncher()
             active = this
             appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, permissionChanged)
-            refreshIndicator()
             stateChanged?.invoke()
-            report("window.attached", true, "WINDOW_ADDED")
             scheduleIdle()
             START_STICKY
         } catch (e: RuntimeException) {
-            report("window.failed", false, e.javaClass.simpleName)
             stopSelf()
             START_NOT_STICKY
         }
@@ -196,26 +178,9 @@ class FloatingWindowService : Service() {
         params = layout
     }
 
-    private fun refreshIndicator() {
-        val next = (application as FreedomApplication).floatingPresentation()
-        val previous = displayedVisual
-        if (previous?.generation != next.generation) clicks.reset()
-        displayedVisual = next
-        if (previous?.visual == next.visual) return
-        image?.renderRunVisual(next.visual)
-        launcher?.contentDescription = image?.contentDescription
-    }
-
     private fun onEffectiveClick(now: Long) {
-        // A stop/start can arrive before the posted render; a click must not cross runs.
-        refreshIndicator()
-        if (!(application as FreedomApplication).isRunningFromFloating()) {
-            clicks.reset()
-            return
-        }
         if (!clicks.click(now)) return
-        if (!(application as FreedomApplication).stopFromFloating()) return
-        refreshIndicator()
+        (application as FreedomApplication).stop()
         stateChanged?.invoke()
         // Explicit user action only; do not inject a gesture or use the business navigation path.
         val failure = floatingPlatformFailure {
@@ -223,10 +188,8 @@ class FloatingWindowService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         if (failure != null) {
-            report("run.home_failed", false, failure.javaClass.simpleName)
             Toast.makeText(this, "运行已停止，无法返回桌面", Toast.LENGTH_SHORT).show()
         } else {
-            report("run.home_requested", true, "USER_DOUBLE_CLICK_STOP")
         }
     }
 
@@ -306,7 +269,6 @@ class FloatingWindowService : Service() {
         try {
             windows.updateViewLayout(view, p)
         } catch (e: RuntimeException) {
-            report("window.failed", false, e.javaClass.simpleName)
             animation?.cancel()
             stopSelf()
         }
@@ -350,10 +312,8 @@ class FloatingWindowService : Service() {
         view.visibility = View.GONE
         val failure = floatingPlatformFailure { windows.removeViewImmediate(view) }
         if (failure != null) {
-            report("window.remove_failed", false, failure.javaClass.simpleName)
             Toast.makeText(this, "悬浮窗移除未确认", Toast.LENGTH_SHORT).show()
         } else {
-            report("window.detached", true, "WINDOW_REMOVED")
         }
     }
 
@@ -381,7 +341,6 @@ class FloatingWindowService : Service() {
         launcher = null
         image = null
         capsule = null
-        displayedVisual = null
         params = null
         try {
             floatingReleaseResources(
@@ -389,7 +348,6 @@ class FloatingWindowService : Service() {
                 unwatch = {
                     val failure = floatingPlatformFailure { appOps.stopWatchingMode(permissionChanged) }
                     if (failure != null) {
-                        report("permission.unwatch_failed", false, failure.javaClass.simpleName)
                         Toast.makeText(this, "悬浮窗权限监听解除未确认", Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -403,14 +361,6 @@ class FloatingWindowService : Service() {
         }
     }
 
-    private fun report(
-        event: String,
-        success: Boolean,
-        reason: String
-    ) {
-        (application as FreedomApplication).reportFloating(event, success, reason)
-    }
-
     companion object {
         private const val ACTION_STOP = "com.freedom.floating.STOP"
         private const val CHANNEL = "freedom-floating"
@@ -421,9 +371,6 @@ class FloatingWindowService : Service() {
         private const val EXPANDED_BACKGROUND_ALPHA = 0.30f
         @Volatile private var active: FloatingWindowService? = null
 
-        internal fun feedbackChanged() {
-            active?.requestRefresh()
-        }
         internal var stateChanged: (() -> Unit)? = null
 
         fun isShowing(context: Context): Boolean = active?.launcher != null && Settings.canDrawOverlays(context)
@@ -493,113 +440,4 @@ internal class FloatingClickPair {
     fun isPending(now: Long): Boolean = first?.let { now - it in 0L..600L } == true
 
     fun reset() { first = null }
-}
-
-
-/** Presentation facts only. These identities never grant a runtime lease or action authority. */
-internal enum class SourceEventNature { NORMAL, FAULT }
-
-internal data class FloatingFactScope(
-    val generation: Long,
-    val taskId: String? = null,
-    val transactionId: String? = null,
-    val actionId: String? = null,
-    val requestId: String? = null,
-    val connectionGeneration: Long? = null,
-    val configurationGeneration: Long? = null
-)
-
-internal data class FloatingPresentation(val generation: Long?, val visual: RunVisual)
-
-/** Retains only the current run's visual projection, including when the window is hidden.
- * Ordinary successful facts never clear an unrelated issue. No timers, storage or platform reads.
- */
-internal class FloatingRunFeedback {
-    private data class Issue(
-        val scope: FloatingFactScope,
-        val component: String,
-        val eventType: String,
-        val reason: String?,
-        val nature: SourceEventNature,
-        val series: String?
-    )
-
-    private var generation: Long? = null
-    private var latestGeneration = -1L
-    private var normal = false
-    private var overflow = false
-    private val unresolved = LinkedHashSet<Issue>()
-
-    private fun attention() = overflow || unresolved.isNotEmpty()
-
-    @Synchronized fun start(run: Long): Boolean {
-        if (run <= latestGeneration) return false
-        latestGeneration = run
-        generation = run
-        normal = false
-        overflow = false
-        unresolved.clear()
-        return true
-    }
-
-    @Synchronized fun stop(run: Long): Boolean {
-        if (generation != run) return false
-        generation = null
-        normal = false
-        overflow = false
-        unresolved.clear()
-        return true
-    }
-
-    @Synchronized fun consume(
-        scope: FloatingFactScope,
-        component: String,
-        eventType: String,
-        reason: String?,
-        nature: SourceEventNature,
-        normalEvidence: Boolean = false,
-        series: String? = null,
-        boundary: String? = null
-    ): Boolean {
-        if (generation != scope.generation) return false
-        val wasAttention = attention()
-        val wasNormal = normal
-        when (boundary) {
-            "SERIES_RECOVERED" -> if (series != null) unresolved.removeAll {
-                it.component == component && it.series == series &&
-                    it.scope.taskId == scope.taskId && it.scope.transactionId == scope.transactionId &&
-                    it.scope.connectionGeneration == scope.connectionGeneration &&
-                    it.scope.configurationGeneration == scope.configurationGeneration
-            }
-            "TRANSACTION_ENDED" -> if (scope.taskId != null && scope.transactionId != null) unresolved.removeAll {
-                it.scope.taskId == scope.taskId && it.scope.transactionId == scope.transactionId
-            }
-            "ACTION_ENDED" -> if (scope.taskId != null && scope.transactionId != null && scope.actionId != null)
-                unresolved.removeAll {
-                    it.component == component && it.eventType == "ACTION_RESULT" &&
-                        it.scope.taskId == scope.taskId && it.scope.transactionId == scope.transactionId &&
-                        it.scope.actionId == scope.actionId
-                }
-            "ROUND_ENDED" -> if (scope.taskId != null) unresolved.removeAll { it.scope.taskId == scope.taskId }
-        }
-        if (nature == SourceEventNature.NORMAL) {
-            if (normalEvidence) normal = true
-        } else {
-            val issue = Issue(scope, component, eventType, reason, nature, series)
-            if (issue !in unresolved) {
-                // Untracked issues must not silently turn the button green on a later closure.
-                // If the finite presentation capacity is exhausted, retain attention until stop.
-                if (unresolved.size < 128) unresolved.add(issue) else overflow = true
-            }
-        }
-        return wasAttention != attention() || !attention() && wasNormal != normal
-    }
-
-    @Synchronized fun presentation(bound: Boolean): FloatingPresentation =
-        FloatingPresentation(generation, when {
-            attention() -> RunVisual.ATTENTION
-            !bound -> RunVisual.DISCONNECTED
-            normal -> RunVisual.NORMAL
-            else -> RunVisual.CONNECTED
-        })
 }
