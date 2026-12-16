@@ -498,7 +498,7 @@ internal class ReceivedGreetingsBusiness(
         val binding = Binding()
         val changed = existing != null && existing.rowKey != row.rowKey
         fun locate(current: GreetingList): GreetingRow? {
-            if (changed && current.rows.count { it.nameKey == row.nameKey } != 1) return
+            if (changed && current.rows.count { it.nameKey == row.nameKey } != 1) return null
             return current.rows.singleOrNull { it.rowKey == row.rowKey }
                 ?.takeIf { it.target != null && it.targetRegion != null && it.badge.status != Unread.UNKNOWN &&
                     (existing != null || it.badge.status == row.badge.status && it.rejection(work.settings) == null) }
