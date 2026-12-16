@@ -48,7 +48,7 @@ internal class DynamicBrowsingBusiness(
     private val observation: Observation?,
     private val uiSink: ((String, String, String?) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
-    private val createDetail: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
+    private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) },
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
@@ -73,8 +73,7 @@ internal class DynamicBrowsingBusiness(
     private var started = 0L
     private var index = 0
     @Volatile private var ending = false
-    private var exitNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
-            observation, RoundOrigin("dynamic-browsing", generation, null, null))
+    private var exitNavigation: com.freedom.transactions.navigation.ComponentReturn? = null
     private var selection: ListStep.Selected? = null
 
     private class Flight(val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
@@ -98,7 +97,8 @@ internal class DynamicBrowsingBusiness(
         flight = null
         pending?.let(actionConsumer::retire)
         pending = null
-        exitNavigation.returnTo({ false }, { false }, { false }) { null }
+        exitNavigation?.returnTo({ false }, { false }, { false }) { null }
+        exitNavigation = null
         plan = null
         selection = null
         ending = false
@@ -117,8 +117,6 @@ internal class DynamicBrowsingBusiness(
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 ending = false
-                exitNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
-            observation, RoundOrigin("dynamic-browsing", generation, null, null))
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
@@ -197,7 +195,9 @@ internal class DynamicBrowsingBusiness(
     }
 
     private fun finish(live: () -> Boolean) {
-        val arrived = exitNavigation.returnTo(live, DynamicFeed::matches,
+        val navigation = exitNavigation ?: createComponentReturn(service, gesture, { roundIdentity }, observeAction,
+            observation, RoundOrigin("dynamic-browsing", generation, null, null)).also { exitNavigation = it }
+        val arrived = navigation.returnTo(live, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {
             if (arrived != null && current(live, arrived)) {
@@ -272,7 +272,7 @@ internal class DynamicBrowsingBusiness(
                         continue
                     }
                     is ListStep.Selected -> {
-                        val child = createDetail(checkNotNull(roundIdentity), DynamicFeed::matches) { page ->
+                        val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
                         flight = Flight(next, child)
