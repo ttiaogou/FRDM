@@ -129,13 +129,21 @@ internal class NearbyBrowseBusiness(
                     report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
                 }
+                val previousSwipe = swipe
+                val previousClose = closing
+                val previousEnding = endingAction
                 val previousChild = visit
                 val previousResult = previousChild?.result
                 drive(live, root)
                 if (roundIdentity != null && !active(live)) stopRound()
                 if (roundIdentity == null) return
+                if (actionConsumer.isDrained() && (
+                    swipe?.let { it !== previousSwipe && it.status != null } == true ||
+                    closing?.let { it !== previousClose && it.status != null } == true ||
+                    endingAction?.let { it !== previousEnding && it.status != null &&
+                        it.status != GestureStatus.NOT_DISPATCHED } == true)) continue
                 val currentChild = visit
-                // Only a newly confirmed child result or completed parent return permits immediate continuation.
+                // Continue on a newly settled action or confirmed child transition.
                 if (currentChild?.result != null && (currentChild !== previousChild || previousResult == null)) continue
                 if (previousChild != null && previousResult != null && currentChild == null) continue
                 return
@@ -145,7 +153,8 @@ internal class NearbyBrowseBusiness(
                 return
             } finally {
                 owned?.recycle()
-        }        }
+            }
+        }
     }
 
     private fun drive(live: () -> Boolean, first: AccessibilityNodeInfo?) {
@@ -233,8 +242,7 @@ internal class NearbyBrowseBusiness(
                 closing = checkpoint
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                     GestureExecutionContext(coordinates), "nearby-ad-close")
-                actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
-                    awaitReceipt = false) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
+                actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
                 return
             }
 
@@ -263,8 +271,7 @@ internal class NearbyBrowseBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "nearby-list-scroll"
             )
-            val submitted = actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
-                awaitReceipt = false) { fresh -> NearbyPage.scrollRegion(fresh) }
+            val submitted = actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.scrollRegion(fresh) }
             if (submitted == GestureStatus.NOT_DISPATCHED) preferProfile = true
             return
         }
@@ -306,8 +313,7 @@ internal class NearbyBrowseBusiness(
         endingAction = checkpoint
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        actionConsumer.submit({ active(live) }, page, request, checkpoint.action,
-            awaitReceipt = false, locateTarget = NearbyPage::dynamicControl)
+        actionConsumer.submit({ active(live) }, page, request, checkpoint.action, locateTarget = NearbyPage::dynamicControl)
         return
     }
 
