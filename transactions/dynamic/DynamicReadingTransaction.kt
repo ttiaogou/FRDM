@@ -311,6 +311,7 @@ internal class DynamicReadingTransaction(
                             // The owned surface is confirmed, but the requested comment
                             // entry is not. Do not read it or wait on the old image index.
                             failureReason = "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"
+                            report("DYNAMIC_COMMENT_ENTRY_UNCONFIRMED", "FAULT", p.id)
                             returnRequested = true
                         }
                     }
@@ -364,6 +365,7 @@ internal class DynamicReadingTransaction(
         }
         if (atSource) {
             failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
+            report("DYNAMIC_DETAIL_UNEXPECTED_SOURCE", "FAULT")
             returnRequested = true
             return finish(live, existing = page)
         }
@@ -379,6 +381,8 @@ internal class DynamicReadingTransaction(
             if (phase == null) return pageUnconfirmed("DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
             val remaining = deadline - clock()
             if (remaining > 0) return remaining
+            unconfirmedReason = unconfirmedReason ?: "DYNAMIC_READING_EVIDENCE_UNAVAILABLE"
+            report("DYNAMIC_READING_EVIDENCE_UNAVAILABLE", "FAULT")
             returnRequested = true
             return finish(live, existing = page)
         }
