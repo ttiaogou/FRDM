@@ -176,7 +176,7 @@ class TransactionAction(
         val faultConfirmed: Boolean = false
     )
 
-    private class Pending(val id: String, val step: ActionStep) {
+    private class Pending(val id: String, val step: ActionStep, val awaitReceipt: Boolean) {
         val result = CompletableFuture<GestureStatus>()
         @Volatile var rejection: ActionStep.Reason? = null
     }
@@ -194,7 +194,10 @@ class TransactionAction(
         if (pending !== p || result.id != p.id) return
         pending = null
         p.step.settle(result, p.rejection)
-        p.result.complete(result.status)
+        // Async consumers and unknown outcomes retain immediate result delivery.
+        // A normal synchronous return also consumes the exact physical release.
+        if (!p.awaitReceipt || result.status == GestureStatus.UNKNOWN || p !in undrained)
+            p.result.complete(result.status)
     }
 
     /** Retirement cancels only the exact local request; it does not claim physical drain. */
@@ -321,7 +324,7 @@ class TransactionAction(
             if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
             if (pending != null || undrained.isNotEmpty()) return step.reject(ActionStep.Reason.ACTION_CHANNEL_BUSY)
             if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
-            Pending(request.id, step).also { pending = it; undrained.add(it); step.reserve() }
+            Pending(request.id, step, awaitReceipt).also { pending = it; undrained.add(it); step.reserve() }
         }
         val sourceOrigin = if (observeAction != null || observation != null) runCatching { origin() }.getOrNull() else null
         fun emit(type: String, status: GestureStatus? = null, reason: String? = null,
@@ -385,6 +388,7 @@ class TransactionAction(
                             if (p in undrained) {
                                 p.step.markDrained(factClock())
                                 undrained.remove(p)
+                                p.step.receipt?.let { p.result.complete(it.status) }
                             }
                         }
                         emit("ACTION_CHANNEL_RELEASED")
@@ -395,9 +399,9 @@ class TransactionAction(
                 // Without one, the call may have entered the physical tool: never invent non-dispatch.
                 val known = synchronized(this) {
                     if (!awaitReceipt && !p.result.isDone && pending === p) step.settle(GestureStatus.UNKNOWN)
-                    p.result.getNow(GestureStatus.UNKNOWN)
+                    p.step.receipt?.status ?: p.result.getNow(GestureStatus.UNKNOWN)
                 }
-                if (!p.result.isDone) gesture.cancel(request.id)
+                if (p.step.receipt == null && !p.result.isDone) gesture.cancel(request.id)
                 emit("ACTION_SUBMISSION", known, "SUBMISSION_UNCONFIRMED")
                 return known
             }
@@ -406,7 +410,7 @@ class TransactionAction(
                 return synchronized(this) {
                 // The tool refused ownership; no physical drain callback is required.
                 undrained.remove(p)
-                if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
+                p.step.receipt?.status ?: if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
                 else step.reject(ActionStep.Reason.SUBMISSION_REJECTED)
                 }
             }
