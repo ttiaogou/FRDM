@@ -8,7 +8,7 @@ import android.view.accessibility.AccessibilityEvent
 /** Native service connection and event configuration. */
 class FreedomAccessibilityService : AccessibilityService() {
     companion object {
-        private const val DEFAULT_TARGET = "com.immomo.momo"
+        const val DEFAULT_TARGET = "com.immomo.momo"
         private const val TAG = "FreedomAccessibility"
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
