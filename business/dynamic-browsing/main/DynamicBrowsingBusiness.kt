@@ -106,11 +106,11 @@ internal class DynamicBrowsingBusiness(
         val home = DynamicFeed.homeScope(page) ?: return ListStep.Waiting
         home.use {
             if (plan == null) {
-                roundIdentity = UUID.randomUUID().toString()
-                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
+                roundIdentity = UUID.randomUUID().toString()
+                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
             }
             if (!live()) return ListStep.Waiting
             val current = checkNotNull(plan)
@@ -215,9 +215,9 @@ internal class DynamicBrowsingBusiness(
         while (true) {
             var owned: AccessibilityNodeInfo? = null
             try {
+                if (!live()) { finishTask(); return }
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
-                if (!live()) { finishTask(); return }
                 if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
                     if (plan != null) finishTask("ROUND_DEFERRED")
                     return
