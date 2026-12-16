@@ -56,9 +56,6 @@ internal class DynamicBrowsingBusiness(
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
         observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", generation, null, null))
 
-    private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
-        live() && nativeActive(page)
-
     private fun report(reason: String, nature: String = "NORMAL",
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
         val round = roundIdentity
@@ -105,13 +102,8 @@ internal class DynamicBrowsingBusiness(
     }
 
     internal fun advance(live: () -> Boolean, page: AccessibilityNodeInfo): ListStep {
-        if (!live() || !nativeActive(page)) return ListStep.Waiting
-        val home = DynamicFeed.homeScope(page) ?: run {
-            if (plan != null && departureConfirmed(page)) {
-                finishTask("ROUND_DEFERRED")
-            }
-            return ListStep.Waiting
-        }
+        if (!live()) return ListStep.Waiting
+        val home = DynamicFeed.homeScope(page) ?: return ListStep.Waiting
         home.use {
             if (plan == null) {
                 roundIdentity = UUID.randomUUID().toString()
@@ -197,7 +189,7 @@ internal class DynamicBrowsingBusiness(
         val arrived = navigation.returnTo(live, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {
-            if (arrived != null && current(live, arrived)) {
+            if (arrived != null && live()) {
                 finishTask("ROUND_COMPLETE")
             }
         } finally { arrived?.recycle() }
@@ -230,9 +222,9 @@ internal class DynamicBrowsingBusiness(
                     if (plan != null) finishTask("ROUND_DEFERRED")
                     return
                 }
-                if (!nativeActive(entry)) return
                 val visiting = flight
                 if (visiting != null) {
+                    if (!nativeActive(entry)) return
                     if (visiting.result == null) {
                         visiting.result = visiting.child.execute(live)
                         if (visiting.result == null) return
@@ -244,13 +236,7 @@ internal class DynamicBrowsingBusiness(
                         finishTask("ROUND_DEFERRED")
                         return
                     }
-                    if (!acceptReturned(live, visiting.chosen, result, entry)) {
-                        if (departureConfirmed(entry)) {
-                            finishTask("ROUND_DEFERRED")
-                            return
-                        }
-                        return
-                    }
+                    if (!acceptReturned(live, visiting.chosen, result, entry)) return
                     flight = null
                     continue
                 }
