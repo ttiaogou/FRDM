@@ -403,7 +403,9 @@ class TransactionAction(
                 }
                 if (p.step.receipt == null && !p.result.isDone) gesture.cancel(request.id)
                 emit("ACTION_SUBMISSION", known, "SUBMISSION_UNCONFIRMED")
-                return known
+                if (!awaitReceipt || known == GestureStatus.UNKNOWN) return known
+                // A consumed receipt follows the same synchronous completion path.
+                true
             }
             if (!accepted) {
                 emit("ACTION_SUBMISSION", GestureStatus.NOT_DISPATCHED, "ENGINE_REJECTED")
@@ -431,9 +433,10 @@ class TransactionAction(
             return try {
                 p.result.get(limitMs, TimeUnit.MILLISECONDS).also { received = it }
             } catch (_: TimeoutException) {
-                endReason = "ACTION_RECEIPT_TIMEOUT"
+                val known = synchronized(this) { p.step.receipt?.status }
+                endReason = if (known == null) "ACTION_RECEIPT_TIMEOUT" else "ACTION_DRAIN_PENDING"
                 fault = active(current)
-                GestureStatus.UNKNOWN
+                known ?: GestureStatus.UNKNOWN
             } catch (interrupted: InterruptedException) {
                 endReason = "INTERRUPTED"
                 gesture.cancel(request.id)
