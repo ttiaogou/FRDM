@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 import com.freedom.observation.event.AttachmentAvailability
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
-import com.freedom.observation.event.ObservationArchiveSummary
+import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.storage.ObservationStore
 import java.io.BufferedOutputStream
 import java.io.File
@@ -56,6 +56,7 @@ internal class ObservationExporter(
             try {
                 if (closed.get()) cancelled.set(true)
                 checkActive(cancelled)
+                snapshots = store.snapshotSessions()
                 val exportDir = File(root.canonicalFile, "export")
                 if (!exportDir.exists() && !exportDir.mkdirs()) error("EXPORT_STORAGE_UNAVAILABLE")
                 require(
@@ -70,7 +71,6 @@ internal class ObservationExporter(
                 if (exportDir.listFiles().orEmpty().any { it.name.startsWith("export-$PROCESS_ID-") && it.name.endsWith(".zip") })
                     error("EXPORT_ARTIFACT_PENDING")
                 checkActive(cancelled)
-                snapshots = store.snapshotSessions()
                 temporary = File(exportDir, "export-$PROCESS_ID-${UUID.randomUUID()}.zip.partial")
                 finished = File(exportDir, temporary!!.name.removeSuffix(".partial"))
                 val exported = writeArchive(temporary!!, snapshots, stats, recovery, cancelled)
@@ -88,7 +88,8 @@ internal class ObservationExporter(
                 finished?.delete()
                 val code = when {
                     cancelled.get() || Thread.currentThread().isInterrupted || error.message == "CANCELLED" -> "CANCELLED"
-                    error.message in setOf("EXPORT_TEMP_LIMIT", "EXPORT_ARTIFACT_PENDING", "EXPORT_CLEANUP_FAILED") -> error.message!!
+                    error.message in setOf("EXPORT_TEMP_LIMIT", "EXPORT_ARTIFACT_PENDING", "EXPORT_CLEANUP_FAILED",
+                        "UNSUPPORTED_ARCHIVE_FORMAT") -> error.message!!
                     else -> "EXPORT_FAILED"
                 }
                 result = ObservationExportResult(
@@ -140,9 +141,7 @@ internal class ObservationExporter(
         val event: ObservationEvent,
         val id: String,
         val path: String,
-        val size: Long,
-        val snapshot: ObservationStore.SnapshotFile,
-        val archiveGroup: String
+        val size: Long
     )
 
     private data class SessionRange(
@@ -151,9 +150,6 @@ internal class ObservationExporter(
         var last: Long? = null,
         var firstWall: Long? = null,
         var lastWall: Long? = null,
-        var lastLog: Long = 0,
-        var lastNode: Long = 0,
-        val nodeGroups: MutableMap<String, String> = LinkedHashMap(),
         var count: Int = 0,
         var occurrenceCount: Long = 0L
     )
@@ -179,17 +175,50 @@ internal class ObservationExporter(
         var evidenceReferencesMissing = 0
         val crossArchiveReferences = LinkedHashMap<String, MutableSet<String>>()
         var referenceIndexLimited = 0
-        val archiveSummaries = LinkedHashMap<String, ObservationArchiveSummary>()
+        // Export-local projection of actual evidence, including sealed sessions.
+        val missingSceneResults = LinkedHashMap<String, Int>()
+        val openFaultGroups = HashSet<String>()
+        val missingSceneParentIds = LinkedHashSet<String>()
         for (snapshot in snapshots) {
             val ids = eventGroups.getOrPut(snapshot.sessionId) { HashMap() }
             for (line in snapshot.records(check = { checkActive(cancelled) }, corrupt = { corruptCount++ })) {
                 if (indexedCount >= MAX_EXPORTED_EVENTS) { indexLimited = true; continue }
-                if (ids.putIfAbsent(line.event.eventId, line.archiveGroup) == null) indexedCount++ else corruptCount++
+                val event = line.event
+                if (ids.putIfAbsent(event.eventId, line.archiveGroup) != null) {
+                    corruptCount++
+                    continue
+                }
+                indexedCount++
+                if (event.nature == ObservationNature.FAULT) {
+                    if (snapshot.sessionId == stats.processSessionId && !snapshot.sealed)
+                        openFaultGroups.add(line.archiveGroup)
+                    val expected = when (event.attributes["scene_state"]) {
+                        "REQUESTED" -> 3
+                        "CAPTURE_BUSY_SCREENSHOT" -> 2
+                        "CAPTURE_BUSY_NODES" -> 1
+                        else -> 0
+                    }
+                    if (expected != 0) missingSceneResults[line.archiveGroup] = expected
+                } else if (event.eventType == "PAGE_FAULT_SCENE" &&
+                    line.archiveGroup == "faults/${event.correlation.parentEventId}" &&
+                    event.attributes["scene_state"] == "FINISHED") {
+                    val bit = when (event.attributes["scene_part"]) {
+                        "SCREENSHOT" -> 1
+                        "NODES" -> 2
+                        else -> 0
+                    }
+                    missingSceneResults[line.archiveGroup]?.let { expected ->
+                        val remaining = expected and bit.inv()
+                        if (remaining == 0) missingSceneResults.remove(line.archiveGroup)
+                        else missingSceneResults[line.archiveGroup] = remaining
+                    }
+                }
             }
             snapshot.rewind()
         }
         val totalBytes = CountingOutputStream(BufferedOutputStream(output.outputStream()))
         val groups = (setOf("normal") + snapshots.flatMap { it.archiveGroups }).sortedWith(compareBy<String> { it != "normal" }.thenBy { it })
+        val retainedGroups = LinkedHashSet<String>()
         ZipOutputStream(totalBytes).use { zip ->
             for (group in groups) {
                 digests += writeEntry(zip, "$group/events.jsonl") { entry ->
@@ -203,67 +232,43 @@ internal class ObservationExporter(
                                 corruptCount++
                                 continue
                             }
-                            decoded.archiveSummary?.let { summary ->
-                                val old = archiveSummaries[summary.groupId]
-                                if (old == null || ObservationArchiveSummary.checkpointOrder.compare(summary, old) > 0)
-                                    archiveSummaries[summary.groupId] = summary
+                            // Resolve actual parent and process START references against this snapshot.
+                            val evidenceReference = when {
+                                decoded.eventType == "PAGE_FAULT_SCENE" -> decoded.correlation.parentEventId
+                                decoded.nature == ObservationNature.FAULT -> decoded.attributes["obs_fault_process"]
+                                else -> null
                             }
-                            val incident = decoded.incident?.let { item ->
-                                val missing = item.evidenceEventIds.filterNot { it == decoded.eventId || it in ids }
-                                for (id in item.evidenceEventIds) {
-                                    val sourceGroup = ids[id] ?: continue
-                                    if (sourceGroup != group)
-                                        crossArchiveReferences.getOrPut(group) { LinkedHashSet() }.add(sourceGroup)
-                                }
-                                when {
-                                    indexLimited -> {
-                                        referenceIndexLimited++
-                                        item.copy(
-                                            captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
-                                            missingReason = "EXPORT_REFERENCE_INDEX_LIMIT"
-                                        )
+                            evidenceReference?.let { id ->
+                                val owner = ids[id]
+                                if (owner == null) {
+                                    if (id != "NOT_AVAILABLE" && indexLimited) referenceIndexLimited++
+                                    else {
+                                        evidenceReferencesMissing++
+                                        if (decoded.eventType == "PAGE_FAULT_SCENE")
+                                            missingSceneParentIds.add(id)
                                     }
-                                    missing.isNotEmpty() -> {
-                                        evidenceReferencesMissing += missing.size
-                                        item.copy(
-                                            captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
-                                            missingReason = "EVIDENCE_EVENT_NOT_PERSISTED"
-                                        )
-                                    }
-                                    item.evidenceEventIds.size <= 1 -> item.copy(
-                                        captureState = com.freedom.observation.event.ObservationCaptureState.NOT_AVAILABLE,
-                                        missingReason = "NO_PRIOR_EVENTS"
-                                    )
-                                    else -> item
+                                } else if (owner != group) {
+                                    crossArchiveReferences.getOrPut(group) { LinkedHashSet() }.add(owner)
                                 }
                             }
                             val event = decoded.copy(
-                                incident = incident,
                                 attachments = decoded.attachments.map { item ->
                                     if (item.availability != AttachmentAvailability.AVAILABLE) item
                                     else {
                                         checkActive(cancelled)
-                                        val bytes = readExportAttachment(snapshot, group, decoded, item.attachmentId)
+                                        val bytes = store.readAttachment(decoded, item.attachmentId)
                                         if (bytes == null) {
                                             payloadOmitted = true
                                             item.copy(availability = AttachmentAvailability.CORRUPT,
                                                 missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
                                         } else {
-                                            // Identical prior/current node roles of one unknown event
-                                            // share one ZIP entry, without merging the event records.
-                                            val sharedUnknownNode = decoded.eventType == "PAGE_PREPRESERVED_SCENE" &&
-                                                decoded.attributes["capture_trigger"] == "UNKNOWN_EVENT" &&
-                                                decoded.correlation.parentEventId != null &&
-                                                item.attachmentId in setOf("node-tree", "prior-node-tree") &&
-                                                item.mediaType == "application/json"
-                                            val identity = if (sharedUnknownNode)
-                                                "${decoded.correlation.parentEventId}:node-tree" else item.attachmentId
+                                            val identity = item.attachmentId
                                             val key = MessageDigest.getInstance("SHA-256").digest(
                                                 "${decoded.processSessionId}:$identity:${item.sha256!!.lowercase(java.util.Locale.ROOT)}"
                                                     .toByteArray(Charsets.UTF_8)
                                             ).toHex()
                                             val name = when {
-                                                sharedUnknownNode || item.attachmentId == "node-tree" && item.mediaType == "application/json" -> "node-tree-$key.json"
+                                                item.attachmentId == "node-tree" && item.mediaType == "application/json" -> "node-tree-$key.json"
                                                 item.attachmentId == "screenshot" && item.mediaType == "image/jpeg" -> "screenshot-$key.jpg"
                                                 else -> "$key.bin"
                                             }
@@ -275,7 +280,7 @@ internal class ObservationExporter(
                                                 payloadOmitted = true
                                                 item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
                                             } else {
-                                                attachmentRefs[path] = AttachmentRef(decoded, item.attachmentId, path, bytes.size.toLong(), snapshot, group)
+                                                attachmentRefs[path] = AttachmentRef(decoded, item.attachmentId, path, bytes.size.toLong())
                                                 attachmentBytes += bytes.size
                                                 item.copy(path = path)
                                             }
@@ -297,10 +302,6 @@ internal class ObservationExporter(
                                     last = event.sequence
                                     lastWall = event.wallTimeMillis
                                 }
-                                if (event.eventType == "PAGE_SNAPSHOT") {
-                                    lastNode = maxOf(lastNode, event.sequence)
-                                    nodeGroups[event.eventId] = group
-                                } else lastLog = maxOf(lastLog, event.sequence)
                                 count++
                                 occurrenceCount += event.repeat?.count?.toLong() ?: 1L
                             }
@@ -311,15 +312,24 @@ internal class ObservationExporter(
             }
             for (ref in attachmentRefs.values) {
                 checkActive(cancelled)
-                val bytes = readExportAttachment(ref.snapshot, ref.archiveGroup, ref.event, ref.id)
+                val bytes = store.readAttachment(ref.event, ref.id)
                     ?: error("ATTACHMENT_CHANGED_DURING_EXPORT")
                 require(bytes.size.toLong() == ref.size)
                 digests += writeEntry(zip, ref.path) { it.write(bytes) }
             }
+            missingSceneResults.keys.filterTo(retainedGroups) { it in openFaultGroups }
+            // A retained fault can reference an already stored process in another group.
+            // Keep actual fault owners in this cleanup only; never pin the entire normal archive.
+            val remaining = java.util.ArrayDeque(retainedGroups)
+            while (remaining.isNotEmpty()) {
+                crossArchiveReferences[remaining.removeFirst()].orEmpty().forEach { owner ->
+                    if (owner.startsWith("faults/") && retainedGroups.add(owner)) remaining.addLast(owner)
+                }
+            }
             val manifest = manifestJson(
                 snapshots, ranges.values.toList(), digests, corruptCount,
                 evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, crossArchiveReferences, stats, recovery,
-                archiveSummaries.values.toList()
+                missingSceneResults, missingSceneParentIds, retainedGroups
             )
             digests += writeEntry(zip, "manifest.json") { it.write(manifest.toByteArray(StandardCharsets.UTF_8)) }
             checkActive(cancelled)
@@ -330,8 +340,8 @@ internal class ObservationExporter(
         // whose originally available bytes or event records were not actually exported.
         if (corruptCount > 0 || payloadOmitted || indexLimited) return null
         val cutoffs = ranges.values.filter { it.last != null }.associate {
-            it.sessionId to ObservationStore.ExportCutoff(it.lastLog, it.lastNode, it.nodeGroups.toMap(),
-                eventGroups.getValue(it.sessionId))
+            it.sessionId to ObservationStore.ExportCutoff(requireNotNull(it.last),
+                eventGroups.getValue(it.sessionId).filterValues { group -> group !in retainedGroups })
         }.toMutableMap()
         recovery.filter { it.recoveredEvents == 0 && it.corruptLines == 0 &&
             it.state in setOf(com.freedom.observation.api.ObservationExitState.EMPTY,
@@ -339,15 +349,6 @@ internal class ObservationExporter(
         }.forEach { cutoffs.putIfAbsent(it.sessionId, ObservationStore.ExportCutoff()) }
         return cutoffs
     }
-
-    private fun readExportAttachment(
-        snapshot: ObservationStore.SnapshotFile,
-        group: String,
-        event: ObservationEvent,
-        id: String
-    ): ByteArray? = if (group == "normal" && event.eventType == "PAGE_SNAPSHOT" && id == "node-tree")
-        snapshot.readNodeAttachment(event, id)
-    else store.readAttachment(event, id)
 
     private fun writeEntry(
         zip: ZipOutputStream,
@@ -394,18 +395,13 @@ internal class ObservationExporter(
         crossArchiveReferences: Map<String, Set<String>>,
         stats: ObservationStats,
         recovery: List<ObservationRecovery>,
-        archiveSummaries: List<ObservationArchiveSummary>
+        missingSceneResults: Map<String, Int>,
+        missingSceneParentIds: Set<String>,
+        retainedGroups: Set<String>
     ): String =
         ObservationCodec.encodeJson(
             linkedMapOf(
-                "formatVersion" to 3,
-                "archiveSummaryScope" to "LATEST_RETAINED_CHECKPOINT_PER_GROUP_NOT_LIFETIME_TOTAL",
-                "archiveSummaryCountingUnit" to "PERSISTED_SEMANTIC_EVENTS_NOT_RAW_NOTIFICATIONS",
-                "archiveSummaries" to archiveSummaries.sortedBy { it.groupId }.map { summary ->
-                    mapOf("groupId" to summary.groupId, "occurrenceCount" to summary.occurrenceCount,
-                        "captureFailureCount" to summary.captureFailureCount,
-                        "firstWallTimeMillis" to summary.firstWallTimeMillis, "lastWallTimeMillis" to summary.lastWallTimeMillis)
-                },
+                "formatVersion" to 4,
                 "exportedAtMillis" to System.currentTimeMillis(),
                 "exportTimeZone" to java.util.TimeZone.getDefault().id,
                 "files" to files.map { mapOf("path" to it.path, "bytes" to it.bytes, "sha256" to it.sha256) },
@@ -417,21 +413,24 @@ internal class ObservationExporter(
                         "lastWallTimeMillis" to range.lastWall, "eventCount" to range.count,
                         "occurrenceCount" to range.occurrenceCount, "lossCheckpoint" to snapshot.losses,
                         "lossCheckpointScope" to "SESSION_CUMULATIVE_AT_LAST_CHECKPOINT",
-                        "lossCheckpointVersion" to snapshot.losses?.let { if (it.size == 14) 2 else 1 }
+                        "lossCheckpointVersion" to snapshot.losses?.let { 3 }
                     )
                 },
                 "startupRecovery" to recovery.map { report ->
                     mapOf("sessionId" to report.sessionId, "state" to report.state.name,
                         "recoveredEvents" to report.recoveredEvents, "corruptLines" to report.corruptLines,
-                        "missingReason" to report.missingReason,
-                        "interruptedIncidentIds" to report.interruptedIncidentIds,
-                        "incidentIndexLimited" to report.incidentIndexLimited)
+                        "missingReason" to report.missingReason)
                 },
                 "corruptLines" to corrupt, "missingEvidenceReferences" to missingEvidenceReferences,
-                "referenceIndexLimitedIncidents" to referenceIndexLimited,
-                // One event remains authoritative in exactly one group; consumers
-                // follow evidenceEventIds across the declared groups of this ZIP.
+                "referenceIndexLimitedParents" to referenceIndexLimited,
+                // One event remains authoritative in one group; follow its real parent or process START ID.
                 "crossArchiveEvidenceGroups" to crossArchiveReferences.mapValues { it.value.sorted() },
+                "missingSceneResults" to missingSceneResults.mapValues { (_, bits) ->
+                    listOfNotNull("SCREENSHOT".takeIf { bits and 1 != 0 }, "NODES".takeIf { bits and 2 != 0 })
+                },
+                "missingSceneParentIds" to missingSceneParentIds.sorted(),
+                "retainedFaultGroupsWithMissingSceneResults" to retainedGroups.filter { it in missingSceneResults }.sorted(),
+                "retainedArchiveGroupsForCleanup" to retainedGroups.sorted(),
                 // The live counters describe only the process which requested
                 // this export, not a sum over historical sessions in the ZIP.
                 "lostScope" to "CURRENT_PROCESS_AT_EXPORT_REQUEST",
@@ -441,12 +440,11 @@ internal class ObservationExporter(
                     "persistenceFailures" to stats.persistenceFailures, "internalFailures" to stats.internalFailures,
                     "invalidInputs" to stats.invalidInputs, "historyEvictions" to stats.historyEvictions,
                     "attachmentFailures" to stats.attachmentFailures,
-                    "sceneProcessingDrops" to stats.sceneProcessingDrops, "nodeProcessingDrops" to stats.nodeProcessingDrops
+                    "sceneProcessingDrops" to stats.sceneProcessingDrops
                 ),
                 "retired" to mapOf(
                     "normalLogRetired" to stats.normalLogRetired, "normalHistoryRetired" to stats.normalHistoryRetired,
-                    "normalCycleRetired" to stats.normalCycleRetired, "normalNodeSuperseded" to stats.normalNodeSuperseded,
-                    "incidentSceneRetired" to stats.incidentSceneRetired
+                    "normalCycleRetired" to stats.normalCycleRetired
                 ),
                 "performanceScope" to "CURRENT_PROCESS_AT_EXPORT_REQUEST",
                 "performanceProcessSessionId" to stats.processSessionId,
@@ -464,18 +462,15 @@ internal class ObservationExporter(
                 "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
-                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops", "nodeProcessingDrops",
-                    "normalLogRetired", "normalHistoryRetired", "normalNodeSuperseded", "incidentSceneRetired"
+                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops",
+                    "normalLogRetired", "normalHistoryRetired"
                 ),
                 "lossCheckpointSemantics" to mapOf(
-                    "1" to "LEGACY_MIXED_RETENTION_AND_LOSS",
-                    "2" to "LOSS_AND_RETENTION_SEPARATED",
-                    "historyEvictions" to "FAULT_ARCHIVES_EVICTED",
+                    "3" to "LOSS_AND_RETENTION_SEPARATED",
+                    "historyEvictions" to "FAULT_AND_RECOVERY_ARCHIVE_EVICTION_LOSS",
                     "normalLogRetired" to "ROLLING_LOG_OCCURRENCES",
                     "normalHistoryRetired" to "ROLLING_PHYSICAL_PARTS",
-                    "normalCycleRetired" to "NORMAL_SAMPLE_OCCURRENCES",
-                    "normalNodeSuperseded" to "NORMAL_PENDING_SNAPSHOTS",
-                    "incidentSceneRetired" to "INTERMEDIATE_FAULT_SCENE_RECORDS"
+                    "normalCycleRetired" to "NORMAL_SAMPLE_OCCURRENCES"
                 ),
                 "missing" to if (attachmentsMissing > 0) listOf("unavailable_attachment_references") else emptyList<String>()
             )

@@ -1,75 +1,32 @@
 package com.freedom.transactions.dynamic
 
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.SystemClock
-import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.ocr.ContentSemantics
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrPluginException
-import com.freedom.runtime.api.CaptureRuntime
-import com.freedom.runtime.api.ChildAuthorization
-import com.freedom.runtime.api.PageSnapshot
-import java.util.concurrent.Executor
-import java.util.concurrent.FutureTask
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.SynchronousQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 
-/** The sole optional dynamic-content OCR adapter. It receives only the existing read-only
- * capture and recognition roles. No image, recognized text or owner is retained. */
+/** Read-only OCR interpretation of the actual caller-supplied image.
+ * No service, screenshot request, page acquisition or retained image. */
 internal class DynamicText(
-    private val capture: CaptureRuntime? = null,
     private val ocr: OcrRecognition? = null,
-    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
-    private val executor: Executor = auxiliaryWorker
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime
 ) {
-    /** The deadline is the original reading plan's remaining time, not an OCR wait. */
-    internal fun start(
-        auth: ChildAuthorization,
-        page: PageSnapshot,
-        body: List<ReadingTextSample>,
-        comments: List<ReadingTextSample>,
-        native: Pair<Int?, Int?>,
-        remainingMs: Long,
-        current: () -> Boolean,
-        onFailure: (String) -> Unit
-    ): FutureTask<Pair<Int?, Int?>>? {
-        if (remainingMs <= 0L) return null
-        if (capture == null || ocr == null) {
-            onFailure(if (capture == null) "DYNAMIC_CAPTURE_UNAVAILABLE" else "DYNAMIC_OCR_UNAVAILABLE")
-            return null
-        }
-        val deadline = elapsedMs() + remainingMs
-        val task = FutureTask<Pair<Int?, Int?>> {
-            count(auth, page, body, comments, deadline, native, current) { reason ->
-                // A late adapter report must not attach to the next page.
-                // The underlying capture/OCR owners retain their original facts.
-                if (!Thread.currentThread().isInterrupted && elapsedMs() < deadline &&
-                    current() && capture.isPageCurrent(auth, page)) onFailure(reason)
-            }
-        }
-        return try {
-            executor.execute(task)
-            task
-        } catch (_: RejectedExecutionException) {
-            // Another physical auxiliary operation still owns the only worker.
-            // Do not queue, wait, retry, or change the reading plan.
-            onFailure("DYNAMIC_OCR_BUSY_DEFERRED")
-            null
-        }
-    }
+    internal val available get() = ocr != null
 
     internal fun count(
-        auth: ChildAuthorization,
-        page: PageSnapshot,
+        image: Bitmap?,
+        sourceBounds: Rect,
         body: List<ReadingTextSample>,
         comments: List<ReadingTextSample>,
         deadline: Long,
         native: Pair<Int?, Int?> = nativeCounts(body, comments),
-        current: () -> Boolean = { true },
+        current: () -> Boolean,
+        correlationId: String,
+        diagnosticScope: () -> String,
         onFailure: (String) -> Unit
     ): Pair<Int?, Int?> {
-        val reader = capture
         val recognizer = ocr
         fun eligible() = !Thread.currentThread().isInterrupted && elapsedMs() < deadline && current()
         var recognitionFailed = false
@@ -81,46 +38,34 @@ internal class DynamicText(
                 known = true
                 total = (total + value.coerceAtMost(1_000)).coerceAtMost(1_000)
             }
-            // Native text is authoritative where available; never OCR those samples.
             if (samples.none { it.text == null }) return total.takeIf { known }
-            if (reader == null || recognizer == null) {
-                onFailure(if (reader == null) "DYNAMIC_CAPTURE_UNAVAILABLE" else "DYNAMIC_OCR_UNAVAILABLE")
+            if (image == null || recognizer == null) {
+                onFailure(if (image == null) "DYNAMIC_CAPTURE_UNAVAILABLE" else "DYNAMIC_OCR_UNAVAILABLE")
                 return total.takeIf { known }
             }
-            if (recognitionFailed) return total.takeIf { known }
+            if (recognitionFailed || sourceBounds.isEmpty) return total.takeIf { known }
             for (sample in samples.asSequence().filter { it.text == null }.take(4)) {
                 if (!eligible()) break
-                // Source validation belongs to the screenshot provider.
-                val captured = try {
-                    reader.capturePage(auth, page, sample.bounds)
-                } catch (_: RuntimeException) {
-                    onFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
-                    continue
-                }
-                val frame = when (captured) {
-                    is AccessibilityReadResult.Success -> captured.value
-                    is AccessibilityReadResult.Partial -> {
-                        captured.value.close()
-                        onFailure("DYNAMIC_CAPTURE_${captured.reason.name}")
-                        continue
-                    }
-                    // The CaptureRuntime owner already publishes the original
-                    // rejection. Do not create another page anomaly for its result.
-                    is AccessibilityReadResult.Rejected -> continue
-                }
+                val b = sample.bounds
+                if (b.isEmpty || !sourceBounds.contains(b)) continue
+                val sx = image.width.toDouble() / sourceBounds.width()
+                val sy = image.height.toDouble() / sourceBounds.height()
+                val x = kotlin.math.floor((b.left - sourceBounds.left) * sx).toInt().coerceIn(0, image.width)
+                val y = kotlin.math.floor((b.top - sourceBounds.top) * sy).toInt().coerceIn(0, image.height)
+                val right = kotlin.math.ceil((b.right - sourceBounds.left) * sx).toInt().coerceIn(0, image.width)
+                val bottom = kotlin.math.ceil((b.bottom - sourceBounds.top) * sy).toInt().coerceIn(0, image.height)
+                if (right - x < 8 || bottom - y < 8) continue
+                var crop: Bitmap? = null
+                var pixels: Bitmap? = null
                 try {
-                    frame.use {
-                        // Captured pixels belong to the original authorized page.
-                        // A phase expiry or revocation prevents further submission.
-                        if (!eligible()) return@use
-                        val lines = recognizer.recognize(
-                            it.bitmap, requestDeadlineElapsedMs = deadline,
-                            correlationId = "dynamic-${page.generation.value}-${page.version}",
-                            diagnosticScope = { auth.diagnosticWaitScope }
-                        )
-                        if (eligible() && lines.isNotEmpty())
-                            add(lines.sumOf { line -> characters(line.text) })
-                    }
+                    crop = Bitmap.createBitmap(image, x, y, right - x, bottom - y)
+                    val input = if (crop.config == Bitmap.Config.HARDWARE)
+                        crop.copy(Bitmap.Config.ARGB_8888, false) ?: continue else crop
+                    pixels = input
+                    if (!eligible()) break
+                    val lines = recognizer.recognize(input, requestDeadlineElapsedMs = deadline,
+                        correlationId = correlationId, diagnosticScope = diagnosticScope)
+                    if (eligible() && lines.isNotEmpty()) add(lines.sumOf { line -> characters(line.text) })
                 } catch (failure: Exception) {
                     val reason = when (failure) {
                         is OcrPluginException -> failure.failureKind.name
@@ -128,10 +73,11 @@ internal class DynamicText(
                         else -> "UNEXPECTED_EXCEPTION"
                     }
                     onFailure("DYNAMIC_OCR_$reason")
-                    // A recognition exception ends this bounded batch, not access
-                    // to the independent recognition capability.
                     recognitionFailed = true
                     break
+                } finally {
+                    if (pixels != null && pixels !== crop && pixels !== image) pixels.recycle()
+                    if (crop != null && crop !== image) crop.recycle()
                 }
             }
             return total.takeIf { known }
@@ -140,13 +86,6 @@ internal class DynamicText(
     }
 
     internal companion object {
-        // One physical auxiliary worker across visits, with no queued work and
-        // no idle thread retention. It does not own the shared OCR engine.
-        private val auxiliaryWorker = ThreadPoolExecutor(
-            0, 1, 0L, TimeUnit.MILLISECONDS, SynchronousQueue(),
-            { task -> Thread(task, "Freedom-DynamicText").apply { isDaemon = true } }
-        )
-
         fun nativeCounts(body: List<ReadingTextSample>, comments: List<ReadingTextSample>): Pair<Int?, Int?> {
             fun count(samples: List<ReadingTextSample>): Int? =
                 samples.mapNotNull { it.text }.fold(null as Int?) { total, value ->

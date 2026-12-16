@@ -1,34 +1,29 @@
 package com.freedom.business.privatemessages
 
-import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.accessibility.api.ScreenBounds
-import com.freedom.runtime.api.PageSnapshot
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.page.messageInboxWorkspace
 
 private const val MOMO = "com.immomo.momo"
 
-private fun NodeSnapshot.id(name: String) = viewId == "$MOMO:id/$name"
+private fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "$MOMO:id/$name"
 
-private fun NodeSnapshot.kind(name: String) = className?.substringAfterLast('.') == name
+private fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
 
-private fun NodeSnapshot.label() =
-    (text?.takeIf { it.isNotBlank() } ?: contentDescription)
+private fun AccessibilityNodeInfo.label() =
+    (text?.toString()?.takeIf { it.isNotBlank() } ?: contentDescription?.toString())
         ?.trim()
         ?.replace(Regex("\\s+"), " ")
         .orEmpty()
 
-private fun ScreenBounds.valid() = right > left && bottom > top
+private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
+private fun AccessibilityNodeInfo.clickAction() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+private fun Rect.valid() = right > left && bottom > top
 
-private fun ScreenBounds.contains(b: ScreenBounds) =
-    b.valid() &&
-        b.left >= left &&
-        b.top >= top &&
-        b.right <= right &&
-        b.bottom <= bottom
-
-private fun ScreenBounds.intersects(b: ScreenBounds) =
+private fun Rect.intersects(b: Rect) =
     valid() &&
         b.valid() &&
         left < b.right &&
@@ -36,12 +31,12 @@ private fun ScreenBounds.intersects(b: ScreenBounds) =
         top < b.bottom &&
         bottom > b.top
 
-private fun NodeSnapshot.visibleIn(b: ScreenBounds) =
-    visibleToUser &&
-        enabled &&
-        !password &&
-        !editable &&
-        b.contains(bounds)
+private fun AccessibilityNodeInfo.visibleIn(b: Rect) =
+    isVisibleToUser &&
+        isEnabled &&
+        !isPassword &&
+        !isEditable &&
+        bounds.valid() && b.contains(bounds)
 
 private val unknown = Badge(Unread.UNKNOWN)
 private val read = Badge(Unread.READ, 0)
@@ -85,49 +80,67 @@ private fun lookupKey(vararg parts: String) =
 
 internal class InboxRow(
     val hint: RowHint,
-    val bounds: ScreenBounds,
-    val target: NodeSnapshot?,
+    val bounds: Rect,
+    val target: Rect?,
     val full: Boolean,
     val fire: Boolean,
-    val badge: Badge,
-    val avatar: NodeSnapshot?
+    val badge: Badge
 )
 
 internal class Inbox(
-    val page: PageSnapshot,
-    val list: NodeSnapshot,
+    val page: AccessibilityNodeInfo,
+    val listBounds: Rect,
+    val forward: Boolean,
+    val backward: Boolean,
     val rows: List<InboxRow>,
     val anonymous: Boolean,
-    val scrollRegion: ScreenBounds?,
+    val scrollRegion: Rect?,
     val hasPrivateUnread: Boolean
 ) {
     val hasFullRow get() = rows.any { it.full }
-    val bottom get() = list.canScrollForward == false
-    val top get() = list.canScrollBackward == false
+    val bottom get() = !forward
+    val top get() = !backward
     val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
     fun uniqueNickname(nickname: String) = rows.count { it.hint.name == nickname } == 1
     // Direction uses visible unread evidence, not click eligibility or history coverage.
     val readBoundary get() = !hasPrivateUnread
     val position by lazy { rows.map { it.hint to it.bounds } }
     val signature by lazy {
-        listOf(list.bounds, list.canScrollForward, list.canScrollBackward,
+        listOf(listBounds, forward, backward,
             anonymous, hasPrivateUnread, rows.map { listOf(it.hint, it.bounds, it.full, it.badge) })
     }
 
     companion object {
-        fun matches(page: PageSnapshot, rejected: (String) -> Unit = {}): Boolean =
-            messageInboxWorkspace(page, requireRows = false, rejected = rejected) != null
+        fun matches(page: AccessibilityNodeInfo, rejected: (String) -> Unit = {}): Boolean =
+            messageInboxWorkspace(page, requireRows = false, rejected = rejected) { _, _ -> true } == true
 
-        fun read(page: PageSnapshot, rejected: (String) -> Unit = {}): Inbox? {
-            val (list, entries) = messageInboxWorkspace(page, rejected = rejected) ?: return null
+        fun read(page: AccessibilityNodeInfo, rejected: (String) -> Unit = {}): Inbox? =
+            inspect(page, rejected) { inbox, _ -> inbox }
+
+        /** Copy only the selected row/avatar before the workspace releases its nodes. */
+        @Suppress("DEPRECATION")
+        fun selection(page: AccessibilityNodeInfo, choose: (Inbox) -> InboxRow?): ConversationEntry.Selection? =
+            inspect(page, {}) { inbox, native ->
+                val row = choose(inbox) ?: return@inspect null
+                val pair = native[row] ?: return@inspect null
+                val region = row.target ?: return@inspect null
+                ConversationEntry.Selection(AccessibilityNodeInfo.obtain(pair.first),
+                    pair.second?.let { AccessibilityNodeInfo.obtain(it) }, Rect(region))
+            }
+
+        private fun <T> inspect(page: AccessibilityNodeInfo, rejected: (String) -> Unit,
+                                consume: (Inbox, Map<InboxRow, Pair<AccessibilityNodeInfo, AccessibilityNodeInfo?>>) -> T): T? =
+            messageInboxWorkspace(page, rejected = rejected) { list, entries ->
             val rows = ArrayList<InboxRow>()
-            var anonymous = false
+            val native = HashMap<InboxRow, Pair<AccessibilityNodeInfo, AccessibilityNodeInfo?>>()
+            val holders = entries.filter { it.second.lastOrNull() == list }.map { it.first }
+            var anonymous = holders.size != list.childCount
             var hasPrivateUnread = false
-            for (holder in list.children) {
-                if (!holder.visibleToUser || !holder.bounds.intersects(list.bounds)) continue
+            for (holder in holders) {
+                if (!holder.isVisibleToUser || !holder.bounds.intersects(list.bounds)) continue
                 val fields = entries
-                    .filter { it.first === holder || holder in it.second }
-                    .filterNot { p -> p.second.dropWhile { it !== holder }.any { it.kind("RecyclerView") } }
+                    .filter { it.first == holder || holder in it.second }
+                    .filterNot { p -> p.second.dropWhile { it != holder }.any { it.kind("RecyclerView") } }
                 val item = fields.map { it.first }.filter { it.id("item_layout") }.singleOrNull()
                 if (item == null) {
                     if (fields.none { it.first.id("active_rv") || it.first.id("notice_layout_content_root") }) {
@@ -140,19 +153,19 @@ internal class Inbox(
                 fun field(id: String) = inside.filter { it.id(id) }.singleOrNull()
                 val avatar = field("chatlist_item_iv_face")
                 val nonUser = avatar != null && avatar.kind("FrameLayout") &&
-                    !avatar.clickable && avatar.focusable == false && avatar.hasClickAction == false
+                    !avatar.isClickable && avatar.isFocusable == false && avatar.clickAction() == false
                 val badges = inside.filter { it.id("chatlist_item_tv_status_new") }
-                    .map { it to badge(it.text) } +
+                    .map { it to badge(it.text?.toString()) } +
                     inside.filter { it.id("chatlist_item_iv_status_point") }
                         .map { it to Badge(Unread.UNREAD) }
-                fun markerKind(node: NodeSnapshot) =
+                fun markerKind(node: AccessibilityNodeInfo) =
                     if (node.id("chatlist_item_iv_status_point")) node.kind("ImageView")
                     else node.kind("TextView")
                 // Inspect the existing owned badge before checking click eligibility.
                 // Known system rows do not participate; incomplete rows can still show unread.
                 if (!nonUser && badges.any { (node, state) ->
-                        markerKind(node) && node.visibleToUser && node.enabled &&
-                            !node.password && !node.editable && node.bounds.intersects(item.bounds) &&
+                        markerKind(node) && node.isVisibleToUser && node.isEnabled &&
+                            !node.isPassword && !node.isEditable && node.bounds.intersects(item.bounds) &&
                             node.bounds.intersects(list.bounds) && state.status == Unread.UNREAD
                     }
                 ) hasPrivateUnread = true
@@ -166,9 +179,9 @@ internal class Inbox(
                 }
                 // Definitive non-user interaction structure; never filter a nickname or preview.
                 if (nonUser && avatar.visibleIn(item.bounds)) continue
-                if (!avatar.clickable ||
-                    avatar.focusable != true ||
-                    avatar.hasClickAction != true
+                if (!avatar.isClickable ||
+                    avatar.isFocusable != true ||
+                    avatar.clickAction() != true
                 ) {
                     anonymous = true
                     continue
@@ -207,29 +220,41 @@ internal class Inbox(
                     !full && badges[0].first.text.isNullOrBlank() -> unknown
                     else -> badges[0].second
                 }
-                rows += InboxRow(
-                    RowHint(n, p, if (timeOk) t else "fire"), item.bounds, item.takeIf { full }, full, fireOk, state,
-                    avatar.takeIf { full }
+                val row = InboxRow(
+                    RowHint(n, p, if (timeOk) t else "fire"), item.bounds, item.bounds.takeIf { full }, full, fireOk, state
                 )
+                rows += row
+                if (full) native[row] = item to avatar
             }
             val blocked = entries
                 .filter { p ->
-                    p.first.visibleToUser &&
+                    p.first.isVisibleToUser &&
                         (
                             (list in p.second && (p.first.kind("RecyclerView") || p.first.id("notice_layout_content_root"))) ||
                                 p.first.id("mf_view")
                         )
                 }.map { it.first.bounds }
                 .filter { it.intersects(list.bounds) }
+            // mf_view may be a sibling overlay outside the returned list subtree.
+            // Query only this original obstruction and release the acquired references.
+            val floating = page.findAccessibilityNodeInfosByViewId("$MOMO:id/mf_view")
+            val floatingBounds = try {
+                if (floating.any { it.packageName?.toString() != MOMO || it.windowId != page.windowId })
+                    return@messageInboxWorkspace consume(Inbox(page, list.bounds,
+                        list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD },
+                        list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD },
+                        rows.sortedBy { it.bounds.top }, anonymous, null, hasPrivateUnread), native)
+                floating.filter { it.isVisibleToUser && it.bounds.intersects(list.bounds) }.map { it.bounds }
+            } finally { floating.forEach { if (it !== page) it.recycle() } }
             var regions = listOf(list.bounds)
-            for (b in blocked) {
+            for (b in (blocked + floatingBounds).distinct()) {
                 regions = regions
                     .flatMap { a ->
                         if (!a.intersects(b)) listOf(a) else listOf(
-                            ScreenBounds(a.left, a.top, a.right, minOf(a.bottom, b.top)),
-                            ScreenBounds(a.left, maxOf(a.top, b.bottom), a.right, a.bottom),
-                            ScreenBounds(a.left, a.top, minOf(a.right, b.left), a.bottom),
-                            ScreenBounds(maxOf(a.left, b.right), a.top, a.right, a.bottom)
+                            Rect(a.left, a.top, a.right, minOf(a.bottom, b.top)),
+                            Rect(a.left, maxOf(a.top, b.bottom), a.right, a.bottom),
+                            Rect(a.left, a.top, minOf(a.right, b.left), a.bottom),
+                            Rect(maxOf(a.left, b.right), a.top, a.right, a.bottom)
                         ).filter {
                             it.valid() &&
                                 it.right - it.left >= (list.bounds.right - list.bounds.left) / 2 &&
@@ -239,8 +264,10 @@ internal class Inbox(
                     .take(64)
             }
             val region = regions.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
-            val inbox = Inbox(page, list, rows.sortedBy { it.bounds.top }, anonymous, region, hasPrivateUnread)
-            return inbox
+            val forward = list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+            val backward = list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
+            val inbox = Inbox(page, list.bounds, forward, backward, rows.sortedBy { it.bounds.top }, anonymous, region, hasPrivateUnread)
+            consume(inbox, native)
         }
     }
 }

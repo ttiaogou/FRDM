@@ -1,43 +1,70 @@
 package com.freedom.transactions.conversation
 
-import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.runtime.api.*
+import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.*
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** One authorized chat's interception setting; never owns a root lease or a scheduler. */
+/** One chat's interception setting; its direct caller selects the target. */
 internal class InterceptionTransaction(
-    private val runtime: PublicRuntime,
-    private val parentMatches: (PageSnapshot) -> Boolean
-) : RuntimeTransaction {
-    override val id = UUID.randomUUID().toString()
-    override val needsPageText = true
-    private val actionConsumer = TransactionAction(runtime)
-    private val nav = Navigation(runtime, actionConsumer)
+    private val service: AccessibilityService,
+    private val gestureTool: GestureApi,
+    private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    private val observation: Observation? = null,
+    private val observationOrigin: RoundOrigin? = null
+) : PrivateFollowUpTransaction {
+    private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val nav = Navigation(service, actionConsumer, observation = observation,
+        observationOrigin = { observationOrigin?.copy(transactionId = actionOrigin) })
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, CONTROL, ENABLE, DISMISS, BACK, DONE }
     @Volatile private var stage = Stage.OPEN
     @Volatile private var step = ActionStep()
-    private var owner: ChildAuthorization? = null
-    private var returned: ChildResult? = null
-    private var terminal: ChildResult? = null
-    private var returnFailure: ChildResult? = null
+    private var returned: PrivateFollowUpResult? = null
+    private var terminal: PrivateFollowUpResult? = null
+    private var returnFailure: PrivateFollowUpResult? = null
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
+    private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
-    override fun confirmsScopedPage(page: PageSnapshot): Boolean = when (stage) {
-        Stage.OPEN -> parentMatches(page) || step.submitted && InterceptionPage.settings(page) != null
-        Stage.CONTROL -> parentMatches(page) || InterceptionPage.settings(page) != null ||
-            step.submitted && InterceptionPage.checked(page) != null
-        Stage.ENABLE, Stage.DISMISS -> parentMatches(page) || InterceptionPage.checked(page) != null ||
-            InterceptionPage.settings(page) != null
-        Stage.BACK -> InterceptionPage.settings(page) != null || parentMatches(page)
-        Stage.DONE -> parentMatches(page)
+    // This worker owns only the native roots it actually reads/receives during this
+    // invocation. No page state survives a stage or is supplied to another task.
+    private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
+
+    @Suppress("DEPRECATION")
+    private fun releaseRoots() {
+        roots.forEach { it.recycle() }
+        roots.clear()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun nativeActive(page: AccessibilityNodeInfo): Boolean {
+        if (page.packageName?.toString() != MOMO) return false
+        val window = page.window ?: return false
+        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readRoot(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
+        if (!current()) return null
+        val page = service.rootInActiveWindow ?: return null
+        var kept = false
+        try {
+            if (!current() || !nativeActive(page) || !accept(page) || !current()) return null
+            kept = true
+            return page.owned()
+        } finally { if (!kept) page.recycle() }
     }
 
     private fun next(value: Stage) {
@@ -46,26 +73,27 @@ internal class InterceptionTransaction(
         step = ActionStep()
     }
 
-    private fun pending(reason: String) = ChildResult(ChildResult.Status.UNKNOWN, false, reason)
+    private fun pending(reason: String) = PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, reason, finished = false)
 
     /** Preserve the independently settled side; an unchanged source is a no-progress result.
-     * The runtime still refuses handoff while the physical channel is occupied. */
-    private fun move(auth: ChildAuthorization, locate: (PageSnapshot) -> ScreenBounds?,
-                     arrived: (PageSnapshot) -> Boolean): PageSnapshot? {
-        val source: (PageSnapshot) -> Boolean = { locate(it) != null && !arrived(it) }
-        if (step.submitted) return nav.settledTransition(auth, source, arrived)
-        val page = nav.readExistingOrFresh(auth, source) ?: return null
+     * The actual physical request must drain before returning a terminal result. */
+    private fun move(live: () -> Boolean, locate: (AccessibilityNodeInfo) -> Rect?,
+                     arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val source: (AccessibilityNodeInfo) -> Boolean = { locate(it) != null && !arrived(it) }
+        if (step.submitted) return nav.settledTransition({ active(live) }, source, arrived).owned()
+        val page = readRoot({ active(live) }) ?: return null
+        if (arrived(page)) return null
         val target = locate(page) ?: return null
-        if (actionConsumer.tap(auth, page, target, step) { p -> if (source(p)) locate(p) else null } ==
+        if (actionConsumer.tap({ active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        return nav.settledTransition(auth, source, arrived)
+        return nav.settledTransition({ active(live) }, source, arrived).owned()
     }
 
-    private fun noProgress(auth: ChildAuthorization, page: PageSnapshot): ChildResult {
-        val result = ChildResult(
-            if (step.status == GestureStatus.COMPLETED) ChildResult.Status.FAILED else ChildResult.Status.UNKNOWN,
+    private fun noProgress(live: () -> Boolean, page: AccessibilityNodeInfo): PrivateFollowUpResult {
+        val result = PrivateFollowUpResult(
+            if (step.status == GestureStatus.COMPLETED) PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN,
             parentMatches(page), "INTERCEPTION_" + stage.name + "_NO_PROGRESS")
-        if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(auth, page, result)
+        if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(live, page, result)
         // Reuse the already verified settings return route. Preserve the original failure
         // while returning, rather than reopening CONTROL or reporting success.
         returnFailure = result
@@ -73,102 +101,133 @@ internal class InterceptionTransaction(
         return pending("FAILURE_RETURN_PENDING")
     }
 
-    private fun handBack(auth: ChildAuthorization, page: PageSnapshot?,
-                         result: ChildResult = returnFailure?.copy(returnedToParent = true)
-                             ?: ChildResult(ChildResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): ChildResult {
+    private fun handBack(live: () -> Boolean, page: AccessibilityNodeInfo?,
+                         result: PrivateFollowUpResult = returnFailure?.copy(returnedToParent = true)
+                             ?: PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
         terminal = result
-        if (!runtime.completeChild(auth, page?.version ?: 0L, result)) return pending("HANDOFF_PENDING")
+        if (!active(live) || !actionConsumer.isDrained()) return pending("RETURN_PENDING")
+        if (result.returnedToParent && (page == null || !parentMatches(page) || !nativeActive(page)))
+            return pending("RETURN_PENDING")
         terminal = null
         actionConsumer.retire(step)
+        reportTerminal(result)
         returned = result
         return result
     }
 
+    private fun reportTerminal(result: PrivateFollowUpResult) {
+        observation?.let { archive -> runCatching {
+            val fault = result.status != PrivateFollowUpResult.Status.CANCELLED &&
+                (result.status != PrivateFollowUpResult.Status.COMPLETED || !result.returnedToParent)
+            archive.submit(ObservationRecord.fromTransaction("transactions.interception",
+                observationOrigin, actionOrigin, result.reason, fault,
+                result = when (result.status) {
+                    PrivateFollowUpResult.Status.COMPLETED -> if (result.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
+                    PrivateFollowUpResult.Status.FAILED -> ObservationResult.FAILURE
+                    PrivateFollowUpResult.Status.UNKNOWN -> ObservationResult.UNKNOWN
+                    PrivateFollowUpResult.Status.CANCELLED -> ObservationResult.CANCELLED
+                }), occurredAtNanos = System.nanoTime())
+        } }
+    }
+
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
-    private fun finishUnavailable(auth: ChildAuthorization, reason: String,
-                                  status: ChildResult.Status = ChildResult.Status.UNKNOWN): ChildResult {
-        val page = nav.confirmed(auth, accept = parentMatches)
-        return handBack(auth, page, returnFailure?.copy(returnedToParent = page != null)
-            ?: ChildResult(status, page != null, reason))
+    private fun finishUnavailable(live: () -> Boolean, reason: String,
+                                  status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
+        val page = nav.confirmed({ active(live) }, accept = parentMatches).owned()
+        return handBack(live, page, returnFailure?.copy(returnedToParent = page != null)
+            ?: PrivateFollowUpResult(status, page != null, reason))
     }
 
-    private fun resumeHandoff(auth: ChildAuthorization, result: ChildResult): ChildResult {
-        val page = if (result.returnedToParent) nav.confirmed(auth, accept = parentMatches) else null
+    private fun resumeReturn(live: () -> Boolean, result: PrivateFollowUpResult): PrivateFollowUpResult {
+        val page = if (result.returnedToParent) nav.confirmed({ active(live) }, accept = parentMatches).owned() else null
         val actual = if (result.returnedToParent && page == null)
-            ChildResult(if (result.status == ChildResult.Status.COMPLETED) ChildResult.Status.UNKNOWN else result.status,
+            PrivateFollowUpResult(if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                 false, result.reason) else result
-        return handBack(auth, page, actual)
+        val resumed = handBack(live, page, actual)
+        if (returned === resumed) observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.interception", observationOrigin,
+                actionOrigin, "DEFERRED_RETURN_RECHECK", false,
+                result = if (resumed.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN).copy(
+                eventType = "RECOVERY_RESULT", cycle = null, stage = "RETURN_PENDING",
+                attributes = mapOf("original_stage" to "RETURN_PENDING", "recovery_target" to "PARENT_RETURN",
+                    "checkpoint_state" to if (result.returnedToParent) "RETURN_PREVIOUSLY_OBSERVED" else "RETURN_UNCONFIRMED",
+                    "recovery_outcome" to if (resumed.returnedToParent) "RETURN_CONFIRMED" else "RETURN_UNCONFIRMED",
+                    "business_outcome" to resumed.status.name)), occurredAtNanos = System.nanoTime())
+        } }
+        return resumed
     }
 
-    /** Worker entry. Only a result accepted by completeChild is a formal handoff. */
-    internal fun executeWorker(auth: ChildAuthorization): ChildResult {
-        if (auth.owner != id || !busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
+    /** Direct worker entry; the terminal result is consumed only after actual drain. */
+    override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
+        if (!busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
-            if (owner != null && owner !== auth)
-                return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_CHANGED")
             returned?.let { return it }
-            if (!nav.active(auth)) return ChildResult(ChildResult.Status.CANCELLED, false, "AUTH_REVOKED")
-            owner = auth
-            terminal?.let { return resumeHandoff(auth, it) }
+            if (!active(live)) {
+                actionConsumer.retire(step)
+                return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
+                    .also { reportTerminal(it); returned = it }
+            }
+            terminal?.let { return resumeReturn(live, it) }
             // Reconcile only an observed original chat or a proven local component.
             // A missing component alone is never a navigation instruction.
-            val current = pageOrNull(runtime.requestPage(auth, PageDemand.Existing))
+            val current = readRoot({ active(live) })
             if (current != null && stage != Stage.OPEN && stage != Stage.DONE && parentMatches(current) &&
-                nav.confirmed(auth, current, parentMatches) != null) {
+                nav.confirmed({ active(live) }, current, parentMatches).owned() != null) {
                 next(if (stage == Stage.DISMISS || stage == Stage.BACK) Stage.DONE else Stage.OPEN)
             }
             if (current != null && returnFailure == null && stage == Stage.BACK && InterceptionPage.settingsOn(current) == false &&
-                nav.confirmed(auth, current) { InterceptionPage.settingsOn(it) == false } != null)
+                nav.confirmed({ active(live) }, current) { InterceptionPage.settingsOn(it) == false }.owned() != null)
                 next(Stage.CONTROL)
             repeat(8) {
+                releaseRoots()
                 when (stage) {
                     Stage.OPEN -> {
                         if (!step.submitted) {
-                            val page = nav.readExistingOrFresh(auth, parentMatches) ?: return finishUnavailable(auth, "INTERCEPTION_CHAT_UNCONFIRMED")
+                            val page = readRoot({ active(live) }, accept = parentMatches) ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                             if (InterceptionPage.avatar(page) == null) {
-                                val stable = nav.confirmed(auth, page, parentMatches) ?: return finishUnavailable(auth, "INTERCEPTION_CHAT_UNCONFIRMED")
+                                val stable = nav.confirmed({ active(live) }, page, parentMatches).owned() ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                                 if (InterceptionPage.avatar(stable) == null)
-                                    return handBack(auth, stable, ChildResult(ChildResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
+                                    return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
                             }
                         }
-                        val arrived = move(auth, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
-                            { InterceptionPage.settings(it) != null }) ?: return finishUnavailable(auth, "INTERCEPTION_SETTINGS_UNCONFIRMED")
-                        if (InterceptionPage.settings(arrived) == null) return noProgress(auth, arrived)
+                        val arrived = move(live, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
+                            { InterceptionPage.settings(it) != null }) ?: return finishUnavailable(live, "INTERCEPTION_SETTINGS_UNCONFIRMED")
+                        if (InterceptionPage.settings(arrived) == null) return noProgress(live, arrived)
                         next(Stage.CONTROL)
                     }
                     Stage.CONTROL -> {
-                        val page = nav.read(auth) { InterceptionPage.settings(it) != null ||
+                        val page = readRoot({ active(live) }) { InterceptionPage.settings(it) != null ||
                             (step.submitted && InterceptionPage.checked(it) != null) }
-                            ?: return finishUnavailable(auth, "INTERCEPTION_CONTROL_UNCONFIRMED")
+                            ?: return finishUnavailable(live, "INTERCEPTION_CONTROL_UNCONFIRMED")
                         if (InterceptionPage.settings(page) != null && InterceptionPage.settingsOn(page) == true) next(Stage.BACK)
                         else {
-                            val arrived = move(auth, { p ->
+                            val arrived = move(live, { p ->
                                 if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
-                            }, { InterceptionPage.checked(it) != null }) ?: return finishUnavailable(auth, "INTERCEPTION_CONTROL_UNCONFIRMED")
-                            if (InterceptionPage.checked(arrived) == null) return noProgress(auth, arrived)
+                            }, { InterceptionPage.checked(it) != null }) ?: return finishUnavailable(live, "INTERCEPTION_CONTROL_UNCONFIRMED")
+                            if (InterceptionPage.checked(arrived) == null) return noProgress(live, arrived)
                             next(Stage.ENABLE)
                         }
                     }
                     Stage.ENABLE -> {
-                        val page = nav.read(auth) { InterceptionPage.checked(it) != null ||
-                            InterceptionPage.settings(it) != null } ?: return finishUnavailable(auth, "INTERCEPTION_SWITCH_UNCONFIRMED")
+                        val page = readRoot({ active(live) }) { InterceptionPage.checked(it) != null ||
+                            InterceptionPage.settings(it) != null } ?: return finishUnavailable(live, "INTERCEPTION_SWITCH_UNCONFIRMED")
                         if (InterceptionPage.settings(page) != null) {
                             next(Stage.CONTROL)
                             return pending("CONTROL_REOBSERVE")
                         }
                         if (InterceptionPage.checked(page) == true) next(Stage.DISMISS)
                         else {
-                            val arrived = move(auth, InterceptionPage::offSwitch, { InterceptionPage.checked(it) == true })
-                                ?: return finishUnavailable(auth, "INTERCEPTION_SWITCH_UNCONFIRMED")
-                            if (InterceptionPage.checked(arrived) != true) return noProgress(auth, arrived)
+                            val arrived = move(live, InterceptionPage::offSwitch, { InterceptionPage.checked(it) == true })
+                                ?: return finishUnavailable(live, "INTERCEPTION_SWITCH_UNCONFIRMED")
+                            if (InterceptionPage.checked(arrived) != true) return noProgress(live, arrived)
                             next(Stage.DISMISS)
                         }
                     }
                     Stage.DISMISS -> {
-                        val page = nav.returnToComponent(auth, step,
+                        val page = nav.returnToComponent({ active(live) }, step,
                             { InterceptionPage.checked(it) == true },
-                            { InterceptionPage.settings(it) != null || parentMatches(it) }, InterceptionPage::dismiss)
-                            ?: return finishUnavailable(auth, "INTERCEPTION_DISMISS_UNCONFIRMED")
+                            { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss).owned()
+                            ?: return finishUnavailable(live, "INTERCEPTION_DISMISS_UNCONFIRMED")
                         next(when {
                             parentMatches(page) -> Stage.DONE
                             InterceptionPage.settingsOn(page) == false -> Stage.CONTROL
@@ -176,92 +235,115 @@ internal class InterceptionTransaction(
                         })
                     }
                     Stage.BACK -> {
-                        val page = nav.returnToComponent(auth, step,
+                        val page = nav.returnToComponent({ active(live) }, step,
                             { InterceptionPage.settings(it) != null &&
                                 (returnFailure != null || InterceptionPage.settingsOn(it) != false) },
-                            parentMatches, InterceptionPage::back)
-                            ?: return finishUnavailable(auth, "INTERCEPTION_RETURN_UNCONFIRMED")
+                            parentMatches, control = InterceptionPage::back).owned()
+                            ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
                         next(Stage.DONE)
-                        return handBack(auth, page)
+                        return handBack(live, page)
                     }
                     Stage.DONE -> {
-                        val page = nav.read(auth, parentMatches) ?: return finishUnavailable(auth, "INTERCEPTION_RETURN_UNCONFIRMED")
-                        return handBack(auth, page)
+                        val page = readRoot({ active(live) }, parentMatches) ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
+                        return handBack(live, page)
                     }
                 }
             }
             return pending("INTERCEPTION_PROGRESS")
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            return ChildResult(ChildResult.Status.CANCELLED, false, "INTERRUPTED")
+            actionConsumer.retire(step)
+            return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
+                .also { reportTerminal(it); returned = it }
         } finally {
+            releaseRoots()
             busy.set(false)
         }
     }
 }
 
-/** PP-DEV's observed component contract, expressed on Main's detached tree. */
+/** Existing interception controls, located only when their step needs them. */
+@Suppress("DEPRECATION")
 internal object InterceptionPage {
     private fun unique(tree: PageTree, id: String, kind: String): Entry? =
-        tree.entries.singleOrNull { it.id == id && it.kind == kind && tree.usable(it) }
+        tree.find(id)?.singleOrNull { it.kind == kind && tree.usable(it) }
 
-    fun avatar(page: PageSnapshot): ScreenBounds? = PageTree.read(page, requireText = false)?.let {
+    fun avatar(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use {
         unique(it, "chat_toolbar_avatar", "ImageView")?.node?.bounds
     }
 
     private fun row(tree: PageTree) = unique(tree, "setting_layout_harass", "LinearLayout")
 
-    private fun settings(tree: PageTree): ScreenBounds? =
-        // A modal is a different step even if the underlying settings row remains exposed.
+    private fun settings(tree: PageTree): Rect? =
         if (unique(tree, "tv_title", "TextView")?.label() == "拦截消息") null else row(tree)?.node?.bounds
 
-    fun settings(page: PageSnapshot): ScreenBounds? = PageTree.read(page)?.let(::settings)
+    fun settings(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { settings(it) }
 
-    fun settingsOn(page: PageSnapshot): Boolean? {
-        val tree = PageTree.read(page) ?: return null
-        val row = row(tree) ?: return null
-        val status = tree.entries.singleOrNull { it.id == "tv_harass_status" && it.kind == "TextView" &&
-            it.below(row) && tree.usable(it) } ?: return null
-        return when (status.node.text?.trim().orEmpty()) {
+    fun settingsOn(page: AccessibilityNodeInfo): Boolean? = PageTree.read(page)?.use { tree ->
+        val row = row(tree) ?: return@use null
+        val status = tree.find("tv_harass_status")?.singleOrNull {
+            it.kind == "TextView" && it.below(row) && tree.usable(it)
+        } ?: return@use null
+        if (!status.textAvailable()) return@use null
+        when (status.text()?.trim().orEmpty()) {
             "已开启" -> true
-            "" -> if (status.node.textRead == com.freedom.accessibility.api.NodeSnapshot.FieldRead.COMPLETE ||
-                page.partialReason == null) false else null
+            "" -> false
             else -> null
         }
     }
 
     private fun switch(tree: PageTree): Entry? {
         if (unique(tree, "tv_title", "TextView")?.label() != "拦截消息") return null
-        return unique(tree, "btn_switch", "CompoundButton")?.takeIf { it.node.checkable == true }
+        return unique(tree, "btn_switch", "CompoundButton")?.takeIf { it.node.isCheckable }
     }
 
-    fun checked(page: PageSnapshot): Boolean? = PageTree.read(page)?.let { switch(it)?.node?.checked }
+    fun checked(page: AccessibilityNodeInfo): Boolean? = PageTree.read(page)?.use { switch(it)?.node?.isChecked }
 
-    fun offSwitch(page: PageSnapshot): ScreenBounds? = PageTree.read(page)?.let {
-        switch(it)?.takeIf { e -> e.node.checked == false }?.node?.bounds
+    fun offSwitch(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use {
+        switch(it)?.takeIf { e -> !e.node.isChecked }?.node?.bounds
     }
 
-    fun dismiss(page: PageSnapshot): ScreenBounds? {
-        val tree = PageTree.read(page) ?: return null
-        if (switch(tree)?.node?.checked != true) return null
-        val title = unique(tree, "tv_title", "TextView") ?: return null
-        val root = page.nodes.bounds
-        return ScreenBounds(root.left, root.top, root.right, title.node.bounds.top)
-            .takeIf { tree.window.contains(it) && root.contains(it) }
+    fun dismiss(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
+        if (switch(tree)?.node?.isChecked != true) return@use null
+        val title = unique(tree, "tv_title", "TextView") ?: return@use null
+        val root = page.bounds
+        Rect(root.left, root.top, root.right, title.node.bounds.top)
+            .takeIf { !it.isEmpty && tree.window.contains(it) && root.contains(it) }
     }
 
-    fun back(page: PageSnapshot): ScreenBounds? {
-        val tree = PageTree.read(page) ?: return null
-        if (settings(tree) == null) return null
-        val root = page.nodes.bounds
-        return tree.entries.singleOrNull { e ->
-            val b = e.node.bounds
-            val parent = e.parents.lastOrNull()
-            e.kind == "ImageButton" && e.node.viewId.isNullOrBlank() && e.node.clickable &&
-                tree.usable(e) && parent != null && parent.visibleToUser && parent.enabled &&
-                parent.bounds.contains(b) && root.contains(b) &&
-                b.right <= root.left + (root.right - root.left) / 3 &&
-                b.bottom <= root.top + (root.bottom - root.top) / 5
-        }?.node?.bounds
+    /** Anonymous return ImageButton has no stable ID. Check the necessary
+     * top-left structural evidence directly and stop on ambiguity. */
+    fun back(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
+        if (settings(tree) == null) return@use null
+        val root = page.bounds
+        var found: Rect? = null
+        var count = 0
+        fun visit(node: AccessibilityNodeInfo, parents: List<AccessibilityNodeInfo>): Boolean {
+            if (parents.size >= 64 || ++count > 5000 || node.packageName?.toString() != MOMO ||
+                node.windowId != page.windowId) return false
+            if (node.protectedText()) return true
+            // Only anonymous ImageButtons can be the return control. Do not read
+            // bounds, parent geometry, enabled or clickability of unrelated nodes.
+            if (node.className?.toString()?.substringAfterLast('.') == "ImageButton" &&
+                node.viewIdResourceName.isNullOrBlank()) {
+                val b = node.bounds
+                if (b.valid() && root.contains(b) &&
+                    b.right <= root.left + (root.right - root.left) / 3 &&
+                    b.bottom <= root.top + (root.bottom - root.top) / 5 &&
+                    node.isClickable && tree.usable(Entry(node, parents))) {
+                    val parent = parents.lastOrNull()
+                    if (parent != null && parent.isVisibleToUser && parent.isEnabled && parent.bounds.contains(b)) {
+                        if (found != null) return false
+                        found = b
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: return false
+                try { if (!visit(child, parents + node)) return false } finally { child.recycle() }
+            }
+            return true
+        }
+        if (visit(page, emptyList())) found else null
     }
 }

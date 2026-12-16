@@ -1,7 +1,7 @@
 package com.freedom.input.execution
 
-import com.freedom.accessibility.api.EditorOperation
-import com.freedom.accessibility.api.EditorOutcome
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.input.api.InputResult
 import com.freedom.input.api.InputFactNature
 import com.freedom.input.api.InputStatus
@@ -11,17 +11,82 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 import kotlin.random.Random
 
-/** Single bounded input invocation. No sending, retries, business state, or new write authority. */
-internal class InputExecution<T>(
-    private val access: (T, EditorOperation) -> EditorOutcome,
+/** Single bounded input invocation. Only this tool writes and checks its own segments. */
+internal class InputExecution(
     private val dwellMillis: () -> Long = { Random.nextLong(500L, 901L) },
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val chooseChunk: (List<Int>) -> Int = { it.random() }
 ) {
     private val busy = AtomicBoolean(false)
 
+    private fun cancelled(isCancelled: () -> Boolean): Boolean =
+        Thread.currentThread().isInterrupted || try {
+            isCancelled()
+        } catch (_: RuntimeException) {
+            true
+        }
+
+    /** Refresh only the selected native editor. Check real identity and active window;
+     * no page snapshot, node search, version, retry, or connection state. */
+    @Suppress("DEPRECATION")
+    private fun editorStatus(target: AccessibilityNodeInfo): InputStatus? {
+        val pkg = target.packageName?.toString() ?: return InputStatus.TARGET_LOST
+        val windowId = target.windowId
+        val viewId = target.viewIdResourceName
+        val className = target.className?.toString()
+        if (!target.refresh()) return InputStatus.READ_UNAVAILABLE
+        if (target.packageName?.toString() != pkg || target.windowId != windowId ||
+            target.viewIdResourceName != viewId || target.className?.toString() != className ||
+            !target.isVisibleToUser || !target.isEnabled || !target.isEditable || target.isPassword
+        ) return InputStatus.TARGET_LOST
+        val window = target.window ?: return InputStatus.READ_UNAVAILABLE
+        try {
+            if (!window.isActive || window.id != windowId) return InputStatus.TARGET_LOST
+            // The existing password/nested-editor boundary is real data safety,
+            // not a second conversation selector. Only inspect this editor's ancestors.
+            val root = window.root ?: return InputStatus.READ_UNAVAILABLE
+            try {
+                if (root.packageName?.toString() != pkg || root.windowId != windowId)
+                    return InputStatus.TARGET_LOST
+                if (target == root) return null
+                var parent = target.parent
+                var depth = 0
+                while (parent != null) {
+                    val node = parent
+                    try {
+                        if (++depth > 32) return InputStatus.READ_UNAVAILABLE
+                        if (node.packageName?.toString() != pkg || node.windowId != windowId ||
+                            node.isPassword || node.isEditable
+                        ) return InputStatus.TARGET_LOST
+                        if (node == root) return null
+                        parent = node.parent
+                    } finally {
+                        node.recycle()
+                    }
+                }
+                return InputStatus.READ_UNAVAILABLE
+            } finally {
+                root.recycle()
+            }
+        } finally {
+            window.recycle()
+        }
+    }
+
+    private fun actualText(target: AccessibilityNodeInfo): String? =
+        if (target.isShowingHintText) "" else target.text?.toString()?.takeIf { it.length <= 2000 }
+
+    fun matches(target: AccessibilityNodeInfo, expected: String, isCancelled: () -> Boolean): Boolean {
+        if (cancelled(isCancelled)) return false
+        return try {
+            editorStatus(target) == null && actualText(target) == expected && !cancelled(isCancelled)
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
     fun enter(
-        target: T,
+        target: AccessibilityNodeInfo,
         expectedPrefix: String,
         text: String,
         seed: Long? = null,
@@ -43,61 +108,39 @@ internal class InputExecution<T>(
 
             fun result(
                 status: InputStatus,
-                explicitFault: Boolean = status == InputStatus.UNKNOWN && unverified,
-                rejected: EditorOutcome.Rejected? = null
+                explicitFault: Boolean = status == InputStatus.UNKNOWN && unverified
             ): InputResult {
                 val nature = when {
                     explicitFault -> InputFactNature.FAULT
-                    status == InputStatus.PARTIAL || status == InputStatus.CONTENT_CONFLICT -> InputFactNature.ANOMALY
+                    status == InputStatus.PARTIAL || status == InputStatus.CONTENT_CONFLICT && unverified -> InputFactNature.FAULT
                     else -> InputFactNature.NORMAL
                 }
-                return InputResult(status, confirmed, attempted, unverified, nature,
-                    rejected?.readReason, rejected?.queryStage)
+                return InputResult(status, confirmed, attempted, unverified, nature)
             }
-
-            fun cancelled() =
-                Thread.currentThread().isInterrupted ||
-                    try {
-                        isCancelled()
-                    } catch (_: RuntimeException) {
-                        true
-                    }
-
-            fun rejection(reason: EditorOutcome.Reason): InputStatus =
-                when (reason) {
-                    EditorOutcome.Reason.CANCELLED -> InputStatus.CANCELLED
-                    EditorOutcome.Reason.TARGET_LOST -> InputStatus.TARGET_LOST
-                    EditorOutcome.Reason.CONTENT_CONFLICT -> InputStatus.CONTENT_CONFLICT
-                    EditorOutcome.Reason.BUSY -> if (unverified) InputStatus.UNKNOWN else InputStatus.BUSY
-                    EditorOutcome.Reason.UNAVAILABLE -> if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE
-                    EditorOutcome.Reason.NOT_WRITTEN -> if (unverified) InputStatus.UNKNOWN
-                    else if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN
-                }
 
             fun verify(value: String): InputResult? {
-                if (cancelled()) return result(InputStatus.CANCELLED)
+                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
                 val observed = try {
-                    access(target, EditorOperation.Read)
-                } catch (
-                    _: RuntimeException
-                ) {
-                    return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
+                    editorStatus(target)?.let { status ->
+                        return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
+                            InputStatus.UNKNOWN else status)
+                    }
+                    actualText(target)
+                } catch (_: RuntimeException) {
+                    null
                 }
-                if (cancelled()) return result(InputStatus.CANCELLED)
-                return when (observed) {
-                    is EditorOutcome.Text -> if (observed.value == value) {
-                        confirmed = value.length
-                        unverified = false
-                        null
-                    } else result(InputStatus.CONTENT_CONFLICT)
-                    is EditorOutcome.Rejected -> result(rejection(observed.reason), rejected = observed)
-                    else -> result(InputStatus.UNKNOWN)
-                }
+                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
+                if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
+                if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
+                confirmed = value.length
+                unverified = false
+                return null
             }
+
             onStarted?.let { runCatching { it() } }
             verify(expected)?.let { return it }
             for (segment in segments) {
-                if (cancelled()) return result(InputStatus.CANCELLED)
+                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
                 val next = expected + segment
                 val delay = try {
                     dwellMillis()
@@ -108,25 +151,22 @@ internal class InputExecution<T>(
                 if (delay !in 500L..900L)
                     return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
                         explicitFault = true)
-                if (cancelled()) return result(InputStatus.CANCELLED)
+                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
                 attempted++
+                // User edits and conversation changes can occur after the last readback.
+                // Compare the actual draft immediately before each native write.
+                verify(expected)?.let { return it }
+                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
+                val arguments = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
+                }
                 unverified = true
-                val write = try {
-                    access(target, EditorOperation.Replace(expected, next))
-                } catch (
-                    _: RuntimeException
-                ) {
+                val accepted = try {
+                    target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+                } catch (_: RuntimeException) {
                     return result(InputStatus.UNKNOWN)
                 }
-                when (write) {
-                    EditorOutcome.Accepted -> Unit
-                    EditorOutcome.Unknown -> return result(InputStatus.UNKNOWN)
-                    is EditorOutcome.Rejected -> {
-                        unverified = false
-                        return result(rejection(write.reason), rejected = write)
-                    }
-                    is EditorOutcome.Text -> return result(InputStatus.UNKNOWN)
-                }
+                if (!accepted) return result(InputStatus.UNKNOWN)
                 try {
                     pause(delay)
                 } catch (_: InterruptedException) {
@@ -137,10 +177,10 @@ internal class InputExecution<T>(
                 }
                 verify(next)?.let { return it }
                 expected = next
-                // Publish the result of the existing readback, never perform an extra read.
+                // Report the existing readback; never perform an extra read for observation.
                 onSegmentConfirmed?.let { runCatching { it(confirmed, attempted) } }
             }
-            return result(if (cancelled()) InputStatus.CANCELLED else InputStatus.COMPLETE)
+            return result(if (cancelled(isCancelled)) InputStatus.CANCELLED else InputStatus.COMPLETE)
         } finally {
             busy.set(false)
         }

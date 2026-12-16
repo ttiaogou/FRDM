@@ -1,63 +1,160 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.accessibility.api.ScreenBounds
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import java.util.IdentityHashMap
 
-fun ScreenBounds.valid() = left < right && top < bottom
-private fun NodeSnapshot.kind(name: String) = className?.substringAfterLast('.') == name
-private fun NodeSnapshot.visibleRegion() = visibleToUser && bounds.valid()
-private fun NodeSnapshot.usable() = visibleRegion() && enabled
-private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
-    yield(this@nodes)
-    for (child in children) yieldAll(child.nodes())
+fun Rect.valid() = left < right && top < bottom
+
+// Non-mutating geometry: Rect.intersect would modify the original evidence.
+internal fun Rect.intersection(b: Rect): Rect? =
+    Rect(maxOf(left, b.left), maxOf(top, b.top), minOf(right, b.right), minOf(bottom, b.bottom))
+        .takeIf { it.valid() }
+
+internal fun Rect.subtract(b: Rect): List<Rect> {
+    val i = intersection(b) ?: return listOf(this)
+    return listOf(Rect(left, top, right, i.top), Rect(left, i.bottom, right, bottom),
+        Rect(left, i.top, i.left, i.bottom), Rect(i.right, i.top, right, i.bottom)).filter { it.valid() }
 }
-private fun NodeSnapshot.control() = clickable || longClickable || editable || password || hasClickAction == true
+
+private fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
+private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
+private fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
+private fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
+private fun AccessibilityNodeInfo.control() = isClickable || isLongClickable || isEditable || isPassword ||
+    actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+
+/** Only requested native children/ancestors are read. References live for this call only. */
+@Suppress("DEPRECATION")
+internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoCloseable {
+    class Unavailable : RuntimeException()
+
+    private val owned = java.util.Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    private val direct = IdentityHashMap<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>()
+    private val parents = IdentityHashMap<AccessibilityNodeInfo, AccessibilityNodeInfo>()
+
+    private fun accept(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        if (node !== root) owned.add(node)
+        if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId)
+            throw Unavailable()
+        return node
+    }
+
+    fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = direct[node] ?: run {
+        if (node.childCount >= 5000) throw Unavailable()
+        val result = ArrayList<AccessibilityNodeInfo>()
+        for (i in 0 until node.childCount) {
+            val child = accept(node.getChild(i) ?: throw Unavailable())
+            parents[child] = node
+            result += child
+        }
+        direct[node] = result
+        result
+    }
+
+    /** Lazy traversal: a positive consumer can stop without reading the remaining branches. */
+    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
+        var count = 0
+        fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
+            if (depth >= 64 || ++count > 5000) throw Unavailable()
+            yield(node)
+            if (descend(node)) for (child in children(node)) yieldAll(visit(child, depth + 1))
+        }
+        return visit(scope, 0)
+    }
+
+    fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
+        val fullId = "com.immomo.momo:id/$id"
+        val matches = scope.findAccessibilityNodeInfosByViewId(fullId)
+        matches.forEach { if (it !== root) owned.add(it) }
+        matches.forEach { accept(it) }
+        return if (scope.viewIdResourceName == fullId && matches.none { it == scope }) listOf(scope) + matches else matches
+    }
+
+    /** Actual ancestor path; never searches a sibling subtree. */
+    fun path(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val result = ArrayList<AccessibilityNodeInfo>()
+        var current = node
+        while (current != root) {
+            if (result.size >= 64 || result.any { it == current }) throw Unavailable()
+            result += current
+            val parent = parents[current] ?: accept(current.parent ?: throw Unavailable()).also { parents[current] = it }
+            current = parent
+        }
+        result += root
+        return result.asReversed()
+    }
+
+    override fun close() { owned.forEach { it.recycle() } }
+}
 
 /** Positive content + interaction roles in one list holder.
  * No card text, media category, ad/chat labels, or fixed geometry is used. */
-fun dynamicContentRegions(row: NodeSnapshot): List<ScreenBounds> {
+fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
     if (!row.kind("FrameLayout")) return emptyList()
-    val group = row.nodes().firstOrNull { n ->
-        n.kind("ViewGroup") && n.children.size >= 3 &&
-            n.children.drop(2).any(::interactions)
-    } ?: return emptyList()
-    val body = group.children[1]
-    if (!body.kind("ViewGroup") || !body.usable()) return emptyList()
-    val targets = body.nodes().filter { n ->
-        n !== body && n.usable() && n.clickable && !n.editable && !n.password &&
-            ((n in body.children && (n.kind("View") || n.kind("TextView"))) ||
-                ((n.kind("FrameLayout") || n.kind("ViewGroup")) &&
-                    n.children.any { it.kind("ImageView") || it.kind("TextureView") || it.kind("SurfaceView") }))
-    }.toList()
-    return targets.flatMap { target ->
-        val region = target.bounds.intersect(body.bounds) ?: return@flatMap emptyList()
-        // An independent child control has not been proved to be a reading target.
-        val blocked = target.nodes().drop(1).filter { it.visibleRegion() && it.control() && it !in targets }
-        blocked.fold(listOf(region)) { areas, node -> areas.flatMap { it.subtract(node.bounds) } }
-    }
-}
-
-private fun interactions(n: NodeSnapshot): Boolean = n.kind("ViewGroup") && n.children.any { wrapper ->
-    wrapper.kind("FrameLayout") && wrapper.children.count { action ->
-        action.nodes().any { it.kind("ImageView") } && action.nodes().any { it.kind("TextView") } } >= 2 &&
-        wrapper.children.any { action -> action.nodes().any { it.kind("ImageView") } &&
-            action.nodes().none { it.kind("TextView") } }
-}
-
-/** Exclude only actual overlapping independent controls, not a list of button names.
- * Null means the raw obstacle search requires missing child evidence. A proven
- * independent control is already a terminal branch of this search. */
-fun dynamicObstacles(root: NodeSnapshot, list: NodeSnapshot, viewport: ScreenBounds): List<ScreenBounds>? {
-    val outside = mutableListOf<ScreenBounds>()
-    fun visit(node: NodeSnapshot): Boolean {
-        if (node === list) return true
-        if (node.visibleRegion() && node.control() && node.nodes().none { it === list }) {
-            node.bounds.intersect(viewport)?.let(outside::add)
-            return true
+    return try {
+        DynamicNodes(row).use { nodes ->
+            fun AccessibilityNodeInfo.children() = nodes.children(this)
+            fun AccessibilityNodeInfo.nodes() = nodes.walk(this)
+            fun interactions(n: AccessibilityNodeInfo): Boolean = n.kind("ViewGroup") && n.children().any { wrapper ->
+                wrapper.kind("FrameLayout") && wrapper.children().count { action ->
+                    action.nodes().any { it.kind("ImageView") } && action.nodes().any { it.kind("TextView") } } >= 2 &&
+                    wrapper.children().any { action -> action.nodes().any { it.kind("ImageView") } &&
+                        action.nodes().none { it.kind("TextView") } }
+            }
+            val group = row.nodes().firstOrNull { n ->
+                n.kind("ViewGroup") && n.children().size >= 3 && n.children().drop(2).any(::interactions)
+            } ?: return@use emptyList<Rect>()
+            val body = group.children()[1]
+            if (!body.kind("ViewGroup") || !body.usable()) return@use emptyList<Rect>()
+            val targets = body.nodes().filter { n ->
+                n !== body && n.usable() && n.isClickable && !n.isEditable && !n.isPassword &&
+                    ((n in body.children() && (n.kind("View") || n.kind("TextView"))) ||
+                        ((n.kind("FrameLayout") || n.kind("ViewGroup")) &&
+                            n.children().any { it.kind("ImageView") || it.kind("TextureView") || it.kind("SurfaceView") }))
+            }.toList()
+            targets.flatMap { target ->
+                val region = target.bounds.intersection(body.bounds) ?: return@flatMap emptyList()
+                val blocked = target.nodes().drop(1).filter { it.visibleRegion() && it.control() && it !in targets }
+                blocked.fold(listOf(region)) { areas, node -> areas.flatMap { it.subtract(node.bounds) } }
+            }
         }
-        if (root.truncated && (node.directChildrenComplete != true || node.childGaps.isNotEmpty()))
-            return false
-        return node.children.all(::visit)
-    }
-    return outside.takeIf { visit(root) }
+    } catch (_: DynamicNodes.Unavailable) { emptyList() }
 }
+
+/** Exclude actual overlapping independent controls. The known list subtree is never read. */
+fun dynamicObstacles(root: AccessibilityNodeInfo, list: AccessibilityNodeInfo, viewport: Rect): List<Rect>? =
+    try {
+        DynamicNodes(root).use { nodes ->
+            val listPath = nodes.path(list)
+            val outside = mutableListOf<Rect>()
+            var remaining = listOf(viewport)
+            var count = 0
+            fun visit(node: AccessibilityNodeInfo, depth: Int) {
+                if (remaining.isEmpty() || node == list) return
+                if (depth >= 64 || ++count > 5000) throw DynamicNodes.Unavailable()
+                if (node.visibleRegion() && node.control() && listPath.none { it == node }) {
+                    val cut = node.bounds.intersection(viewport)
+                    if (cut != null && remaining.any { it.intersection(cut) != null }) {
+                        outside.add(cut)
+                        remaining = remaining.flatMap { it.subtract(cut) }
+                    }
+                    return
+                }
+                // Read each branch only while some action area remains available.
+                // Ancestor geometry alone is not proof that descendants cannot overlap.
+                if (node.childCount >= 5000) throw DynamicNodes.Unavailable()
+                for (i in 0 until node.childCount) {
+                    if (remaining.isEmpty()) break
+                    val child = node.getChild(i) ?: throw DynamicNodes.Unavailable()
+                    try {
+                        if (child.packageName?.toString() != root.packageName?.toString() ||
+                            child.windowId != root.windowId) throw DynamicNodes.Unavailable()
+                        visit(child, depth + 1)
+                    } finally { if (listPath.none { it === child }) child.recycle() }
+                }
+            }
+            visit(root, 0)
+            outside
+        }
+    } catch (_: DynamicNodes.Unavailable) { null }

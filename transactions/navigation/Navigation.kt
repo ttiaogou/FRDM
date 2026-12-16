@@ -1,252 +1,217 @@
 package com.freedom.transactions.navigation
 
-import com.freedom.accessibility.api.*
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.runtime.api.*
+import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
-import com.freedom.transactions.page.PageTree
-import com.freedom.transactions.page.isLocalTreeLimitation
 import kotlin.random.Random
 
-/** Navigation owns page transition evidence and verified return decisions.
- * The caller's action consumer owns local receipt association; no independent authorization. */
+/** Owns only actual page transitions and return results.
+ * The caller supplies its own local page rules. No generic page supply or version gate. */
+@Suppress("DEPRECATION")
 internal class Navigation(
-    private val runtime: PublicRuntime,
+    private val service: AccessibilityService,
     private val actionConsumer: TransactionAction,
-    private val pause: (Long) -> Unit = { Thread.sleep(it) }
+    private val pause: (Long) -> Unit = { Thread.sleep(it) },
+    private val observation: Observation? = null,
+    private val observationOrigin: () -> RoundOrigin? = { null }
 ) {
-    fun active(auth: OperationAuthorization) = !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
+    private fun active(current: () -> Boolean) = !Thread.currentThread().isInterrupted && current()
 
-    /** Preparation can consume existing current evidence. Result confirmation still
-     * calls read/confirmed for an independent sample, never a reused observation. */
-    fun readExistingOrFresh(
-        auth: OperationAuthorization,
-        accept: (PageSnapshot) -> Boolean
-    ): PageSnapshot? {
-        if (!active(auth)) return null
-        val existing = pageOrNull(runtime.requestPage(auth, PageDemand.Existing))
-        if (existing != null && accept(existing) && runtime.isPageCurrent(auth, existing)) return existing
-        return readObservation(auth, false, existing?.version) { it.takeIf(accept) }
+    private fun activeRoot(page: AccessibilityNodeInfo): Boolean {
+        if (page.packageName?.toString() != "com.immomo.momo") return false
+        val window = page.window ?: return false
+        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
     }
 
-    fun read(
-        auth: OperationAuthorization,
-        accept: (PageSnapshot) -> Boolean
-    ): PageSnapshot? = readObservation(auth, false) { it.takeIf(accept) }
+    private fun report(reason: String, faultConfirmed: Boolean = false) {
+        observation?.let { archive -> runCatching {
+            val scope = observationOrigin()
+            archive.submit(ObservationRecord.fromTransaction("transactions.navigation", scope,
+                scope?.transactionId, reason, faultConfirmed), occurredAtNanos = System.nanoTime())
+        } }
+    }
 
-    /** Consume a detached fact, not an arrival confirmation or a write capability.
-     * The caller proves the required local scope using its existing parser. */
-    fun <T : Any> readFact(
-        auth: OperationAuthorization,
-        consume: (PageSnapshot) -> T?
-    ): T? = readObservation(auth, true, consume = consume)
+    /** A single actual transition-side read. A successful result belongs to its caller. */
+    private fun readSide(
+        current: () -> Boolean,
+        side: (AccessibilityNodeInfo) -> Boolean?
+    ): Pair<AccessibilityNodeInfo, Boolean>? {
+        if (!active(current)) return null
+        val page = service.rootInActiveWindow ?: return null
+        var retained = false
+        try {
+            if (!activeRoot(page) || !active(current)) return null
+            val value = side(page) ?: return null
+            if (!active(current) || !activeRoot(page)) return null
+            retained = true
+            return page to value
+        } finally { if (!retained) page.recycle() }
+    }
 
-    private fun <T : Any> readObservation(
-        auth: OperationAuthorization,
-        allowDetachedFact: Boolean,
-        afterVersion: Long? = null,
-        consume: (PageSnapshot) -> T?
-    ): T? {
-        var lastReason = "PAGE_MATCH_UNCONFIRMED"
-        var lastSampleVersion = afterVersion
-        fun readFailure(kind: String, reason: ReadRejection, stage: String?): String {
-            val code = "PAGE_READ_${kind}_${reason.name}"
-            return stage?.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,47}")) }
-                ?.let { "${code}_$it" } ?: code
+    /** The original settled-transition protection uses independent actual observations.
+     * It applies to navigation only, never to ordinary node/field reads. A borrowed
+     * first sample is not recycled here; the returned fresh root is caller-owned.
+     * A mismatch stops this invocation instead of polling a shared source. */
+    private fun confirmSide(
+        current: () -> Boolean,
+        first: AccessibilityNodeInfo?,
+        side: (AccessibilityNodeInfo) -> Boolean?
+    ): Pair<AccessibilityNodeInfo, Boolean>? {
+        val observed = if (first != null) {
+            if (!active(current) || !activeRoot(first)) return null
+            first to (side(first) ?: return null)
+        } else readSide(current, side) ?: return null
+        val firstWindow = observed.first.windowId
+        val expectedSide = observed.second
+        if (first == null) observed.first.recycle()
+        if (!active(current)) return null
+        pause(Random.nextLong(500, 701))
+        val result = readSide(current, side) ?: return null
+        if (result.first.windowId != firstWindow || result.second != expectedSide) {
+            result.first.recycle()
+            return null
         }
-        repeat(5) { index ->
-            if (!active(auth)) return null
-            lastReason = when (val result = runtime.requestPage(auth, PageDemand.Independent(lastSampleVersion))) {
-                is AccessibilityReadResult.Success -> {
-                    lastSampleVersion = result.value.version
-                    val fact = consume(result.value)
-                    if (fact == null) "PAGE_MATCH_UNCONFIRMED"
-                    else if (!runtime.isPageCurrent(auth, result.value)) "PAGE_CURRENT_UNCONFIRMED"
-                    else return fact
-                }
-                is AccessibilityReadResult.Partial -> {
-                    lastSampleVersion = result.value.version
-                    if (runtime.isPageCurrent(auth, result.value)) {
-                        val fact = consume(result.value)
-                        if (fact != null && runtime.isPageCurrent(auth, result.value)) return fact
-                    } else if (allowDetachedFact &&
-                        result.value.partialReason == result.reason &&
-                        result.reason.isLocalTreeLimitation() &&
-                        result.value.sampledRevisionsUnchanged == true &&
-                        active(auth)
-                    ) {
-                        val fact = consume(result.value)
-                        if (fact != null && active(auth)) return fact
-                    }
-                    readFailure("PARTIAL", result.reason, result.queryStage)
-                }
-                is AccessibilityReadResult.Rejected ->
-                    readFailure("REJECTED", result.reason, result.queryStage)
-            }
-            if (index < 4) pause(Random.nextLong(500, 701))
-        }
-        if (active(auth)) runtime.reportPageFact(auth, lastReason, RuntimeFactNature.ANOMALY)
-        return null
+        return result
     }
 
     fun confirmed(
-        auth: OperationAuthorization,
-        first: PageSnapshot? = null,
-        accept: (PageSnapshot) -> Boolean
-    ): PageSnapshot? = confirmSide(auth, first) { if (accept(it)) true else null }
+        current: () -> Boolean,
+        first: AccessibilityNodeInfo? = null,
+        accept: (AccessibilityNodeInfo) -> Boolean
+    ): AccessibilityNodeInfo? = confirmSide(current, first) { if (accept(it)) true else null }?.first
 
     private fun transitionSide(
-        page: PageSnapshot,
-        source: (PageSnapshot) -> Boolean,
-        destination: (PageSnapshot) -> Boolean
+        page: AccessibilityNodeInfo,
+        source: (AccessibilityNodeInfo) -> Boolean,
+        destination: (AccessibilityNodeInfo) -> Boolean
     ): Boolean? {
         val from = source(page)
         val to = destination(page)
         return if (from == to) null else to
     }
 
-    /** Keep one candidate within the existing confirmation read budget.
-     * A different observed side starts a new pair, not another read budget. */
-    private fun confirmSide(
-        auth: OperationAuthorization,
-        first: PageSnapshot?,
-        side: (PageSnapshot) -> Boolean?
-    ): PageSnapshot? {
-        val observed = first ?: read(auth) { side(it) != null } ?: return null
-        if (!active(auth) || !runtime.isPageCurrent(auth, observed)) return null
-        var candidateSide = side(observed) ?: return null
-        var candidate: PageSnapshot? = observed
-        var lastVersion = observed.version
-        pause(Random.nextLong(500, 701))
-        return readObservation(auth, false, lastVersion) { page ->
-            // A shared result or older version cannot become a second observation.
-            if (!runtime.isPageCurrent(auth, page) || page.version <= lastVersion) return@readObservation null
-            lastVersion = page.version
-            val currentSide = if (page.generation == observed.generation &&
-                page.connectionGeneration == observed.connectionGeneration &&
-                page.configurationGeneration == observed.configurationGeneration &&
-                page.window == observed.window
-            ) side(page) else null
-            if (currentSide == null) {
-                candidate = null
-                return@readObservation null
-            }
-            val previous = candidate
-            if (previous == null || currentSide != candidateSide) {
-                candidate = page
-                candidateSide = currentSide
-                return@readObservation null
-            }
-            page.takeIf { it.capturedAtMillis - previous.capturedAtMillis >= 500L }
-        }
-    }
-
-    /** An unchanged source and an arrived destination each require two independent
-     * matching observations. A changed side does not consume a new retry budget. */
     fun settledTransition(
-        auth: OperationAuthorization,
-        source: (PageSnapshot) -> Boolean,
-        destination: (PageSnapshot) -> Boolean
-    ): PageSnapshot? = confirmSide(auth, null) { transitionSide(it, source, destination) }
+        current: () -> Boolean,
+        source: (AccessibilityNodeInfo) -> Boolean,
+        destination: (AccessibilityNodeInfo) -> Boolean
+    ): AccessibilityNodeInfo? = confirmSide(current, null) { transitionSide(it, source, destination) }?.first
 
     fun returnToComponent(
-        auth: OperationAuthorization,
+        current: () -> Boolean,
         step: ActionStep,
-        sourceMatches: (PageSnapshot) -> Boolean,
-        destination: (PageSnapshot) -> Boolean,
-        control: (PageSnapshot) -> ScreenBounds?
-    ): PageSnapshot? = returnToComponent(auth, step, sourceMatches, destination,
-        { page, _ -> control(page) }, control)
+        sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+        destination: (AccessibilityNodeInfo) -> Boolean,
+        existing: AccessibilityNodeInfo? = null,
+        control: (AccessibilityNodeInfo) -> Rect?
+    ): AccessibilityNodeInfo? = returnToComponent(current, step,
+        side = { transitionSide(it, sourceMatches, destination) }, control = control, existing = existing)
 
+    /** Return only a confirmed actual destination. The borrowed existing root is
+     * never retained; a newly acquired successful return root belongs to the caller. */
     internal fun returnToComponent(
-        auth: OperationAuthorization,
+        current: () -> Boolean,
         step: ActionStep,
-        sourceMatches: (PageSnapshot) -> Boolean,
-        destination: (PageSnapshot) -> Boolean,
-        preparedControl: (PageSnapshot, PageTree) -> ScreenBounds?,
-        freshControl: (PageSnapshot) -> ScreenBounds?
-    ): PageSnapshot? = returnToComponent(auth, step,
-        { transitionSide(it, sourceMatches, destination) }, preparedControl, freshControl)
+        side: (AccessibilityNodeInfo) -> Boolean?,
+        control: (AccessibilityNodeInfo) -> Rect?,
+        existing: AccessibilityNodeInfo? = null
+    ): AccessibilityNodeInfo? {
+        if (!active(current) || !actionConsumer.isDrained()) return null
+        val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+        var returned: AccessibilityNodeInfo? = null
+        try {
+            val prepared = if (!step.submitted && existing != null && activeRoot(existing))
+                side(existing)?.let { existing to it } else null
+            var observation = prepared ?: readSide(current, side)?.also { owned.add(it.first) } ?: return null
 
-    /** Consume one caller-owned side projection per sample. The original
-     * confirmation budget, currentness, tree gate and physical guard remain here. */
-    internal fun returnToComponent(
-        auth: OperationAuthorization,
-        step: ActionStep,
-        side: (PageSnapshot) -> Boolean?,
-        preparedControl: (PageSnapshot, PageTree) -> ScreenBounds?,
-        freshControl: (PageSnapshot) -> ScreenBounds?
-    ): PageSnapshot? {
-        val destinationOnly: (PageSnapshot) -> Boolean = { side(it) == true }
-        val sourceOnly: (PageSnapshot) -> Boolean = { side(it) == false }
-        // Unsubmitted returns can reuse either current side as the first sample.
-        // Arrival still needs independent confirmation; reserved recovery reads afresh.
-        val existing = if (!step.submitted && active(auth)) pageOrNull(runtime.requestPage(auth, PageDemand.Existing))
-            ?.takeIf { side(it) != null && runtime.isPageCurrent(auth, it) } else null
-        var page = existing ?: read(auth) { side(it) != null } ?: return null
-        if (step.submitted) {
-            // The reserved return may arrive while the source is being rechecked.
-            // Only a confirmed source can reopen the local checkpoint for another action.
-            page = confirmSide(auth, page, side) ?: return null
-            if (destinationOnly(page)) {
-                actionConsumer.clearReturnCheckpoint(step)
-                return page
+            if (step.submitted || observation.second) {
+                observation = confirmSide(current, observation.first, side)?.also { owned.add(it.first) } ?: return null
+                if (observation.second) {
+                    if (!active(current) || !actionConsumer.isDrained()) return null
+                    actionConsumer.clearReturnCheckpoint(step)
+                    returned = observation.first
+                    return returned
+                }
+                // A physically drained prior return may be reopened only on a
+                // positively settled source, never on missing or ambiguous evidence.
+                if (actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED)
+                    report("RETURN_NO_PROGRESS", faultConfirmed = true)
             }
-            val completedWithoutReturn = actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED
-            if (completedWithoutReturn)
-                runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", RuntimeFactNature.FAULT)
-        } else if (destinationOnly(page)) {
-            return confirmed(auth, page, destinationOnly)?.also {
-                actionConsumer.clearReturnCheckpoint(step)
+
+            val page = observation.first
+            val target = control(page) ?: run {
+                report("RETURN_CONTROL_UNAVAILABLE")
+                return null
             }
-        }
-        // The structure gate and the caller's tree-based return locator consume this same sample.
-        val tree = PageTree.read(page, requireText = false) ?: run {
-            runtime.reportPageFact(auth, "RETURN_TREE_UNAVAILABLE", RuntimeFactNature.ANOMALY)
-            return null
-        }
-        val target = preparedControl(page, tree) ?: run {
-            runtime.reportPageFact(auth, "RETURN_CONTROL_UNAVAILABLE", RuntimeFactNature.ANOMALY)
-            return null
-        }
-        val status = actionConsumer.tap(auth, page, target, step) { fresh ->
-            // The runtime's final target proof uses its own fresh sample, never this tree.
-            if (sourceOnly(fresh)) freshControl(fresh) else null
-        }
-        if (status == GestureStatus.NOT_DISPATCHED) return null
-        // Even completed physical gestures are not a return receipt.
-        return confirmed(auth, accept = destinationOnly)?.also {
+            val status = actionConsumer.tap(current, page, target, step) { fresh ->
+                if (side(fresh) == false) control(fresh) else null
+            }
+            if (status == GestureStatus.NOT_DISPATCHED || !actionConsumer.isDrained()) return null
+            // Physical completion is not arrival. Confirm the actual destination.
+            val arrived = confirmed(current, accept = { side(it) == true })?.also { owned.add(it) } ?: return null
+            if (!active(current) || !actionConsumer.isDrained()) return null
             actionConsumer.clearReturnCheckpoint(step)
-        }
+            returned = arrived
+            return arrived
+        } finally { owned.forEach { if (it !== returned) it.recycle() } }
     }
 }
 
-/** Public component-based return only. The authorized child declares source, control and
- * destination; Navigation owns stable return evidence and uses the caller's action consumer. */
+/** Public component-based return. The actual caller owns its target and lifetime. */
 interface ComponentReturn {
-    fun onActionResult(receipt: RuntimeActionReceipt)
     fun returnTo(
-        auth: OperationAuthorization,
-        sourceMatches: (PageSnapshot) -> Boolean,
-        destination: (PageSnapshot) -> Boolean,
-        control: (PageSnapshot) -> ScreenBounds?
-    ): PageSnapshot?
+        current: () -> Boolean,
+        sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+        destination: (AccessibilityNodeInfo) -> Boolean,
+        existing: AccessibilityNodeInfo? = null,
+        control: (AccessibilityNodeInfo) -> Rect?
+    ): AccessibilityNodeInfo?
 }
 
-fun createComponentReturn(runtime: PublicRuntime): ComponentReturn = ComponentReturnImpl(runtime)
+fun createComponentReturn(service: AccessibilityService, gesture: GestureApi,
+                          origin: () -> String? = { null },
+                          observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+                          observation: Observation? = null,
+                          observationOrigin: RoundOrigin? = null): ComponentReturn =
+    ComponentReturnImpl(service, gesture, origin, observeAction, observation, observationOrigin)
 
-internal class ComponentReturnImpl(runtime: PublicRuntime) : ComponentReturn {
-    private val actionConsumer = TransactionAction(runtime)
-    private val navigation = Navigation(runtime, actionConsumer)
+internal class ComponentReturnImpl(service: AccessibilityService, gesture: GestureApi,
+                                   origin: () -> String? = { null },
+                                   observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+                                   observation: Observation? = null,
+                                   observationOrigin: RoundOrigin? = null) : ComponentReturn {
+    private val actionConsumer = TransactionAction(service, gesture, origin = origin, observeAction = observeAction,
+        observation = observation, observationOrigin = observationOrigin)
+    private val navigation = Navigation(service, actionConsumer, observation = observation, observationOrigin = {
+        val id = origin()
+        observationOrigin?.copy(taskId = observationOrigin.taskId ?: id, transactionId = id)
+    })
     private val step = ActionStep()
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) = actionConsumer.receipt(receipt)
-
+    @Suppress("DEPRECATION")
     override fun returnTo(
-        auth: OperationAuthorization,
-        sourceMatches: (PageSnapshot) -> Boolean,
-        destination: (PageSnapshot) -> Boolean,
-        control: (PageSnapshot) -> ScreenBounds?
-    ): PageSnapshot? = navigation.returnToComponent(auth, step, sourceMatches, destination, control)
+        current: () -> Boolean,
+        sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+        destination: (AccessibilityNodeInfo) -> Boolean,
+        existing: AccessibilityNodeInfo?,
+        control: (AccessibilityNodeInfo) -> Rect?
+    ): AccessibilityNodeInfo? {
+        if (!current() || Thread.currentThread().isInterrupted) {
+            actionConsumer.retire(step)
+            return null
+        }
+        if (!actionConsumer.isDrained()) return null
+        val arrived = navigation.returnToComponent(current, step, sourceMatches, destination, existing, control) ?: return null
+        if (!actionConsumer.isDrained()) {
+            arrived.recycle()
+            return null
+        }
+        return arrived
+    }
 }

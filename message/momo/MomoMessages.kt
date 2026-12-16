@@ -1,12 +1,10 @@
 package com.freedom.message.momo
 
-import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.accessibility.api.NodeSnapshot.FieldRead
-import com.freedom.accessibility.api.ReadRejection
-import com.freedom.accessibility.api.ScreenBounds
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
-import com.freedom.runtime.api.PageSnapshot
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -35,8 +33,8 @@ internal object MomoMessages {
     private const val OUTGOING_AVATAR = "message_layout_avatarcontainer"
 
     private class Entry(
-        val node: NodeSnapshot,
-        val parents: List<NodeSnapshot>
+        val node: AccessibilityNodeInfo,
+        val parents: List<AccessibilityNodeInfo>
     ) {
         val id get() = resource(node)
         val trail get() = parents + node
@@ -47,23 +45,23 @@ internal object MomoMessages {
         val complete: Boolean
     )
 
-    private fun resource(n: NodeSnapshot): String =
-        n.viewId
+    private fun resource(n: AccessibilityNodeInfo): String =
+        n.viewIdResourceName
             ?.takeIf { it.startsWith(PREFIX) }
             ?.removePrefix(PREFIX)
             ?.lowercase(Locale.ROOT)
             .orEmpty()
 
     private fun cls(
-        n: NodeSnapshot,
+        n: AccessibilityNodeInfo,
         name: String
-    ) = n.className?.substringAfterLast('.')?.equals(name, true) == true
+    ) = n.className?.toString()?.substringAfterLast('.')?.equals(name, true) == true
 
-    private fun good(b: ScreenBounds) = b.left < b.right && b.top < b.bottom
+    private fun good(b: Rect) = b.left < b.right && b.top < b.bottom
 
     internal fun contains(
-        a: ScreenBounds,
-        b: ScreenBounds
+        a: Rect,
+        b: Rect
     ) = good(a) &&
         good(b) &&
         b.left >= a.left &&
@@ -72,181 +70,228 @@ internal object MomoMessages {
         b.bottom <= a.bottom
 
     private fun visible(e: Entry) =
-        e.node.visibleToUser &&
+        e.node.isVisibleToUser &&
             good(e.node.bounds) &&
-            e.trail.none { it.password || it.editable }
+            e.trail.none { it.isPassword || it.isEditable }
 
     private fun <T> frozen(v: List<T>): List<T> = Collections.unmodifiableList(ArrayList(v))
 
-    private fun scan(page: PageSnapshot): Scan {
-        val partial = page.partialReason != null
-        if (partial && (page.partialReason != ReadRejection.BUDGET_FIELD ||
-                page.sampledRevisionsUnchanged != true)
-        ) return Scan(emptyList(), false)
-        val output = ArrayList<Entry>()
-        var complete = true
-        var fieldOmitted = false
+    /** Nodes belong to this invocation only. Find page anchors directly; inspect only message rows. */
+    @Suppress("DEPRECATION")
+    private class ChatRead(val root: AccessibilityNodeInfo) : AutoCloseable {
+        private val owned = ArrayList<AccessibilityNodeInfo>()
 
-        fun visit(
-            node: NodeSnapshot,
-            parents: List<NodeSnapshot>
-        ) {
-            output += Entry(node, parents)
-            if (!partial && node.truncated) complete = false
-            if (partial) {
-                if (node.directChildrenComplete != true || node.childGaps.isNotEmpty() ||
-                    node.viewIdRead != FieldRead.COMPLETE
-                ) complete = false
-                if (node.classNameRead == FieldRead.TRUNCATED ||
-                    node.textRead == FieldRead.TRUNCATED ||
-                    node.contentDescriptionRead == FieldRead.TRUNCATED
-                ) fieldOmitted = true
-            }
-            for (child in node.children) {
-                visit(child, parents + node)
-            }
+        private fun sameWindow(node: AccessibilityNodeInfo) =
+            node.packageName?.toString() == root.packageName?.toString() && node.windowId == root.windowId
+
+        private fun own(node: AccessibilityNodeInfo) {
+            if (node !== root) owned += node
         }
-        visit(page.nodes, emptyList())
-        return Scan(output, complete && (!partial || fieldOmitted))
+
+        private fun ancestry(node: AccessibilityNodeInfo, scope: AccessibilityNodeInfo): List<AccessibilityNodeInfo>? {
+            if (!sameWindow(node)) return null
+            val parents = ArrayList<AccessibilityNodeInfo>()
+            var current = node
+            while (current != scope) {
+                if (parents.size >= 32) return null
+                val parent = current.parent ?: return null
+                own(parent)
+                if (!sameWindow(parent) || parents.any { it == parent }) return null
+                parents += if (parent == scope) scope else parent
+                current = parent
+            }
+            return parents.asReversed()
+        }
+
+        private fun matches(scope: AccessibilityNodeInfo, id: String): List<AccessibilityNodeInfo> {
+            val matches = scope.findAccessibilityNodeInfosByViewId(PREFIX + id)
+            matches.forEach(::own)
+            return if (resource(scope) == id && matches.none { it == scope }) listOf(scope) + matches else matches
+        }
+
+        fun find(id: String): List<Entry>? {
+            try {
+                val found = ArrayList<Entry>()
+                for (node in matches(root, id)) {
+                    if (!node.isVisibleToUser) continue
+                    val parents = ancestry(node, root) ?: return null
+                    found += Entry(node, parents)
+                }
+                return found
+            } catch (_: RuntimeException) { return null }
+        }
+
+        /** All visible direct list slots are needed for ordered message evidence. */
+        fun rows(list: AccessibilityNodeInfo): List<AccessibilityNodeInfo>? {
+            try {
+                val rows = ArrayList<AccessibilityNodeInfo>()
+                for (index in 0 until list.childCount) {
+                    val child = list.getChild(index) ?: return null
+                    own(child)
+                    if (!sameWindow(child)) return null
+                    if (child.isVisibleToUser) rows += child
+                }
+                return rows
+            } catch (_: RuntimeException) { return null }
+        }
+
+        /** Inspect proven message roots, not unrelated holder branches.
+         * A message's competing payloads and direction evidence are local to that root. */
+        fun row(row: AccessibilityNodeInfo): Scan {
+            val entries = ArrayList<Entry>()
+            fun visit(node: AccessibilityNodeInfo, parents: List<AccessibilityNodeInfo>): Boolean {
+                if (parents.size > 32 || entries.size >= 1000 || !sameWindow(node)) return false
+                entries += Entry(node, parents)
+                for (index in 0 until node.childCount) {
+                    val child = node.getChild(index) ?: return false
+                    own(child)
+                    if (!visit(child, parents + node)) return false
+                }
+                return true
+            }
+            fun inspect(): Boolean {
+                // A direct message root already provides the relevant subtree.
+                if (resource(row) == ROOT) return visit(row, emptyList())
+                val roots = matches(row, ROOT)
+                if (roots.isEmpty()) return true
+                for (node in roots) {
+                    val parents = ancestry(node, row) ?: return false
+                    // Nested roots will be visited with their outer message root.
+                    if (parents.any { resource(it) == ROOT }) continue
+                    if (!visit(node, parents)) return false
+                }
+                // A timestamp may be a sibling of the message root inside the holder.
+                for (node in matches(row, "message_tv_timestamp")) {
+                    if (entries.any { it.node == node }) continue
+                    val parents = ancestry(node, row) ?: return false
+                    entries += Entry(node, parents)
+                }
+                return true
+            }
+            val complete = try { inspect() } catch (_: RuntimeException) { false }
+            return Scan(entries, complete)
+        }
+
+        override fun close() { owned.asReversed().forEach { it.recycle() } }
     }
 
-    private fun chatCandidate(seen: List<Entry>, anyList: Boolean): Boolean {
-        fun has(id: String) = seen.any { it.id == id }
-        val bottomEditor = has("paper_single_chat_bottom_container") &&
-            seen.any {
-                it.id == "message_layout_editor_text" && it.parents.any { n -> resource(n) == GALLERY }
-            } && (has(EDITOR) || has("message_btn_openemotes"))
-        return (has("chat_user_name") && has(EDITOR)) ||
-            (has("chat_toolbar_avatar") && anyList) ||
-            (anyList && has(GALLERY)) ||
-            bottomEditor
+    private val AccessibilityNodeInfo.bounds: Rect
+        get() = Rect().also { getBoundsInScreen(it) }
+
+    @Suppress("DEPRECATION")
+    private fun activeChatBounds(root: AccessibilityNodeInfo): Rect? {
+        if (root.packageName?.toString() != "com.immomo.momo") return null
+        val window = root.window ?: return null
+        try {
+            if (!window.isActive || window.id != root.windowId) return null
+            return Rect().also { window.getBoundsInScreen(it) }.takeIf(::good)
+        } finally { window.recycle() }
     }
 
-    fun chatPageStructure(page: PageSnapshot): ChatPageStructure? {
-        if (page.window.packageName != "com.immomo.momo" || !page.window.isActive ||
-            !good(page.window.bounds)
-        ) return null
-        val all = scan(page)
-        if (!all.complete) return null
-        val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
-        if (!chatCandidate(seen, all.entries.any { it.id == LIST && it.node.visibleToUser })) return null
-        val eligible = all.entries.filter(::visible)
-        val titleCandidates = eligible.filter {
-            it.node.viewId == "${PREFIX}chat_user_name" && contains(page.window.bounds, it.node.bounds)
-        }
-        val title = titleCandidates.takeIf { candidates ->
-            page.partialReason == null || candidates.all { it.node.classNameRead == FieldRead.COMPLETE }
-        }?.singleOrNull { it.node.className?.substringAfterLast('.') == "TextView" }?.node
-        val list = eligible.singleOrNull { it.node.viewId == PREFIX + LIST }?.node?.takeIf {
-            (page.partialReason == null || it.classNameRead == FieldRead.COMPLETE) &&
-                it.className == "androidx.recyclerview.widget.RecyclerView" &&
-                contains(page.window.bounds, it.bounds)
-        }
-        val atLatest = list?.let {
-            it.canScrollForward == false && (it.canScrollBackward == true || !it.scrollable)
-        } == true
-        val label = title?.takeIf {
-            page.partialReason == null ||
-                it.textRead == FieldRead.COMPLETE && it.contentDescriptionRead == FieldRead.COMPLETE
-        }?.let {
-            it.text?.trim()?.takeIf { text -> text.isNotBlank() } ?: it.contentDescription?.trim().orEmpty()
-        }
-        val atStart = list?.let { it.canScrollBackward == false || !it.scrollable } == true
-        return ChatPageStructure(label, atLatest, atStart, page) { parse(page, all) }
-    }
-
-    fun parse(page: PageSnapshot): MessageObservation = parse(page, null)
-
-    private fun parse(page: PageSnapshot, scanned: Scan?): MessageObservation {
-        val observation = MessageObservationId(
-            page.generation.value, page.version, page.connectionGeneration,
-            page.configurationGeneration, page.window.windowId, page.windowRevision, page.capturedAtMillis
-        )
-
-        fun result(
-            candidate: Boolean,
-            status: ObservationStatus,
-            bounds: ScreenBounds? = null,
-            rows: List<MessageRow> = emptyList()
-        ) = MessageObservation(observation, candidate, status, bounds, frozen(rows))
-        if (page.window.packageName != "com.immomo.momo" || !page.window.isActive || !good(page.window.bounds))
-            return result(false, ObservationStatus.NOT_CHAT)
-        val all = scanned ?: scan(page)
-        if (!all.complete) return result(false, ObservationStatus.TRUNCATED)
-        val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
-
-        val listEvidence = all.entries.filter { it.id == LIST && it.node.visibleToUser }
-        val lists = seen.filter { it.id == LIST && it.node.className == "androidx.recyclerview.widget.RecyclerView" }
-        val candidate = chatCandidate(seen, listEvidence.isNotEmpty())
-        if (!candidate) return result(false, ObservationStatus.NOT_CHAT)
-        if (page.partialReason != null && listEvidence.any { it.node.classNameRead != FieldRead.COMPLETE })
-            return result(true, ObservationStatus.TRUNCATED)
-        if (lists.size != 1 || listEvidence.size != 1)
-            return result(true, ObservationStatus.NO_UNIQUE_LIST)
-        val list = lists.single().node
-        // The list supplies the actual ordered row range. A missing or
-        // truncated value in this range must not become a complete message,
-        // alignment baseline or receipt. Text elsewhere is not consumed.
-        if (page.partialReason != null && all.entries.any { entry ->
-                entry.parents.any { it === list } &&
-                    (entry.node.classNameRead != FieldRead.COMPLETE ||
-                        visible(entry) && (entry.node.textRead != FieldRead.COMPLETE ||
-                            entry.node.contentDescriptionRead != FieldRead.COMPLETE))
+    /** Positive alternatives stop at the first complete route. Unknown anchors are not absence. */
+    private fun chatCandidate(read: ChatRead, bounds: Rect, titles: List<Entry>, lists: List<Entry>): Boolean? {
+        var unknown = false
+        fun has(id: String, predicate: (Entry) -> Boolean = { true }): Boolean {
+            val entries = read.find(id)
+            if (entries == null) {
+                unknown = true
+                return false
             }
-        ) return result(true, ObservationStatus.TRUNCATED, list.bounds)
-        val slots = list.children.withIndex().filter { it.value.visibleToUser }
-        // Reuse the complete page scan. Only entries belonging to a visible list slot
-        // can reach the positive message-structure gate.
-        val bySlot = IdentityHashMap<NodeSnapshot, MutableList<Entry>>()
-        for (entry in all.entries) {
-            val listIndex = entry.parents.indexOfFirst { it === list }
-            if (listIndex < 0) continue
-            val parents = entry.parents.drop(listIndex + 1)
-            val slot = parents.firstOrNull() ?: entry.node
-            bySlot.getOrPut(slot) { ArrayList() }.add(Entry(entry.node, parents))
+            return entries.any { contains(bounds, it.node.bounds) && predicate(it) }
         }
-        val ordered = slots.sortedWith(
-            compareBy<IndexedValue<NodeSnapshot>> { it.value.bounds.top }
-                .thenBy { it.value.bounds.bottom }
-                .thenBy { it.index }
-        )
-        val rows = ArrayList<MessageRow>()
-        var previous: ScreenBounds? = null
-        for ((_, node) in ordered) {
-            val parsed = parseRow(rows.size, node, bySlot[node].orEmpty(), list.bounds, previous)
-                ?: continue
-            rows += parsed
-            previous = node.bounds
+        val editor by lazy { has(EDITOR) }
+        if (titles.any { contains(bounds, it.node.bounds) } && editor) return true
+        if (lists.isNotEmpty() && (has("chat_toolbar_avatar") || has(GALLERY))) return true
+        if (has("paper_single_chat_bottom_container") &&
+            has("message_layout_editor_text") { e -> e.parents.any { resource(it) == GALLERY } } &&
+            (editor || has("message_btn_openemotes"))) return true
+        return if (unknown) null else false
+    }
+
+    fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? {
+        val bounds = activeChatBounds(root) ?: return null
+        return ChatRead(root).use { read ->
+            val titles = read.find("chat_user_name") ?: return@use null
+            val lists = read.find(LIST) ?: return@use null
+            if (chatCandidate(read, bounds, titles, lists) != true) return@use null
+            val title = titles.filter { visible(it) && contains(bounds, it.node.bounds) }
+                .singleOrNull { cls(it.node, "TextView") }?.node
+            val list = lists.filter(::visible).singleOrNull()?.node?.takeIf {
+                it.className?.toString() == "androidx.recyclerview.widget.RecyclerView" && contains(bounds, it.bounds)
+            }
+            val atLatest = list?.let { !it.canScrollForward && (it.canScrollBackward || !it.isScrollable) } == true
+            val label = title?.let {
+                it.text?.toString()?.trim()?.takeIf { text -> text.isNotBlank() }
+                    ?: it.contentDescription?.toString()?.trim().orEmpty()
+            }
+            val atStart = list?.let { !it.canScrollBackward || !it.isScrollable } == true
+            ChatPageStructure(label, atLatest, atStart)
         }
-        val status = when {
-            rows.any { it.status == RowStatus.UNRESOLVED || it.status == RowStatus.UNKNOWN_DIRECTION } ->
-                ObservationStatus.PARTIAL
-            rows.any { it.status == RowStatus.OCR_REQUIRED } -> ObservationStatus.OCR_REQUIRED
-            else -> ObservationStatus.COMPLETE
+    }
+
+    private val AccessibilityNodeInfo.canScrollForward: Boolean
+        get() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+    private val AccessibilityNodeInfo.canScrollBackward: Boolean
+        get() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
+
+    fun parse(root: AccessibilityNodeInfo): MessageObservation {
+        val observation = MessageObservationId(root.windowId, SystemClock.elapsedRealtime())
+        fun result(candidate: Boolean, status: ObservationStatus, listBounds: Rect? = null,
+                   rows: List<MessageRow> = emptyList()) =
+            MessageObservation(observation, candidate, status, listBounds, frozen(rows))
+        val bounds = activeChatBounds(root) ?: return result(false, ObservationStatus.NOT_CHAT)
+        return ChatRead(root).use { read ->
+            val titles = read.find("chat_user_name") ?: return@use result(false, ObservationStatus.TRUNCATED)
+            val listEvidence = read.find(LIST) ?: return@use result(false, ObservationStatus.TRUNCATED)
+            when (chatCandidate(read, bounds, titles, listEvidence)) {
+                null -> return@use result(false, ObservationStatus.TRUNCATED)
+                false -> return@use result(false, ObservationStatus.NOT_CHAT)
+                true -> Unit
+            }
+            val list = listEvidence.singleOrNull()?.node?.takeIf {
+                it.className?.toString() == "androidx.recyclerview.widget.RecyclerView" && contains(bounds, it.bounds)
+            } ?: return@use result(true, ObservationStatus.NO_UNIQUE_LIST)
+            val slots = read.rows(list) ?: return@use result(true, ObservationStatus.TRUNCATED)
+            val ordered = slots.withIndex().sortedWith(compareBy<IndexedValue<AccessibilityNodeInfo>> { it.value.bounds.top }
+                .thenBy { it.value.bounds.bottom }.thenBy { it.index })
+            val rows = ArrayList<MessageRow>()
+            var previous: Rect? = null
+            for ((_, node) in ordered) {
+                val local = read.row(node)
+                if (!local.complete) return@use result(true, ObservationStatus.TRUNCATED)
+                val parsed = parseRow(rows.size, node, local.entries, list.bounds, previous) ?: continue
+                rows += parsed
+                previous = node.bounds
+            }
+            val status = when {
+                rows.any { it.status == RowStatus.UNRESOLVED || it.status == RowStatus.UNKNOWN_DIRECTION } -> ObservationStatus.PARTIAL
+                rows.any { it.status == RowStatus.OCR_REQUIRED } -> ObservationStatus.OCR_REQUIRED
+                else -> ObservationStatus.COMPLETE
+            }
+            result(true, status, list.bounds, rows)
         }
-        return result(true, status, list.bounds, rows)
     }
 
     private fun parseRow(
         index: Int,
-        row: NodeSnapshot,
+        row: AccessibilityNodeInfo,
         entries: List<Entry>,
-        list: ScreenBounds,
-        previous: ScreenBounds?
+        list: Rect,
+        previous: Rect?
     ): MessageRow? {
         // A resource ID alone is not a message. Admit only a payload in its
         // established message-root/content ancestry, including the existing
         // exact missing-ID OCR structure. Do not classify other list slots.
-        fun rootPath(e: Entry): List<NodeSnapshot>? {
+        fun rootPath(e: Entry): List<AccessibilityNodeInfo>? {
             val nearest = e.parents.indexOfLast { resource(it) == ROOT }
             return if (nearest < 0) null else e.parents.drop(nearest + 1)
         }
 
-        fun layoutWrapper(n: NodeSnapshot) =
+        fun layoutWrapper(n: AccessibilityNodeInfo) =
             resource(n).isEmpty() &&
                 (cls(n, "LinearLayout") || cls(n, "RelativeLayout") || cls(n, "FrameLayout"))
 
-        fun payloadPath(parents: List<NodeSnapshot>): Boolean =
+        fun payloadPath(parents: List<AccessibilityNodeInfo>): Boolean =
             parents.firstOrNull()?.let(::resource) == CONTENT &&
                 parents.drop(1).all { resource(it) in payloadLayouts || layoutWrapper(it) }
 
@@ -258,7 +303,7 @@ internal object MomoMessages {
             // PP-DEV's captured image-send row also uses a direct, clickable ImageView
             // under message_content_layout, without message_layout_messagecontainer.
             val directImage = e.id == "image_content" && parents.size == 1 &&
-                cls(e.node, "ImageView") && e.node.clickable && visible(e) &&
+                cls(e.node, "ImageView") && e.node.isClickable && visible(e) &&
                 contains(parents.single().bounds, e.node.bounds)
             if (!directImage && parents.none { resource(it) == CONTAINER }) return@mapNotNull null
             e to kind
@@ -266,14 +311,14 @@ internal object MomoMessages {
         val supplemental = if (formal.isEmpty() && mediaBodies.isEmpty()) entries.filter { e ->
             val chain = rootPath(e) ?: return@filter false
             val ids = chain.map(::resource)
-            !e.node.clickable &&
+            !e.node.isClickable &&
                 cls(e.node, "TextView") &&
-                e.node.children.isEmpty() &&
+                e.node.childCount == 0 &&
                 ids.size >= 3 &&
                 ids[0] == CONTENT &&
                 ids[1] in setOf("message_layout_leftcontainer", "message_layout_rightcontainer") &&
                 ids[2] == CONTAINER &&
-                chain.drop(2).all { it.children.size == 1 && !it.clickable && !it.editable } &&
+                chain.drop(2).all { it.childCount == 1 && !it.isClickable && !it.isEditable } &&
                 chain.drop(3).all(::layoutWrapper)
         }.singleOrNull() else null
         if (formal.isEmpty() && mediaBodies.isEmpty() && supplemental == null) return null
@@ -282,11 +327,11 @@ internal object MomoMessages {
             .filter { it.id == "message_tv_timestamp" && visible(it) }
             .singleOrNull()
             ?.node
-            ?.text
+            ?.text?.toString()
             ?.takeIf { it.length <= 80 }
         val payloads = formal + mediaBodies.map { it.first } + listOfNotNull(supplemental)
         val structure = payloads.joinToString(";") { entry ->
-            entry.trail.joinToString("/") { resource(it) + ":" + it.className.orEmpty() }
+            entry.trail.joinToString("/") { resource(it) + ":" + it.className?.toString().orEmpty() }
         }
 
         fun build(
@@ -295,12 +340,12 @@ internal object MomoMessages {
             quality: ContentQuality,
             direction: MessageDirection = MessageDirection.UNKNOWN,
             evidence: DirectionEvidence = DirectionEvidence.AMBIGUOUS,
-            bubble: ScreenBounds? = null,
-            avatar: ScreenBounds? = null,
+            bubble: Rect? = null,
+            avatar: Rect? = null,
             raw: String? = null,
             tokens: List<MessageToken> = emptyList(),
             projection: String? = null,
-            crop: ScreenBounds? = null,
+            crop: Rect? = null,
             projectionStatus: ProjectionStatus = if (projection == null) ProjectionStatus.NONE else if (tokens.any {
                     it.kind != TokenKind.TEXT
                 }
@@ -328,11 +373,11 @@ internal object MomoMessages {
         val roots = entries.filter { it.id == ROOT }
         val root = roots.singleOrNull()?.node?.takeIf {
             cls(it, "RelativeLayout") &&
-                it.visibleToUser &&
+                it.isVisibleToUser &&
                 contains(row.bounds, it.bounds)
         } ?: return unresolved()
 
-        fun scoped(e: Entry): List<NodeSnapshot>? {
+        fun scoped(e: Entry): List<AccessibilityNodeInfo>? {
             val nearest = e.parents.indexOfLast { resource(it) == ROOT }
             if (nearest < 0 || e.parents[nearest] !== root) return null
             return e.parents.drop(nearest + 1)
@@ -362,13 +407,12 @@ internal object MomoMessages {
                     (e.node === body.node || (
                         e.parents.any { it === body.node } &&
                             e.parents.drop(e.parents.indexOfFirst { it === body.node } + 1).all(::layoutWrapper) &&
-                            e.id.isEmpty() && !e.node.clickable && cls(e.node, "TextView") && e.node.children.isEmpty()
+                            e.id.isEmpty() && !e.node.isClickable && cls(e.node, "TextView") && e.node.childCount == 0
                         ))
             }
-        // The page snapshot already owns the global traversal budget.
         // The local limit covers only positive payload, direction and native-text paths.
         val structuralEntries = listOf(body) + marks + textEntries
-        val structuralNodes = Collections.newSetFromMap(IdentityHashMap<NodeSnapshot, Boolean>())
+        val structuralNodes = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
         for (entry in structuralEntries) {
             if (entry.parents.size >= 32) return unresolved()
             structuralNodes.addAll(entry.trail)
@@ -390,8 +434,8 @@ internal object MomoMessages {
         }
         if (supplemental != null && marker == null) return unresolved()
         val textEvidence = textEntries.mapNotNull { e ->
-            val value = e.node.text?.takeIf { it.isNotBlank() }
-                ?: e.node.contentDescription?.takeIf { cls(e.node, "TextView") && !e.node.clickable && it.isNotBlank() }
+            val value = e.node.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: e.node.contentDescription?.toString()?.takeIf { cls(e.node, "TextView") && !e.node.isClickable && it.isNotBlank() }
             value?.let { it to e.node.bounds }
         }.distinct()
         val native = textEvidence.singleOrNull()?.first
@@ -425,12 +469,12 @@ internal object MomoMessages {
     }
 
     private fun cropRegion(
-        body: ScreenBounds,
-        root: ScreenBounds,
-        bubble: ScreenBounds
-    ): ScreenBounds? {
+        body: Rect,
+        root: Rect,
+        bubble: Rect
+    ): Rect? {
         if (!contains(root, body) || !contains(bubble, body)) return null
-        val crop = ScreenBounds(
+        val crop = Rect(
             maxOf(root.left.toLong(), bubble.left.toLong(), body.left.toLong() - 8).toInt(),
             maxOf(root.top.toLong(), bubble.top.toLong(), body.top.toLong() - 8).toInt(),
             minOf(root.right.toLong(), bubble.right.toLong(), body.right.toLong() + 8).toInt(),

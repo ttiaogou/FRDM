@@ -19,5 +19,6 @@ android {
 }
 
 dependencies {
+    implementation(project(":observation"))
     testImplementation("junit:junit:4.13.2")
 }

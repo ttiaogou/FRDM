@@ -1,13 +1,11 @@
 package com.freedom.message.api
 
-import com.freedom.accessibility.api.AccessibilityReadResult
-import com.freedom.accessibility.api.ScreenBounds
+import android.graphics.Rect
+import android.graphics.Bitmap
+import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.message.momo.MomoMessages
 import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.ocr.OcrRecognition
-import com.freedom.runtime.api.CaptureRuntime
-import com.freedom.runtime.api.OperationAuthorization
-import com.freedom.runtime.api.PageSnapshot
 
 enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
 
@@ -45,40 +43,32 @@ enum class RowStatus { CONFIRMED, UNKNOWN_DIRECTION, UNRESOLVED, OCR_REQUIRED }
 enum class ObservationStatus { COMPLETE, PARTIAL, OCR_REQUIRED, NOT_CHAT, NO_UNIQUE_LIST, TRUNCATED, STALE }
 
 /** Scope identifies one detached observation, not a permanent conversation identity. */
-data class MessageObservationId(
-    val generation: Long,
-    val version: Long,
-    val connection: Long,
-    val configuration: Long,
-    val windowId: Int,
-    val revision: Long,
-    val capturedAtMillis: Long
-)
+data class MessageObservationId(val windowId: Int, val capturedAtMillis: Long)
 
 /** Deliberately not a data class: ordinary diagnostic formatting must not dump message text. */
 class MessageToken(
     val kind: TokenKind,
     val value: String,
     val lineIndex: Int? = null,
-    val lineBounds: ScreenBounds? = null,
+    val lineBounds: Rect? = null,
     val source: TokenSource = TokenSource.NODE,
     val verified: Boolean = kind == TokenKind.TEXT,
-    val visualRegions: List<ScreenBounds> = emptyList()
+    val visualRegions: List<Rect> = emptyList()
 )
 
 /** Crop-local line/region evidence; no diagnostic formatting of raw chat data. */
 class OcrRegionRead(
-    val area: ScreenBounds,
-    val observed: ScreenBounds,
+    val area: Rect,
+    val observed: Rect,
     val confidence: Float,
     val text: String
 )
 
 class OcrLineEvidence(
     val index: Int,
-    val bounds: ScreenBounds,
+    val bounds: Rect,
     val confidence: Float,
-    val visualRegions: List<ScreenBounds>,
+    val visualRegions: List<Rect>,
     val projectionStatus: ProjectionStatus,
     val regionReads: List<OcrRegionRead>,
     /** Only text admitted from this line or independently verified regions. */
@@ -90,7 +80,7 @@ class OcrLineEvidence(
 
 class MessageOcrEvidence(
     val lines: List<OcrLineEvidence>,
-    val visualRegions: List<ScreenBounds>,
+    val visualRegions: List<Rect>,
     val failure: OcrFailure?
 ) {
     val includedLineIndices: List<Int> get() = lines.filter { it.projectedText != null }.map { it.index }
@@ -109,9 +99,9 @@ class MessageOcrEvidence(
 
 class MessageRow internal constructor(
     val rowIndex: Int,
-    val rowBounds: ScreenBounds,
-    val bubbleBounds: ScreenBounds?,
-    val avatarBounds: ScreenBounds?,
+    val rowBounds: Rect,
+    val bubbleBounds: Rect?,
+    val avatarBounds: Rect?,
     val direction: MessageDirection,
     val directionEvidence: DirectionEvidence,
     val kind: MessageKind,
@@ -126,7 +116,7 @@ class MessageRow internal constructor(
     val visualIdentity: String,
     val contentRevision: String,
     /** Screen-space crop candidate, not an OCR result or permission to take a screenshot. */
-    val ocrRegion: ScreenBounds?,
+    val ocrRegion: Rect?,
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
     val ocrEvidence: MessageOcrEvidence? = null,
     /** Proven row structure/ownership, independent of whether its body text can be read. */
@@ -144,13 +134,17 @@ class MessageObservation internal constructor(
     val id: MessageObservationId,
     val chatCandidate: Boolean,
     val status: ObservationStatus,
-    val listBounds: ScreenBounds?,
+    val listBounds: Rect?,
     val rows: List<MessageRow>,
     val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
-    /** Original screenshot rejection, if a capture was actually attempted. */
-    val captureFailure: AccessibilityReadResult.Rejected? = null,
-    private val native: MessageObservation? = null
+    private val native: MessageObservation? = null,
+    /** Local caller identity for OCR evidence reuse only, never platform or task authority. */
+    internal val recognitionScope: Any? = native?.recognitionScope
 ) {
+    internal fun inRecognitionScope(scope: Any): MessageObservation =
+        MessageObservation(id, chatCandidate, status, listBounds, rows, ocrStatus,
+            recognitionScope = scope)
+
     /** Structural evidence from the same read, before any OCR projection. */
     val nativeObservation: MessageObservation get() = native ?: this
     /** Content uncertainty alone does not invalidate the structural observation.
@@ -167,51 +161,35 @@ class MessageObservation internal constructor(
         rows.drop(rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed } + 1)
 }
 
-/** Structural facts from one detached chat-page scan; not contact identity or write permission.
- * Native rows are computed only on demand, from the exact same sample. */
+/** Read-only chat structure; no live node is retained. */
 class ChatPageStructure internal constructor(
-    val title: String?,
-    val atLatest: Boolean,
-    val atStart: Boolean,
-    private val sample: PageSnapshot,
-    private val parseNative: () -> MessageObservation
-) {
-    internal fun nativeFor(page: PageSnapshot): MessageObservation? =
-        if (page === sample) parseNative() else null
-}
+    val title: String?, val atLatest: Boolean, val atStart: Boolean
+)
 
-/** Read-only shared entry for the current Momo implementation.
- * Caller supplies the actual authorized runtime observation, with page text opted in when needed.
- * Does not acquire fresh platform nodes, control a transaction, identify a permanent contact,
- * decide a reply, or invoke a send. */
+/** The task supplies the actual native root or authorized image.
+ * Caller owns the root and bitmap; this tool only interprets message evidence. */
 object MessageParser {
-    /** Page structure only: no message-row parsing, OCR or input readiness. */
-    fun chatPageStructure(page: PageSnapshot): ChatPageStructure? = MomoMessages.chatPageStructure(page)
+    fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? = MomoMessages.chatPageStructure(root)
+    fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 
-    fun parse(page: PageSnapshot, structure: ChatPageStructure? = null): MessageObservation =
-        structure?.nativeFor(page) ?: MomoMessages.parse(page)
-
-    /** Worker-thread read using the existing process OcrRecognition. Caller confirms the conversation;
-     * capture is requested only for OCR-needed rows in the structurally proven suffix. */
-    fun parse(
-        page: PageSnapshot,
-        runtime: CaptureRuntime,
-        authorization: OperationAuthorization,
-        ocr: OcrRecognition,
-        previous: MessageObservation? = null,
-        onRecognition: ((Int, String) -> Unit)? = null,
-        reuseIncomingOnly: Boolean = false,
-        receiptBoundary: MessageObservation? = null,
-        structure: ChatPageStructure? = null,
+    /** Source bounds describe the supplied bitmap in screen coordinates. */
+    fun complete(
+        native: MessageObservation, image: Bitmap?, sourceBounds: Rect, windowIsolated: Boolean,
+        ocr: OcrRecognition, recognitionScope: Any, diagnosticScope: () -> String,
+        previous: MessageObservation? = null, onRecognition: ((Int, String) -> Unit)? = null,
+        reuseIncomingOnly: Boolean = false, receiptBoundary: MessageObservation? = null,
+        reuseOnly: Boolean = false,
         callerCurrent: () -> Boolean
-    ): MessageObservation = MessageVisualOcr.complete(parse(page, structure), page, runtime, authorization, ocr, previous,
-        callerCurrent, onRecognition, reuseIncomingOnly, receiptBoundary)
+    ): MessageObservation = MessageVisualOcr.complete(native.inRecognitionScope(recognitionScope),
+        image, sourceBounds, windowIsolated, ocr, diagnosticScope, previous, callerCurrent,
+        onRecognition, reuseIncomingOnly, receiptBoundary, reuseOnly)
 
-    /** Read the already-proven outgoing image's status icon through the existing capture capability. */
+    /** Exact crop evidence already obtained by this transaction, never a message ID. */
+    fun sameVerifiedCrop(prior: MessageRow, fresh: MessageRow): Boolean =
+        fresh.recognitionReused && prior.cropDigest != null && prior.cropDigest == fresh.cropDigest
+
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
-
-    fun imageStatus(page: PageSnapshot, runtime: CaptureRuntime, authorization: OperationAuthorization,
-                    region: ScreenBounds, clickable: Boolean): ImageStatus =
-        MessageVisualOcr.imageStatus(page, runtime, authorization, region, clickable)
-
+    fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean,
+                    callerCurrent: () -> Boolean): ImageStatus =
+        MessageVisualOcr.imageStatus(image, sourceBounds, region, clickable, callerCurrent)
 }

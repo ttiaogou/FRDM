@@ -288,7 +288,7 @@ class AiFact(
     val code: String,
     val attributes: Map<String, String> = emptyMap(),
     val diagnosticScope: String? = null,
-    val nature: String = AiFactNature.UNKNOWN,
+    val nature: String = AiFactNature.NORMAL,
     val transportStage: Boolean = false,
     val normalProgressEvidence: Boolean = false
 )
@@ -296,7 +296,5 @@ class AiFact(
 /** Classification owned by the AI operation that produced the fact. */
 internal object AiFactNature {
     const val NORMAL = "NORMAL"
-    const val ANOMALY = "ANOMALY"
     const val FAULT = "FAULT"
-    const val UNKNOWN = "UNKNOWN"
 }

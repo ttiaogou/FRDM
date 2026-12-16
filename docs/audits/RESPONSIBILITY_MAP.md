@@ -1,283 +1,114 @@
 # Main 职责归属表
 
+> 用户授权本施工分支按原生能力直连、独立业务自治裁减冲突规范。规范修订前基线：e589097bdbb1cc1d5d931d83cbf1bbce68984c1b。只修订目标职责，不代表代码、依赖、测试或设备已完成迁移。旧实现与 CI 证据由 Git、台账及检查点追溯；第5节仅历史证据。
+
 ## 1. 总架构与职责速查
 
-第1节职责总表核验基线：`362ebfcfc62cf91d056f1915a75ffd06543f12aa`（原定向复审）；D-01增量核验`2c046af6aafb7e9ad2537500ef32af67de759765`（main，仅本次受影响职责）。依据模块声明、构建依赖、宿主接线及已核实的核心接口、事务调用，仅同步有证据的职责条目；第2–5节以各节核验进度为准，不以本节基线代替其核验结果。下文仅归纳当前已批准职责及静态实现；不将未合入候选、未验证行为或现存违规实现认定为已验收架构。强制约束仍以 [AGENTS.md](../../AGENTS.md) 和适用规范为准，本文不另行授权变更。
+四项自洽：组件内部自洽、组件自身闭环、组件之间协作自洽、全局架构自洽。FRDM 是基础能力宿主，不是业务任务管理者；无匹配规则不产生操作。
 
-| 组件 | 权威职责及主要所有权 | 不承担 |
+| 组件 | 批准目标职责 | 不承担 |
 |---|---|---|
-| app / FreedomApplication | 进程组装、唯一业务注册、事务工厂、能力与责任源事实接线 | 业务决策、独立调度、代替责任源判故障 |
-| app / UI、悬浮窗 | 用户配置（私聊后续功能配置由 PrivateReplyConfiguration 持有）、应用自有图片池资源管理（ImagePoolMediaStore）、启停请求、状态呈现、窗口生命周期、主页导出交互 | 业务操作、独立运行权威、悬浮导出旁路 |
-| runtime | 运行意图、代次、根租约、子授权、当前有效页面证据及唯一授权供应（PageAccess.requestPage；Existing/Current/Independent按实际证据需求供给，适格在途采集共享）、操作互斥、通用调度及交接 | 具体业务规则、替父事务消费业务结果、手势算法、观测存储 |
-| business/private-messages | 私聊列表准入、未读遍历、历史访问补查、目标选择、子授权及结果消费 | 公共会话、发送实现、独立存储或派发 |
-| business/received-greetings | 招呼列表准入、未读筛选、轮次、访问授权及真实回复计数（成功返回后消费真实SENT或数据所有者确认的ownsReplyTask，即原访问任务或本访问新建续批；NO_REPLY不计发送人数，原轮次原子去重保留）；局部来源/目的排他证据，不以未匹配冒充返回 | 复制公共会话、消息、资料、动态 |
-| business/dynamic-browsing | 动态主列表准入、阅读总预算、局部作业选择、详情授权与到期导航 | 详情实现、直接启动附近业务 |
-| business/nearby-browse | 附近列表准入、轮次预算、广告关闭、滑动/资料目标选择、子结果消费及到期导航 | 资料/个人动态实现、独立写权、启动其他根业务 |
-| transactions/conversation | 公共会话访问、身份和来源页确认、授权资料、消息及私聊图片/拦截子事务、结果与返回；聊天专属返回控件定位 | 主列表遍历、数据所有权、重复发送 |
-| transactions/profile | 已授权资料访问、身份读取、按需授权个人动态、真实返回；资料专属返回控件定位；实际选中动态/关于/未知的局部标签证据 | 根准入、档案持久化 |
-| transactions/dynamic | 个人动态列表及公共详情阅读、局部执行、计划消费、下级授权及返回；消费资料局部选中事实与原父身份，未知不当归还 | 根准入、OCR 引擎、全局调度 |
-| transactions/message | 已授权会话中组合解析、数据、AI、输入、发送及真实回读；当前正式消息事实裁决新回复范围；复用有效消息帧、按需获取新鲜证据并保留独立回执采样；图片发送的只读结果证据 | 根准入、列表选择、独立数据/AI、物理派发 |
-| transactions/action | 事务实例局部动作检查点、精确回执及真实有限等待，直接消费runtime | 物理派发权威、全局状态、业务推进、导航识别 |
-| transactions/page | 脱离平台的共享页面结构、局部字段证据及消息主页识别 | 运行权、业务准入裁决、导航、写入 |
-| transactions/navigation | 公共返回流程、独立到达确认；消费当前有效页面证据、调用者专属控件定位及共享结构；同一预算内随合法样本更新候选侧，局部检查点不支配物理槽 | 专属控件识别、系统 BACK 旁路、调度、父业务决策、非导航发送消费 |
-| reading | 阅读丰富度、预算与串行计划纯计算 | 页面、运行计时状态、授权及执行 |
-| message | 正式载荷、消息结构、方向、正文、媒体、OCR及图文分离证据；只读图片状态证据 | 发送、回复决策、会话持久化 |
-| input | 分段输入、精确写入及真实回读，消费 runtime 编辑器授权 | 发送、独立写权、业务状态 |
-| ai | 模型配置、密钥、生成请求（消费上游明确的回复目标）、内部重试及正文结果 | 页面门禁、发送、调度、会话数据 |
-| conversation | 会话身份、历史整合与上下文、已证回复目标身份及任务认领、访问意图、轮次与续批归属、发送任务/草稿/检查点及私聊后续功能计数、待办与未决证据的持久化及原子更新 | 业务遍历与核销决策、模型请求、物理发送 |
-| accessibility | 唯一平台入口、连接/配置代次、窗口、事件、节点及截图；平台截图请求、目标核实、查询与资源生命周期 | 业务准入、租约、业务恢复、观测归档 |
-| gesture | 算法、命令编译、唯一队列、物理派发、取消、真实回执与排空、同源可视化 | 业务推进、独立运行授权、以回执冒充业务成功 |
-| ocr | 主程序唯一插件连接 owner、绑定/恢复编排及连接失败终态、识别请求与结果事实、插件安装管理及连接/请求生命周期；真实连接与请求阶段/结果按各自身份直接提交既有诊断入口，不持有混合诊断状态，不控制后续准入 | 业务截图授权、页面准入、业务恢复 |
-| ocr-plugin-api | 主程序与插件共享 IPC 协议、能力及诊断合同 | 推理、主程序状态 |
-| ocr-plugin | 独立插件 APK、模型及原生推理、资源及实际诊断；唯一故障隔离、经批准的有界本进程退出裁决及跨进程退出资格 | 主程序业务及操作权、主程序进程控制、主动启动服务或重放请求 |
-| observation | 责任源事实接收、Incident、独立只读取证、留存、指标、导出 | 反向控制业务、重判源端故障、持有操作权、阻塞生产等待归档 |
+| app | 装配、用户全局启停、配置/UI、悬浮窗、应用资源及接线 | 业务判定、节点代理、调度、跨业务控制 |
+| accessibility | 原生服务连接、授权/配置、目标包名、事件范围与最小变化通知 | 公共节点事实生产、缓存、同步、供应、传输、业务判定、公共异常隔离 |
+| gesture | 实际手势算法、物理队列/互斥、目标安全、原生派发、同源可视化、回执及排空 | 业务动作选择、准入、推进 |
+| business/private-messages | 入口、未读遍历、历史访问补查、目标、直接会话调用、结果及退出 | 公共会话实现、其他业务控制 |
+| business/received-greetings | 入口、未读筛选、轮次、目标、计数、会话结果及退出 | 重复会话实现、其他业务控制 |
+| business/dynamic-browsing | 入口、阅读预算、滑动点击规则、详情调用、结果及退出 | OCR/手势引擎、其他业务控制 |
+| business/nearby-browse | 入口、轮次、广告关闭、滑动/资料选择、子结果与导航退出 | 资料/动态实现、启动其他主业务 |
+| transactions/conversation | 会话身份、进入、调用资料/消息/图片/拦截、返回及结果 | 主业务遍历、中央授权 |
+| transactions/profile | 资料识别、调用个人动态、返回及结果 | 主业务入口、数据所有权 |
+| transactions/dynamic | 个人动态/详情阅读、局部规则、子调用、返回 | OCR 引擎、全局控制 |
+| transactions/message | 会话内解析、数据、AI、输入、发送及真实回读 | 根准入、独立数据/AI、物理派发 |
+| transactions/action | 必要局部动作检查点、工具调用与结果关联；封装必要性待审 | 公共事实采样/供应、物理资源所有权、业务编排 |
+| transactions/page | 共享纯页面结构及字段解析 | 节点采集、业务控制 |
+| transactions/navigation | 真实返回及结果、调用者实际目标 | 中央控制、系统 BACK 旁路 |
+| reading | 阅读预算及计划纯计算 | 页面、任务生命周期、物理执行 |
+| message | 载荷、结构、方向、正文、媒体/OCR及只读证据 | 发送、回复决策、持久化 |
+| input | 分段输入、实际编辑及读回 | 发送决策、业务控制 |
+| ai | 模型配置、密钥、结构化生成及结果 | 页面、发送、调度、会话数据 |
+| conversation | 会话身份、历史、任务、草稿、检查点、持久化及原子更新 | 遍历、计数决策、物理发送 |
+| ocr | 插件连接、安装、识别及真实结果、资源 | 业务准入、截图资格裁决 |
+| ocr-plugin-api | IPC 协议与能力合同 | 推理、宿主状态 |
+| ocr-plugin | 插件 APK、模型、推理及实际资源 | 主程序业务及操作权 |
+| observation | 责任源直交事实、正常/故障记录、故障独立原生只读取证、留存与导出 | 反控、业务状态、调度、恢复、在线因果推断 |
 
-## 2. 总架构图
-
-本节核验基线：`362ebfcfc62cf91d056f1915a75ffd06543f12aa`（原定向复审）；D-01增量核验`2c046af6aafb7e9ad2537500ef32af67de759765`（main，仅本次受影响职责）。以下为同一现行架构的两组职责视图和直接项目依赖矩阵，不是架构改造方案，也不是穷尽所有方法调用的调用图。实线表示图注指定的组装、接口调度、授权申请或能力调用；虚线表示结果、事实、证据供应或只读取证（按线标识）。这些运行关系不等同于 Gradle 构建依赖，图中的接口、证据与分组并非新增组件。
-
-### 2.1 组装、调度、逐级授权与操作权
+## 2. 总架构图（批准目标，未完成施工）
 
 ```mermaid
 flowchart TD
-    UI["用户 / UI / 悬浮窗"] -->|启停请求及配置| APP["App 唯一进程宿主"]
-    subgraph R["公共运行层 runtime"]
-      RT["运行控制 / 证据供应 / 操作权威"]
-      RB["RuntimeBusiness 抽象接口"]
-      RT -->|经接口驱动| RB
-    end
-    subgraph B["四个独立主业务实现"]
-      PM["私聊"]
-      RG["收到的招呼"]
-      DB["动态浏览"]
-      NB["附近浏览"]
-    end
-    APP -->|组装运行层、register 已创建实例| RT
-    APP -->|创建四个业务实例| B
-    RB -->|调度已注册实现及根租约| PM
-    RB -->|调度已注册实现及根租约| RG
-    RB -->|调度已注册实现及根租约| DB
-    RB -->|调度已注册实现及根租约| NB
-    subgraph T["公共事务层：直接父事务逐级申请子授权"]
-      CT["会话访问"]
-      PT["资料访问"]
-      PD["个人动态"]
-      DT["动态详情"]
-      MT["消息事务"]
-      IMG["图片发送子事务"]
-      INT["消息拦截子事务"]
-      CT --> PT
-      CT --> MT
-      CT --> IMG
-      CT --> INT
-      PT --> PD
-      PD --> DT
-      PT -.->|子结果| CT
-      MT -.->|子结果| CT
-      IMG -.->|子结果| CT
-      INT -.->|子结果| CT
-      PD -.->|子结果| PT
-      DT -.->|子结果| PD
-    end
-    PM --> CT
-    RG --> CT
-    DB --> DT
-    NB --> PT
-    CT -.->|归还本次直接父事务| PM
-    CT -.->|归还本次直接父事务| RG
-    DT -.->|归还本次直接父事务| DB
-    PT -.->|归还本次直接父事务| NB
-    B -->|语义动作与授权请求| RT
-    T -->|直接父申请子授权及既有操作请求| RT
-    B -->|PageAccess.requestPage：证据需求| RT
-    T -->|PageAccess.requestPage：证据需求| RT
-    RT -.->|符合需求的页面证据| B
-    RT -.->|符合需求的页面证据| T
-    ACT["事务局部动作消费"] -->|原唯一语义动作提交| RT
-    RT -.->|经所属叶转交精确回执| ACT
-    RT -->|受控平台查询、编辑及截图| AC["无障碍统一入口"]
-    RT -->|唯一物理派发通道| G["手势系统"]
-    AC --> OS["Android 平台 / 目标应用"]
-    G --> OS
-    AC -.->|窗口、节点、事件事实| RT
-    G -.->|真实回执及物理排空| RT
+ A[App 启停及装配] --> S[Android 原生无障碍服务]
+ S --> E[目标包名及最小事件通知]
+ E --> B[动态浏览]
+ E --> C[私聊消息]
+ E --> D[收到的招呼]
+ E --> F[附近浏览]
+ B <-->|原生能力及真实结果| S
+ C <-->|原生能力及真实结果| S
+ D <-->|原生能力及真实结果| S
+ F <-->|原生能力及真实结果| S
+ B -->|直接提交事实| O[统一观测]
+ C -->|直接提交事实| O
+ D -->|直接提交事实| O
+ F -->|直接提交事实| O
+ T[公共事务及实际工具责任源] -->|直接提交事实| O
+ A -->|仅装配原生服务引用及自身事实| O
+ O -->|故障独立原生只读取证| S
 ```
 
-- App 创建、组装并注册四个业务实现；Runtime 依赖本模块的 `RuntimeBusiness` 抽象合同调度已注册实例，不编译依赖四个具体业务，也不代替其准入与流程决策。图中 App 至业务分组为创建关系，不表示 App 执行业务。
-- 主业务唯一准入。主业务或直接父事务选择目标并向 runtime 申请子授权，子事务在有效授权内自治执行、确认返回并报告真实结果；runtime 负责授权有效性、代次、操作互斥及结果传递，不替父事务消费业务结果。实线父子边表示该层级的申请授权和驱动关系；虚线子结果边是原 `completeChild` 合同经 runtime 交付给本次直接父事务的逻辑归还路径，不表示绕过 runtime 或同时归还多个父事务。图中聚合边仅概括具有相应合同的实际消费者。
-- 当前有效页由 runtime 通过 `PageAccess.requestPage` 供应；`Existing` 只取当前适用证据，前序检查通过而缺证时返回STALE、不触发采集；`Current` 优先复用、缺证才进入原采集槽；`Independent` 无下限时不复用已安装样本，进入原采集槽；带版本/时间下限时，满足全部已给条件（版本严格大于afterVersion、采样时间大于等于notBeforeMillis）的当前样本可复用，否则进入原采集槽。适格并发可共享在途结果，交付仍复核本次授权和需求；调度不等待、同线程重入或代次不符不共享。内部 `observePage` 保留无主准入、调度与交接观察。完整采集结果须仍当前有效；Partial沿原交付条件，不能单凭读取结果取得写权。真实返回确认、独立回执和最终操作安全保护不因证据复用取消。主业务和子事务不直接取得平台采集、编辑或物理手势通道。
-- 跨根导航由原业务提出，runtime 据真实页面和新根准入交接，不由原业务直接启动新业务。物理回执及排空归 gesture，操作授权归 runtime；真实物理回执不等于业务成功。
-
-### 2.2 公共能力消费、页面解析及观测事实传递
-
-```mermaid
-flowchart TD
-    subgraph B["主业务"]
-      PM["私聊"]
-      RG["收到的招呼"]
-      DB["动态浏览"]
-    end
-    subgraph T["现有公共事务及共享组件"]
-      CT["会话访问"]
-      PT["资料访问"]
-      PD["个人动态"]
-      DT["动态详情"]
-      MT["消息事务"]
-      IMG["图片发送子事务"]
-      INT["消息拦截子事务"]
-      ISE["图片发送只读结果证据"]
-      NAV["公共导航"]
-      PAGE["共享页面结构 / 消息主页识别"]
-      ACT["事务局部动作消费"]
-      PF["profile 包内现有 ProfileSurface 与解析函数"]
-      CT --> NAV
-      PT --> NAV
-      PD --> NAV
-      DT --> NAV
-      IMG --> NAV
-      INT --> NAV
-      CT --> PAGE
-      PT --> PAGE
-      IMG --> PAGE
-      INT --> PAGE
-      NAV --> PAGE
-      CT --> ACT
-      PT --> ACT
-      PD --> ACT
-      MT --> ACT
-      IMG --> ACT
-      INT --> ACT
-      NAV --> ACT
-      PT --> PF
-      PD -->|只读页面解析及定位| PF
-      IMG -->|结果证据消费| ISE
-    end
-    PM --> PAGE
-    RG --> PAGE
-    DB --> NAV
-    RG --> NAV
-    subgraph C["独立公共能力"]
-      READ["阅读算法"]
-      PARSE["消息解析"]
-      INPUT["文字输入"]
-      AI["AI 生成"]
-      DATA["会话数据"]
-      OCR["OCR 主程序"]
-    end
-    CT -->|会话结构识别及按需原生解析| PARSE
-    CT -.->|经MessageTarget.prove提供本次ConversationProof| MT
-    MT -->|消费同样本结构及按需解析| PARSE
-    MT --> INPUT
-    MT --> AI
-    MT --> DATA
-    CT -->|后续功能窄数据合同| DATA
-    ISE -->|公共消息结构及方向证据| PARSE
-    IMG -->|消费经宿主注入的只读图片状态能力| PARSE
-    PM --> DATA
-    RG --> DATA
-    DB --> READ
-    PD --> READ
-    DT --> READ
-    DT -->|经既有 DynamicText 只读适配| OCR
-    PARSE --> OCR
-    PARSE -->|按需授权内截图合同| RT["公共运行层 runtime"]
-    INPUT -->|EditorRuntime 合同| RT
-    ACT -->|语义动作提交| RT
-    OCR -->|使用共享合同| IPC["ocr-plugin-api"]
-    PL["独立 OCR 插件 APK"] -->|实现共享合同| IPC
-    OCR -->|Binder 请求| PL
-    PL -.->|真实结果与连接事实| OCR
-    RT -.->|运行事实及经运行层投影的手势事实| APP["App 宿主接线与事实转换"]
-    AC["无障碍统一入口"] -.->|平台事实| APP
-    G["手势系统"] -.->|真实物理回执及分段事实| RT
-    MT -.->|事务事实| APP
-    INPUT -.->|输入事实| APP
-    AI -.->|生成事实| APP
-    DATA -.->|存储事实| APP
-    OCR -.->|OCR 事实| APP
-    APP -.->|可选归档消费者、统一提交责任源事实| OBS["独立观测系统"]
-    OBS -.->|经宿主注入的独立只读取证能力| AC
-```
-
-- 共享页面结构、专属控件定位、公共导航、动作消费各守其职责；只读页面解析不持有主业务准入、操作权、导航控制或持久化权。消息事务复用有效证据，按需要消费消息解析、会话数据、AI、输入与运行能力；各对应调用方在同一不可变样本内复用自身局部结构（列表、资料、动态详情及会话基础扫描），不得跨样本继承页面当前性、独立回执或派发安全证明；图片发送证据沿既有只读合同消费，不创建第二个解析或截图入口。父会话事务消费既有后续功能窄数据合同，子事务各自持有局部执行状态。
-- App 只负责事实接线和转换；责任源裁决其实际事实，observation 持有归档、Incident、指标和导出等观测状态。观测取证通过宿主注入的只读能力完成，不需要业务授权，不反向控制运行层或业务；可选事实消费者不授予操作权。图中观测到无障碍的虚线为能力注入后的只读取证关系，不是 observation 的直接项目依赖。
-- OCR 宿主与插件通过独立 `ocr-plugin-api` IPC 合同连接；API 不承担运行编排或推理。原生故障隔离和已批准的有界本进程退出属于插件自身；主程序消费真实 Binder 生命周期与请求结果。
-
-### 2.3 资料与个人动态的现存包级依赖（事实记录，非架构授权）
-
-`transactions/profile` 创建、申请授权并消费 `transactions/dynamic` 下个人动态子事务的结果；个人动态子事务反向引用 `profile` 包内已有的 `profileShell`、`personalDynamicTab`、`profileAboutTab`、`profileTabSelection` 四个页面解析及定位函数，并消费同样本 `ProfileSurface` 类型。这是现存的双向包级知识依赖，第二组视图以只读函数消费边表达；不等于子事务反向控制父事务，也不构成 Gradle 模块级环。
-
-证据：[资料父事务创建及授权](../../transactions/profile/ProfileTransaction.kt#L390-L416)、[个人动态反向导入](../../transactions/dynamic/PersonalDynamicTransaction.kt#L14-L17)、[个人动态页面事实消费](../../transactions/dynamic/PersonalDynamicTransaction.kt#L127-L181)、[返回控件定位](../../transactions/dynamic/PersonalDynamicTransaction.kt#L284-L285)。现行 `transaction_boundary` 对内部包的相关依赖未设置该双向引用的专门检测。是否调整函数归属或收敛知识依赖仍需独立裁决；不将现存耦合自动认定为已批准依赖方向，不据此修改代码或扩大架构门禁。
+业务按需取得原生节点，自行识别、执行、确认、退出；实际任务执行者直接使用必要原生能力及真实公共工具，纯组件使用传入参数。父子直接协作，不设公共事实供应、规则执行器、中央调度、准入、授权、交接或异常隔离。真实物理执行、安全、回执、资源释放、发送及隐私契约保留；独立观测不参与业务。删除任意业务目录及最小装配/构建调用点不影响其他业务；删除全部业务后仍可连接、通知及提供能力，不主动产生业务动作。
 
 ### 2.4 Gradle 直接项目依赖矩阵
 
-来源为 [settings.gradle.kts](../../settings.gradle.kts)、[app/build.gradle](../../app/build.gradle) 与各模块 `build.gradle.kts` 的实际声明；[verify.py](../../tools/architecture/verify.py) 的 `MODULE_DEPENDENCIES` / `module_graph_boundary` 是现有允许边门禁，不代替实际构建文件。下表逐一列出全部18个模块，只记录直接项目依赖；未列第三方库、传递依赖、运行时回调或 IPC。行首模块是依赖发起方，右列为被依赖方；除 `:ocr` 对 API 为 `api` 外，有边的其他行均为 `implementation`。
+来源为 U04 施工候选回读的实际 Gradle 声明（基线候选树 `26e7ca11f8233c1cf0644283b641cd1bba040beb`）；尚未构建验证，旧检测许可待独立核实。下表逐一列出全部17个模块，只记录直接项目依赖；未列第三方库、传递依赖、运行时回调或 IPC。行首模块是依赖发起方，右列为被依赖方；除 `:ocr` 对 API 为 `api` 外，有边的其他行均为 `implementation`。
 
 | 模块 | 直接项目依赖 |
 |---|---|
-| :app | :accessibility, :observation, :runtime, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr |
-| :runtime | :accessibility, :gesture |
-| :private-messages | :runtime, :accessibility, :gesture, :transactions, :conversation |
-| :received-greetings | :runtime, :accessibility, :conversation, :gesture, :transactions |
-| :dynamic-browsing | :runtime, :accessibility, :gesture, :transactions, :ocr, :reading |
-| :nearby-browse | :runtime, :accessibility, :transactions, :gesture |
-| :transactions | :runtime, :accessibility, :gesture, :input, :message, :ai, :conversation, :ocr, :reading |
-| :input | :runtime, :accessibility |
-| :message | :runtime, :accessibility, :ocr |
-| :ocr | :ocr-plugin-api（api） |
+| :app | :accessibility, :observation, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr |
+| :private-messages | :observation, :gesture, :transactions, :conversation |
+| :received-greetings | :observation, :conversation, :gesture, :transactions |
+| :dynamic-browsing | :observation, :gesture, :transactions, :ocr, :reading |
+| :nearby-browse | :observation, :transactions, :gesture |
+| :transactions | :observation, :gesture, :input, :message, :ai, :conversation, :ocr, :reading |
+| :input | :observation |
+| :message | :ocr |
+| :ocr | :observation, :ocr-plugin-api（api） |
 | :ocr-plugin | :ocr-plugin-api |
 | :accessibility | 无项目依赖 |
 | :gesture | 无项目依赖 |
 | :observation | 无项目依赖 |
-| :ai | 无项目依赖 |
-| :conversation | 无项目依赖 |
+| :ai | :observation |
+| :conversation | :observation |
 | :reading | 无项目依赖 |
 | :ocr-plugin-api | 无项目依赖 |
 
-四个业务模块的实际目录为 `business/private-messages`、`business/received-greetings`、`business/dynamic-browsing`、`business/nearby-browse`。18个模块、52条直接项目依赖边；模块级依赖图无环。App 不直接依赖 `:ocr-plugin` 或 `:ocr-plugin-api`，Runtime 不编译依赖具体主业务，observation 无其他项目依赖。业务对 gesture 的构建依赖不意味着业务拥有物理派发权；`transactions` 内部包不是独立 Gradle 模块。本矩阵与上方逻辑视图共同表达现状，不新增任何实际依赖或授权关系。
+四个业务模块位于 business/，当前17个模块、44条直接工程依赖边。此矩阵反映当前未提交候选实际声明，包含原生直连及责任源直交观测的9条新增边；observation 无反向项目依赖。候选尚未验证，不冒充最终依赖验收。
 
-## 3. 权威状态归属
 
-本节核验基线：`362ebfcfc62cf91d056f1915a75ffd06543f12aa`（原定向复审）；D-01增量核验`2c046af6aafb7e9ad2537500ef32af67de759765`（main，仅本次受影响职责）。以下区分权威状态、平台原始事实、持久化数据及事务局部状态；状态或资源只有一个所有者，消费证据、调用接口、呈现状态或归档事实不等于取得该状态的所有权或裁决权。
+## 3. 权威状态归属（批准目标）
 
-| 状态 | 唯一所有者 |
+| 状态/事实 | 责任者 |
 |---|---|
-| 全局运行意图、运行代次、根租约、子授权、当前有效页面证据（安装、版本、当前性与失效）、操作预约及本次提交事实（区分未受理、已受理、预约后提交不确定；物理回执归 gesture） | runtime |
-| 服务连接及配置代次、平台窗口及内容证据、原始节点快照、平台截图请求及平台查询资源生命周期 | accessibility |
-| 物理命令、队列、真实回执及排空 | gesture |
-| 主业务流程、轮次选择、直接子结果消费 | 对应主业务 |
-| 子事务局部状态、执行及真实返回（含图片发送、消息拦截各自的局部执行阶段及结果证据） | 对应子事务 |
-| 动作消费的局部关联及检查点（不是物理状态） | 对应事务/ComponentReturn实例，复用internal TransactionAction |
-| 持久身份、消息历史、访问/轮次记录（含新建后续回复批次归属）、回复目标及任务认领、发送草稿及检查点、发送未知状态、私聊后续功能持久化计数、图片/拦截待办与未决证据 | conversation |
-| 模型配置、密钥及生成请求生命周期 | ai |
-| OCR 宿主插件连接、绑定及连接恢复、宿主请求及其生命周期 | ocr |
-| OCR 插件内部请求、原生推理及资源生命周期 | ocr-plugin |
-| OCR 故障隔离身份、本进程退出裁决及跨进程一次性退出资格 | ocr-plugin；宿主仅消费真实 Binder 生命周期 |
-| 事件、Incident、证据留存及导出 | observation |
-| 窗口生命周期及用户交互临时状态 | 对应 UI / 悬浮窗宿主 |
-| 私聊后续功能配置（阈值与图片资源配置引用） | app / PrivateReplyConfiguration |
-| 应用自有图片池资源（实际图片副本的导入、删除及管理） | app / ImagePoolMediaStore |
-
-边界说明：
-
-- accessibility 提供平台原始事实；runtime 持有当前有效页面证据及授权，不将读取结果、局部识别或观测附件直接等同于当前页或写权。`PageAccess.requestPage` 的需求、采集与交付语义沿用第2节；同样本解析投影只属调用方本次局部消费，不持有页面当前性、版本或写权；真实物理命令与排空由 gesture 持有，事务局部检查点不支配物理槽。
-- 业务负责自身流程、轮次选择及直接子结果消费，父事务负责后续功能业务判断及逐级授权；conversation 原数据所有者负责持久化记录、回复任务归属、原子更新及未决证据，不替代业务计数或核销决策。图片发送和消息拦截子事务各自维护局部执行状态，不成为第二个持久数据所有者；确认的物理回执、局部结果与持久化发送确认不互相替代。
-- 私聊后续功能配置与实际图片池资源分别归上述现有 App 组件；配置引用不是实际图片资源本身，宿主、UI 与会话父事务按既有接口接线或消费，不另建配置、资源或业务权威。
-- OCR 宿主连接与请求、插件内部请求与推理分别归其原所有者；UI 仅消费真实连接状态，宿主不控制插件本进程退出裁决，IPC 合同不持有两端运行状态。observation 仅持观测状态，不反向取得业务、运行或平台操作权。
+| 用户全局启停及工作会话 | App |
+| 服务连接、权限、配置及事件范围 | 原生无障碍服务及最小宿主 |
+| 本次原生节点读取、业务识别及证据适用性 | 实际任务执行者，无公共事实权威/缓存 |
+| 物理手势、队列、回执及排空 | gesture |
+| 入口、任务、流程、轮次、结果及退出 | 各业务自身 |
+| 子事务局部执行、返回及结果 | 直接父/子各自职责 |
+| 局部动作身份、结果关联及检查点 | 实际调用者 |
+| 编辑请求及读回 | input 与实际平台操作边界 |
+| 会话、历史、访问、回复任务及检查点 | conversation |
+| 模型设置及生成请求 | ai |
+| 插件连接、请求、推理及资源 | ocr、ocr-plugin |
+| 观测事实、故障证据及资源、留存及导出 | observation |
+| 用户配置、窗口及图片资源 | App 对应组件 |
+| 中央调度、业务控制、公共事实供应及公共异常隔离 | 不设所有者 |
 
 ## 4. 与 main 同步维护
 
-沿用 [持续架构治理规则](ARCHITECTURE-GOVERNANCE-POLICY.md) 与 AGENTS.md 的触发门槛；不建立第二套治理规范或检测体系。
+- 本次只修订批准目标；生产代码仍需按固定基线审计迁移，测试及检测等效迁移，不降低门禁，不合入 main。
+- 按 AGENTS.md、00 分片及治理规范记录实际施工和验证，旧未决设备与业务保护保持有效，禁止以规范修订冒充软件或设备验收。
 
-- 触及模块、核心职责、跨模块主干调用、权威状态、授权/结果消费或系统入口的获授权施工，施工前核对本表及图；代码改变边界时，同一施工提交同步更新受影响的总表行、图关系、状态归属及下方细表证据。
-- 不改变架构边界的常规施工无需更新。基线 SHA 表示最近核验的相关生产源码，不要求每次纯文档或局部修改机械刷新。
-- 多候选整合以整合后的实际源码为准，复核各候选改变的关系及已退役入口，不以任一候选旧文档覆盖其他有效变更；合入 main 前核验文档与最终整合代码一致。
-- 只记录实际证据。发现现存实现与批准规范冲突、边界未决或缺少验证时如实标记，不用更新文档来追认违规实现。未合入候选不作为 main 现状。
-- 交付核对模块新增/退役、职责、依赖、状态归属、授权与结果消费、观测隔离是否一致；沿用既有治理检查点与验证入口。
-
-**基线核验入口**：[模块声明](../../settings.gradle.kts)、[App 构建依赖](../../app/build.gradle)、各模块 build.gradle.kts、[宿主接线](../../app/src/main/java/com/freedom/FreedomApplication.kt)、[运行合同](../../runtime/api/RuntimeTypes.kt)、[运行实现](../../runtime/control/PublicRuntimeImpl.kt)、[会话事务](../../transactions/conversation/ConversationTransaction.kt)、[资料事务](../../transactions/profile/ProfileTransaction.kt)、[个人动态](../../transactions/dynamic/PersonalDynamicTransaction.kt)、[动态详情](../../transactions/dynamic/DynamicReadingTransaction.kt)、[消息事务](../../transactions/message/MessageTransaction.kt)、[附近业务](../../business/nearby-browse/main/NearbyBrowseBusiness.kt)、[观测接口](../../observation/api/Observation.kt)、[OCR 宿主](../../ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt)。
-
-## 5. 既有详细职责及治理证据
+## 5. 既有详细职责及治理证据（删除前历史，仅用于追溯与有效行为核实）
 
 ### 私聊后续功能
 
@@ -339,3 +170,11 @@ flowchart TD
 | business/private-messages | 唯一宿主工厂返回 RuntimeBusiness，具体实现 internal；私聊主业务专属：正向列表页面准入、同一 holder 真人会话识别、未读仅按已知正向徽标识别且与火花独立、当前有效节点树可见普通未读徽标决定正常下探与即时反向（系统通知排除），独立于整行可操作性/完整历史覆盖、物理顶部底部、普通列表遍历和选择、现有 runtime 授权滑动及回执；SEEK_READ_BOUNDARY先定位已读边界或确认物理底部，SCAN_UP自下而上处理普通未读并确认顶部，此后有历史访问才进入HISTORY_DOWN补查；历史不替代普通未读遍历；新准入Current、后续普通遍历Independent；列表选中行、头像由locateSelected同样本返回，保留原目标及权限复核。PM-03 接入实际公共详情子事务并负责访问意图/历史补查/核销决策，消费现有加密数据入口，负责昵称查询、已知同名歧义和历史目标的采集分支，接收真实采集结果并持久化关联，不另建发送状态；原attemptedHistory登记本轮已尝试的持久visit，普通未读扫描期间已尝试访问也计入；历史补查排除本轮已尝试visit，下一合法轮次仍可补查；保留义务的缺席定位延期不阻断其他定位清理；真实列表准入不依赖本方账号；PM-04/PM-S1 接入唯一 runtime 调度和真实启停；轮次完成释放租约，基于已完成列表证据变化或有界补查重新准入；身份歧义与设备行为仍待验证；不持联系人档案、全局调度或物理派发。；A5候选：原工作区归属与行数据解耦，明确招呼选中证据排除私聊，行数据不足不裁决完成轮次重扫，保留原未读/历史及行身份门禁；A6余项候选：原MessageInbox行读取仅实际命名文本字段；身份及行所需类型范围分开，raw结构与真实字段/未读保护保留；原滚动延期与已确认无进展按实际责任源 Decision.Deferred.nature 传递，不由宿主推断。 |
 
 手势宿主、最终授权及运行观测已接线；首页消费进程 runtime 的真实启停与运行意图，用户显式启动时由首页请求系统启动当前目标应用，启动请求不代表页面准入；默认陌陌目标显式配置，Activity 生命周期不停止任务。私聊仅在进程宿主一处注册，runtime 唯一调度器通用驱动，阻塞事务单串行执行通道不持调度权；UI、共享事务和运行层不依赖私聊实现。实际设备及完整业务闭环未验收。
+
+## DIRECT-DECOUPLE-01 — 旧中央运行层测试与门禁退役（02 前专项）
+
+- 基线：79fc141bcebb325381b8bbb37f323d5b543ef502；仅测试、检测与治理记录，不修改生产代码，不恢复中央运行层。
+- 移除已经不存在的两个 runtime 测试文件的 83 个有效登记位置；历史断言可在删除前 Git 基线 f117d306c3e12f1d2536e9f7de41e6f2d88629b5 追溯。另删除 App 的 8 个中央投影/运行控制夹具用例及私聊旧租约重入用例 1 个，名称：hostActionResultAdmissionPreservesStatusDistinctCauseAndEndpoints、hostPreservesPointerReleaseEvidenceWithoutSynthesizingActionBoundary、hostPreservesReadFailureAndLocalNodeEvidence、runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation、runtimeHostStopRestartAndChildConsumptionRemainIndependentOfPublicationLock、runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation、runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart、runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation、deferredRootRequiresRealInboxBeforeNewLease。此为旧实现测试退役，不代表相关有效保护已经核销。
+- 取消检测器对 runtime 模块、旧接口、中央注册、租约授权及观测转发的存在性要求；替换为禁止旧模块/包重新出现的负向检查。更新真实 17 模块依赖、直接调用角色及无障碍 PageSnapshot/readPage 边界；保留平台原始接口、真实物理手势、输入、截图、数据及业务隔离保护。编译探针保留独立模块内部可见性检查；旧动态业务退役探针因硬编码中央注册路径退役，后续按实际直连路径验证物理删除、构建与 DEX。
+- 原有效语义仍待闭合：真实节点/事件、实际入口、物理排空、停止隔离、父子结果、观测非阻塞、异常及数据安全；不得用旧租约、旧调度、旧中央投影恢复测试。剩余含旧类型的混合测试随对应独立接口施工处理，不删除有效业务断言，不以兼容层消除编译错误。
+- 当前非最终可构建候选；生产旧调用残留仍应被负向检查阻断，CI 未通过前不得记为验收。02 尚未开始。

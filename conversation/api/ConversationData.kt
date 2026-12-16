@@ -2,6 +2,10 @@ package com.freedom.conversation.api
 
 import android.content.Context
 import com.freedom.conversation.storage.*
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.ObservationResult
 import java.util.UUID
 
 /** Main business consumes visit and contact-identity data, not reply task state or dispatch receipts. */
@@ -175,16 +179,16 @@ interface PrivateReplyFollowUps {
 class ConversationData internal constructor(
     private val storage: ConversationStorage,
     private val clock: () -> Long,
-    private val observation: ((DataFact) -> Unit)? = null
+    private val observation: Observation? = null
 ) : VisitRounds, ConversationReplies, PrivateReplyFollowUps {
-    private constructor(context: Context, observation: ((DataFact) -> Unit)?) :
+    private constructor(context: Context, observation: Observation?) :
         this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis, observation)
 
     companion object {
         private var processOwner: ConversationData? = null
 
         @Synchronized
-        fun forProcess(context: Context, observation: ((DataFact) -> Unit)? = null): ConversationData =
+        fun forProcess(context: Context, observation: Observation? = null): ConversationData =
             processOwner ?: ConversationData(context, observation).also { processOwner = it }
     }
 
@@ -195,7 +199,13 @@ class ConversationData internal constructor(
         taskId: String? = null,
         dispatchId: String? = null
     ) {
-        runCatching { observation?.invoke(DataFact(value, taskId?.let(::hashText), dispatchId?.let(::hashText))) }
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromStorage(
+                kind = value.name,
+                correlation = ObservationCorrelation(taskId = taskId?.let(::hashText), actionId = dispatchId?.let(::hashText)),
+                faultConfirmed = value == DataFactKind.STORAGE_FAILED
+            ), occurredAtNanos = System.nanoTime())
+        } }
     }
 
     private fun fail(code: DataError): Nothing = throw ConversationDataException(code)
@@ -244,9 +254,20 @@ class ConversationData internal constructor(
             val recovered = restored.tasks.map { t ->
                 if (t.state == TaskState.EXECUTING) change(t, TaskState.FAILED, at) else t
             }
-            if (recovered.zip(restored.tasks).any { (a, b) -> a !== b })
+            if (recovered.zip(restored.tasks).any { (a, b) -> a !== b }) {
                 persist(restored.copy(tasks = recovered))
-            else loaded = restored
+                observation?.let { archive -> runCatching {
+                    recovered.zip(restored.tasks).forEach { (next, prior) ->
+                        if (next !== prior) archive.submit(ObservationRecord.fromStorage("TASK_FAILED",
+                            ObservationCorrelation(taskId = hashText(next.request.taskId)), false).copy(
+                            eventType = "RECOVERY_RESULT", result = ObservationResult.SUCCESS,
+                            reason = "PERSISTED_EXECUTION_RECONCILED", stage = "STORAGE_RELOAD",
+                            attributes = mapOf("original_stage" to prior.state.name, "recovery_target" to "DURABLE_CHECKPOINT",
+                                "checkpoint_state" to next.state.name, "recovery_outcome" to "STATE_RECONCILED")),
+                            occurredAtNanos = System.nanoTime())
+                    }
+                } }
+            } else loaded = restored
             checkNotNull(loaded)
         }
         val histories = existing.histories.filterNot { elapsed(at, it.firstRecordedAtMillis) }

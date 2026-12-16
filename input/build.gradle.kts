@@ -20,7 +20,6 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":runtime"))
-    implementation(project(":accessibility"))
+    implementation(project(":observation"))
     testImplementation("junit:junit:4.13.2")
 }

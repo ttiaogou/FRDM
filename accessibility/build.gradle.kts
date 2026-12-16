@@ -12,11 +12,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets["main"].manifest.srcFile("AndroidManifest.xml")
+    sourceSets["main"].java.srcDir("service")
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 }
 
-kotlin {
-    sourceSets["main"].kotlin.srcDirs("api", "service", "event", "query", "capture", "screenshot")
-}
 
 dependencies { testImplementation("junit:junit:4.13.2") }

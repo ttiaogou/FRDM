@@ -1,6 +1,6 @@
 package com.freedom.message.separation
 
-import com.freedom.accessibility.api.ScreenBounds
+import android.graphics.Rect
 import com.freedom.message.api.*
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.ContentSemantics
@@ -38,8 +38,8 @@ internal object ContentSeparation {
             )
         }
 
-        fun sub(box: ScreenBounds): Pixels {
-            require(contains(ScreenBounds(0, 0, width, height), box))
+        fun sub(box: Rect): Pixels {
+            require(contains(Rect(0, 0, width, height), box))
             val w = box.right - box.left;
             val h = box.bottom - box.top
             val result = IntArray(w * h)
@@ -52,7 +52,7 @@ internal object ContentSeparation {
     }
 
     internal class Detected(
-        val regions: List<ScreenBounds>,
+        val regions: List<Rect>,
         val ambiguous: Boolean
     )
 
@@ -96,8 +96,8 @@ internal object ContentSeparation {
         )
 
     private fun contains(
-        outer: ScreenBounds,
-        inner: ScreenBounds
+        outer: Rect,
+        inner: Rect
     ) = inner.left < inner.right &&
         inner.top < inner.bottom &&
         inner.left >= outer.left &&
@@ -105,11 +105,11 @@ internal object ContentSeparation {
         inner.right <= outer.right &&
         inner.bottom <= outer.bottom
 
-    private fun area(b: ScreenBounds): Long = (b.right - b.left).toLong() * (b.bottom - b.top)
+    private fun area(b: Rect): Long = (b.right - b.left).toLong() * (b.bottom - b.top)
 
     private fun overlap(
-        a: ScreenBounds,
-        b: ScreenBounds
+        a: Rect,
+        b: Rect
     ): Long =
         maxOf(0, minOf(a.right, b.right) - maxOf(a.left, b.left)).toLong() *
             maxOf(0, minOf(a.bottom, b.bottom) - maxOf(a.top, b.top))
@@ -266,7 +266,7 @@ internal object ContentSeparation {
             marked[i] = saturated(v[i]) && background?.explains(i, v[i]) != true
         }
         val queue = IntArray(v.size)
-        val regions = ArrayList<ScreenBounds>()
+        val regions = ArrayList<Rect>()
         var ambiguous = false
         for (i in first until v.size) {
             if (!marked[i]) continue
@@ -307,10 +307,10 @@ internal object ContentSeparation {
                     continue
                 }
                 if (regions.size >= MAX_REGIONS) return Detected(emptyList(), true)
-                regions += ScreenBounds(left, top, right + 1, bottom + 1)
+                regions += Rect(left, top, right + 1, bottom + 1)
             }
         }
-        val merged = ArrayList<ScreenBounds>()
+        val merged = ArrayList<Rect>()
         for (candidate in regions) {
             var box = candidate
             var i = 0
@@ -319,7 +319,7 @@ internal object ContentSeparation {
                 val dx = maxOf(0, maxOf(box.left - other.right, other.left - box.right))
                 val dy = maxOf(0, maxOf(box.top - other.bottom, other.top - box.bottom))
                 if (dx <= 3 && dy <= 3) {
-                    box = ScreenBounds(
+                    box = Rect(
                         minOf(box.left, other.left), minOf(box.top, other.top),
                         maxOf(box.right, other.right), maxOf(box.bottom, other.bottom)
                     )
@@ -334,7 +334,7 @@ internal object ContentSeparation {
 
     private class Line(
         val text: String,
-        val box: ScreenBounds,
+        val box: Rect,
         val confidence: Float
     )
 
@@ -355,13 +355,13 @@ internal object ContentSeparation {
                     !x.isFinite() || !y.isFinite() || x !in 0f..w.toFloat() || y !in 0f..h.toFloat()
                 }
             ) return null
-            val b = ScreenBounds(
+            val b = Rect(
                 floor(line.points.minOf { it.first.toDouble() }).toInt(),
                 floor(line.points.minOf { it.second.toDouble() }).toInt(),
                 ceil(line.points.maxOf { it.first.toDouble() }).toInt(),
                 ceil(line.points.maxOf { it.second.toDouble() }).toInt()
             )
-            if (!contains(ScreenBounds(0, 0, w, h), b)) return null
+            if (!contains(Rect(0, 0, w, h), b)) return null
             output += Line(line.text, b, line.confidence)
         }
         val sorted = output.sortedWith(compareBy<Line> { it.box.top }.thenBy { it.box.left })
@@ -370,8 +370,8 @@ internal object ContentSeparation {
     }
 
     private fun belongs(
-        region: ScreenBounds,
-        line: ScreenBounds
+        region: Rect,
+        line: Rect
     ): Boolean {
         val x = (region.left + region.right) / 2.0;
         val y = (region.top + region.bottom) / 2.0
@@ -383,7 +383,7 @@ internal object ContentSeparation {
     internal fun project(
         pixels: Pixels,
         recognized: List<OcrLineResult>,
-        read: (ScreenBounds) -> List<OcrLineResult>? = { null }
+        read: (Rect) -> List<OcrLineResult>? = { null }
     ): Projection {
         val observed = lines(recognized, pixels.width, pixels.height) ?: return failed(OcrFailure.INVALID_RESULT)
         val detected = detect(pixels)
@@ -517,7 +517,7 @@ internal object ContentSeparation {
                                 visualTokens.size == 1 &&
                                 edge.components.size == 1 &&
                                 contains(
-                                    ScreenBounds(
+                                    Rect(
                                         visual.observed.left - 2, visual.observed.top - 2,
                                         visual.observed.right + 2, visual.observed.bottom + 2
                                     ),
@@ -629,15 +629,15 @@ internal object ContentSeparation {
     }
 
     private class Edge(
-        val bounds: ScreenBounds,
+        val bounds: Rect,
         val leading: Boolean,
-        val components: List<ScreenBounds>
+        val components: List<Rect>
     )
 
     /** Only a common horizontal band at exactly one edge may be isolated. */
     private fun edgeRegion(
-        line: ScreenBounds,
-        regions: List<ScreenBounds>
+        line: Rect,
+        regions: List<Rect>
     ): Edge? {
         if (regions.isEmpty() ||
             regions.distinct().size != regions.size ||
@@ -655,7 +655,7 @@ internal object ContentSeparation {
                 right = maxOf(right, next.right)
             }
         }
-        val union = ScreenBounds(
+        val union = Rect(
             ordered.first().left, ordered.minOf { it.top },
             ordered.maxOf { it.right }, ordered.maxOf { it.bottom }
         )
@@ -669,13 +669,13 @@ internal object ContentSeparation {
         p: Pixels,
         line: Line,
         edge: Edge,
-        read: (ScreenBounds) -> List<OcrLineResult>?
+        read: (Rect) -> List<OcrLineResult>?
     ): List<OcrRegionRead> {
         val region = edge.bounds
         val cut = if (edge.leading) region.right + ISOLATION_GAP else region.left - ISOLATION_GAP
-        val plain = if (edge.leading) ScreenBounds(cut, 0, p.width, p.height) else ScreenBounds(0, 0, cut, p.height)
-        val visual = if (edge.leading) ScreenBounds(0, 0, cut, p.height) else ScreenBounds(cut, 0, p.width, p.height)
-        val full = ScreenBounds(0, 0, p.width, p.height)
+        val plain = if (edge.leading) Rect(cut, 0, p.width, p.height) else Rect(0, 0, cut, p.height)
+        val visual = if (edge.leading) Rect(0, 0, cut, p.height) else Rect(cut, 0, p.width, p.height)
+        val full = Rect(0, 0, p.width, p.height)
         if (!contains(full, plain) ||
             !contains(full, visual) ||
             plain.right - plain.left < 8 ||
@@ -686,7 +686,7 @@ internal object ContentSeparation {
         if (residue.ambiguous || residue.regions.isNotEmpty()) return emptyList()
 
         fun verified(
-            box: ScreenBounds,
+            box: Rect,
             colored: Boolean
         ): OcrRegionRead? {
             val found = read(box) ?: return null
@@ -706,8 +706,8 @@ internal object ContentSeparation {
                 )
             ) return null
             val b = recognized.box
-            val observed = ScreenBounds(b.left + box.left, b.top + box.top, b.right + box.left, b.bottom + box.top)
-            val lineMargin = ScreenBounds(line.box.left - 4, line.box.top - 4, line.box.right + 4, line.box.bottom + 4)
+            val observed = Rect(b.left + box.left, b.top + box.top, b.right + box.left, b.bottom + box.top)
+            val lineMargin = Rect(line.box.left - 4, line.box.top - 4, line.box.right + 4, line.box.bottom + 4)
             if (!contains(box, observed) ||
                 !contains(lineMargin, observed) ||
                 minOf(observed.bottom, line.box.bottom) <= maxOf(observed.top, line.box.top)

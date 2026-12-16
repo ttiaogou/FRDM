@@ -12,7 +12,7 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 
 internal object ObservationCodec {
-    const val SCHEMA_VERSION = 2
+    const val SCHEMA_VERSION = 3
     const val MAX_EVENT_BYTES = 16 * 1024
 
     internal class NodeAttachmentBudgetExceeded : IllegalArgumentException("Node attachment exceeds 4 MiB")
@@ -35,11 +35,9 @@ internal object ObservationCodec {
     private const val MAX_ATTACHMENTS = 8
     private val code = Regex("[A-Za-z0-9][A-Za-z0-9_.:/-]{0,95}")
     private val hash = Regex("[a-fA-F0-9]{64}")
-    private val lowerHash = Regex("[a-f0-9]{64}")
     private val mediaType = Regex("[a-z0-9.+-]+/[a-z0-9.+-]+")
-    private val archivePath = Regex("(?:(?:normal|unknown|anomaly)/|incidents/incident_(?:[0-9]{8}_[0-9]{6}_[0-9]{3}|unknown_[a-f0-9]{16})(?:_[0-9]+)?/)?attachments/(?:[a-f0-9]{64}\\.bin|node-tree-[a-f0-9]{64}\\.json|screenshot-[a-f0-9]{64}\\.jpg)")
+    private val archivePath = Regex("(?:normal|faults/[a-f0-9-]{36})/attachments/(?:[a-f0-9]{64}\\.bin|node-tree-[a-f0-9]{64}\\.json|screenshot-[a-f0-9]{64}\\.jpg)")
     private val fieldKey = Regex("[a-z][a-z0-9_]{0,47}")
-    private val generatedIncidentId = Regex("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
     private val forbiddenFieldParts =
         setOf("password", "passwd", "token", "secret", "credential", "body", "phone", "email", "contact", "account", "username", "raw", "api_key")
     private val secret =
@@ -49,26 +47,16 @@ internal object ObservationCodec {
     fun validate(
         source: ObservationRecord,
         submitting: Boolean = false,
-        authorizedFaultEvidence: Boolean = false,
-        frozenAttributes: Map<String, String>? = null
+        authorizedFaultEvidence: Boolean = false
     ): ObservationRejectReason? {
-        // The deferred writer validates the exact detached values which can be
-        // published, never a later mutation of the original host record.
-        val record = if (frozenAttributes != null) {
-            if (source.attributes.toMap() != frozenAttributes)
-                return ObservationRejectReason.INVALID_INPUT
-            source.copy(attributes = frozenAttributes)
-        } else source
-        // Retired autonomous event: historical records remain readable, but new submissions are invalid.
-        if (submitting && record.eventType == "WAIT_OBSERVATION_THRESHOLD")
+        val record = source
+        // Retired event types are not valid in the current schema.
+        if (record.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "PAGE_SNAPSHOT", "PAGE_PREPRESERVED_SCENE"))
             return ObservationRejectReason.INVALID_INPUT
-        if (authorizedFaultEvidence && (!submitting || record.eventType !in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") ||
+        if (authorizedFaultEvidence && (!submitting || record.eventType != "PAGE_FAULT_SCENE" ||
                 record.attachments.any {
                     (it.attachmentId to it.mediaType) !in setOf(
-                        "node-tree" to "application/json", "screenshot" to "image/jpeg") &&
-                        !(record.eventType == "PAGE_PREPRESERVED_SCENE" &&
-                            record.attributes["capture_trigger"] == "UNKNOWN_EVENT" &&
-                            it.attachmentId == "prior-node-tree" && it.mediaType == "application/json")
+                        "node-tree" to "application/json", "screenshot" to "image/jpeg")
                 })) return ObservationRejectReason.INVALID_INPUT
         record.attributes["scene_part"]?.let { part ->
             if (submitting && (!authorizedFaultEvidence || part !in setOf("NODES", "SCREENSHOT") ||
@@ -76,18 +64,18 @@ internal object ObservationCodec {
                 (part == "SCREENSHOT" && record.attachments.any { it.attachmentId == "node-tree" })))
                 return ObservationRejectReason.INVALID_INPUT
         }
-        if (record.nonFaultNature == ObservationNature.FAULT) return ObservationRejectReason.INVALID_INPUT
-        if (record.eventType == "UNKNOWN_EVENT" && (record.nature != ObservationNature.UNKNOWN ||
-            record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
+        if (submitting && record.nonFaultNature != null && record.nonFaultNature != ObservationNature.NORMAL) return ObservationRejectReason.INVALID_INPUT
+        if (record.eventType == "UNKNOWN_EVENT" && (record.result != ObservationResult.UNKNOWN ||
+            record.attributes["event_origin"] != "UNKNOWN"))
             return ObservationRejectReason.INVALID_INPUT
         val rejectedTrigger = record.attributes["trigger_rejection"]
         if (submitting && rejectedTrigger != null &&
             (!authorizedFaultEvidence || record.correlation.parentEventId != null ||
-                record.faultClass != null || record.attributes["scene_incident_id"] != null ||
+                record.faultClass != null ||
                 ObservationRejectReason.entries.none { it.name == rejectedTrigger } ||
                 record.attributes["trigger_type"]?.let(::isCode) != true))
             return ObservationRejectReason.INVALID_INPUT
-        if (submitting && record.eventType == "PAGE_PREPRESERVED_SCENE" &&
+        if (submitting && record.eventType == "PAGE_FAULT_SCENE" &&
             (!authorizedFaultEvidence || record.faultClass != null ||
                 (record.correlation.parentEventId == null && rejectedTrigger == null)))
             return ObservationRejectReason.INVALID_INPUT
@@ -103,8 +91,10 @@ internal object ObservationCodec {
             )
         )
             return ObservationRejectReason.SENSITIVE_INPUT
-        if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") || it in setOf("node_ref_seq", "node_payload", "node_ref_payload") }) return ObservationRejectReason.INVALID_INPUT
-        val attributeLimit = if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
+        if (record.attributes.keys.any { it in setOf("node_ref_seq", "node_payload", "node_ref_payload", "scene_incident_id") ||
+                submitting && (it.startsWith("obs_cycle_") || it in setOf("obs_fault_class", "obs_fault_process")) })
+            return ObservationRejectReason.INVALID_INPUT
+        val attributeLimit = if (record.eventType == "PAGE_FAULT_SCENE" &&
             (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
         if (submitting &&
             record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } }
@@ -117,43 +107,28 @@ internal object ObservationCodec {
                 (it.phase == ObservationCyclePhase.COMPLETE && record.result != ObservationResult.SUCCESS)
             ) return ObservationRejectReason.INVALID_INPUT
         }
-        if (submitting && record.incident != null) return ObservationRejectReason.INVALID_INPUT // generated snapshots are observation-owned
-        if (record.faultClass == ObservationFailureClass.NONE ||
-            (record.faultClass != null && record.incidentEndId != null)
-        ) return ObservationRejectReason.INVALID_INPUT
-        if ((record.incidentEndId == null) != (record.incidentEndReason == null) ||
-            record.incidentEndId?.let { !isCode(it) } == true ||
-            record.incidentEndReason?.let { !isCode(it) } == true ||
-            (record.incidentEndId != null && record.exception != null)
-        ) return ObservationRejectReason.INVALID_INPUT
+        if (record.faultClass == ObservationFailureClass.NONE) return ObservationRejectReason.INVALID_INPUT
         validateSourceIdentity(record)?.let { return it }
-        val c = record.correlation
-        // These two storage-owned markers are derived after source admission,
-        // not an increase in the producer's permitted attribute budget.
-        val storedNodeFields = if (submitting) 0 else record.attributes.count { (key, value) ->
-            value == "CONTENT_HASH" && (
-                key == "node_payload" && record.eventType == "PAGE_SNAPSHOT" &&
-                    record.attachments.any { it.attachmentId == "node-tree" && it.sha256 != null } ||
-                key == "node_payload" && record.eventType == "PAGE_PREPRESERVED_SCENE" &&
-                    record.attributes["capture_trigger"] == "UNKNOWN_EVENT" && c.parentEventId != null &&
-                    record.attachments.any { it.attachmentId in setOf("node-tree", "prior-node-tree") &&
-                        it.mediaType == "application/json" && it.sha256 != null } ||
-                key == "node_ref_payload" && record.eventType == "PAGE_FAULT_SCENE" &&
-                    record.attributes["node_ref_seq"] != null &&
-                    record.attachments.any { it.attachmentId == "node-tree" && it.sha256 != null }
-            )
-        }
-        if (record.attributes.size - storedNodeFields > attributeLimit ||
-            record.attributes.keys.any { !fieldKey.matches(it) } ||
-            (!submitting && storedNodeFields != record.attributes.keys.count { it in setOf("node_payload", "node_ref_payload") }))
+        // Capture status and fault classification are added after source admission.
+        val storedCaptureField = if (!submitting && record.eventType != "PAGE_FAULT_SCENE" &&
+            record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY_SCREENSHOT", "CAPTURE_BUSY_NODES", "CAPTURE_BUSY_BOTH")) 1 else 0
+        val storedFaultField = if (!submitting && record.attributes["obs_fault_class"]?.let { value ->
+                ObservationFailureClass.entries.any { it.name == value && it != ObservationFailureClass.NONE }
+            } == true) 1 else 0
+        if (record.attributes.containsKey("obs_fault_class") && storedFaultField != 1) return ObservationRejectReason.INVALID_INPUT
+        val storedProcessField = if (!submitting && record.nature == ObservationNature.FAULT &&
+            record.attributes["obs_cycle_id"] != null &&
+            record.attributes["obs_fault_process"]?.let {
+                it == "NOT_AVAILABLE" || Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}").matches(it)
+            } == true) 1 else 0
+        if (record.attributes.containsKey("obs_fault_process") && storedProcessField != 1) return ObservationRejectReason.INVALID_INPUT
+        if (record.attributes.size - storedCaptureField - storedFaultField - storedProcessField > attributeLimit ||
+            record.attributes.keys.any { !fieldKey.matches(it) })
             return ObservationRejectReason.INVALID_INPUT
         validateWaitFields(record)?.let { return it }
         record.attributes.forEach { (key, value) ->
-            // The incident owner generates a UUIDv4, not a phone number. Only this
-            // typed link on a scene with a parent event is exempt from free-text screening.
-            if (record.eventType != "PAGE_FAULT_SCENE" || key != "scene_incident_id" ||
-                c.parentEventId == null || !generatedIncidentId.matches(value)
-            ) textRejectReason(value, 128)?.let { return it }
+            // The store-only reference was strictly validated above; UUID digits are not message text.
+            if (key != "obs_fault_process") textRejectReason(value, 128)?.let { return it }
         }
         record.exception?.let { e ->
             if (!isCode(e.type) ||
@@ -165,20 +140,6 @@ internal object ObservationCodec {
             ) {
                 return ObservationRejectReason.INVALID_INPUT
             }
-        }
-        record.incident?.let { i ->
-            if (!isCode(i.incidentId) ||
-                !lowerHash.matches(i.signature) ||
-                !isCode(i.stage) ||
-                i.occurrenceCount !in 1..1_000_000 ||
-                i.evidenceEventIds.size > 32 ||
-                i.evidenceEventIds.any { !isCode(it) } ||
-                (i.firstSequence != null && i.firstSequence <= 0) ||
-                (i.lastSequence != null && i.lastSequence <= 0) ||
-                (i.firstWallTimeMillis != null && i.firstWallTimeMillis < 0) ||
-                (i.finishReason != null && !isCode(i.finishReason)) ||
-                (i.missingReason != null && !isCode(i.missingReason))
-            ) return ObservationRejectReason.INVALID_INPUT
         }
         record.metric?.let { m ->
             if (!isCode(m.name) || !isCode(m.unit) || !m.value.isFinite()) return ObservationRejectReason.INVALID_INPUT
@@ -231,73 +192,6 @@ internal object ObservationCodec {
                         (bytes.size > 64 * 1024 || !safeText(String(bytes, Charsets.UTF_8), 64 * 1024))
                 }
             ) return ObservationRejectReason.SENSITIVE_INPUT
-        }
-        return null
-    }
-
-    /** Only the fixed source identity, bounded memory shape and actual wait
-     * lifecycle are needed during a runtime authority transition. Free-text privacy,
-     * the complete schema and precise bytes are checked by the existing writer. */
-    internal fun validateRuntimeHandoff(record: ObservationRecord): ObservationRejectReason? {
-        // Only known host fact projections use deferred full validation.
-        // General records, evidence payloads and observer-owned terminal records
-        // still use the original immediate contract.
-        val metricName = when (record.component) {
-            "ocr.host" -> "ocr_reported_duration"
-            "ai.generation" -> "ai_attempt_duration"
-            "runtime.foundation", "conversation.storage", "accessibility.foundation",
-            "input.execution", "message.transaction", "app.lifecycle", "app.ui", "app.floating" -> null
-            else -> return ObservationRejectReason.INVALID_INPUT
-        }
-        if (record.metric?.let { metric ->
-                metric.name != metricName || metric.unit != "ms" ||
-                    !metric.value.isFinite() || metric.value < 0
-            } == true) return ObservationRejectReason.INVALID_INPUT
-        val validMessage = when (record.component) {
-            "ocr.host" -> record.message == record.eventType
-            "app.lifecycle" -> record.message == "Main host lifecycle: ${record.eventType}"
-            // UI details are bounded by validateSourceIdentity.
-            "app.ui" -> true
-            else -> record.message.isEmpty()
-        }
-        if (!validMessage) return ObservationRejectReason.INVALID_INPUT
-        if (record.component == "conversation.storage" &&
-            (record.attributes.isNotEmpty() || record.cycle != null ||
-                record.correlation != ObservationCorrelation(taskId = record.correlation.taskId,
-                    actionId = record.correlation.actionId)))
-            return ObservationRejectReason.INVALID_INPUT
-        if (record.component != "runtime.foundation" && record.cycle?.phase?.let {
-                it != ObservationCyclePhase.STEP
-            } == true) return ObservationRejectReason.INVALID_INPUT
-        if (record.exception != null || record.incident != null ||
-            record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
-            record.incidentEndId != null || record.incidentEndReason != null ||
-            record.correlation.parentEventId != null ||
-            record.eventType == "WAIT_OBSERVATION_THRESHOLD" ||
-            record.nonFaultNature == ObservationNature.FAULT || record.faultClass == ObservationFailureClass.NONE ||
-            (record.eventType == "UNKNOWN_EVENT" && (record.nature != ObservationNature.UNKNOWN ||
-                record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
-        ) return ObservationRejectReason.INVALID_INPUT
-        if (!record.nonSensitiveContentConfirmed && (record.attributes.isNotEmpty() || record.message.isNotEmpty()))
-            return ObservationRejectReason.SENSITIVE_INPUT
-        val limit = if (record.cycle == null) MAX_ATTRIBUTES else MAX_ATTRIBUTES - 5
-        if (record.attributes.size > limit || record.attributes.keys.any { it.length > 48 } ||
-            record.attributes.values.any { it.length > 128 })
-            return ObservationRejectReason.INVALID_INPUT
-        record.cycle?.let {
-            if (!isCode(it.kind) || !isCode(it.id) ||
-                (it.phase == ObservationCyclePhase.COMPLETE && record.result != ObservationResult.SUCCESS))
-                return ObservationRejectReason.INVALID_INPUT
-        }
-        validateSourceIdentity(record)?.let { return it }
-        validateWaitFields(record)?.let { return it }
-        // These values can contribute to later source-derived wait/leaf context.
-        // Validate them before that state changes, not just before log publication.
-        for (key in listOf("parent_transaction_id", "wait_object", "wait_reason",
-            "wait_stage", "wait_limit_ms", "wait_end_reason")) {
-            record.attributes[key]?.let { value ->
-                textRejectReason(value, 128)?.let { return it }
-            }
         }
         return null
     }
@@ -365,15 +259,9 @@ internal object ObservationCodec {
                 "result" to event.result.name, "reason" to event.reason, "message" to event.message,
                 "correlation" to encodeCorrelation(event.correlation), "stage" to event.stage,
                 "attributes" to event.attributes.toSortedMap(), "exception" to event.exception?.let(::encodeException),
-                "incident" to event.incident?.let(::encodeIncident), "metric" to event.metric?.let(::encodeMetric),
+                "metric" to event.metric?.let(::encodeMetric), "nature" to event.nature.name,
                 "attachments" to event.attachments.map(::encodeAttachment)
             ).apply {
-                event.nature?.let { put("nature", it.name) }
-                event.archiveSummary?.let { summary ->
-                    put("archiveSummary", mapOf("groupId" to summary.groupId,
-                        "occurrenceCount" to summary.occurrenceCount, "captureFailureCount" to summary.captureFailureCount,
-                        "firstWallTimeMillis" to summary.firstWallTimeMillis, "lastWallTimeMillis" to summary.lastWallTimeMillis))
-                }
                 event.repeat?.let { put("repeat", mapOf("count" to it.count, "firstSequence" to it.firstSequence,
                     "firstWallTimeMillis" to it.firstWallTimeMillis, "firstElapsedNanos" to it.firstElapsedNanos)) }
             }
@@ -385,23 +273,6 @@ internal object ObservationCodec {
     // can defer serialization without weakening the exact 16 KiB admission limit.
     internal fun encodedSizeBound(event: ObservationEvent): Long =
         jsonSize(eventFields(event), true) { 2L + 6L * it.length }
-
-    // Prepare producer-owned strings before the admission monitor. Use the same
-    // Gson scalar encoding as the actual event, including escapes and UTF-8.
-    // This local map never survives admission and is not a second event cache.
-    internal fun prepareAdmissionTextSizes(event: ObservationEvent): Map<String, Long> {
-        val sizes = HashMap<String, Long>()
-        jsonSize(eventFields(event), false) { sizes.getOrPut(it) { encodedTextSize(it) } }
-        return sizes
-    }
-
-    // The final event has its actual sequence, time, repeat and generated fields.
-    // Only bounded generated scalars can be absent from the prepared source map.
-    internal fun exactEncodedSize(event: ObservationEvent, textSizes: Map<String, Long>): Long =
-        jsonSize(eventFields(event), false) { textSizes[it] ?: encodedTextSize(it) }
-
-    private fun encodedTextSize(value: String): Long =
-        encodeJson(value).toByteArray(StandardCharsets.UTF_8).size.toLong()
 
     private fun jsonSize(value: Any?, conservative: Boolean, textSize: (String) -> Long): Long = when (value) {
         null -> 4L
@@ -425,11 +296,8 @@ internal object ObservationCodec {
             require(reader.peek() == JsonToken.END_DOCUMENT) { "trailing JSON" }
             value as? Map<*, *> ?: error("event is not an object")
         }
-        val version = root.int("schemaVersion")
-        require(version == 1 || version == SCHEMA_VERSION) { "unsupported schema version" }
-        val keys = if (version == 1) EVENT_KEYS else EVENT_KEYS + "nature"
-        val optionalKeys = if (version == 1) setOf("repeat") else setOf("repeat", "archiveSummary")
-        require(root.keys.containsAll(keys) && root.keys.all { it in keys || it in optionalKeys }) {
+        require(root.int("schemaVersion") == SCHEMA_VERSION) { "unsupported schema version" }
+        require(root.keys.containsAll(EVENT_KEYS) && root.keys.all { it in EVENT_KEYS || it == "repeat" }) {
             "event fields do not match schema"
         }
         val c = root.obj("correlation")
@@ -443,17 +311,6 @@ internal object ObservationCodec {
                 map.array("frames").map {
                     it as? String ?: error("frame is not text")
                 }
-            )
-        }
-        val incident = root.optionalObj("incident")?.let { map ->
-            ObservationIncident(
-                map.string("incidentId"), map.string("signature"),
-                ObservationFailureClass.valueOf(map.string("failureClass")), map.string("stage"),
-                ObservationIncidentState.valueOf(map.string("state")), map.int("occurrenceCount"),
-                map.optionalLong("firstSequence"), map.optionalLong("lastSequence"),
-                map.array("evidenceEventIds").map { it as? String ?: error("evidence id is not text") },
-                ObservationCaptureState.valueOf(map.string("captureState")), map.optionalString("finishReason"),
-                map.optionalString("missingReason"), map.optionalLong("firstWallTimeMillis")
             )
         }
         val metric = root.optionalObj("metric")?.let { map ->
@@ -471,15 +328,6 @@ internal object ObservationCodec {
             require(map.keys == setOf("count", "firstSequence", "firstWallTimeMillis", "firstElapsedNanos"))
             ObservationRepeat(map.int("count"), map.long("firstSequence"), map.long("firstWallTimeMillis"), map.long("firstElapsedNanos"))
         } else null
-        val archiveSummary = if ("archiveSummary" in root) root.obj("archiveSummary").let { map ->
-            require(map.keys == setOf("groupId", "occurrenceCount", "captureFailureCount", "firstWallTimeMillis", "lastWallTimeMillis"))
-            ObservationArchiveSummary(map.string("groupId"), map.long("occurrenceCount"), map.long("captureFailureCount"),
-                map.long("firstWallTimeMillis"), map.long("lastWallTimeMillis")).also { summary ->
-                require(lowerHash.matches(summary.groupId) && summary.occurrenceCount > 0 &&
-                    summary.captureFailureCount in 0..summary.occurrenceCount &&
-                    summary.firstWallTimeMillis >= 0 && summary.lastWallTimeMillis >= 0)
-            }
-        } else null
         return ObservationEvent(
             root.int("schemaVersion"), root.string("eventId"), root.string("processSessionId"), root.long("sequence"),
             root.long("wallTimeMillis"), root.long("elapsedTimeNanos"), ObservationLevel.valueOf(root.string("level")),
@@ -490,11 +338,9 @@ internal object ObservationCodec {
                 c.optionalString("pageIdentity"), c.optionalString("windowIdentity"), c.optionalLong("generation"),
                 c.optionalString("traceId"), c.optionalString("requestId"), c.optionalString("parentEventId")
             ),
-            root.optionalString("stage"), attributes, exception, incident, metric, attachments, repeat,
-            if (version == 1) null else ObservationNature.valueOf(root.string("nature")), archiveSummary
+            root.optionalString("stage"), attributes, exception, metric, attachments, repeat,
+            ObservationNature.valueOf(root.string("nature"))
         ).also { event ->
-            if (archiveSummary != null) require(event.nature in setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY) ||
-                event.eventType == "PAGE_PREPRESERVED_SCENE")
             repeat?.let {
                 require(it.count in 2..1_000_000 && it.firstSequence > 0 &&
                     event.sequence - it.firstSequence + 1 == it.count.toLong() &&
@@ -516,15 +362,6 @@ internal object ObservationCodec {
         linkedMapOf(
             "type" to e.type, "errorCode" to e.errorCode, "failureClass" to e.failureClass.name,
             "stage" to e.stage, "causeType" to e.causeType, "frames" to e.frames
-        )
-
-    private fun encodeIncident(i: ObservationIncident) =
-        linkedMapOf(
-            "incidentId" to i.incidentId, "signature" to i.signature, "failureClass" to i.failureClass.name,
-            "stage" to i.stage, "state" to i.state.name, "occurrenceCount" to i.occurrenceCount,
-            "firstSequence" to i.firstSequence, "lastSequence" to i.lastSequence, "evidenceEventIds" to i.evidenceEventIds,
-            "captureState" to i.captureState.name, "finishReason" to i.finishReason, "missingReason" to i.missingReason,
-            "firstWallTimeMillis" to i.firstWallTimeMillis
         )
 
     private fun encodeMetric(m: ObservationMetric) = linkedMapOf("name" to m.name, "value" to m.value, "unit" to m.unit)
@@ -557,13 +394,13 @@ internal object ObservationCodec {
     private val EVENT_KEYS = setOf(
         "schemaVersion", "eventId", "processSessionId", "sequence", "wallTimeMillis", "elapsedTimeNanos",
         "level", "component", "eventType", "result", "reason", "message", "correlation", "stage", "attributes",
-        "exception", "incident", "metric", "attachments"
+        "exception", "metric", "attachments", "nature"
     )
 
     private fun ObservationEvent.asRecord() =
         ObservationRecord(
             level, component, eventType, result, reason, message, correlation,
-            stage, attributes, exception, incident, metric, attachments
+            stage, attributes, exception, metric, attachments
         )
 
     private fun Map<*, *>.string(key: String) = this[key] as? String ?: error("$key is not text")

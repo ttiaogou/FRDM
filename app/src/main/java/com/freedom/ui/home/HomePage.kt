@@ -17,12 +17,11 @@ import android.widget.Space
 import android.widget.Toast
 import android.widget.TextView
 import com.freedom.FreedomApplication
+import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.PrivateReplyConfiguration
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.business.receivedgreetings.GreetingSetting
 import com.freedom.R
-import com.freedom.accessibility.api.AccessibilityAccess
-import com.freedom.accessibility.api.AccessibilityTarget
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.dialogActions
 import com.freedom.ui.components.fitNumericText
@@ -72,15 +71,14 @@ class HomePage(
     private val metricInset = context.dp(6)
 
     private fun valueText(field: Field): String = greetingSettings?.get(field.greeting)?.toString() ?: "—"
-    private val accessibility = AccessibilityAccess.controls(context)
     private val defaultTarget = "com.immomo.momo"
-    private val selectedPackage get() = accessibility.status().target?.packageName ?: defaultTarget
+    private val selectedPackage get() = FreedomAccessibilityService.targetPackage
     private val targetName get() = if (selectedPackage == defaultTarget) "陌陌" else selectedPackage
-    private val runtime get() = (context.applicationContext as FreedomApplication).runtime
+    private val application get() = context.applicationContext as FreedomApplication
     private var runControl: ImageView? = null
 
     fun refreshConnectionState() {
-        runControl?.renderConnectionIndicator(accessibility.status().bound)
+        runControl?.renderConnectionIndicator(FreedomAccessibilityService.connected != null)
     }
     private var edgeTracking = false
     private var edgeDownX = 0f
@@ -496,8 +494,8 @@ class HomePage(
                 background = runButtonBackground(context, 28f)
                 scaleType = ImageView.ScaleType.CENTER
                 setOnClickListener {
-                    if (runtime.isRunning()) {
-                        runtime.stop()
+                    if (application.isRunning()) {
+                        application.stop()
                     } else {
                         startSelectedTarget()
                     }
@@ -509,7 +507,7 @@ class HomePage(
             addView(control, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(56)))
         }
 
-    /** Explicit foreground user action only; target page admission stays in the runtime. */
+    /** Explicit foreground user action only; each business identifies its own actual entry. */
     private fun startSelectedTarget() {
         val target = selectedPackage
         val launch = context.packageManager.getLaunchIntentForPackage(target)
@@ -518,18 +516,15 @@ class HomePage(
             return
         }
 
-        if (accessibility.status().target == null) {
-            accessibility.setTarget(AccessibilityTarget(target))
-        }
-        runtime.start()
+        application.start()
         try {
             context.startActivity(launch)
         } catch (_: ActivityNotFoundException) {
-            runtime.stop()
+            application.stop()
             onUiEvent("target.launch", false, "TARGET_ACTIVITY_UNAVAILABLE")
             return
         } catch (_: SecurityException) {
-            runtime.stop()
+            application.stop()
             onUiEvent("target.launch", false, "TARGET_LAUNCH_DENIED")
             return
         }
@@ -548,7 +543,8 @@ class HomePage(
                 addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
                 row.setOnClickListener {
                     if (item == "陌陌") {
-                        accessibility.setTarget(AccessibilityTarget(defaultTarget))
+                        if (selectedPackage != defaultTarget) application.stop()
+                        FreedomAccessibilityService.setTargetPackage(defaultTarget)
                         targetLabel.text = targetName
                         windowDialog?.dismiss()
                     } else {
@@ -589,7 +585,8 @@ class HomePage(
             if (!isAndroidPackageName(candidate)) {
                 error.text = "请输入有效的 Android 应用包名"
             } else {
-                accessibility.setTarget(AccessibilityTarget(candidate))
+                if (selectedPackage != candidate) application.stop()
+                FreedomAccessibilityService.setTargetPackage(candidate)
                 windowDialog?.dismiss()
                 targetLabel.text = targetName
                 Toast.makeText(context, "已设置本次进程的监控目标，没有启动应用", Toast.LENGTH_SHORT).show()

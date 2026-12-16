@@ -4,6 +4,12 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.ComponentName
+import android.content.Intent
+import android.provider.Settings
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
+import com.freedom.accessibility.service.FreedomAccessibilityService
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -23,8 +29,6 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import com.freedom.accessibility.api.AccessibilityAccess
-import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.backControl
 import com.freedom.ui.components.horizontal
@@ -96,7 +100,6 @@ class SettingsMenu(
     private val closeArea = View(context)
     var isClosing = false
         private set
-    private val accessibility = AccessibilityAccess.controls(context)
     private val accessibilityToggle = menuSwitch(context, false)
     private val aiStatus = label(context, "", 11f, UiColors.panelMuted)
     private val main = Handler(Looper.getMainLooper())
@@ -373,18 +376,22 @@ class SettingsMenu(
     }
 
     private fun refreshAuthorization() {
-        val authorization = accessibility.status().authorization
+        val authorization = runCatching {
+            val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+            val component = ComponentName(context, FreedomAccessibilityService::class.java)
+            manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any {
+                val info = it.resolveInfo.serviceInfo
+                ComponentName(info.packageName, info.name) == component
+            }
+        }.getOrNull()
         val state = when (authorization) {
-            AccessibilityAuthorization.GRANTED -> "已授权"
-            AccessibilityAuthorization.NOT_GRANTED -> "未授权"
-            AccessibilityAuthorization.UNKNOWN -> "状态未知"
+            true -> "已授权"
+            false -> "未授权"
+            null -> "状态未知"
         }
-        accessibilityToggle.isChecked = authorization == AccessibilityAuthorization.GRANTED
+        accessibilityToggle.isChecked = authorization == true
         accessibilityToggle.contentDescription = "无障碍服务：$state，打开系统设置"
-        onUiEvent(
-            "settings.accessibility.status", authorization != AccessibilityAuthorization.UNKNOWN,
-            "Accessibility state ${authorization.name}"
-        )
+        onUiEvent("settings.accessibility.status", authorization != null, "Accessibility state $state")
     }
 
     private fun header(context: Context, destination: MenuDestination? = null): View =
@@ -478,7 +485,7 @@ class SettingsMenu(
                 // A switch click must display the actual authorization, not its tentative checked state.
                 refreshAuthorization()
                 try {
-                    context.startActivity(accessibility.accessibilitySettingsIntent())
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 } catch (_: android.content.ActivityNotFoundException) {
                     onUiEvent("settings.accessibility.open", false, "System accessibility settings unavailable")
                     Toast.makeText(context, "无法打开系统无障碍设置", Toast.LENGTH_SHORT).show()
