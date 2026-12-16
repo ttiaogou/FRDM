@@ -56,11 +56,8 @@ internal class DynamicBrowsingBusiness(
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
         observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", generation, null, null))
 
-    private fun active(live: () -> Boolean) =
-        live() && roundIdentity != null
-
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
-        active(live) && nativeActive(page)
+        live() && nativeActive(page)
 
     private fun report(reason: String, nature: String = "NORMAL",
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
@@ -111,13 +108,13 @@ internal class DynamicBrowsingBusiness(
         val page = entry
         if (!live() || !nativeActive(page)) return ListStep.Waiting
         val home = DynamicFeed.homeScope(page) ?: run {
-            if (roundIdentity != null && departureConfirmed(page)) {
+            if (plan != null && departureConfirmed(page)) {
                 stopRound("ROUND_DEFERRED")
             }
             return ListStep.Waiting
         }
         home.use {
-            if (roundIdentity == null) {
+            if (plan == null) {
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 ending = false
@@ -179,7 +176,7 @@ internal class DynamicBrowsingBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = actionConsumer.submit({ active(live) }, page, request, checkpoint) { fresh ->
+            val result = actionConsumer.submit(live, page, request, checkpoint) { fresh ->
                 DynamicFeed.scrollRegion(fresh)
             }
             if (result == GestureStatus.NOT_DISPATCHED) {
@@ -201,7 +198,7 @@ internal class DynamicBrowsingBusiness(
     }
 
     private fun finish(live: () -> Boolean): Long? {
-        val arrived = exitNavigation.returnTo({ active(live) }, DynamicFeed::matches,
+        val arrived = exitNavigation.returnTo(live, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {
             if (arrived != null && current(live, arrived)) {
@@ -235,19 +232,15 @@ internal class DynamicBrowsingBusiness(
                 val entry = service.rootInActiveWindow ?: return null
                 owned = entry
                 if (!live()) { stopRound(); return null }
-                if (entry.packageName?.toString() != "com.immomo.momo" || roundIdentity != null && departureConfirmed(entry)) {
-                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+                if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
+                    if (plan != null) stopRound("ROUND_DEFERRED")
                     return null
                 }
                 if (!nativeActive(entry)) return null
                 val visiting = flight
-                if ((visiting != null || ending) && entry?.let(::departureConfirmed) == true) {
-                    stopRound("ROUND_DEFERRED")
-                    return null
-                }
                 if (visiting != null) {
                     if (visiting.result == null) {
-                        val step = visiting.child.execute { active(live) }
+                        val step = visiting.child.execute live
                         visiting.result = step.result
                         if (step.result == null) return step.nextDelayMillis
                         // Read the parent from a fresh native root after the child result.
@@ -291,7 +284,7 @@ internal class DynamicBrowsingBusiness(
                         }
                         val started = Flight(next, child)
                         flight = started
-                        val step = child.execute { active(live) }
+                        val step = child.execute live
                         started.result = step.result
                         if (step.result != null) continue
                         step.nextDelayMillis
