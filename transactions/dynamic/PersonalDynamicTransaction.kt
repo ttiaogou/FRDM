@@ -24,7 +24,6 @@ import com.freedom.transactions.profile.profileAboutTab
 import com.freedom.transactions.profile.profileShell
 import com.freedom.transactions.profile.profileTabSelection
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ln
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -129,7 +128,6 @@ internal class PersonalDynamicTransaction(
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) {
     private val id = "personal-dynamic-" + UUID.randomUUID()
-    private val busy = AtomicBoolean(false)
     private var completed: ProfileVisitTransaction.VisitResult? = null
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
@@ -200,7 +198,6 @@ internal class PersonalDynamicTransaction(
         if (page.windowId == windowId) PersonalFeed.read(page) else null
 
     fun execute(live: () -> Boolean): ProfileVisitTransaction.VisitResult? {
-        if (!busy.compareAndSet(false, true)) return null
         try {
             completed?.let { return it }
             if (!active(live)) return cancel()
@@ -223,7 +220,6 @@ internal class PersonalDynamicTransaction(
         } finally {
             roots.forEach { it.recycle() }
             roots.clear()
-            busy.set(false)
         }
     }
 
