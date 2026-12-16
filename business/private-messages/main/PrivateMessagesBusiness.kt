@@ -89,6 +89,7 @@ internal class Traversal {
     private val coverage = HashMap<RowHint, Boolean>()
     private val attempted = HashSet<RowHint>()
     private val attemptedHistory = HashSet<String>()
+    val attemptedCount: Int get() = attempted.size + attemptedHistory.size
     private var coverageLost = false
     var deferred = false
         private set
@@ -151,7 +152,7 @@ internal class Traversal {
     ): Decision {
         if (selection != null) return Decision.Wait("CHILD_RETURN_PENDING")
         if (phase == Phase.DONE) return Decision.Done
-        if (attempted.size + attemptedHistory.size >= 4096)
+        if (attemptedCount >= 4096)
             return Decision.Deferred("ROUND_ATTEMPT_LIMIT")
         if (phase == Phase.HISTORY_DOWN) return historical(inbox, history)
         if (phase == Phase.SEEK_READ_BOUNDARY) {
@@ -314,6 +315,7 @@ internal class PrivateMessagesBusiness(
                     report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                     traversal = Traversal()
                 }
+                val previousAttempts = traversal.attemptedCount
                 val previousScroll = pending
                 val previousChild = flight
                 val previousResult = previousChild?.receipt
@@ -328,6 +330,7 @@ internal class PrivateMessagesBusiness(
                 // Continue only on a newly settled action or confirmed child transition.
                 if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue
                 if (previousChild != null && previousResult != null && currentChild == null) continue
+                if (currentChild == null && traversal.attemptedCount > previousAttempts) continue
                 return
             } finally {
                 page?.recycle()
