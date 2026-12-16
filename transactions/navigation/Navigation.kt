@@ -10,7 +10,6 @@ import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
-import kotlin.random.Random
 
 /** Owns only actual page transitions and return results.
  * The caller supplies its own local page rules. No generic page supply or version gate. */
@@ -18,7 +17,6 @@ import kotlin.random.Random
 internal class Navigation(
     private val service: AccessibilityService,
     private val actionConsumer: TransactionAction,
-    private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val observation: Observation? = null,
     private val observationOrigin: () -> RoundOrigin? = { null }
 ) {
@@ -55,37 +53,11 @@ internal class Navigation(
         } finally { if (!retained) page.recycle() }
     }
 
-    /** The original settled-transition protection uses independent actual observations.
-     * It applies to navigation only, never to ordinary node/field reads. A borrowed
-     * first sample is not recycled here; the returned fresh root is caller-owned.
-     * A mismatch stops this invocation instead of polling a shared source. */
-    private fun confirmSide(
-        current: () -> Boolean,
-        first: AccessibilityNodeInfo?,
-        side: (AccessibilityNodeInfo) -> Boolean?
-    ): Pair<AccessibilityNodeInfo, Boolean>? {
-        val observed = if (first != null) {
-            if (!active(current) || !activeRoot(first)) return null
-            first to (side(first) ?: return null)
-        } else readSide(current, side) ?: return null
-        val firstWindow = observed.first.windowId
-        val expectedSide = observed.second
-        if (first == null) observed.first.recycle()
-        if (!active(current)) return null
-        pause(Random.nextLong(500, 701))
-        val result = readSide(current, side) ?: return null
-        if (result.first.windowId != firstWindow || result.second != expectedSide) {
-            result.first.recycle()
-            return null
-        }
-        return result
-    }
-
     fun confirmed(
         current: () -> Boolean,
-        first: AccessibilityNodeInfo? = null,
+        @Suppress("UNUSED_PARAMETER") first: AccessibilityNodeInfo? = null,
         accept: (AccessibilityNodeInfo) -> Boolean
-    ): AccessibilityNodeInfo? = confirmSide(current, first) { if (accept(it)) true else null }?.first
+    ): AccessibilityNodeInfo? = readSide(current) { if (accept(it)) true else null }?.first
 
     private fun transitionSide(
         page: AccessibilityNodeInfo,
@@ -101,7 +73,7 @@ internal class Navigation(
         current: () -> Boolean,
         source: (AccessibilityNodeInfo) -> Boolean,
         destination: (AccessibilityNodeInfo) -> Boolean
-    ): AccessibilityNodeInfo? = confirmSide(current, null) { transitionSide(it, source, destination) }?.first
+    ): AccessibilityNodeInfo? = readSide(current) { transitionSide(it, source, destination) }?.first
 
     fun returnToComponent(
         current: () -> Boolean,
@@ -131,7 +103,7 @@ internal class Navigation(
             var observation = prepared ?: readSide(current, side)?.also { owned.add(it.first) } ?: return null
 
             if (step.submitted || observation.second) {
-                observation = confirmSide(current, observation.first, side)?.also { owned.add(it.first) } ?: return null
+                observation = readSide(current, side)?.also { owned.add(it.first) } ?: return null
                 if (observation.second) {
                     if (!active(current) || !actionConsumer.isDrained()) return null
                     actionConsumer.clearReturnCheckpoint(step)

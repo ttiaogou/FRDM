@@ -132,7 +132,7 @@ internal class PersonalDynamicTransaction(
     private val busy = AtomicBoolean(false)
     private var completed: ProfileVisitTransaction.VisitResult? = null
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, navigationPause, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
+    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
     private val entry = ActionStep()
     private val back = ActionStep()
     private val time = ListActiveTime()

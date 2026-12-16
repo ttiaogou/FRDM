@@ -99,7 +99,7 @@ internal class DynamicReadingTransaction(
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, navigationPause, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
+    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     @Volatile private var entered: ReadingKind? = null
