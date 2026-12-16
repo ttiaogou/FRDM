@@ -3,7 +3,7 @@ name: Freedom temporary device validation
 # Only the explicitly authorized development branch. No formal release or acceptance.
 on:
   push:
-    branches: [audit/dynamic-governance-20261216]
+    branches: [audit/runtime-direct-decoupling-20261214]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-paired-apks:
-    if: github.ref == 'refs/heads/audit/dynamic-governance-20261216'
+    if: github.ref == 'refs/heads/audit/runtime-direct-decoupling-20261214'
     name: Build device-test APKs (not acceptance)
     runs-on: ubuntu-latest
     steps:
