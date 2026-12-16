@@ -599,41 +599,7 @@ internal class ConversationTransactionImpl(
                 }
                 if (final == null) final = ConversationResult(outcome, result.reason)
             }
-            val outcome = checkNotNull(final)
-            if (!active(live)) return cancel("STOPPED")
-            // A local action receipt alone cannot finish navigation. A private
-            // follow-up may finish with an unknown return, without inventing arrival.
-            if (followUpReceipt?.returnedToParent == false &&
-                nav.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
-                if (!active(live)) return cancel("STOPPED")
-                if (!actionConsumer.isDrained()) return outcome
-                report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
-                return ConversationResult(outcome.outcome, outcome.reason,
-                    finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
-            }
-            val returned = nav.returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
-                control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
-                ?: run {
-                    if (!active(live)) return cancel("STOPPED")
-                    // Retain the private deferred exit and greeting's independent return policy.
-                    if (followUps != null && actionConsumer.isDrained()) {
-                        report("CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
-                        return ConversationResult(outcome.outcome, outcome.reason,
-                            finished = true, returnReason = "CONVERSATION_RETURN_UNCONFIRMED").also { completed = it }
-                    }
-                    return outcome
-                }
-            if (!active(live)) return cancel("STOPPED")
-            if (!nativeActive(returned) || !actionConsumer.isDrained()) return outcome
-            // Arrival is a distinct normal fact, even when the message outcome was not successful.
-            observation?.let { archive -> runCatching {
-                archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
-                    "CONVERSATION_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
-                    .copy(attributes = mapOf("business_outcome" to outcome.outcome.name)),
-                    occurredAtNanos = System.nanoTime())
-            } }
-            return ConversationResult(outcome.outcome, outcome.reason, returnedToParent = true)
-                .also { completed = it }
+            return finishReturn(live, checkNotNull(final))
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return cancel("INTERRUPTED")
@@ -643,7 +609,8 @@ internal class ConversationTransactionImpl(
                 final = failed
                 followUpChild = null
                 followUpReceipt = null
-                return failed // Next invocation consumes final via the original return path.
+                report(failed.reason, "FAULT")
+                return finishReturn(live, failed)
             }
             return retry("TRANSACTION_EXECUTION_UNCONFIRMED")
         } catch (_: RuntimeException) {
@@ -655,4 +622,42 @@ internal class ConversationTransactionImpl(
             busy.set(false)
         }
     }
+
+    private fun finishReturn(live: () -> Boolean, outcome: ConversationResult): ConversationResult {
+        if (!active(live)) return cancel("STOPPED")
+        // A local action receipt alone cannot finish navigation. A private
+        // follow-up may finish with an unknown return, without inventing arrival.
+        if (followUpReceipt?.returnedToParent == false &&
+            nav.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
+            if (!active(live)) return cancel("STOPPED")
+            if (!actionConsumer.isDrained()) return outcome
+            report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
+            return ConversationResult(outcome.outcome, outcome.reason,
+                finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
+        }
+        val returned = nav.returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
+            control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
+            ?: run {
+                if (!active(live)) return cancel("STOPPED")
+                // Retain the private deferred exit and greeting's independent return policy.
+                if (followUps != null && actionConsumer.isDrained()) {
+                    report("CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
+                    return ConversationResult(outcome.outcome, outcome.reason,
+                        finished = true, returnReason = "CONVERSATION_RETURN_UNCONFIRMED").also { completed = it }
+                }
+                return outcome
+            }
+        if (!active(live)) return cancel("STOPPED")
+        if (!nativeActive(returned) || !actionConsumer.isDrained()) return outcome
+        // Arrival is a distinct normal fact, even when the message outcome was not successful.
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
+                "CONVERSATION_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
+                .copy(attributes = mapOf("business_outcome" to outcome.outcome.name)),
+                occurredAtNanos = System.nanoTime())
+        } }
+        return ConversationResult(outcome.outcome, outcome.reason, returnedToParent = true)
+            .also { completed = it }
+    }
+
 }
