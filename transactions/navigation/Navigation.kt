@@ -146,7 +146,7 @@ internal class Navigation(
 
             val page = observation.first
             val target = control(page) ?: run {
-                report("RETURN_CONTROL_UNAVAILABLE")
+                report("RETURN_CONTROL_UNAVAILABLE", faultConfirmed = true)
                 return null
             }
             val status = actionConsumer.tap(current, page, target, step) { fresh ->

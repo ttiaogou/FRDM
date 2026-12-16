@@ -472,7 +472,7 @@ internal class ConversationTransactionImpl(
                     val page = readRoot({ active(live) }, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
                     val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
                     if (region == null) {
-                        report("SELECTED_ROW_NOT_ACTIONABLE", "NORMAL")
+                        report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else {
                         val status = actionConsumer.tap({ active(live) }, page, region, entry) { fresh ->
@@ -531,6 +531,7 @@ internal class ConversationTransactionImpl(
                 if (message == null) {
                     val page = nav.confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
                     if (page == null) {
+                        report("LATEST_POSITION_UNCONFIRMED", "FAULT")
                         final = retry("LATEST_POSITION_UNCONFIRMED")
                     } else {
                         val window = page.windowId
