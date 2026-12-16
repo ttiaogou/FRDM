@@ -1,5 +1,8 @@
 package com.freedom.transactions.conversation
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.graphics.Bitmap
@@ -32,11 +35,14 @@ internal class ImageSendTransaction(
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    private val observation: Observation? = null,
+    private val observationOrigin: RoundOrigin? = null
 ) : PrivateFollowUpTransaction {
     private val id = UUID.randomUUID().toString()
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { "image-send-$id" }, observeAction = observeAction)
-    private val nav = Navigation(service, actionConsumer)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { "image-send-$id" }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val nav = Navigation(service, actionConsumer, observation = observation,
+        observationOrigin = { observationOrigin?.copy(transactionId = "image-send-$id") })
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, DIRECTORY, FREEDOM, SELECT, SEND, VERIFY, RETRY_OPEN, RETRY_CONFIRM, DONE }
     @Volatile private var stage = if (restoredCheckpoint == null) Stage.OPEN else Stage.VERIFY
@@ -186,8 +192,24 @@ internal class ImageSendTransaction(
         terminal = null
         actionConsumer.retire(step)
         sendAttempt?.let(actionConsumer::retire)
+        reportTerminal(result)
         returned = result
         return result
+    }
+
+    private fun reportTerminal(result: PrivateFollowUpResult) {
+        observation?.let { archive -> runCatching {
+            val fault = result.status != PrivateFollowUpResult.Status.CANCELLED &&
+                (result.status != PrivateFollowUpResult.Status.COMPLETED || !result.returnedToParent)
+            archive.submit(ObservationRecord.fromTransaction("transactions.image",
+                observationOrigin, "image-send-$id", result.reason, fault,
+                result = when (result.status) {
+                    PrivateFollowUpResult.Status.COMPLETED -> if (result.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
+                    PrivateFollowUpResult.Status.FAILED -> ObservationResult.FAILURE
+                    PrivateFollowUpResult.Status.UNKNOWN -> ObservationResult.UNKNOWN
+                    PrivateFollowUpResult.Status.CANCELLED -> ObservationResult.CANCELLED
+                }), occurredAtNanos = System.nanoTime())
+        } }
     }
 
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
@@ -202,7 +224,18 @@ internal class ImageSendTransaction(
         val actual = if (result.returnedToParent && page == null)
             PrivateFollowUpResult(if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                 false, result.reason) else result
-        return handBack(live, page, actual)
+        val resumed = handBack(live, page, actual)
+        if (returned === resumed) observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.image", observationOrigin,
+                "image-send-$id", "DEFERRED_RETURN_RECHECK", false,
+                result = if (resumed.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN).copy(
+                eventType = "RECOVERY_RESULT", cycle = null, stage = "RETURN_PENDING",
+                attributes = mapOf("original_stage" to "RETURN_PENDING", "recovery_target" to "PARENT_RETURN",
+                    "checkpoint_state" to if (result.returnedToParent) "RETURN_PREVIOUSLY_OBSERVED" else "RETURN_UNCONFIRMED",
+                    "recovery_outcome" to if (resumed.returnedToParent) "RETURN_CONFIRMED" else "RETURN_UNCONFIRMED",
+                    "business_outcome" to resumed.status.name)), occurredAtNanos = System.nanoTime())
+        } }
+        return resumed
     }
 
     /** The image may have been sent. Retain its durable boundary and return only
@@ -236,22 +269,34 @@ internal class ImageSendTransaction(
         if (stage !in setOf(Stage.DIRECTORY, Stage.FREEDOM, Stage.SELECT, Stage.SEND) ||
             stage == Stage.SEND && (step.submitted || checkpoint != null)) return
         val page = readRoot({ active(live) }) ?: return
-        if (original(page) && nav.confirmed({ active(live) }, page, ::original).owned() != null) {
+        val originalStage = stage
+        val reason = if (original(page) && nav.confirmed({ active(live) }, page, ::original).owned() != null) {
             albumWindow = null
             baseline = null // No send was reserved; the next attempt uses the actual new tail.
             selectionRetried = false
             next(Stage.OPEN)
+            "ORIGINAL_CHAT_CONFIRMED"
         } else if (stage == Stage.FREEDOM && page.windowId == albumWindow &&
             !ImageAlbumPage.freedom(page) && ImageAlbumPage.selector(page) != null &&
             nav.confirmed({ active(live) }, page) { it.windowId == albumWindow &&
                 !ImageAlbumPage.freedom(it) && ImageAlbumPage.selector(it) != null }.owned() != null) {
             next(Stage.DIRECTORY)
+            "ALBUM_SELECTOR_CONFIRMED"
         } else if (stage == Stage.SEND && page.windowId == albumWindow &&
             ImageAlbumPage.select(page, true) != null &&
             nav.confirmed({ active(live) }, page) { it.windowId == albumWindow && ImageAlbumPage.select(it, true) != null }.owned() != null) {
             selectionRetried = true
             next(Stage.SELECT)
-        }
+            "SELECTION_CONFIRMED"
+        } else return
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.image", observationOrigin,
+                "image-send-$id", reason, false, result = ObservationResult.SUCCESS).copy(
+                eventType = "RECOVERY_RESULT", cycle = null, stage = originalStage.name,
+                attributes = mapOf("original_stage" to originalStage.name, "recovery_target" to stage.name,
+                    "checkpoint_state" to if (checkpoint == null) "NO_RESERVATION" else "RESERVATION_PRESENT",
+                    "recovery_outcome" to "STAGE_RESUMED")), occurredAtNanos = System.nanoTime())
+        } }
     }
 
     /** Called directly from the conversation worker with its actual stop condition. */
@@ -263,7 +308,7 @@ internal class ImageSendTransaction(
                 actionConsumer.retire(step)
                 sendAttempt?.let(actionConsumer::retire)
                 return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
-                    .also { returned = it }
+                    .also { reportTerminal(it); returned = it }
             }
             terminal?.let { return resumeReturn(live, it) }
             // A prior failed release or failed reservation occurred before any possible
@@ -447,7 +492,7 @@ internal class ImageSendTransaction(
             actionConsumer.retire(step)
             sendAttempt?.let(actionConsumer::retire)
             return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-                .also { returned = it }
+                .also { reportTerminal(it); returned = it }
         } finally {
             releaseRoots()
             busy.set(false)

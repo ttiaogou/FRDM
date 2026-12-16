@@ -1,5 +1,8 @@
 package com.freedom
 
+import com.freedom.observation.event.RoundOrigin
+import com.freedom.observation.event.parseRoundScope
+
 import android.app.Activity
 import android.app.Application
 import android.graphics.Rect
@@ -12,7 +15,6 @@ import java.util.concurrent.atomic.AtomicLong
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
-import com.freedom.conversation.api.DataFact
 import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
 import com.freedom.transactions.message.MessageTarget
@@ -35,17 +37,13 @@ import com.freedom.transactions.profile.createProfileVisitTransaction
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
-import com.freedom.observation.event.ObservationCycle
-import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.ui.floating.FloatingWindowService
 import com.freedom.ui.floating.FloatingRunFeedback
 import com.freedom.ui.floating.FloatingFactScope
 import com.freedom.ui.floating.SourceEventNature
 import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.ObservationNature
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
-import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.gesture.api.AndroidGestureSystem
 import com.freedom.gesture.api.GestureApi
 import java.io.File
@@ -68,7 +66,7 @@ class FreedomApplication : Application() {
     ) {
         runCatching {
             observationOwner?.submit(
-                ObservationRecord.fromFloating(event, success, reason), runtimeHandoff = true
+                ObservationRecord.fromFloating(event, success, reason)
             )
         }
     }
@@ -84,12 +82,23 @@ class FreedomApplication : Application() {
     private var dynamicBrowsing: AutoCloseable? = null
     private var nearbyBrowse: AutoCloseable? = null
 
+    private fun reportLifecycle(event: String, generation: Long? = null) {
+        runCatching {
+            observationOwner?.submit(ObservationRecord(
+                ObservationLevel.INFO, "app.lifecycle", event, ObservationResult.SUCCESS,
+                correlation = ObservationCorrelation(runId = generation?.let { "run-$it" }, generation = generation),
+                nonSensitiveContentConfirmed = true
+            ), occurredAtNanos = System.nanoTime())
+        }
+    }
+
     internal fun isRunning(): Boolean = running
 
     internal fun start() {
         if (running) return
         val generation = sessionGeneration.incrementAndGet()
         running = true
+        reportLifecycle("RUN_STARTED", generation)
         if (floatingFeedback.start(generation)) FloatingWindowService.feedbackChanged()
         nativeService?.let { service -> gestureHost?.let { attachBusinesses(service, it, generation) } }
     }
@@ -97,6 +106,7 @@ class FreedomApplication : Application() {
     internal fun stop() {
         if (!running) return
         running = false
+        reportLifecycle("RUN_STOPPED", sessionGeneration.get())
         detachBusinesses()
         if (floatingFeedback.stop(sessionGeneration.get())) FloatingWindowService.feedbackChanged()
     }
@@ -133,44 +143,13 @@ class FreedomApplication : Application() {
 
     internal fun isRunningFromFloating(): Boolean = isRunning()
 
-    private fun sourceFact(
+    private fun transactionUi(
         generation: Long, component: String, reason: String, nature: String,
-        round: String? = null, transaction: String? = null, action: String? = null,
-        business: String? = component.takeIf { it.startsWith("business.") }?.removePrefix("business.")
+        round: String? = null, transaction: String? = null, action: String? = null
     ) {
-        val classification = nature.toObservationNature()
-        val phase = when (reason) {
-            "ROUND_STARTED" -> ObservationCyclePhase.START
-            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
-            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
-            "ROUND_ABORTED" -> ObservationCyclePhase.ABORT
-            else -> ObservationCyclePhase.STEP
-        }
-        val event = if (phase != ObservationCyclePhase.STEP) reason else
-            if (classification == ObservationNature.NORMAL) "COMPONENT_FACT" else "PAGE_ISSUE"
-        val outcome = when (phase) {
-            ObservationCyclePhase.COMPLETE, ObservationCyclePhase.START -> ObservationResult.SUCCESS
-            ObservationCyclePhase.ABORT -> ObservationResult.CANCELLED
-            ObservationCyclePhase.DEFERRED -> ObservationResult.UNKNOWN
-            else -> ObservationResult.UNKNOWN
-        }
-        val cycle = round?.let { id -> business?.let { ObservationCycle(it, id, phase) } }
-        val correlation = ObservationCorrelation(runId = "run-$generation", generation = generation,
-            taskId = round, transactionId = transaction, actionId = action)
-        val record = ObservationRecord(
-            level = if (classification == ObservationNature.NORMAL) ObservationLevel.INFO else ObservationLevel.WARN,
-            component = component, eventType = event, result = outcome, reason = reason,
-            message = if (component == "app.lifecycle") "Main host lifecycle: $event" else "",
-            correlation = correlation, cycle = cycle, nonSensitiveContentConfirmed = true,
-            faultClass = ObservationFailureClass.UNKNOWN.takeIf { classification == ObservationNature.FAULT },
-            nonFaultNature = classification.takeUnless { it == ObservationNature.FAULT }
-        )
-        observationOwner?.submit(record, occurredAtNanos = System.nanoTime(), runtimeHandoff = true)
         publishFloating(FloatingFactScope(generation, round, transaction, action),
-            component, event, reason, nature.toSourceEventNature(),
-            normalEvidence = phase == ObservationCyclePhase.START || phase == ObservationCyclePhase.COMPLETE,
-            boundary = "ROUND_ENDED".takeIf { phase in setOf(ObservationCyclePhase.COMPLETE,
-                ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT) })
+            component, if (nature == "FAULT") "PAGE_ISSUE" else "COMPONENT_FACT",
+            reason, nature.toSourceEventNature())
     }
 
     // A single foreground Activity callback consumes the existing platform lifecycle facts.
@@ -189,7 +168,6 @@ class FreedomApplication : Application() {
     internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)
 
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val observation = observationOwner
         OcrManager.shared(
             this,
             uiSink = { event ->
@@ -199,14 +177,7 @@ class FreedomApplication : Application() {
                     normalEvidence = event.result in setOf("SUCCESS", "EMPTY", "EMPTY_RESULT") &&
                         event.code.startsWith("OCR_CLIENT_REQUEST_"))
             },
-            diagnosticSink = observation?.let { source ->
-                { event ->
-                    val occurredAt = System.nanoTime()
-                    ocrObservationRecords(event).forEach { record ->
-                        source.submit(record, occurredAtNanos = occurredAt, runtimeHandoff = true)
-                    }
-                }
-            }
+            observation = observationOwner
         )
     }
 
@@ -214,7 +185,6 @@ class FreedomApplication : Application() {
     internal val aiModel: AiConfiguration get() = aiOwner
 
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val source = observationOwner
         AiModelSystem.forProcess(
             this,
             uiSink = { fact ->
@@ -224,67 +194,25 @@ class FreedomApplication : Application() {
                     fact.code, fact.nature.toSourceEventNature(),
                     normalEvidence = fact.normalProgressEvidence)
             },
-            observation = source?.let { archive ->
-                { fact ->
-                    val origin = parseRoundScope(fact.diagnosticScope)
-                    val record = ObservationRecord.fromAi(
-                        code = fact.code, provider = fact.provider?.name, attempt = fact.attempt,
-                        elapsedMs = fact.attributes["elapsedMs"],
-                        correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                        nature = fact.nature.toObservationNature(),
-                        transportStage = fact.transportStage
-                    ).withRoundOrigin(origin)
-                    ObservationRecord.groupedObservationFields(record,
-                        fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
-                        .forEach { archive.submit(it, runtimeHandoff = true) }
-                }
-            }
+            observation = observationOwner
         )
     }
 
     /** Process-owned conversation storage. Observation consumes facts only. */
     private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        ConversationData.forProcess(this, observationOwner?.let { source ->
-            { fact: DataFact ->
-                source.submit(
-                    ObservationRecord.fromStorage(
-                        kind = fact.kind.name,
-                        correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
-                        faultConfirmed = fact.faultConfirmed
-                    ), runtimeHandoff = true
-                )
-                Unit
-            }
-        })
+        ConversationData.forProcess(this, observationOwner)
     }
 
     private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val source = observationOwner
         TextInput(
-            onStarted = source?.let { observation ->
-                { scope: String, requestId: String, expectedLength: Int ->
-                    val origin = parseRoundScope(scope)
-                    observation.submit(
-                        ObservationRecord.fromInput(requestId, expectedLength, 0, 0, false, started = true)
-                            .withRoundOrigin(origin),
-                        runtimeHandoff = true
-                    )
-                    Unit
-                }
-            },
-            onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
+            onSegmentConfirmed = { scope, requestId, _, _, _ ->
                 val origin = parseRoundScope(scope)
                 runCatching {
                     publishFloating(origin?.scope?.copy(requestId = requestId),
                         "input.execution", "INPUT_SEGMENT_CONFIRMED", null, SourceEventNature.NORMAL, normalEvidence = true)
                 }
-                source?.submit(
-                    ObservationRecord.fromInput(requestId, expectedLength, confirmedLength, attempted, false)
-                        .withRoundOrigin(origin),
-                    runtimeHandoff = true
-                )
             },
-            onResult = result@{ scope, requestId, expectedLength, result ->
+            onResult = { scope, requestId, _, result ->
                 val origin = parseRoundScope(scope)
                 runCatching {
                     publishFloating(origin?.scope?.copy(requestId = requestId),
@@ -292,15 +220,7 @@ class FreedomApplication : Application() {
                         result.nature.toSourceEventNature(),
                         normalEvidence = result.status == InputStatus.COMPLETE)
                 }
-                val observation = source ?: return@result
-                val occurredAt = System.nanoTime()
-                val record = ObservationRecord.fromInput(requestId, expectedLength, result.confirmedUtf16Length,
-                    result.attemptedSegments, result.lastWriteUnverified, result.status.name,
-                    nature = result.nature.toObservationNature()).withRoundOrigin(origin)
-                observation.submit(
-                    record, occurredAtNanos = occurredAt, runtimeHandoff = true
-                )
-            })
+            }, observation = observationOwner)
     }
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
@@ -315,112 +235,26 @@ class FreedomApplication : Application() {
                 publishFloating(scope, "message.transaction", fact.outcome?.name ?: "FRAME_EVIDENCE",
                     fact.reason, SourceEventNature.NORMAL, normalEvidence = true)
             },
-            observe = observationOwner?.let { source ->
-                { fact ->
-                    val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
-                    source.submit(
-                        ObservationRecord.fromMessage(
-                            outcome = fact.outcome?.name, reason = fact.reason,
-                            correlation = ObservationCorrelation(
-                                runId = "run-" + fact.generation, generation = fact.generation, taskId = fact.taskDigest,
-                                transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-" + it },
-                                windowIdentity = fact.windowId?.let { "window-" + it }
-                            ),
-                            framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
-                            receiptSample = fact.receiptSample, rowIndex = fact.rowIndex,
-                            normalProgressEvidence = fact.normalProgressEvidence
-                        ).withRoundOrigin(origin).let { record ->
-                            val nature = fact.nature?.toObservationNature()
-                            val wait = if (fact.waitId == null || fact.waitStarted == null) emptyMap() else
-                                if (fact.waitStarted == true) mapOf("wait_phase" to "STARTED", "wait_object" to "AI_GENERATION",
-                                    "wait_reason" to fact.reason)
-                                else mapOf("wait_phase" to "ENDED", "wait_end_reason" to (fact.waitOutcome ?: fact.reason))
-                            record.copy(correlation = record.correlation.copy(requestId = fact.waitId),
-                                attributes = record.attributes + wait,
-                                faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT },
-                                nonFaultNature = nature?.takeUnless { it == ObservationNature.FAULT } ?: record.nonFaultNature)
-                        }, occurredAtNanos = System.nanoTime(), runtimeHandoff = true
-                    )
-                    Unit
-                }
-            },
-            observeAction = { fact -> actionFact(generation, business, round, fact) },
+            observation = observationOwner,
+            observeAction = { fact -> actionUi(generation, round, fact) },
             diagnosticRoundScope = "direct/$business/$generation/$round"
         )
 
-    private fun actionFact(generation: Long, business: String, round: String?, fact: TransactionAction.Fact) {
-        val task = round ?: fact.origin
-        val transaction = fact.origin
-        val type = fact.eventType
-        val nature = if (fact.faultConfirmed) ObservationNature.FAULT else
-            if (fact.status == GestureStatus.UNKNOWN || fact.status == GestureStatus.FAILED)
-                ObservationNature.ANOMALY else ObservationNature.NORMAL
-        val attributes = buildMap {
-            put("gesture_description", fact.description)
-            fact.status?.let { put("gesture_status", it.name) }
-            when (type) {
-                "ACTION_REQUESTED" -> {
-                    put("wait_phase", "STARTED"); put("wait_object", "GESTURE_RESULT")
-                    put("wait_reason", "ACTION_RESERVED")
-                }
-                "ACTION_RECEIPT_WAIT_STARTED" -> {
-                    put("wait_phase", "CHANGED"); put("wait_stage", "PLATFORM_CALLBACK_WAIT")
-                }
-                "WAIT_STARTED" -> {
-                    put("wait_phase", "STARTED"); put("wait_object", "ACTION_RECEIPT")
-                    put("wait_reason", fact.reason ?: "AWAIT_ACTION_RECEIPT")
-                }
-                "WAIT_ENDED", "ACTION_RESULT" -> {
-                    put("wait_phase", "ENDED")
-                    put("wait_end_reason", fact.reason ?: fact.status?.name ?: "UNKNOWN")
-                }
-                "ACTION_SUBMISSION" -> if (fact.reason == "ENGINE_REJECTED") {
-                    put("wait_phase", "ENDED"); put("wait_end_reason", "ENGINE_REJECTED")
-                }
-                "ACTION_CHANNEL_RELEASED" -> put("fault_boundary", "ACTION_ENDED")
-            }
-            if ("wait_phase" in this) fact.waitLimitMs?.let { put("wait_limit_ms", it.toString()) }
-            fact.segment?.let {
-                put("gesture_segment_index", it.index.toString())
-                put("gesture_segment_elapsed_ms", "ms" + it.elapsedMs)
-                put("gesture_segment_duration_ms", it.segmentDurationMs.toString())
-                put("gesture_plan_duration_ms", it.plannedDurationMs.toString())
-                it.pointerReleaseReason?.let { reason -> put("gesture_release_reason", reason) }
-                it.generatedStart?.let { point -> put("gesture_start", "${point.first},${point.second}") }
-                it.generatedEnd?.let { point -> put("gesture_end", "${point.first},${point.second}") }
-            }
-        }
-        val record = ObservationRecord(
-            level = if (nature == ObservationNature.NORMAL) ObservationLevel.INFO else ObservationLevel.WARN,
-            component = "transactions.action", eventType = type,
-            result = when (fact.status) {
-                GestureStatus.COMPLETED -> ObservationResult.SUCCESS
-                GestureStatus.CANCELLED -> ObservationResult.CANCELLED
-                GestureStatus.FAILED -> ObservationResult.FAILURE
-                else -> ObservationResult.UNKNOWN
-            },
-            reason = fact.reason, correlation = ObservationCorrelation(runId = "run-$generation",
-                generation = generation, taskId = task, transactionId = transaction,
-                actionId = fact.actionId, requestId = if (type.startsWith("WAIT_")) "wait-${fact.actionId}" else null,
-                windowIdentity = "window-${fact.windowId}"),
-            attributes = attributes, nonSensitiveContentConfirmed = true,
-            cycle = task?.let { ObservationCycle(business, it, ObservationCyclePhase.STEP) },
-            faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
-            nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }
-        )
-        observationOwner?.submit(record, occurredAtNanos = fact.occurredAtNanos, runtimeHandoff = true)
-        publishFloating(FloatingFactScope(generation, task, transaction, fact.actionId),
-            "transactions.action", type, fact.reason, nature.name.toSourceEventNature(),
-            normalEvidence = type == "ACTION_RESULT" && fact.status == GestureStatus.COMPLETED,
-            boundary = "ACTION_ENDED".takeIf { type == "ACTION_CHANNEL_RELEASED" })
+    private fun actionUi(generation: Long, round: String?, fact: TransactionAction.Fact) {
+        publishFloating(FloatingFactScope(generation, round ?: fact.origin, fact.origin, fact.actionId),
+            "transactions.action", fact.eventType, fact.reason,
+            if (fact.faultConfirmed) SourceEventNature.FAULT else SourceEventNature.NORMAL,
+            normalEvidence = fact.eventType == "ACTION_RESULT" && fact.status == GestureStatus.COMPLETED,
+            boundary = "ACTION_ENDED".takeIf { fact.eventType == "ACTION_CHANNEL_RELEASED" })
     }
 
     private fun detailTransaction(service: FreedomAccessibilityService, generation: Long, gesture: GestureApi, business: String, round: String,
         source: (AccessibilityNodeInfo) -> Boolean, locate: (AccessibilityNodeInfo) -> List<Rect>?): DynamicDetailTransaction =
         createDynamicDetailTransaction(service, gesture, ocrOwner, source, locate,
-            observe = { fact -> sourceFact(generation, "transactions.dynamic", fact.reason, fact.nature,
-                round, fact.transactionId, fact.actionId, business) },
-            observeAction = { fact -> actionFact(generation, business, round, fact) },
+            observation = observationOwner, observationOrigin = RoundOrigin(business, generation, round, null),
+            observe = { fact -> transactionUi(generation, "transactions.dynamic", fact.reason, fact.nature,
+                round, fact.transactionId, fact.actionId) },
+            observeAction = { fact -> actionUi(generation, round, fact) },
             diagnosticRoundScope = "direct/$business/$generation/$round")
 
     /** Factories bind concrete tools and this actual user session, never a business controller. */
@@ -435,33 +269,40 @@ class FreedomApplication : Application() {
         return createConversationTransaction(service, gesture, entry, request,
             { target -> messageTransaction(service, generation, gesture, target, business, round) }, followUps,
             createDetail = { source, locate -> detailTransaction(service, generation, gesture, business, round, source, locate) },
-            observe = { fact -> sourceFact(generation, "transactions.conversation", fact.reason,
-                fact.nature, round, fact.transactionId, business = business) },
-            observeProfile = { fact -> sourceFact(generation, "transactions.profile", fact.reason,
-                fact.nature, round, fact.transactionId, business = business) },
-            observeAction = { fact -> actionFact(generation, business, round, fact) })
+            observation = observationOwner, observationOrigin = RoundOrigin(business, generation, round, null),
+            observe = { fact -> transactionUi(generation, "transactions.conversation", fact.reason,
+                fact.nature, round, fact.transactionId) },
+            observeProfile = { fact -> transactionUi(generation, "transactions.profile", fact.reason,
+                fact.nature, round, fact.transactionId) },
+            observeAction = { fact -> actionUi(generation, round, fact) })
     }
 
     private fun attachBusinesses(service: FreedomAccessibilityService, gesture: GestureApi, generation: Long) {
         if (!running || gestureHost !== gesture || FreedomAccessibilityService.connected !== service) return
         val live = { running && sessionGeneration.get() == generation && gestureHost === gesture &&
             FreedomAccessibilityService.connected === service }
-        fun observer(component: String): (String, String, String?) -> Unit = { reason, nature, round ->
-            sourceFact(generation, component, reason, nature, round)
+        fun businessUi(component: String): (String, String, String?) -> Unit = { reason, nature, round ->
+            val boundary = reason in setOf("ROUND_COMPLETE", "ROUND_DEFERRED", "ROUND_ABORTED")
+            val event = if (boundary || reason == "ROUND_STARTED") reason
+                else if (nature == "NORMAL") "COMPONENT_FACT" else "PAGE_ISSUE"
+            publishFloating(FloatingFactScope(generation, round), component, event, reason,
+                nature.toSourceEventNature(),
+                normalEvidence = reason == "ROUND_STARTED" || reason == "ROUND_COMPLETE",
+                boundary = "ROUND_ENDED".takeIf { boundary })
         }
-        fun actions(business: String): (TransactionAction.Fact) -> Unit = { fact ->
-            actionFact(generation, business, null, fact)
+        val actions: (TransactionAction.Fact) -> Unit = { fact ->
+            actionUi(generation, null, fact)
         }
         try {
             privateMessages = createPrivateMessagesBusiness(service, service::registerEvent, gesture, conversationData,
                 { round, entry, request -> conversationTransaction(service, generation, gesture, "private-messages", round, entry, request, true) },
-                live, observer("business.private-messages"), actions("private-messages"))
+                live, generation, observationOwner, businessUi("business.private-messages"), actions)
             receivedGreetings = createReceivedGreetingsBusiness(service, service::registerEvent, gesture, conversationData,
                 GreetingConfiguration(this),
                 { round, entry, request -> conversationTransaction(service, generation, gesture, "received-greetings", round, entry, request) },
-                live, observer("business.received-greetings"), actions("received-greetings"))
+                live, generation, observationOwner, businessUi("business.received-greetings"), actions)
             dynamicBrowsing = createDynamicBrowsingBusiness(service, service::registerEvent, gesture, ocrOwner, live,
-                observer("business.dynamic-browsing"), actions("dynamic-browsing"),
+                generation, observationOwner, businessUi("business.dynamic-browsing"), actions,
                 createDetail = { round, source, locate ->
                     detailTransaction(service, generation, gesture, "dynamic-browsing", round, source, locate)
                 })
@@ -469,13 +310,22 @@ class FreedomApplication : Application() {
                 { round, source, locate ->
                     createProfileVisitTransaction(service, gesture, source, locate,
                         createDetail = { from, regions -> detailTransaction(service, generation, gesture, "nearby-browse", round, from, regions) },
-                        observe = { fact -> sourceFact(generation, "transactions.profile", fact.reason,
-                            fact.nature, round, fact.transactionId, business = "nearby-browse") },
-                        observeAction = { fact -> actionFact(generation, "nearby-browse", round, fact) })
-                }, live, observer("business.nearby-browse"), actions("nearby-browse"))
+                        observation = observationOwner, observationOrigin = RoundOrigin("nearby-browse", generation, round, null),
+                        observe = { fact -> transactionUi(generation, "transactions.profile", fact.reason,
+                            fact.nature, round, fact.transactionId) },
+                        observeAction = { fact -> actionUi(generation, round, fact) })
+                }, live, generation, observationOwner, businessUi("business.nearby-browse"), actions)
         } catch (_: RuntimeException) {
+            runCatching {
+                observationOwner?.submit(ObservationRecord(
+                    ObservationLevel.WARN, "app.lifecycle", "PAGE_ISSUE", ObservationResult.UNKNOWN,
+                    reason = "BUSINESS_ATTACH_FAILED", message = "Main host lifecycle: PAGE_ISSUE",
+                    correlation = ObservationCorrelation(runId = "run-$generation", generation = generation),
+                    nonSensitiveContentConfirmed = true, faultClass = ObservationFailureClass.UNKNOWN
+                ), occurredAtNanos = System.nanoTime())
+            }
             stop()
-            sourceFact(generation, "app.lifecycle", "BUSINESS_ATTACH_FAILED", "FAULT")
+            transactionUi(generation, "app.lifecycle", "BUSINESS_ATTACH_FAILED", "FAULT")
         }
     }
 
@@ -489,9 +339,13 @@ class FreedomApplication : Application() {
         if (nativeService === service) return
         val old = gestureHost
         gestureHost = null
+        observationOwner?.bindNativeService(null)
         detachBusinesses()
         old?.close()
         nativeService = service
+        observationOwner?.bindNativeService(service)
+        reportLifecycle(if (service == null) "SERVICE_DISCONNECTED" else "SERVICE_CONNECTED",
+            sessionGeneration.get().takeIf { running })
         if (service != null) {
             val engine = AndroidGestureSystem.create(service)
             gestureHost = engine
@@ -502,116 +356,7 @@ class FreedomApplication : Application() {
     }
 }
 
-private fun String.toSourceEventNature(): SourceEventNature = when (this) {
-    "NORMAL" -> SourceEventNature.NORMAL
-    "UNKNOWN" -> SourceEventNature.UNKNOWN
-    "ANOMALY" -> SourceEventNature.ANOMALY
-    "FAULT" -> SourceEventNature.FAULT
-    else -> SourceEventNature.UNKNOWN
-}
+private fun String.toSourceEventNature(): SourceEventNature =
+    if (this == "FAULT") SourceEventNature.FAULT else SourceEventNature.NORMAL
 
-private fun String.toObservationNature(): com.freedom.observation.event.ObservationNature = when (this) {
-    "NORMAL" -> com.freedom.observation.event.ObservationNature.NORMAL
-    "UNKNOWN" -> com.freedom.observation.event.ObservationNature.UNKNOWN
-    "ANOMALY" -> com.freedom.observation.event.ObservationNature.ANOMALY
-    "FAULT" -> com.freedom.observation.event.ObservationNature.FAULT
-    else -> com.freedom.observation.event.ObservationNature.UNKNOWN
-}
-
-internal data class RoundOrigin(
-    val businessId: String,
-    val generation: Long,
-    val taskId: String?,
-    val transactionId: String?
-) {
-    val scope get() = FloatingFactScope(generation, taskId, transactionId)
-    val correlation get() = ObservationCorrelation(runId = "run-$generation", generation = generation,
-        taskId = taskId, transactionId = transactionId)
-    val cycle get() = taskId?.let { ObservationCycle(businessId, it, ObservationCyclePhase.STEP) }
-}
-
-internal fun ObservationRecord.withRoundOrigin(origin: RoundOrigin?): ObservationRecord =
-    if (origin == null) this
-    else if (origin.cycle != null) inRound(origin.correlation, origin.cycle)
-    else if (correlation.generation?.let { it != origin.generation } == true ||
-        correlation.transactionId?.let { it != origin.transactionId } == true) this
-    else copy(correlation = correlation.copy(runId = origin.correlation.runId,
-        generation = origin.generation, transactionId = origin.transactionId))
-
-/** Parse the original producer identity once, without a lookup of the currently running task. */
-internal fun parseRoundScope(
-    token: String?, expectedGeneration: Long? = null, expectedTransaction: String? = null
-): RoundOrigin? {
-    val parts = token?.split('/') ?: return null
-    if (parts.size == 5 && parts[0] == "direct") {
-        val business = parts[1].takeIf { it in setOf("private-messages", "received-greetings", "dynamic-browsing", "nearby-browse") } ?: return null
-        val generation = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        val round = parts[3].takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,96}")) } ?: return null
-        val transaction = parts[4].takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,96}")) } ?: return null
-        if (expectedGeneration != null && expectedGeneration != generation ||
-            expectedTransaction != null && expectedTransaction != transaction) return null
-        return RoundOrigin(business, generation, round, transaction)
-    }
-    if (parts.size == 3 && parts[0] == "transaction") {
-        val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        val transaction = parts[2].takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: return null
-        if (expectedGeneration != null && expectedGeneration != generation ||
-            expectedTransaction != null && expectedTransaction != transaction) return null
-        return RoundOrigin("transaction", generation, null, transaction)
-    }
-    if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
-        !parts[2].matches(Regex("[a-f0-9]{64}"))) return null
-    val leaf = parts.getOrNull(3)
-    if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
-            (expectedTransaction != null && expectedTransaction != leaf))) return null
-    val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-    if (expectedGeneration != null && expectedGeneration != generation) return null
-    return RoundOrigin(parts[0], generation, parts[2], leaf ?: expectedTransaction)
-}
-
-private fun ocrMessageOrigin(event: OcrDiagnosticEvent): ObservationCorrelation? {
-    // Connection/configuration and page identities are platform facts, not user run generations.
-    val parts = event.correlationId?.split('-') ?: return null
-    if (parts.size != 5 || parts[0] != "message") return null
-    val connection = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-    val configuration = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-    val page = parts[3].toLongOrNull()?.takeIf { it > 0 } ?: return null
-    val row = parts[4].toIntOrNull()?.takeIf { it >= 0 } ?: return null
-    val origin = parseRoundScope(event.diagnosticScope)
-    return ObservationCorrelation(runId = origin?.correlation?.runId, generation = origin?.generation,
-        taskId = origin?.taskId, transactionId = origin?.transactionId, pageIdentity = "page-$page",
-        traceId = "message-$connection-$configuration-$page-$row")
-}
-
-internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> {
-    val messageOrigin = ocrMessageOrigin(event)
-    val roundOrigin = parseRoundScope(event.diagnosticScope, messageOrigin?.generation)
-    return ocrObservationRecords(event, roundOrigin, messageOrigin)
-}
-
-internal fun ocrObservationRecords(
-    event: OcrDiagnosticEvent,
-    roundOrigin: RoundOrigin?,
-    messageOrigin: ObservationCorrelation?
-): List<ObservationRecord> = ObservationRecord.fromOcr(
-        code = event.code,
-        requestId = event.requestId,
-        attempt = event.attempt,
-        phase = event.phase,
-        sourceResult = event.result,
-        failureKind = event.failureKind?.name,
-        elapsedMs = event.elapsedMs,
-        correlationId = event.correlationId,
-        sourceLevel = event.level,
-        receivedRecords = event.receivedRecords,
-        droppedRecords = event.droppedRecords,
-        pluginRequestOffsetMs = event.pluginRequestOffsetMs,
-        hostFacts = event.hostFacts,
-        diagnosticScoped = event.diagnosticScope != null,
-        messageOrigin = messageOrigin,
-        roundCorrelation = roundOrigin?.correlation,
-        roundCycle = roundOrigin?.cycle,
-        nature = event.nature.toObservationNature(),
-        waitLimitMs = event.waitLimitMs,
-        performanceFields = event.performanceFields,
-    )
+private val RoundOrigin.scope get() = FloatingFactScope(generation, taskId, transactionId)

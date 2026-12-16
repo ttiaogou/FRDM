@@ -112,7 +112,7 @@ internal class InputExecution(
             ): InputResult {
                 val nature = when {
                     explicitFault -> InputFactNature.FAULT
-                    status == InputStatus.PARTIAL || status == InputStatus.CONTENT_CONFLICT -> InputFactNature.ANOMALY
+                    status == InputStatus.PARTIAL || status == InputStatus.CONTENT_CONFLICT && unverified -> InputFactNature.FAULT
                     else -> InputFactNature.NORMAL
                 }
                 return InputResult(status, confirmed, attempted, unverified, nature)

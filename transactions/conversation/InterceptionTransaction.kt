@@ -1,5 +1,8 @@
 package com.freedom.transactions.conversation
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -16,11 +19,14 @@ internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
+    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+    private val observation: Observation? = null,
+    private val observationOrigin: RoundOrigin? = null
 ) : PrivateFollowUpTransaction {
     private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observeAction = observeAction)
-    private val nav = Navigation(service, actionConsumer)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val nav = Navigation(service, actionConsumer, observation = observation,
+        observationOrigin = { observationOrigin?.copy(transactionId = actionOrigin) })
     private val busy = AtomicBoolean()
     private enum class Stage { OPEN, CONTROL, ENABLE, DISMISS, BACK, DONE }
     @Volatile private var stage = Stage.OPEN
@@ -104,8 +110,24 @@ internal class InterceptionTransaction(
             return pending("RETURN_PENDING")
         terminal = null
         actionConsumer.retire(step)
+        reportTerminal(result)
         returned = result
         return result
+    }
+
+    private fun reportTerminal(result: PrivateFollowUpResult) {
+        observation?.let { archive -> runCatching {
+            val fault = result.status != PrivateFollowUpResult.Status.CANCELLED &&
+                (result.status != PrivateFollowUpResult.Status.COMPLETED || !result.returnedToParent)
+            archive.submit(ObservationRecord.fromTransaction("transactions.interception",
+                observationOrigin, actionOrigin, result.reason, fault,
+                result = when (result.status) {
+                    PrivateFollowUpResult.Status.COMPLETED -> if (result.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
+                    PrivateFollowUpResult.Status.FAILED -> ObservationResult.FAILURE
+                    PrivateFollowUpResult.Status.UNKNOWN -> ObservationResult.UNKNOWN
+                    PrivateFollowUpResult.Status.CANCELLED -> ObservationResult.CANCELLED
+                }), occurredAtNanos = System.nanoTime())
+        } }
     }
 
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
@@ -121,7 +143,18 @@ internal class InterceptionTransaction(
         val actual = if (result.returnedToParent && page == null)
             PrivateFollowUpResult(if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                 false, result.reason) else result
-        return handBack(live, page, actual)
+        val resumed = handBack(live, page, actual)
+        if (returned === resumed) observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.interception", observationOrigin,
+                actionOrigin, "DEFERRED_RETURN_RECHECK", false,
+                result = if (resumed.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN).copy(
+                eventType = "RECOVERY_RESULT", cycle = null, stage = "RETURN_PENDING",
+                attributes = mapOf("original_stage" to "RETURN_PENDING", "recovery_target" to "PARENT_RETURN",
+                    "checkpoint_state" to if (result.returnedToParent) "RETURN_PREVIOUSLY_OBSERVED" else "RETURN_UNCONFIRMED",
+                    "recovery_outcome" to if (resumed.returnedToParent) "RETURN_CONFIRMED" else "RETURN_UNCONFIRMED",
+                    "business_outcome" to resumed.status.name)), occurredAtNanos = System.nanoTime())
+        } }
+        return resumed
     }
 
     /** Direct worker entry; the terminal result is consumed only after actual drain. */
@@ -132,7 +165,7 @@ internal class InterceptionTransaction(
             if (!active(live)) {
                 actionConsumer.retire(step)
                 return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
-                    .also { returned = it }
+                    .also { reportTerminal(it); returned = it }
             }
             terminal?.let { return resumeReturn(live, it) }
             // Reconcile only an observed original chat or a proven local component.
@@ -221,7 +254,7 @@ internal class InterceptionTransaction(
             Thread.currentThread().interrupt()
             actionConsumer.retire(step)
             return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-                .also { returned = it }
+                .also { reportTerminal(it); returned = it }
         } finally {
             releaseRoots()
             busy.set(false)

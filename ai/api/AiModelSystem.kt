@@ -1,5 +1,8 @@
 package com.freedom.ai.api
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.content.Context
 import com.freedom.ai.config.*
 import com.freedom.ai.generation.*
@@ -24,9 +27,9 @@ class AiModelSystem internal constructor(
     private val delay: (Long) -> Unit,
     private val now: () -> Long,
     private val uiSink: ((AiFact) -> Unit)?,
-    private val observation: ((AiFact) -> Unit)?
+    private val observation: Observation?
 ) : AiReplyGenerator, AiConfiguration {
-    private constructor(context: Context, uiSink: ((AiFact) -> Unit)?, observation: ((AiFact) -> Unit)?) :
+    private constructor(context: Context, uiSink: ((AiFact) -> Unit)?, observation: Observation?) :
         this(AiSettingsStore(context.applicationContext), AiHttp(), { Thread.sleep(it) },
             System::currentTimeMillis, uiSink, observation)
 
@@ -45,7 +48,7 @@ class AiModelSystem internal constructor(
             "REPLY", "LOCAL_FALLBACK", "DO_NOT_REPLY", "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
             "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ"
         )
-        private val AI_ANOMALY_FACTS = setOf(
+        private val AI_FAILURE_FACTS = setOf(
             "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429", "HTTP_5XX", "HTTP_OTHER",
             "TIMEOUT", "TRANSPORT", "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL"
         )
@@ -54,7 +57,7 @@ class AiModelSystem internal constructor(
         fun forProcess(
             context: Context,
             uiSink: ((AiFact) -> Unit)? = null,
-            observation: ((AiFact) -> Unit)? = null
+            observation: Observation? = null
         ): AiModelSystem =
             processOwner ?: AiModelSystem(context, uiSink, observation).also { processOwner = it }
     }
@@ -110,14 +113,37 @@ class AiModelSystem internal constructor(
 
     private fun publish(fact: AiFact) {
         runCatching { uiSink?.invoke(fact) }
-        runCatching { observation?.invoke(fact) }
+        observation?.let { archive -> runCatching {
+            val record = ObservationRecord.fromAi(
+                code = fact.code, provider = fact.provider?.name, attempt = fact.attempt,
+                elapsedMs = fact.attributes["elapsedMs"],
+                correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
+                nature = if (fact.nature == AiFactNature.FAULT) ObservationNature.FAULT else ObservationNature.NORMAL,
+                transportStage = fact.transportStage
+            ).withRoundOrigin(parseRoundScope(fact.diagnosticScope))
+            ObservationRecord.groupedObservationFields(record,
+                fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
+                .forEach { archive.submit(it) }
+        } }
     }
 
     override fun generate(request: AiRequest): AiResult {
         val messages = request.messages
 
+        fun earlyFailure(result: AiResult.Failure): AiResult.Failure {
+            observation?.let { archive -> runCatching {
+                val record = ObservationRecord.fromAi(
+                    code = result.code.name, provider = null, attempt = 0, elapsedMs = null,
+                    correlation = ObservationCorrelation(taskId = digest(request.taskId), actionId = digest(request.requestId)),
+                    nature = ObservationNature.NORMAL, transportStage = false
+                ).withRoundOrigin(parseRoundScope(runCatching { request.diagnosticScope?.invoke() }.getOrNull()))
+                archive.submit(record)
+            } }
+            return result
+        }
+
         fun active() = !Thread.currentThread().isInterrupted && runCatching(request.isCurrent).getOrDefault(false)
-        if (!active()) return AiResult.Failure(AiError.CANCELLED)
+        if (!active()) return earlyFailure(AiResult.Failure(AiError.CANCELLED))
         if (request.requestId.isBlank() ||
             request.requestId.length > 256 ||
             request.taskId.isBlank() ||
@@ -127,11 +153,11 @@ class AiModelSystem internal constructor(
             request.replyTargetIndices.isEmpty() ||
             request.replyTargetIndices.any { messages.getOrNull(it)?.role != AiRole.USER }
         )
-            return AiResult.Failure(AiError.INVALID_CONTEXT)
+            return earlyFailure(AiResult.Failure(AiError.INVALID_CONTEXT))
         val validated = messages.map { message ->
-            val text = AiProtocol.safeText(message.text) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
+            val text = AiProtocol.safeText(message.text) ?: return earlyFailure(AiResult.Failure(AiError.INVALID_CONTEXT))
             val preceding = message.precedingText?.let {
-                AiProtocol.safeText(it) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
+                AiProtocol.safeText(it) ?: return earlyFailure(AiResult.Failure(AiError.INVALID_CONTEXT))
             }
             AiMessage(message.role, text, preceding)
         }
@@ -142,8 +168,8 @@ class AiModelSystem internal constructor(
                 adjacent != preceding && AiProtocol.blockedContextRow(message.text, adjacent)
         }
         val blockedTargets = request.replyTargetIndices.filterTo(HashSet()) { blocked[it] }
-        if (blockedTargets.isNotEmpty()) return AiResult.Failure(AiError.SAFETY_BLOCKED,
-            blockedTargetIndices = blockedTargets)
+        if (blockedTargets.isNotEmpty()) return earlyFailure(AiResult.Failure(AiError.SAFETY_BLOCKED,
+            blockedTargetIndices = blockedTargets))
         // Historical risks are omitted locally; never block a safe current message merely
         // because an unrelated historical row contains a credential or unsafe request.
         val safeIndices = validated.indices.filterNot { blocked[it] }
@@ -165,7 +191,7 @@ class AiModelSystem internal constructor(
             }
             return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED)
         }
-        if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
+        if (!ready(snapshot)) return earlyFailure(AiResult.Failure(AiError.NOT_CONFIGURED))
 
         var cancellationSource: String? = null
         fun validity(): AiError? {
@@ -197,8 +223,8 @@ class AiModelSystem internal constructor(
                     val nature = when {
                         code == AiError.CONFIG_STORAGE_FAILED.name -> AiFactNature.FAULT
                         transportStage || code in AI_NORMAL_FACTS -> AiFactNature.NORMAL
-                        code in AI_ANOMALY_FACTS -> AiFactNature.ANOMALY
-                        else -> AiFactNature.UNKNOWN
+                        code in AI_FAILURE_FACTS -> AiFactNature.FAULT
+                        else -> AiFactNature.NORMAL
                     }
                     publish(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes,
                         diagnosticScope,

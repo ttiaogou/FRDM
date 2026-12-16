@@ -18,6 +18,7 @@ android {
     }
 }
 dependencies {
+    implementation(project(":observation"))
     implementation(project(":gesture"))
     implementation(project(":input"))
     implementation(project(":message"))

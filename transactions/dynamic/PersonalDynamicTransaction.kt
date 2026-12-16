@@ -1,5 +1,8 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -120,14 +123,16 @@ internal class PersonalDynamicTransaction(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     navigationPause: (Long) -> Unit = { Thread.sleep(it) },
+    private val observation: Observation? = null,
+    private val observationOrigin: RoundOrigin? = null,
     private val observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) {
     private val id = "personal-dynamic-" + UUID.randomUUID()
     private val busy = AtomicBoolean(false)
     private var completed: ProfileVisitTransaction.VisitResult? = null
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction)
-    private val nav = Navigation(service, actionConsumer, navigationPause)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val nav = Navigation(service, actionConsumer, navigationPause, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
     private val entry = ActionStep()
     private val back = ActionStep()
     private val time = ListActiveTime()
@@ -165,6 +170,10 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun report(reason: String, nature: String) {
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
+                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+        } }
         observe?.let { sink -> runCatching { sink(ProfileVisitTransaction.Fact(id, reason, nature)) } }
     }
 
@@ -213,6 +222,10 @@ internal class PersonalDynamicTransaction(
         actionConsumer.retire(entry)
         actionConsumer.retire(back)
         scroll?.let(actionConsumer::retire)
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
+                "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
+        } }
         return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "STOPPED")
             .also { completed = it }
     }
@@ -270,7 +283,7 @@ internal class PersonalDynamicTransaction(
                 val status = entry.status ?: GestureStatus.UNKNOWN
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
                 report("PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS",
-                    if (status == GestureStatus.COMPLETED) "FAULT" else "ANOMALY")
+                    if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                 ending = true
                 finish(live, arrived)
                 return
@@ -291,9 +304,17 @@ internal class PersonalDynamicTransaction(
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
                     val returned = nav.confirmed({ active(live) }, page, ::parentMatches).owned() ?: return
-                    if (nativeActive(returned) && actionConsumer.isDrained() && active(live))
+                    if (nativeActive(returned) && actionConsumer.isDrained() && active(live)) {
+                        observation?.let { archive -> runCatching {
+                            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
+                                "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
+                                .copy(attributes = mapOf("visit_status" to "FAILED",
+                                    "visit_reason" to "PERSONAL_DYNAMIC_UNEXPECTED_PARENT")),
+                                occurredAtNanos = System.nanoTime())
+                        } }
                         completed = ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
                             "PERSONAL_DYNAMIC_UNEXPECTED_PARENT")
+                    }
                 }
                 return
             }
@@ -368,7 +389,15 @@ internal class PersonalDynamicTransaction(
         if (page == null) return
         val reason = failureReason
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
-        if (nativeActive(page) && actionConsumer.isDrained() && active(live))
+        if (nativeActive(page) && actionConsumer.isDrained() && active(live)) {
+            observation?.let { archive -> runCatching {
+                archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
+                    "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
+                    .copy(attributes = mapOf("visit_status" to status.name) +
+                        (reason?.let { mapOf("visit_reason" to it) } ?: emptyMap())),
+                    occurredAtNanos = System.nanoTime())
+            } }
             completed = ProfileVisitTransaction.VisitResult(status, true, reason)
+        }
     }
 }

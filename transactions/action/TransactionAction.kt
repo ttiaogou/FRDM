@@ -1,5 +1,8 @@
 package com.freedom.transactions.action
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -82,7 +85,9 @@ class TransactionAction(
     private val observeWait: ((WaitFact) -> Unit)? = null,
     private val origin: () -> String? = { null },
     private val observeAction: ((Fact) -> Unit)? = null,
-    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
+    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val observation: Observation? = null,
+    private val observationOrigin: RoundOrigin? = null
 ) {
     /** Read-only evidence of this exact request. Origin is captured before submission. */
     data class Fact(
@@ -98,6 +103,69 @@ class TransactionAction(
         val segment: GestureSegmentFact? = null,
         val occurredAtNanos: Long = System.nanoTime()
     )
+
+    private fun recordFact(fact: Fact) {
+        val archive = observation ?: return
+        runCatching {
+            val task = observationOrigin?.taskId ?: fact.origin
+            val transaction = fact.origin
+            val type = fact.eventType
+            val nature = if (fact.faultConfirmed) ObservationNature.FAULT else ObservationNature.NORMAL
+            val attributes = buildMap {
+                put("gesture_description", fact.description)
+                fact.status?.let { put("gesture_status", it.name) }
+                when (type) {
+                    "ACTION_REQUESTED" -> {
+                        put("wait_phase", "STARTED"); put("wait_object", "GESTURE_RESULT")
+                        put("wait_reason", "ACTION_RESERVED")
+                    }
+                    "ACTION_RECEIPT_WAIT_STARTED" -> {
+                        put("wait_phase", "CHANGED"); put("wait_stage", "PLATFORM_CALLBACK_WAIT")
+                    }
+                    "WAIT_STARTED" -> {
+                        put("wait_phase", "STARTED"); put("wait_object", "ACTION_RECEIPT")
+                        put("wait_reason", fact.reason ?: "AWAIT_ACTION_RECEIPT")
+                    }
+                    "WAIT_ENDED", "ACTION_RESULT" -> {
+                        put("wait_phase", "ENDED")
+                        put("wait_end_reason", fact.reason ?: fact.status?.name ?: "UNKNOWN")
+                    }
+                    "ACTION_SUBMISSION" -> if (fact.reason == "ENGINE_REJECTED") {
+                        put("wait_phase", "ENDED"); put("wait_end_reason", "ENGINE_REJECTED")
+                    }
+                }
+                if ("wait_phase" in this) fact.waitLimitMs?.let { put("wait_limit_ms", it.toString()) }
+                fact.segment?.let {
+                    put("gesture_segment_index", it.index.toString())
+                    put("gesture_segment_elapsed_ms", "ms" + it.elapsedMs)
+                    put("gesture_segment_duration_ms", it.segmentDurationMs.toString())
+                    put("gesture_plan_duration_ms", it.plannedDurationMs.toString())
+                    it.pointerReleaseReason?.let { reason -> put("gesture_release_reason", reason) }
+                    it.generatedStart?.let { point -> put("gesture_start", "${point.first},${point.second}") }
+                    it.generatedEnd?.let { point -> put("gesture_end", "${point.first},${point.second}") }
+                }
+            }
+            val record = ObservationRecord(
+                level = if (nature == ObservationNature.NORMAL) ObservationLevel.INFO else ObservationLevel.WARN,
+                component = "transactions.action", eventType = type,
+                result = when (fact.status) {
+                    GestureStatus.COMPLETED -> ObservationResult.SUCCESS
+                    GestureStatus.CANCELLED -> ObservationResult.CANCELLED
+                    GestureStatus.FAILED -> ObservationResult.FAILURE
+                    else -> ObservationResult.UNKNOWN
+                },
+                reason = fact.reason, correlation = ObservationCorrelation(runId = observationOrigin?.correlation?.runId,
+                    generation = observationOrigin?.generation, taskId = task, transactionId = transaction,
+                    actionId = fact.actionId, requestId = if (type.startsWith("WAIT_")) "wait-${fact.actionId}" else null,
+                    windowIdentity = "window-${fact.windowId}"),
+                attributes = attributes, nonSensitiveContentConfirmed = true,
+                cycle = observationOrigin?.let { scope -> task?.let { ObservationCycle(scope.businessId, it, ObservationCyclePhase.STEP) } },
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
+                nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }
+            )
+            archive.submit(record, occurredAtNanos = fact.occurredAtNanos)
+        }
+    }
 
     data class WaitFact(
         val actionId: String,
@@ -255,13 +323,14 @@ class TransactionAction(
             if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
             Pending(request.id, step).also { pending = it; undrained.add(it); step.reserve() }
         }
-        val sourceOrigin = if (observeAction != null) runCatching { origin() }.getOrNull() else null
+        val sourceOrigin = if (observeAction != null || observation != null) runCatching { origin() }.getOrNull() else null
         fun emit(type: String, status: GestureStatus? = null, reason: String? = null,
                  fault: Boolean = false, limit: Long? = null, segment: GestureSegmentFact? = null) {
-            observeAction?.let { sink -> runCatching {
-                sink(Fact(sourceOrigin, request.id, type, windowId,
-                    request.description, status, reason, fault, limit, segment))
-            } }
+            if (observation == null && observeAction == null) return
+            val fact = Fact(sourceOrigin, request.id, type, windowId,
+                request.description, status, reason, fault, limit, segment)
+            recordFact(fact)
+            observeAction?.let { sink -> runCatching { sink(fact) } }
         }
         emit("ACTION_REQUESTED")
         val caller = Thread.currentThread()
@@ -307,9 +376,9 @@ class TransactionAction(
                         if (id == p.id) emit("ACTION_RECEIPT_WAIT_STARTED", limit = limitMs)
                     }
                     override val onSegmentFact: ((String, GestureSegmentFact) -> Unit)? =
-                        observeAction?.let { { id, segment ->
+                        if (observation == null && observeAction == null) null else { id, segment ->
                             if (id == p.id) emit("ACTION_SEGMENT", status = segment.status, segment = segment)
-                        } }
+                        }
                     override fun onDrained(id: String) {
                         if (id != p.id) return
                         synchronized(this@TransactionAction) {

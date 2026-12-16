@@ -185,7 +185,7 @@ class MainActivity : Activity() {
     }
 
     private fun lifecycleEvent(name: String) {
-        observation?.submit(ObservationRecord.fromLifecycle(name), runtimeHandoff = true)
+        observation?.submit(ObservationRecord.fromLifecycle(name))
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -209,7 +209,7 @@ class MainActivity : Activity() {
         detail: String,
         cancelled: Boolean = false
     ) {
-        observation?.submit(ObservationRecord.fromUi(event, success, detail, cancelled), runtimeHandoff = true)
+        observation?.submit(ObservationRecord.fromUi(event, success, detail, cancelled))
     }
 
     private fun exportObservation() {

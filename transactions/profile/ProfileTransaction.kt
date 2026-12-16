@@ -1,5 +1,8 @@
 package com.freedom.transactions.profile
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -323,9 +326,11 @@ fun createProfileVisitTransaction(
     origin: (AccessibilityNodeInfo) -> Boolean,
     locate: (AccessibilityNodeInfo) -> Rect?,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    observation: Observation? = null,
+    observationOrigin: RoundOrigin? = null,
     observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, browseDynamics = true, createDetail = createDetail, observe = observe, observeAction = observeAction)
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, browseDynamics = true, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin, observe = observe, observeAction = observeAction)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
@@ -338,6 +343,8 @@ internal class ProfileTransaction(
     private val browseDynamics: Boolean = false,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
+    private val observation: Observation? = null,
+    private val observationOrigin: RoundOrigin? = null,
     private val observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) : ProfileVisitTransaction {
@@ -345,8 +352,8 @@ internal class ProfileTransaction(
     private var completed: ProfileResult? = null
 
 
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction)
-    private val nav = Navigation(service, actionConsumer)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
@@ -373,6 +380,10 @@ internal class ProfileTransaction(
     }
 
     private fun report(reason: String, nature: String) {
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
+                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+        } }
         observe?.let { sink -> runCatching { sink(ProfileVisitTransaction.Fact(id, reason, nature)) } }
     }
 
@@ -391,6 +402,10 @@ internal class ProfileTransaction(
         actionConsumer.retire(entry)
         actionConsumer.retire(scroll)
         actionConsumer.retire(back)
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
+                "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
+        } }
         return ProfileResult(ProfileOutcome.CANCELLED).also { completed = it }
     }
 
@@ -440,7 +455,7 @@ internal class ProfileTransaction(
                         var found = initial.first
                         if (found.value == null && !found.conflict && !scroll.submitted) {
                             val viewport = initial.second
-                            if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "ANOMALY")
+                            if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "NORMAL")
                             else {
                                 val currentWindow = current.windowId
                                 val status = actionConsumer.swipeUp({ active(live) }, current, viewport, scroll) { fresh ->
@@ -486,7 +501,7 @@ internal class ProfileTransaction(
                         dynamicDone = true
                     } else {
                         val child = PersonalDynamicTransaction(
-                            service, gestureTool, count, profileWindow!!, ::sameProfile, createDetail, observe = observe, observeAction = observeAction
+                            service, gestureTool, count, profileWindow!!, ::sameProfile, createDetail, observation = observation, observationOrigin = observationOrigin, observe = observe, observeAction = observeAction
                         )
                         dynamic = child
                     }
@@ -513,7 +528,7 @@ internal class ProfileTransaction(
             val result = ProfileResult(captured.outcome, captured.contactId, dynamicResult = dynamicResult)
             if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
                 runCatching { report("PROFILE_ID_" + result.outcome.name,
-                    if (result.outcome == ProfileOutcome.MISSING) "NORMAL" else "ANOMALY") }
+                    "NORMAL") }
             val returned = nav.returnToComponent(
                 { active(live) }, back,
                 { it.windowId == profileWindow && profileSurface(it)?.use { true } == true }, origin,
@@ -521,6 +536,13 @@ internal class ProfileTransaction(
             ).owned()
                 ?: return result
             if (!nativeActive(returned) || !actionConsumer.isDrained() || !active(live)) return result
+            observation?.let { archive -> runCatching {
+                archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
+                    "PROFILE_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
+                    .copy(attributes = mapOf("identity_outcome" to result.outcome.name) +
+                        (result.dynamicResult?.let { mapOf("visit_status" to it.status.name) } ?: emptyMap())),
+                    occurredAtNanos = System.nanoTime())
+            } }
             return result.copy(returnedToParent = true, finished = true).also { completed = it }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

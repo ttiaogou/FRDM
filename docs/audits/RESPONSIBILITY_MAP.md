@@ -59,29 +59,29 @@ flowchart TD
 
 ### 2.4 Gradle 直接项目依赖矩阵
 
-来源为删除基线的实际 Gradle 声明；旧检测许可待独立核实。下表逐一列出全部17个模块，只记录直接项目依赖；未列第三方库、传递依赖、运行时回调或 IPC。行首模块是依赖发起方，右列为被依赖方；除 `:ocr` 对 API 为 `api` 外，有边的其他行均为 `implementation`。
+来源为 U04 施工候选回读的实际 Gradle 声明（基线候选树 `26e7ca11f8233c1cf0644283b641cd1bba040beb`）；尚未构建验证，旧检测许可待独立核实。下表逐一列出全部17个模块，只记录直接项目依赖；未列第三方库、传递依赖、运行时回调或 IPC。行首模块是依赖发起方，右列为被依赖方；除 `:ocr` 对 API 为 `api` 外，有边的其他行均为 `implementation`。
 
 | 模块 | 直接项目依赖 |
 |---|---|
 | :app | :accessibility, :observation, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr |
-| :private-messages | :accessibility, :gesture, :transactions, :conversation |
-| :received-greetings | :accessibility, :conversation, :gesture, :transactions |
-| :dynamic-browsing | :accessibility, :gesture, :transactions, :ocr, :reading |
-| :nearby-browse | :accessibility, :transactions, :gesture |
-| :transactions | :accessibility, :gesture, :input, :message, :ai, :conversation, :ocr, :reading |
-| :input | :accessibility |
-| :message | :accessibility, :ocr |
-| :ocr | :ocr-plugin-api（api） |
+| :private-messages | :observation, :gesture, :transactions, :conversation |
+| :received-greetings | :observation, :conversation, :gesture, :transactions |
+| :dynamic-browsing | :observation, :gesture, :transactions, :ocr, :reading |
+| :nearby-browse | :observation, :transactions, :gesture |
+| :transactions | :observation, :gesture, :input, :message, :ai, :conversation, :ocr, :reading |
+| :input | :observation |
+| :message | :ocr |
+| :ocr | :observation, :ocr-plugin-api（api） |
 | :ocr-plugin | :ocr-plugin-api |
 | :accessibility | 无项目依赖 |
 | :gesture | 无项目依赖 |
 | :observation | 无项目依赖 |
-| :ai | 无项目依赖 |
-| :conversation | 无项目依赖 |
+| :ai | :observation |
+| :conversation | :observation |
 | :reading | 无项目依赖 |
 | :ocr-plugin-api | 无项目依赖 |
 
-四个业务模块位于 business/，当前17个模块、42条直接工程依赖边。此矩阵为原删除基线构建声明，仅用于后续核验，不是新目标依赖许可；原生直连尚未施工。
+四个业务模块位于 business/，当前17个模块、44条直接工程依赖边。此矩阵反映当前未提交候选实际声明，包含原生直连及责任源直交观测的9条新增边；observation 无反向项目依赖。候选尚未验证，不冒充最终依赖验收。
 
 
 ## 3. 权威状态归属（批准目标）

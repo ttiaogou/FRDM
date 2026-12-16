@@ -1,13 +1,10 @@
 package com.freedom.observation.event
 
-import java.security.MessageDigest
-
 enum class ObservationLevel { DEBUG, INFO, WARN, ERROR, FATAL }
 
 enum class ObservationResult { SUCCESS, FAILURE, CANCELLED, UNKNOWN }
 
-/** Event nature is distinct from severity, operation outcome and failure detail. */
-enum class ObservationNature { NORMAL, UNKNOWN, ANOMALY, FAULT }
+enum class ObservationNature { NORMAL, FAULT }
 
 enum class ObservationFailureClass { NONE, CANCELLED, TRANSIENT, PERMANENT, UNKNOWN, SEVERE, CRASH }
 
@@ -56,34 +53,9 @@ data class ObservationException(
             )
         }
 
-        fun stableSignature(exception: ObservationException): String {
-            val source = listOf(exception.type, exception.errorCode, exception.failureClass.name, exception.stage)
-                .joinToString("|")
-                .toByteArray(Charsets.UTF_8)
-            return MessageDigest.getInstance("SHA-256").digest(source).joinToString("") { "%02x".format(it) }
-        }
+
     }
 }
-
-enum class ObservationIncidentState { OPEN, ENDED, INTERRUPTED }
-
-enum class ObservationCaptureState { COMPLETE, PARTIAL, NOT_AVAILABLE }
-
-data class ObservationIncident(
-    val incidentId: String,
-    val signature: String,
-    val failureClass: ObservationFailureClass,
-    val stage: String,
-    val state: ObservationIncidentState = ObservationIncidentState.OPEN,
-    val occurrenceCount: Int = 1,
-    val firstSequence: Long? = null,
-    val lastSequence: Long? = null,
-    val evidenceEventIds: List<String> = emptyList(),
-    val captureState: ObservationCaptureState = ObservationCaptureState.NOT_AVAILABLE,
-    val finishReason: String? = null,
-    val missingReason: String? = null,
-    val firstWallTimeMillis: Long? = null
-)
 
 data class ObservationMetric(
     val name: String,
@@ -127,11 +99,8 @@ data class ObservationRecord(
     val stage: String? = null,
     val attributes: Map<String, String> = emptyMap(),
     val exception: ObservationException? = null,
-    val incident: ObservationIncident? = null,
     val metric: ObservationMetric? = null,
     val attachments: List<ObservationAttachment> = emptyList(),
-    val incidentEndId: String? = null,
-    val incidentEndReason: String? = null,
     val nonSensitiveContentConfirmed: Boolean = false,
     val attachmentContents: Map<String, ByteArray> = emptyMap(),
     val cycle: ObservationCycle? = null,
@@ -140,16 +109,8 @@ data class ObservationRecord(
     /** Source classification for a non-fault fact; never declares a fault. */
     val nonFaultNature: ObservationNature? = null
 ) {
-    // The explicit source fault declaration is the only authority for FAULT.
-    // Existing source-owned problem and unknown facts supply the initial non-fault mapping.
     val nature: ObservationNature
-        get() = when {
-            faultClass != null -> ObservationNature.FAULT
-            nonFaultNature != null -> nonFaultNature
-            eventType == "UNKNOWN_EVENT" -> ObservationNature.UNKNOWN
-            eventType == "PAGE_ISSUE" -> ObservationNature.ANOMALY
-            else -> ObservationNature.NORMAL
-        }
+        get() = if (faultClass != null) ObservationNature.FAULT else ObservationNature.NORMAL
 
     /** Project a host-validated origin; this layer never parses or infers its source identity. */
     fun inRound(roundCorrelation: ObservationCorrelation?, roundCycle: ObservationCycle?): ObservationRecord {
@@ -170,6 +131,42 @@ data class ObservationRecord(
     }
 
     companion object {
+        /** Encode the business's explicit retention boundary and fault declaration; no runtime decision. */
+        fun fromBusiness(
+            business: String, generation: Long, round: String?, reason: String,
+            phase: ObservationCyclePhase, fault: Boolean
+        ): ObservationRecord = ObservationRecord(
+            level = if (fault) ObservationLevel.WARN else ObservationLevel.INFO,
+            component = "business.$business",
+            eventType = if (phase != ObservationCyclePhase.STEP) reason else if (fault) "PAGE_ISSUE" else "COMPONENT_FACT",
+            result = when (phase) {
+                ObservationCyclePhase.START, ObservationCyclePhase.COMPLETE -> ObservationResult.SUCCESS
+                ObservationCyclePhase.ABORT -> if (fault) ObservationResult.FAILURE else ObservationResult.CANCELLED
+                else -> ObservationResult.UNKNOWN
+            },
+            reason = reason,
+            correlation = ObservationCorrelation(runId = "run-$generation", generation = generation, taskId = round),
+            cycle = round?.let { ObservationCycle(business, it, phase) },
+            nonSensitiveContentConfirmed = true,
+            faultClass = ObservationFailureClass.UNKNOWN.takeIf { fault },
+            nonFaultNature = ObservationNature.NORMAL.takeUnless { fault }
+        )
+
+        /** Encode a responsibility source's confirmed fact using its original scope. */
+        fun fromTransaction(component: String, origin: RoundOrigin?, transactionId: String?,
+                            reason: String, fault: Boolean, actionId: String? = null,
+                            result: ObservationResult = ObservationResult.UNKNOWN): ObservationRecord =
+            ObservationRecord(
+                if (fault) ObservationLevel.WARN else ObservationLevel.INFO,
+                component, if (fault) "PAGE_ISSUE" else "COMPONENT_FACT", result,
+                reason = reason,
+                correlation = (origin?.correlation ?: ObservationCorrelation()).copy(
+                    transactionId = transactionId, actionId = actionId),
+                cycle = origin?.cycle, nonSensitiveContentConfirmed = true,
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fault },
+                nonFaultNature = ObservationNature.NORMAL.takeUnless { fault }
+            )
+
         fun diagnosticKey(label: String) =
             label.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase(java.util.Locale.ROOT)
 
@@ -368,7 +365,7 @@ data class ObservationRecord(
             attempt: Int,
             elapsedMs: String?,
             correlation: ObservationCorrelation,
-            nature: ObservationNature = ObservationNature.UNKNOWN,
+            nature: ObservationNature = ObservationNature.NORMAL,
             transportStage: Boolean = false
         ): ObservationRecord {
             return ObservationRecord(
@@ -465,19 +462,6 @@ data class ObservationRecord(
 /** Exact queued repetitions represented by one stable evidence ID and the latest occurrence. */
 internal data class ObservationRepeat(val count: Int, val firstSequence: Long, val firstWallTimeMillis: Long, val firstElapsedNanos: Long)
 
-/** Latest cumulative checkpoint for one stable non-fault event type. Counts are not per-attachment. */
-internal data class ObservationArchiveSummary(
-    val groupId: String,
-    val occurrenceCount: Long,
-    val captureFailureCount: Long,
-    val firstWallTimeMillis: Long,
-    val lastWallTimeMillis: Long
-) {
-    companion object {
-        val checkpointOrder = compareBy<ObservationArchiveSummary> { it.occurrenceCount }.thenBy { it.captureFailureCount }
-    }
-}
-
 internal data class ObservationEvent(
     val schemaVersion: Int,
     val eventId: String,
@@ -495,13 +479,10 @@ internal data class ObservationEvent(
     val stage: String?,
     val attributes: Map<String, String>,
     val exception: ObservationException?,
-    val incident: ObservationIncident?,
     val metric: ObservationMetric?,
     val attachments: List<ObservationAttachment>,
     val repeat: ObservationRepeat? = null,
-    // Null is retained only for historical v1 events that had no explicit nature.
-    val nature: ObservationNature? = null,
-    val archiveSummary: ObservationArchiveSummary? = null
+    val nature: ObservationNature
 )
 
 internal fun ObservationEvent.detached() =
@@ -509,6 +490,55 @@ internal fun ObservationEvent.detached() =
         correlation = correlation.copy(),
         attributes = attributes.toMap(),
         exception = exception?.copy(frames = exception.frames.toList()),
-        incident = incident?.copy(evidenceEventIds = incident.evidenceEventIds.toList()),
         attachments = attachments.toList()
     )
+
+data class RoundOrigin(
+    val businessId: String,
+    val generation: Long,
+    val taskId: String?,
+    val transactionId: String?
+) {
+    val correlation get() = ObservationCorrelation(runId = "run-$generation", generation = generation,
+        taskId = taskId, transactionId = transactionId)
+    val cycle get() = taskId?.let { ObservationCycle(businessId, it, ObservationCyclePhase.STEP) }
+}
+
+fun ObservationRecord.withRoundOrigin(origin: RoundOrigin?): ObservationRecord =
+    if (origin == null) this
+    else if (origin.cycle != null) inRound(origin.correlation, origin.cycle)
+    else if (correlation.generation?.let { it != origin.generation } == true ||
+        correlation.transactionId?.let { it != origin.transactionId } == true) this
+    else copy(correlation = correlation.copy(runId = origin.correlation.runId,
+        generation = origin.generation, transactionId = origin.transactionId))
+
+/** Parse the original producer identity once, without a lookup of the currently running task. */
+fun parseRoundScope(
+    token: String?, expectedGeneration: Long? = null, expectedTransaction: String? = null
+): RoundOrigin? {
+    val parts = token?.split('/') ?: return null
+    if (parts.size == 5 && parts[0] == "direct") {
+        val business = parts[1].takeIf { it in setOf("private-messages", "received-greetings", "dynamic-browsing", "nearby-browse") } ?: return null
+        val generation = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        val round = parts[3].takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,96}")) } ?: return null
+        val transaction = parts[4].takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,96}")) } ?: return null
+        if (expectedGeneration != null && expectedGeneration != generation ||
+            expectedTransaction != null && expectedTransaction != transaction) return null
+        return RoundOrigin(business, generation, round, transaction)
+    }
+    if (parts.size == 3 && parts[0] == "transaction") {
+        val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        val transaction = parts[2].takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: return null
+        if (expectedGeneration != null && expectedGeneration != generation ||
+            expectedTransaction != null && expectedTransaction != transaction) return null
+        return RoundOrigin("transaction", generation, null, transaction)
+    }
+    if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
+        !parts[2].matches(Regex("[a-f0-9]{64}"))) return null
+    val leaf = parts.getOrNull(3)
+    if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
+            (expectedTransaction != null && expectedTransaction != leaf))) return null
+    val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+    if (expectedGeneration != null && expectedGeneration != generation) return null
+    return RoundOrigin(parts[0], generation, parts[2], leaf ?: expectedTransaction)
+}

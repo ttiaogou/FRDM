@@ -18,6 +18,7 @@ android {
     }
 }
 dependencies {
+    implementation(project(":observation"))
     implementation(project(":conversation"))
     implementation(project(":gesture"))
     implementation(project(":transactions"))

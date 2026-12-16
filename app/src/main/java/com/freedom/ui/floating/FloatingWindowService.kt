@@ -497,7 +497,7 @@ internal class FloatingClickPair {
 
 
 /** Presentation facts only. These identities never grant a runtime lease or action authority. */
-internal enum class SourceEventNature { NORMAL, UNKNOWN, ANOMALY, FAULT }
+internal enum class SourceEventNature { NORMAL, FAULT }
 
 internal data class FloatingFactScope(
     val generation: Long,

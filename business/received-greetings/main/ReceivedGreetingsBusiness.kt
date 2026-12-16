@@ -1,5 +1,10 @@
 package com.freedom.business.receivedgreetings
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.RoundOrigin
+import com.freedom.observation.event.ObservationCyclePhase
+
 import com.freedom.conversation.api.VisitRounds
 import com.freedom.conversation.api.VisitRoundCheckpoint
 import com.freedom.conversation.api.Unread
@@ -40,10 +45,12 @@ fun createReceivedGreetingsBusiness(
     configuration: GreetingConfiguration,
     createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
     live: () -> Boolean,
-    observe: ((String, String, String?) -> Unit)? = null,
+    generation: Long,
+    observation: Observation?,
+    uiSink: ((String, String, String?) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ): AutoCloseable = ReceivedGreetingsBusiness(service, gesture, visits,
-    configuration::read, createConversation, observe, observeAction).start(live, registerEvent)
+    configuration::read, createConversation, generation, observation, uiSink, observeAction).start(live, registerEvent)
 
 /** Preserve the durable closing payload values exactly. */
 internal enum class GreetingRoundOutcome { COMPLETE, DEFERRED }
@@ -162,16 +169,20 @@ internal class ReceivedGreetingsBusiness(
     private val visits: VisitRounds,
     private val configuration: () -> GreetingSettings?,
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
-    private val observe: ((String, String, String?) -> Unit)? = null,
+    private val generation: Long,
+    private val observation: Observation?,
+    private val uiSink: ((String, String, String?) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val id = "received-greetings"
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock)
+    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
+        observation = observation, observationOrigin = RoundOrigin("received-greetings", generation, null, null))
     private val busy = AtomicBoolean(false)
     @Volatile private var roundIdentity: String? = null
     private var round: GreetingRound? = null
-    private var returnNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction)
+    private var returnNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
+            observation, RoundOrigin("received-greetings", generation, null, null))
 
     private fun active(live: () -> Boolean) =
         !Thread.currentThread().isInterrupted && live() && roundIdentity != null
@@ -179,8 +190,14 @@ internal class ReceivedGreetingsBusiness(
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && nativeActive(page)
 
-    private fun report(reason: String, nature: String = "NORMAL") {
-        observe?.let { sink -> runCatching { sink(reason, nature, roundIdentity) } }
+    private fun report(reason: String, nature: String = "NORMAL",
+                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+        val round = roundIdentity
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromBusiness("received-greetings", generation, round,
+                reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+        } }
+        uiSink?.let { sink -> runCatching { sink(reason, nature, round) } }
     }
 
     private class Ending(
@@ -228,8 +245,12 @@ internal class ReceivedGreetingsBusiness(
         return committed
     }
 
-    private fun stopRound(reason: String = "ROUND_ABORTED") {
-        if (roundIdentity != null) report(reason)
+    private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
+        if (roundIdentity != null) report(reason, nature, phase = when (reason) {
+            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
+            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
+            else -> ObservationCyclePhase.ABORT
+        })
         roundIdentity = null
         flight?.child?.execute(null) { false }
         flight = null
@@ -255,8 +276,9 @@ internal class ReceivedGreetingsBusiness(
         }.getOrNull() ?: return false
         round = work
         roundIdentity = work.checkpoint.roundId
-        report("ROUND_STARTED")
-        returnNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction)
+        report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+        returnNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
+            observation, RoundOrigin("received-greetings", generation, null, null))
         ending = null
         flight = null
         scroll = null
@@ -289,7 +311,8 @@ internal class ReceivedGreetingsBusiness(
             if (arrived != null && current(live, arrived)) {
                 val end = checkNotNull(ending)
                 if (close(end)) {
-                    report("ROUND_" + end.outcome.name)
+                    report("ROUND_" + end.outcome.name, phase =
+                        if (end.outcome == GreetingRoundOutcome.COMPLETE) ObservationCyclePhase.COMPLETE else ObservationCyclePhase.DEFERRED)
                     roundIdentity = null
                     round = null
                     ending = null
@@ -312,7 +335,7 @@ internal class ReceivedGreetingsBusiness(
         // viewport evidence after the physical channel drains, without another sample.
         scroll = null
         report("GREETINGS_SCROLL_NO_PROGRESS",
-            if (pending.status == GestureStatus.COMPLETED) "FAULT" else "ANOMALY")
+            if (pending.status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
         return false
     }
 
@@ -379,7 +402,8 @@ internal class ReceivedGreetingsBusiness(
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: RuntimeException) {
-                    report("BUSINESS_WORKER_EXCEPTION", "FAULT")
+                    if (roundIdentity != null) stopRound("BUSINESS_WORKER_EXCEPTION", "FAULT")
+                    else report("BUSINESS_WORKER_EXCEPTION", "FAULT")
                 } finally {
                     try { if (roundIdentity != null) stopRound() }
                     finally { synchronized(lock) { worker = null; launchLocked() } }

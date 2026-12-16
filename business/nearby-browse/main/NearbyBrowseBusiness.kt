@@ -1,5 +1,10 @@
 package com.freedom.business.nearbybrowse
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.RoundOrigin
+import com.freedom.observation.event.ObservationCyclePhase
+
 import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
@@ -28,9 +33,11 @@ fun createNearbyBrowseBusiness(
     gesture: GestureApi,
     createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     live: () -> Boolean,
-    observe: ((String, String, String?) -> Unit)? = null,
+    generation: Long,
+    observation: Observation?,
+    uiSink: ((String, String, String?) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): AutoCloseable = NearbyBrowseBusiness(service, gesture, createProfile, observe = observe, observeAction = observeAction).start(live, registerEvent)
+): AutoCloseable = NearbyBrowseBusiness(service, gesture, createProfile, generation = generation, observation = observation, uiSink = uiSink, observeAction = observeAction).start(live, registerEvent)
 
 /** Owns the original list, advertisement, profile visit and local budget. */
 internal class NearbyBrowseBusiness(
@@ -39,13 +46,16 @@ internal class NearbyBrowseBusiness(
     private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val observe: ((String, String, String?) -> Unit)? = null,
+    private val generation: Long,
+    private val observation: Observation?,
+    private val uiSink: ((String, String, String?) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val busy = AtomicBoolean(false)
     @Volatile private var roundIdentity: String? = null
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock)
+    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
+        observation = observation, observationOrigin = RoundOrigin("nearby-browse", generation, null, null))
 
     private fun active(live: () -> Boolean) =
         !Thread.currentThread().isInterrupted && live() && roundIdentity != null
@@ -53,8 +63,14 @@ internal class NearbyBrowseBusiness(
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && nativeActive(page)
 
-    private fun report(reason: String, nature: String = "NORMAL") {
-        observe?.let { sink -> runCatching { sink(reason, nature, roundIdentity) } }
+    private fun report(reason: String, nature: String = "NORMAL",
+                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+        val round = roundIdentity
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromBusiness("nearby-browse", generation, round,
+                reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+        } }
+        uiSink?.let { sink -> runCatching { sink(reason, nature, round) } }
     }
 
     private class PendingAction(val action: ActionStep = ActionStep()) {
@@ -79,8 +95,12 @@ internal class NearbyBrowseBusiness(
         else -> "NEARBY_HOME_UNCONFIRMED"
     }
 
-    private fun stopRound(reason: String = "ROUND_ABORTED") {
-        if (roundIdentity != null) report(reason)
+    private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
+        if (roundIdentity != null) report(reason, nature, phase = when (reason) {
+            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
+            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
+            else -> ObservationCyclePhase.ABORT
+        })
         roundIdentity = null
         visit?.child?.execute { false }
         visit = null
@@ -134,7 +154,8 @@ internal class NearbyBrowseBusiness(
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: RuntimeException) {
-                    report("BUSINESS_WORKER_EXCEPTION", "FAULT")
+                    if (roundIdentity != null) stopRound("BUSINESS_WORKER_EXCEPTION", "FAULT")
+                    else report("BUSINESS_WORKER_EXCEPTION", "FAULT")
                 } finally {
                     try { if (roundIdentity != null) stopRound() }
                     finally { synchronized(lock) { worker = null; launchLocked() } }
@@ -189,7 +210,7 @@ internal class NearbyBrowseBusiness(
             if (roundIdentity == null) {
                 if (admissionRejection(root) != null) return null
                 roundIdentity = UUID.randomUUID().toString()
-                report("ROUND_STARTED")
+                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 deadline = clock() + random.nextLong(600L, 801L) * 1_000L
             }
             val next = drive(live, root)
@@ -262,11 +283,11 @@ internal class NearbyBrowseBusiness(
                 closing = null
                 when {
                     status == GestureStatus.NOT_DISPATCHED ->
-                        report("NEARBY_AD_CLOSE_NOT_DISPATCHED", "ANOMALY")
+                        report("NEARBY_AD_CLOSE_NOT_DISPATCHED", "NORMAL")
                     ad != null && ad.bounds == null ->
-                        report("NEARBY_AD_CLOSE_UNCONFIRMED", "ANOMALY")
+                        report("NEARBY_AD_CLOSE_UNCONFIRMED", if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                     ad != null ->
-                        report("NEARBY_AD_STILL_PRESENT_AFTER_CLOSE", "ANOMALY")
+                        report("NEARBY_AD_STILL_PRESENT_AFTER_CLOSE", if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                     // The current complete page no longer contains the known component.
                     // Its observed absence is not a successful physical receipt.
                     else -> Unit
@@ -345,8 +366,11 @@ internal class NearbyBrowseBusiness(
             }
             if (status == GestureStatus.COMPLETED || !NearbyPage.matches(page)) {
                 // Do not infer arrival or departure from missing partial evidence.
-                if (NearbyPage.dynamicSelected(page) || NearbyPage.matches(page) || departureConfirmed(page))
-                    stopRound("ROUND_DEFERRED")
+                if (NearbyPage.dynamicSelected(page) || NearbyPage.matches(page) || departureConfirmed(page)) {
+                    if (status == GestureStatus.COMPLETED && NearbyPage.matches(page))
+                        stopRound("NEARBY_RETURN_NO_PROGRESS", "FAULT")
+                    else stopRound("ROUND_DEFERRED")
+                }
                 return null
             }
             // Only a definite non-dispatch on the still-valid nearby page permits another attempt.

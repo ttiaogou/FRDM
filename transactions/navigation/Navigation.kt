@@ -1,5 +1,8 @@
 package com.freedom.transactions.navigation
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -16,7 +19,8 @@ internal class Navigation(
     private val service: AccessibilityService,
     private val actionConsumer: TransactionAction,
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
-    private val observePage: ((String, Boolean) -> Unit)? = null
+    private val observation: Observation? = null,
+    private val observationOrigin: () -> RoundOrigin? = { null }
 ) {
     private fun active(current: () -> Boolean) = !Thread.currentThread().isInterrupted && current()
 
@@ -27,7 +31,11 @@ internal class Navigation(
     }
 
     private fun report(reason: String, faultConfirmed: Boolean = false) {
-        observePage?.let { sink -> runCatching { sink(reason, faultConfirmed) } }
+        observation?.let { archive -> runCatching {
+            val scope = observationOrigin()
+            archive.submit(ObservationRecord.fromTransaction("transactions.navigation", scope,
+                scope?.transactionId, reason, faultConfirmed), occurredAtNanos = System.nanoTime())
+        } }
     }
 
     /** A single actual transition-side read. A successful result belongs to its caller. */
@@ -168,14 +176,22 @@ interface ComponentReturn {
 
 fun createComponentReturn(service: AccessibilityService, gesture: GestureApi,
                           origin: () -> String? = { null },
-                          observeAction: ((TransactionAction.Fact) -> Unit)? = null): ComponentReturn =
-    ComponentReturnImpl(service, gesture, origin, observeAction)
+                          observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+                          observation: Observation? = null,
+                          observationOrigin: RoundOrigin? = null): ComponentReturn =
+    ComponentReturnImpl(service, gesture, origin, observeAction, observation, observationOrigin)
 
 internal class ComponentReturnImpl(service: AccessibilityService, gesture: GestureApi,
                                    origin: () -> String? = { null },
-                                   observeAction: ((TransactionAction.Fact) -> Unit)? = null) : ComponentReturn {
-    private val actionConsumer = TransactionAction(service, gesture, origin = origin, observeAction = observeAction)
-    private val navigation = Navigation(service, actionConsumer)
+                                   observeAction: ((TransactionAction.Fact) -> Unit)? = null,
+                                   observation: Observation? = null,
+                                   observationOrigin: RoundOrigin? = null) : ComponentReturn {
+    private val actionConsumer = TransactionAction(service, gesture, origin = origin, observeAction = observeAction,
+        observation = observation, observationOrigin = observationOrigin)
+    private val navigation = Navigation(service, actionConsumer, observation = observation, observationOrigin = {
+        val id = origin()
+        observationOrigin?.copy(taskId = observationOrigin.taskId ?: id, transactionId = id)
+    })
     private val step = ActionStep()
 
     @Suppress("DEPRECATION")

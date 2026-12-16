@@ -1,5 +1,8 @@
 package com.freedom.transactions.conversation
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -214,10 +217,12 @@ fun createConversationTransaction(
     followUps: ConversationEntry.FollowUps? = null,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
+    observation: Observation? = null,
+    observationOrigin: RoundOrigin? = null,
     observe: ((ConversationTransaction.Fact) -> Unit)? = null,
     observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, request, createMessage, createDetail, followUps, observe, observeProfile, observeAction)
+): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, request, createMessage, createDetail, followUps, observation, observationOrigin, observe, observeProfile, observeAction)
 
 internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }
 
@@ -253,6 +258,8 @@ internal class ConversationTransactionImpl(
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val followUps: ConversationEntry.FollowUps? = null,
+    private val observation: Observation? = null,
+    private val observationOrigin: RoundOrigin? = null,
     private val observe: ((ConversationTransaction.Fact) -> Unit)? = null,
     private val observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
@@ -260,8 +267,8 @@ internal class ConversationTransactionImpl(
     private val id = "conversation-" + UUID.randomUUID()
 
 
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction)
-    private val nav = Navigation(service, actionConsumer)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
@@ -288,6 +295,10 @@ internal class ConversationTransactionImpl(
     }
 
     private fun report(reason: String, nature: String) {
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
+                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+        } }
         observe?.let { sink -> runCatching { sink(ConversationTransaction.Fact(id, reason, nature)) } }
     }
 
@@ -321,7 +332,7 @@ internal class ConversationTransactionImpl(
         if (final == null && (contactId == null || profile != null)) {
             if (profile == null) {
                 val child = ProfileTransaction(
-                    service, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observe = observeProfile, observeAction = observeAction
+                    service, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observation = observation, observationOrigin = observationOrigin, observe = observeProfile, observeAction = observeAction
                 )
                 profile = child
             }
@@ -386,8 +397,8 @@ internal class ConversationTransactionImpl(
                 followUpChild = when (action) {
                     PrivateFollowUpAction.IMAGE -> ImageSendTransaction(service, gestureTool,
                         progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
-                        { config.data.releasePrivateImage(scope, it) }, parentPage, observeAction = observeAction)
-                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(service, gestureTool, parentPage, observeAction = observeAction)
+                        { config.data.releasePrivateImage(scope, it) }, parentPage, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(service, gestureTool, parentPage, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
                 }
             }
             val child = checkNotNull(followUpChild)
@@ -438,6 +449,10 @@ internal class ConversationTransactionImpl(
         actionConsumer.retire(back)
         // Keep any already determined business outcome; stop is not proof of return.
         val outcome = final
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
+                reason, false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
+        } }
         return ConversationResult(outcome?.outcome ?: ConversationOutcome.CANCELLED,
             outcome?.reason ?: reason, finished = true, returnReason = reason).also { completed = it }
     }
@@ -477,7 +492,7 @@ internal class ConversationTransactionImpl(
                     actionConsumer.retire(entry)
                     if (selected.sourceMatches(page)) {
                         report("ENTRY_NO_PROGRESS",
-                            if (entry.status == GestureStatus.COMPLETED) "FAULT" else "ANOMALY")
+                            if (entry.status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                         final = retry("ENTRY_NO_PROGRESS")
                     } else {
                         val surface = checkNotNull(sameChat(page))
@@ -591,6 +606,7 @@ internal class ConversationTransactionImpl(
                 nav.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
                 if (!active(live)) return cancel("STOPPED")
                 if (!actionConsumer.isDrained()) return outcome
+                report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
                 return ConversationResult(outcome.outcome, outcome.reason,
                     finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
             }
@@ -599,13 +615,22 @@ internal class ConversationTransactionImpl(
                 ?: run {
                     if (!active(live)) return cancel("STOPPED")
                     // Retain the private deferred exit and greeting's independent return policy.
-                    if (followUps != null && actionConsumer.isDrained())
+                    if (followUps != null && actionConsumer.isDrained()) {
+                        report("CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
                         return ConversationResult(outcome.outcome, outcome.reason,
                             finished = true, returnReason = "CONVERSATION_RETURN_UNCONFIRMED").also { completed = it }
+                    }
                     return outcome
                 }
             if (!active(live)) return cancel("STOPPED")
             if (!nativeActive(returned) || !actionConsumer.isDrained()) return outcome
+            // Arrival is a distinct normal fact, even when the message outcome was not successful.
+            observation?.let { archive -> runCatching {
+                archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
+                    "CONVERSATION_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
+                    .copy(attributes = mapOf("business_outcome" to outcome.outcome.name)),
+                    occurredAtNanos = System.nanoTime())
+            } }
             return ConversationResult(outcome.outcome, outcome.reason, returnedToParent = true)
                 .also { completed = it }
         } catch (_: InterruptedException) {

@@ -1,5 +1,8 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -57,10 +60,12 @@ fun createDynamicDetailTransaction(
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
     // null = target changed; empty = current target temporarily unavailable.
     locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
+    observation: Observation? = null,
+    observationOrigin: RoundOrigin? = null,
     observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     diagnosticRoundScope: String? = null
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, observe = observe, observeAction = observeAction, diagnosticRoundScope = diagnosticRoundScope)
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, observation = observation, observationOrigin = observationOrigin, observe = observe, observeAction = observeAction, diagnosticRoundScope = diagnosticRoundScope)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
@@ -72,6 +77,8 @@ internal class DynamicReadingTransaction(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     navigationPause: (Long) -> Unit = { Thread.sleep(it) },
+    private val observation: Observation? = null,
+    private val observationOrigin: RoundOrigin? = null,
     private val observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     diagnosticRoundScope: String? = null
@@ -92,8 +99,8 @@ internal class DynamicReadingTransaction(
         var stableAt: Long? = null
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction)
-    private val nav = Navigation(service, actionConsumer, navigationPause)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val nav = Navigation(service, actionConsumer, navigationPause, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     @Volatile private var entered: ReadingKind? = null
@@ -149,6 +156,10 @@ internal class DynamicReadingTransaction(
     }
 
     private fun report(reason: String, nature: String, actionId: String? = null) {
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
+                reason, nature == "FAULT", actionId), occurredAtNanos = System.nanoTime())
+        } }
         observe?.let { sink -> runCatching { sink(DynamicDetailTransaction.Fact(id, reason, nature, actionId)) } }
     }
 
@@ -166,6 +177,10 @@ internal class DynamicReadingTransaction(
                 retirePending()
                 actionConsumer.retire(back)
                 retireAuxiliary()
+                observation?.let { archive -> runCatching {
+                    archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
+                        "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
+                } }
                 return DynamicDetailTransaction.Step(null,
                     DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED")
                         .also { completed = it })
@@ -177,6 +192,10 @@ internal class DynamicReadingTransaction(
             retirePending()
             actionConsumer.retire(back)
             retireAuxiliary()
+            observation?.let { archive -> runCatching {
+                archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
+                    "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
+            } }
             return DynamicDetailTransaction.Step(null,
                 DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                     .also { completed = it })
@@ -217,7 +236,7 @@ internal class DynamicReadingTransaction(
                             else -> "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
                         }
                         if (regions?.isNotEmpty() == true) report("DYNAMIC_ENTRY_NO_PROGRESS",
-                            if (status == GestureStatus.COMPLETED) "FAULT" else "ANOMALY")
+                            if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                         retirePending()
                         returnRequested = true
                     }
@@ -226,7 +245,9 @@ internal class DynamicReadingTransaction(
                 Kind.VERTICAL, Kind.HORIZONTAL -> {
                     if (atSource) {
                         retirePending()
-                        failureReason = "DYNAMIC_${p.kind.name}_UNEXPECTED_SOURCE"
+                        val reason = "DYNAMIC_${p.kind.name}_UNEXPECTED_SOURCE"
+                        failureReason = reason
+                        if (status == GestureStatus.COMPLETED) report(reason, "FAULT", p.id)
                         returnRequested = true
                     } else {
                         val surface = observed?.takeIf(::owns)
@@ -310,6 +331,7 @@ internal class DynamicReadingTransaction(
                     atSource -> {
                         retirePending()
                         failureReason = "DYNAMIC_COMMENT_UNEXPECTED_SOURCE"
+                        if (status == GestureStatus.COMPLETED) report("DYNAMIC_COMMENT_UNEXPECTED_SOURCE", "FAULT", p.id)
                         returnRequested = true
                     }
                     else -> {
@@ -458,7 +480,7 @@ internal class DynamicReadingTransaction(
             val task = startAuxiliary(live, page, surface, native, originalDeadline) { reason ->
                 report(reason,
                     if (reason in setOf("DYNAMIC_OCR_REQUEST_CANCELLED", "DYNAMIC_OCR_BUSY_DEFERRED"))
-                        "NORMAL" else "ANOMALY")
+                        "NORMAL" else "FAULT")
             }
             if (task != null) auxiliary = Auxiliary(task, content, richness)
         }
@@ -483,7 +505,7 @@ internal class DynamicReadingTransaction(
         } catch (_: CancellationException) {
             return
         } catch (_: ExecutionException) {
-            report("DYNAMIC_OCR_UNEXPECTED_EXCEPTION", "ANOMALY")
+            report("DYNAMIC_OCR_UNEXPECTED_EXCEPTION", "FAULT")
             return
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -677,12 +699,19 @@ internal class DynamicReadingTransaction(
             else -> DynamicDetailTransaction.Result.Status.COMPLETED
         }
         if (!actionConsumer.isDrained() || !active(live)) return null
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
+                "DETAIL_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
+                .copy(attributes = mapOf("visit_status" to status.name) +
+                    (reason?.let { mapOf("visit_reason" to it) } ?: emptyMap())),
+                occurredAtNanos = System.nanoTime())
+        } }
         completed = DynamicDetailTransaction.Result(status, true, reason)
         return 500L
     }
 
     private fun pageUnconfirmed(code: String): Long? {
-        report(code, "ANOMALY")
+        report(code, "NORMAL")
         return null
     }
 

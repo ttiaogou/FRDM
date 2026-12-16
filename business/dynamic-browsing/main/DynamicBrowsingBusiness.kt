@@ -1,5 +1,10 @@
 package com.freedom.business.dynamicbrowsing
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.RoundOrigin
+import com.freedom.observation.event.ObservationCyclePhase
+
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
@@ -44,11 +49,13 @@ fun createDynamicBrowsingBusiness(
     gesture: GestureApi,
     ocr: OcrRecognition,
     live: () -> Boolean,
-    observe: ((String, String, String?) -> Unit)? = null,
+    generation: Long,
+    observation: Observation?,
+    uiSink: ((String, String, String?) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     createDetail: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { _, source, locate -> createDynamicDetailTransaction(service, gesture, ocr, source, locate) }
-): AutoCloseable = DynamicBrowsingBusiness(service, gesture, observe = observe,
+): AutoCloseable = DynamicBrowsingBusiness(service, gesture, generation = generation, observation = observation, uiSink = uiSink,
     observeAction = observeAction, createDetail = createDetail).start(live, registerEvent)
 
 internal class DynamicBrowsingBusiness(
@@ -56,7 +63,9 @@ internal class DynamicBrowsingBusiness(
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val observe: ((String, String, String?) -> Unit)? = null,
+    private val generation: Long,
+    private val observation: Observation?,
+    private val uiSink: ((String, String, String?) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val createDetail: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) },
@@ -64,7 +73,8 @@ internal class DynamicBrowsingBusiness(
 ) {
     private val busy = AtomicBoolean(false)
     @Volatile private var roundIdentity: String? = null
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock)
+    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
+        observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", generation, null, null))
 
     private fun active(live: () -> Boolean) =
         !Thread.currentThread().isInterrupted && live() && roundIdentity != null
@@ -72,15 +82,22 @@ internal class DynamicBrowsingBusiness(
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && nativeActive(page)
 
-    private fun report(reason: String, nature: String = "NORMAL") {
-        observe?.let { sink -> runCatching { sink(reason, nature, roundIdentity) } }
+    private fun report(reason: String, nature: String = "NORMAL",
+                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+        val round = roundIdentity
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", generation, round,
+                reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+        } }
+        uiSink?.let { sink -> runCatching { sink(reason, nature, round) } }
     }
 
     private var plan: ListReadingPlan? = null
     private var started = 0L
     private var index = 0
     @Volatile private var ending = false
-    private var exitNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction)
+    private var exitNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
+            observation, RoundOrigin("dynamic-browsing", generation, null, null))
     private var selection: ListStep.Selected? = null
 
     private class Flight(val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
@@ -97,8 +114,12 @@ internal class DynamicBrowsingBusiness(
         else -> "DYNAMIC_HOME_UNCONFIRMED"
     }
 
-    private fun stopRound(reason: String = "ROUND_ABORTED") {
-        if (roundIdentity != null) report(reason)
+    private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
+        if (roundIdentity != null) report(reason, nature, phase = when (reason) {
+            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
+            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
+            else -> ObservationCyclePhase.ABORT
+        })
         roundIdentity = null
         flight?.child?.execute { false }
         flight = null
@@ -125,9 +146,10 @@ internal class DynamicBrowsingBusiness(
             if (roundIdentity == null) {
                 if (!actionConsumer.isDrained()) return ListStep.Waiting
                 roundIdentity = UUID.randomUUID().toString()
-                report("ROUND_STARTED")
+                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 ending = false
-                exitNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction)
+                exitNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
+            observation, RoundOrigin("dynamic-browsing", generation, null, null))
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
@@ -270,7 +292,8 @@ internal class DynamicBrowsingBusiness(
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: RuntimeException) {
-                    report("BUSINESS_WORKER_EXCEPTION", "FAULT")
+                    if (roundIdentity != null) stopRound("BUSINESS_WORKER_EXCEPTION", "FAULT")
+                    else report("BUSINESS_WORKER_EXCEPTION", "FAULT")
                 } finally {
                     try { if (roundIdentity != null) stopRound() }
                     finally { synchronized(lock) { worker = null; launchLocked() } }

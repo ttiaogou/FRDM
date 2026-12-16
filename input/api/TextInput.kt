@@ -1,5 +1,8 @@
 package com.freedom.input.api
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.*
+
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.input.execution.InputExecution
 import java.util.UUID
@@ -19,7 +22,6 @@ enum class InputStatus {
 
 internal object InputFactNature {
     const val NORMAL = "NORMAL"
-    const val ANOMALY = "ANOMALY"
     const val FAULT = "FAULT"
 }
 
@@ -39,7 +41,7 @@ data class InputResult(
 class TextInput(
     private val onSegmentConfirmed: ((String, String, Int, Int, Int) -> Unit)? = null,
     private val onResult: ((String, String, Int, InputResult) -> Unit)? = null,
-    private val onStarted: ((String, String, Int) -> Unit)? = null
+    private val observation: Observation? = null
 ) {
     private val execution = InputExecution()
 
@@ -52,18 +54,30 @@ class TextInput(
         diagnosticScope: String,
         isCancelled: () -> Boolean
     ): InputResult {
-        if (onSegmentConfirmed == null && onResult == null && onStarted == null) {
+        if (onSegmentConfirmed == null && onResult == null && observation == null) {
             return execution.enter(target, expectedPrefix, text, seed, isCancelled = isCancelled)
         }
         val scope = diagnosticScope
         val requestId = UUID.randomUUID().toString()
+        val origin = parseRoundScope(scope)
+        fun record(value: ObservationRecord) {
+            observation?.let { archive -> runCatching {
+                archive.submit(value.withRoundOrigin(origin))
+            } }
+        }
         return execution.enter(target, expectedPrefix, text, seed,
-            onStarted = onStarted?.let { sink -> { sink(scope, requestId, text.length) } },
-            onSegmentConfirmed = onSegmentConfirmed?.let { sink ->
-                { confirmed, attempted -> sink(scope, requestId, text.length, confirmed, attempted) }
+            onStarted = observation?.let {
+                { record(ObservationRecord.fromInput(requestId, text.length, 0, 0, false, started = true)) }
+            },
+            onSegmentConfirmed = if (observation == null && onSegmentConfirmed == null) null else { confirmed, attempted ->
+                if (observation != null) record(ObservationRecord.fromInput(requestId, text.length, confirmed, attempted, false))
+                onSegmentConfirmed?.let { sink -> runCatching { sink(scope, requestId, text.length, confirmed, attempted) } }
             },
             isCancelled = isCancelled
         ).also { result ->
+            if (observation != null) record(ObservationRecord.fromInput(requestId, text.length,
+                result.confirmedUtf16Length, result.attemptedSegments, result.lastWriteUnverified, result.status.name,
+                nature = if (result.nature == InputFactNature.FAULT) ObservationNature.FAULT else ObservationNature.NORMAL))
             onResult?.let { sink -> runCatching { sink(scope, requestId, text.length, result) } }
         }
     }

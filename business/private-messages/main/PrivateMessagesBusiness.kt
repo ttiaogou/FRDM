@@ -1,5 +1,12 @@
 package com.freedom.business.privatemessages
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.ObservationResult
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.RoundOrigin
+import com.freedom.observation.event.ObservationCyclePhase
+
 import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -37,7 +44,7 @@ internal class SessionSelection(
     val newVisit = visit == null
 }
 
-internal enum class FactNature { NORMAL, ANOMALY, FAULT }
+internal enum class FactNature { NORMAL, FAULT }
 
 internal sealed interface Decision {
     data class Wait(
@@ -258,20 +265,25 @@ fun createPrivateMessagesBusiness(
     data: ConversationVisits,
     createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
     live: () -> Boolean,
-    observe: ((String, String, String?) -> Unit)? = null,
+    generation: Long,
+    observation: Observation?,
+    uiSink: ((String, String, String?) -> Unit)? = null,
     observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): AutoCloseable = PrivateMessagesBusiness(service, gesture, data, createConversation, observe, observeAction).start(live, registerEvent)
+): AutoCloseable = PrivateMessagesBusiness(service, gesture, data, createConversation, generation, observation, uiSink, observeAction).start(live, registerEvent)
 
 internal class PrivateMessagesBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val data: ConversationVisits,
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
-    private val observe: ((String, String, String?) -> Unit)? = null,
+    private val generation: Long,
+    private val observation: Observation?,
+    private val uiSink: ((String, String, String?) -> Unit)? = null,
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
 ) {
     private val id = "private-messages"
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction)
+    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction,
+        observation = observation, observationOrigin = RoundOrigin("private-messages", generation, null, null))
     private val busy = AtomicBoolean(false)
     @Volatile private var roundIdentity: String? = null
     @Volatile private var completed: CompletedInbox? = null
@@ -327,7 +339,8 @@ internal class PrivateMessagesBusiness(
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: RuntimeException) {
-                    report("BUSINESS_WORKER_EXCEPTION", FactNature.FAULT)
+                    if (roundIdentity != null) stopRound("BUSINESS_WORKER_EXCEPTION", FactNature.FAULT)
+                    else report("BUSINESS_WORKER_EXCEPTION", FactNature.FAULT)
                 } finally {
                     try { if (roundIdentity != null) stopRound() }
                     finally { synchronized(lock) { worker = null; launchLocked() } }
@@ -390,7 +403,7 @@ internal class PrivateMessagesBusiness(
                 val rejection = admissionRejection(root)
                 if (rejection != null) return if (rejection == "ADMISSION_IDLE") 30_000L else null
                 roundIdentity = UUID.randomUUID().toString()
-                report("ROUND_STARTED")
+                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 traversal = Traversal()
             }
             val again = drive(live, root)
@@ -408,8 +421,14 @@ internal class PrivateMessagesBusiness(
     private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && nativeActive(page)
 
-    private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
-        observe?.let { sink -> runCatching { sink(reason, nature.name, roundIdentity) } }
+    private fun report(reason: String, nature: FactNature = FactNature.NORMAL,
+                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+        val round = roundIdentity
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromBusiness("private-messages", generation, round,
+                reason, phase, nature == FactNature.FAULT), occurredAtNanos = System.nanoTime())
+        } }
+        uiSink?.let { sink -> runCatching { sink(reason, nature.name, round) } }
     }
 
     fun admissionRejection(page: AccessibilityNodeInfo): String? {
@@ -458,14 +477,18 @@ internal class PrivateMessagesBusiness(
             // The drained action and actual post-action viewport show no progress.
             // End this round without calling the action successful or replaying it.
             return Decision.Deferred("SCROLL_NO_PROGRESS",
-                nature = if (status == GestureStatus.COMPLETED) FactNature.FAULT else FactNature.ANOMALY)
+                nature = if (status == GestureStatus.CANCELLED) FactNature.NORMAL else FactNature.FAULT)
         }
     }
 
     @Volatile private var pending: Pending? = null
 
-    private fun stopRound(reason: String = "ROUND_ABORTED") {
-        if (roundIdentity != null) report(reason)
+    private fun stopRound(reason: String = "ROUND_ABORTED", nature: FactNature = FactNature.NORMAL) {
+        if (roundIdentity != null) report(reason, nature, phase = when (reason) {
+            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
+            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
+            else -> ObservationCyclePhase.ABORT
+        })
         roundIdentity = null
         flight?.child?.execute(null) { false }
         flight = null
@@ -519,11 +542,12 @@ internal class PrivateMessagesBusiness(
                             nature: FactNature = FactNature.NORMAL): Boolean {
         if (reason != null) traversal.defer()
         if (!current(live, inbox.page) || !actionConsumer.isDrained()) return false
-        if (reason?.startsWith("SCROLL_") == true) report(reason, nature)
+        if (reason != null) report(reason, nature)
         val complete = !traversal.deferred && runCatching { visits().isEmpty() }.getOrDefault(false)
         completed = CompletedInbox(inbox)
         // End the round after its result is recorded below.
-        report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
+        report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED",
+            phase = if (complete) ObservationCyclePhase.COMPLETE else ObservationCyclePhase.DEFERRED)
         roundIdentity = null
         return false
     }
@@ -556,16 +580,31 @@ internal class PrivateMessagesBusiness(
                     }
                     return false
                 }
-                if (receipt.returnedToParent &&
+                val completedVisit = receipt.returnedToParent &&
                     receipt.outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY)
-                ) {
+                val cleared = if (completedVisit) {
                     val cleared = runCatching {
                         val actual = visits().singleOrNull { it.taskId == visiting.visit.taskId }
                         actual == null || data.clearVisit(actual, completed = true)
                     }.getOrDefault(false)
                     if (!cleared) traversal.defer()
-                } else traversal.defer()
+                    cleared
+                } else {
+                    traversal.defer()
+                    false
+                }
                 if (!current(live, page) || !traversal.returned(visiting.selection.hint)) return false
+                if (visiting.selection.historical) observation?.let { archive -> runCatching {
+                    archive.submit(ObservationRecord.fromBusiness(id, generation, roundIdentity,
+                        "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
+                        eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_VISIT",
+                        correlation = ObservationCorrelation(runId = "run-$generation", generation = generation,
+                            taskId = roundIdentity, traceId = visiting.visit.taskId),
+                        result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                        attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
+                            "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",
+                            "recovery_outcome" to receipt.outcome.name)), occurredAtNanos = System.nanoTime())
+                } }
                 flight = null
                 return true
             }
@@ -600,7 +639,20 @@ internal class PrivateMessagesBusiness(
                             }
                             // A retained obligation defers this round, not the cleanup
                             // of other independently absent locators.
-                            if (!runCatching { data.clearVisit(visit) }.getOrDefault(false)) traversal.defer()
+                            val cleared = runCatching { data.clearVisit(visit) }.getOrDefault(false)
+                            if (!cleared) traversal.defer()
+                            observation?.let { archive -> runCatching {
+                                archive.submit(ObservationRecord.fromBusiness(id, generation, roundIdentity,
+                                    "HISTORICAL_VISIT_ABSENT", ObservationCyclePhase.STEP, false).copy(
+                                    eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_DOWN",
+                                    correlation = ObservationCorrelation(runId = "run-$generation", generation = generation,
+                                        taskId = roundIdentity, traceId = visit.taskId),
+                                    result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                                    attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
+                                        "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",
+                                        "recovery_outcome" to "LOCATOR_ABSENT")),
+                                    occurredAtNanos = System.nanoTime())
+                            } }
                         }
                         return finishRound(live, inbox)
                     }
@@ -670,7 +722,7 @@ internal class PrivateMessagesBusiness(
             if (result.finished) started.receipt = result
             return true
         } catch (_: RuntimeException) {
-            report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.ANOMALY)
+            report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
             return false
         }
     }
