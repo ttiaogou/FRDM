@@ -180,9 +180,11 @@ class Observation internal constructor(
         nativeService = service
     }
 
-    private val sceneWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+    // Independent, demand-driven native reads; never queue a later scene behind an earlier fault.
+    private val captureParallelism = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+    private val sceneWorker = ThreadPoolExecutor(0, captureParallelism, 60L, TimeUnit.SECONDS,
         SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Scene").apply { isDaemon = true } })
-    private val faultNodeWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+    private val faultNodeWorker = ThreadPoolExecutor(0, captureParallelism, 60L, TimeUnit.SECONDS,
         SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Nodes").apply { isDaemon = true } })
     // Only detached payloads wait for encoding, never a later scene read.
     private val evidenceWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
