@@ -5,7 +5,7 @@ import android.content.Intent
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 
-/** System connection and change notification only. The receiver reads native nodes itself. */
+/** Native service connection and event configuration. */
 class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         private const val DEFAULT_TARGET = "com.immomo.momo"
@@ -47,8 +47,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (connected !== this || event.packageName?.toString() != targetPackage ||
-            event.eventType and EVENTS == 0) return
+        if (connected !== this) return
         Log.d(TAG, "event type=${event.eventType}")
     }
 
