@@ -57,7 +57,6 @@ internal class PageTree private constructor(
         val parents = ArrayList<AccessibilityNodeInfo>()
         var current = node
         while (current != root) {
-            if (parents.size >= 64) return null
             val parent = current.parent ?: return null
             own(parent)
             if (!sameWindow(parent) || parents.any { it == parent }) return null
