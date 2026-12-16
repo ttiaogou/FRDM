@@ -50,7 +50,6 @@ class FreedomApplication : Application() {
         reportLifecycle("RUN_STOPPED")
     }
 
-    // A single foreground Activity callback consumes the existing platform lifecycle facts.
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
     internal val ocrManager: OcrManagement get() = ocrOwner
 
