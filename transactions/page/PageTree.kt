@@ -83,22 +83,28 @@ internal class PageTree private constructor(
     /** Only the explicitly selected container is traversed. A missing required child is unknown. */
     fun descendants(scope: Entry): List<Entry>? {
         val entries = ArrayList<Entry>()
-        var count = 0
-        fun visit(node: AccessibilityNodeInfo, parents: List<AccessibilityNodeInfo>, depth: Int): Boolean {
-            if (depth >= 64 || count >= 5000 || !sameWindow(node)) return false
-            count++
+        val stack = ArrayDeque<Pair<Entry, Iterator<Int>>>()
+        fun enter(entry: Entry): Boolean {
+            val node = entry.node
+            if (!sameWindow(node)) return false
             if (node.isPassword) return true
-            entries += Entry(node, parents)
-            if (node.protectedText()) return true
-            for (i in 0 until node.childCount) {
-                if (count >= 5000) return false
-                val child = node.getChild(i) ?: return false
-                own(child)
-                if (!visit(child, parents + node, depth + 1)) return false
-            }
+            entries += entry
+            if (!node.protectedText())
+                stack.addLast(entry to (0 until node.childCount).iterator())
             return true
         }
-        return if (visit(scope.node, scope.parents, 0)) entries else null
+        if (!enter(scope)) return null
+        while (stack.isNotEmpty()) {
+            val (parent, children) = stack.last()
+            if (!children.hasNext()) {
+                stack.removeLast()
+                continue
+            }
+            val child = parent.node.getChild(children.next()) ?: return null
+            own(child)
+            if (!enter(Entry(child, parent.parents + parent.node))) return null
+        }
+        return entries
     }
 
     fun usable(e: Entry) =
