@@ -28,7 +28,6 @@ class FreedomApplication : Application() {
 
     @Volatile private var gestureHost: GestureApi? = null
 
-    private var nativeService: FreedomAccessibilityService? = null
     @Volatile private var running = false
     private fun reportLifecycle(event: String) = runCatching {
         observationOwner?.submit(ObservationRecord(
@@ -81,12 +80,10 @@ class FreedomApplication : Application() {
     }
 
     private fun serviceChanged(service: FreedomAccessibilityService?) {
-        if (nativeService === service) return
         val old = gestureHost
         gestureHost = null
         observationOwner?.bindNativeService(null)
         old?.close()
-        nativeService = service
         observationOwner?.bindNativeService(service)
         if (service != null) {
             val engine = AndroidGestureSystem.create(service)
