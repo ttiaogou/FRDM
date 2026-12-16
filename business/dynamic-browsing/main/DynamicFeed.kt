@@ -38,23 +38,23 @@ internal class HomeRead(private val root: AccessibilityNodeInfo) : AutoCloseable
         return found.map(::accept)
     }
     fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-        if (node.childCount > 5000) throw Unavailable()
         return (0 until node.childCount).map { accept(node.getChild(it) ?: throw Unavailable()) }
     }
     fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
-        var count = 0
-        fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
-            if (depth >= 64 || ++count > 5000) throw Unavailable()
-            yield(node)
-            if (!node.protected() && descend(node)) {
-                if (node.childCount > 5000) throw Unavailable()
-                for (i in 0 until node.childCount) {
-                    val child = accept(node.getChild(i) ?: throw Unavailable())
-                    yieldAll(visit(child, depth + 1))
-                }
+        return sequence {
+            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Iterator<Int>>>()
+            var node = scope
+            while (true) {
+                if (stack.any { it.first == node }) throw Unavailable()
+                yield(node)
+                if (!node.protected() && descend(node))
+                    stack.addLast(node to (0 until node.childCount).iterator())
+                while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
+                if (stack.isEmpty()) break
+                val (parent, indices) = stack.last()
+                node = accept(parent.getChild(indices.next()) ?: throw Unavailable())
             }
         }
-        return visit(scope, 0)
     }
     override fun close() { owned.forEach { it.recycle() } }
 }

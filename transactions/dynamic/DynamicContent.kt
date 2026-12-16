@@ -41,7 +41,6 @@ internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoClose
     }
 
     fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = direct[node] ?: run {
-        if (node.childCount >= 5000) throw Unavailable()
         val result = ArrayList<AccessibilityNodeInfo>()
         for (i in 0 until node.childCount) {
             val child = accept(node.getChild(i) ?: throw Unavailable())
@@ -54,13 +53,18 @@ internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoClose
 
     /** Lazy traversal: a positive consumer can stop without reading the remaining branches. */
     fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
-        var count = 0
-        fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
-            if (depth >= 64 || ++count > 5000) throw Unavailable()
-            yield(node)
-            if (descend(node)) for (child in children(node)) yieldAll(visit(child, depth + 1))
+        return sequence {
+            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Iterator<AccessibilityNodeInfo>>>()
+            var node = scope
+            while (true) {
+                if (stack.any { it.first == node }) throw Unavailable()
+                yield(node)
+                if (descend(node)) stack.addLast(node to children(node).iterator())
+                while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
+                if (stack.isEmpty()) break
+                node = stack.last().second.next()
+            }
         }
-        return visit(scope, 0)
     }
 
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
@@ -76,7 +80,7 @@ internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoClose
         val result = ArrayList<AccessibilityNodeInfo>()
         var current = node
         while (current != root) {
-            if (result.size >= 64 || result.any { it == current }) throw Unavailable()
+            if (result.any { it == current }) throw Unavailable()
             result += current
             val parent = parents[current] ?: accept(current.parent ?: throw Unavailable()).also { parents[current] = it }
             current = parent
@@ -129,32 +133,43 @@ fun dynamicObstacles(root: AccessibilityNodeInfo, list: AccessibilityNodeInfo, v
             val listPath = nodes.path(list)
             val outside = mutableListOf<Rect>()
             var remaining = listOf(viewport)
-            var count = 0
-            fun visit(node: AccessibilityNodeInfo, depth: Int) {
-                if (remaining.isEmpty() || node == list) return
-                if (depth >= 64 || ++count > 5000) throw DynamicNodes.Unavailable()
+            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Iterator<Int>>>()
+            fun release(node: AccessibilityNodeInfo) {
+                if (node !== root && listPath.none { it === node }) node.recycle()
+            }
+            fun enter(node: AccessibilityNodeInfo): Boolean {
+                if (remaining.isEmpty() || node == list) return false
+                if (stack.any { it.first == node }) throw DynamicNodes.Unavailable()
                 if (node.visibleRegion() && node.control() && listPath.none { it == node }) {
                     val cut = node.bounds.intersection(viewport)
                     if (cut != null && remaining.any { it.intersection(cut) != null }) {
                         outside.add(cut)
                         remaining = remaining.flatMap { it.subtract(cut) }
                     }
-                    return
+                    return false
                 }
-                // Read each branch only while some action area remains available.
-                // Ancestor geometry alone is not proof that descendants cannot overlap.
-                if (node.childCount >= 5000) throw DynamicNodes.Unavailable()
-                for (i in 0 until node.childCount) {
-                    if (remaining.isEmpty()) break
-                    val child = node.getChild(i) ?: throw DynamicNodes.Unavailable()
+                stack.addLast(node to (0 until node.childCount).iterator())
+                return true
+            }
+            try {
+                enter(root)
+                while (stack.isNotEmpty() && remaining.isNotEmpty()) {
+                    val (parent, indices) = stack.last()
+                    if (!indices.hasNext()) {
+                        release(stack.removeLast().first)
+                        continue
+                    }
+                    val child = parent.getChild(indices.next()) ?: throw DynamicNodes.Unavailable()
+                    var retained = false
                     try {
                         if (child.packageName?.toString() != root.packageName?.toString() ||
                             child.windowId != root.windowId) throw DynamicNodes.Unavailable()
-                        visit(child, depth + 1)
-                    } finally { if (listPath.none { it === child }) child.recycle() }
+                        retained = enter(child)
+                    } finally { if (!retained) release(child) }
                 }
+            } finally {
+                while (stack.isNotEmpty()) release(stack.removeLast().first)
             }
-            visit(root, 0)
             outside
         }
     } catch (_: DynamicNodes.Unavailable) { null }
