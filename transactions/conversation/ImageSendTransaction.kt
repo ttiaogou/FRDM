@@ -186,7 +186,7 @@ internal class ImageSendTransaction(
 
     private fun handBack(live: () -> Boolean, page: AccessibilityNodeInfo?, result: PrivateFollowUpResult): PrivateFollowUpResult {
         terminal = result
-        if (!active(live) || !actionConsumer.isDrained()) return pending("RETURN_PENDING")
+        if (!active(live)) return pending("RETURN_PENDING")
         if (result.returnedToParent && (page == null || !original(page) || !nativeActive(page)))
             return pending("RETURN_PENDING")
         terminal = null

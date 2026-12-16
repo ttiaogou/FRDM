@@ -94,7 +94,7 @@ internal class Navigation(
         control: (AccessibilityNodeInfo) -> Rect?,
         existing: AccessibilityNodeInfo? = null
     ): AccessibilityNodeInfo? {
-        if (!active(current) || !actionConsumer.isDrained()) return null
+        if (!active(current)) return null
         val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
         var returned: AccessibilityNodeInfo? = null
         try {
@@ -105,13 +105,13 @@ internal class Navigation(
             if (step.submitted || observation.second) {
                 observation = readSide(current, side)?.also { owned.add(it.first) } ?: return null
                 if (observation.second) {
-                    if (!active(current) || !actionConsumer.isDrained()) return null
+                    if (!active(current)) return null
                     actionConsumer.clearReturnCheckpoint(step)
                     returned = observation.first
                     return returned
                 }
-                // A physically drained prior return may be reopened only on a
-                // positively settled source, never on missing or ambiguous evidence.
+                // Reopen only a settled prior action on a positively confirmed source.
+                if (step.submitted && step.status == null) return null
                 if (actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED)
                     report("RETURN_NO_PROGRESS", faultConfirmed = true)
             }
@@ -124,10 +124,10 @@ internal class Navigation(
             val status = actionConsumer.tap(current, page, target, step) { fresh ->
                 if (side(fresh) == false) control(fresh) else null
             }
-            if (status == GestureStatus.NOT_DISPATCHED || !actionConsumer.isDrained()) return null
+            if (status == GestureStatus.NOT_DISPATCHED) return null
             // Physical completion is not arrival. Confirm the actual destination.
             val arrived = confirmed(current, accept = { side(it) == true })?.also { owned.add(it) } ?: return null
-            if (!active(current) || !actionConsumer.isDrained()) return null
+            if (!active(current)) return null
             actionConsumer.clearReturnCheckpoint(step)
             returned = arrived
             return arrived
@@ -178,12 +178,6 @@ internal class ComponentReturnImpl(service: AccessibilityService, gesture: Gestu
             actionConsumer.retire(step)
             return null
         }
-        if (!actionConsumer.isDrained()) return null
-        val arrived = navigation.returnToComponent(current, step, sourceMatches, destination, existing, control) ?: return null
-        if (!actionConsumer.isDrained()) {
-            arrived.recycle()
-            return null
-        }
-        return arrived
+        return navigation.returnToComponent(current, step, sourceMatches, destination, existing, control)
     }
 }

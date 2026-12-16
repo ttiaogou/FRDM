@@ -463,7 +463,6 @@ internal class ConversationTransactionImpl(
         try {
             completed?.let { return it }
             if (!active(live)) return cancel("STOPPED")
-            if (!actionConsumer.isDrained()) return retry("ACTION_DRAIN_PENDING")
             if (selected.captureListAvatar) {
                 captureIdentity(live, selected.sourceMatches, selected::avatarBounds)?.let { return it }
             }
@@ -483,8 +482,7 @@ internal class ConversationTransactionImpl(
                         if (status == GestureStatus.NOT_DISPATCHED) final = retry("ENTRY_NOT_DISPATCHED")
                     }
                 }
-                if (!actionConsumer.isDrained()) return retry("ACTION_DRAIN_PENDING")
-                if (final == null) {
+                    if (final == null) {
                     // Receipt status is not the destination. A verified unchanged source
                     // hands back a deferred visit instead of reserving a child forever.
                     val page = nav.settledTransition({ active(live) }, selected.sourceMatches) { sameChat(it) != null }.owned()
@@ -633,7 +631,6 @@ internal class ConversationTransactionImpl(
         if (followUpReceipt?.returnedToParent == false &&
             nav.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
             if (!active(live)) return cancel("STOPPED")
-            if (!actionConsumer.isDrained()) return outcome
             report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
             return ConversationResult(outcome.outcome, outcome.reason,
                 finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
@@ -643,7 +640,7 @@ internal class ConversationTransactionImpl(
             ?: run {
                 if (!active(live)) return cancel("STOPPED")
                 // Retain the private deferred exit and greeting's independent return policy.
-                if (followUps != null && actionConsumer.isDrained()) {
+                if (followUps != null) {
                     report("CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
                     return ConversationResult(outcome.outcome, outcome.reason,
                         finished = true, returnReason = "CONVERSATION_RETURN_UNCONFIRMED").also { completed = it }
@@ -651,7 +648,7 @@ internal class ConversationTransactionImpl(
                 return outcome
             }
         if (!active(live)) return cancel("STOPPED")
-        if (!nativeActive(returned) || !actionConsumer.isDrained()) return outcome
+        if (!nativeActive(returned)) return outcome
         // Arrival is a distinct normal fact, even when the message outcome was not successful.
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,

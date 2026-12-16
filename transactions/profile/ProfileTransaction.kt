@@ -415,7 +415,6 @@ internal class ProfileTransaction(
         try {
             completed?.let { return it }
             if (!active(live)) return cancel()
-            if (!actionConsumer.isDrained()) return ProfileResult(ProfileOutcome.RETRYABLE)
             if (readout == null) {
                 if (!entry.submitted) {
                     val source = readRoot({ active(live) }, accept = origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -430,8 +429,7 @@ internal class ProfileTransaction(
                         if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
                     }
                 }
-                if (!actionConsumer.isDrained()) return ProfileResult(ProfileOutcome.RETRYABLE)
-                if (readout == null) {
+                    if (readout == null) {
                     // Only the reserved avatar action plus two fresh exclusive page observations
                     // may establish arrival. An unknown receipt alone neither proves nor denies it.
                     val current = nav.settledTransition({ active(live) }, origin) {
@@ -465,7 +463,7 @@ internal class ProfileTransaction(
                                         if (identity.value == null && !identity.conflict) profileViewport(it) else null
                                     }
                                 }
-                                if (status == GestureStatus.NOT_DISPATCHED || !actionConsumer.isDrained())
+                                if (status == GestureStatus.NOT_DISPATCHED)
                                     return ProfileResult(ProfileOutcome.RETRYABLE)
                                 val fresh = readRoot({ active(live) }) { it.windowId == profileWindow }
                                     ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -486,7 +484,6 @@ internal class ProfileTransaction(
                     }
                 }
             }
-            if (!actionConsumer.isDrained()) return ProfileResult(ProfileOutcome.RETRYABLE)
             if (browseDynamics && !dynamicDone && readout?.outcome == ProfileOutcome.CAPTURED) {
                 fun sameProfile(surface: ProfileSurface): Boolean {
                     if (surface.tree.root.windowId != profileWindow) return false
@@ -537,7 +534,7 @@ internal class ProfileTransaction(
                 control = { fresh -> PageTree.read(fresh)?.use(::profileBackControl) }
             ).owned()
                 ?: return result
-            if (!nativeActive(returned) || !actionConsumer.isDrained() || !active(live)) return result
+            if (!nativeActive(returned) || !active(live)) return result
             observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                     "PROFILE_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)

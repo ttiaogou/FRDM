@@ -105,7 +105,7 @@ internal class InterceptionTransaction(
                          result: PrivateFollowUpResult = returnFailure?.copy(returnedToParent = true)
                              ?: PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
         terminal = result
-        if (!active(live) || !actionConsumer.isDrained()) return pending("RETURN_PENDING")
+        if (!active(live)) return pending("RETURN_PENDING")
         if (result.returnedToParent && (page == null || !parentMatches(page) || !nativeActive(page)))
             return pending("RETURN_PENDING")
         terminal = null

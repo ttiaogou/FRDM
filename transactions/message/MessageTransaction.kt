@@ -1019,10 +1019,6 @@ internal class MessageTransactionImpl(
                 }
                 var expected = initial
                 for (segment in segments) {
-                    // A confirmed send may still await physical drain. Do not edit the
-                    // next segment until that request is released; the confirmed prefix
-                    // remains durable and only the known-undispatched remainder is deferred.
-                    if (!actionConsumer.isDrained()) return@execution failKnown("ACTION_DRAIN_PENDING")
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
                     val before = frame(live, taskId, "BEFORE_INPUT", previous = expected) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
@@ -1121,6 +1117,9 @@ internal class MessageTransactionImpl(
                     confirmedCount++;
                     dispatched = false
                     expected = verified.first
+                    // Only this send's actual release permits editing the next segment.
+                    if (segment.index != segments.last().index && step.resultNotBeforeMillis < 0L)
+                        return@execution failKnown("ACTION_DRAIN_PENDING")
                 }
                 claim = null
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)
@@ -1288,7 +1287,7 @@ internal class MessageTransactionImpl(
 
     /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
     private fun confirmReturn(live: () -> Boolean, result: MessageResult, entryFact: AccessibilityNodeInfo?): MessageResult {
-        if (result.finished || !active(live) || !actionConsumer.isDrained()) return result
+        if (result.finished || !active(live)) return result
         val page = readRoot(live)
         // An unproved destination is not a successful or final handoff.
         if (page == null || !target.parentMatches(page)) {
