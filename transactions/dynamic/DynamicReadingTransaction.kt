@@ -188,8 +188,8 @@ internal class DynamicReadingTransaction(
                 if (completed != null) return completed
                 if (pending?.let { it !== previousPending && it.action.status != null &&
                         it.action.status != GestureStatus.NOT_DISPATCHED } == true ||
-                    (pending == null && index > previousIndex && delay == 0L)) continue
-                if (delay == null || delay == 0L) return null
+                    (pending == null && index > previousIndex && delay == null)) continue
+                if (delay == null) return null
                 if (!active(live)) return null
                 navigationPause(delay)
                 if (!active(live)) return null
@@ -258,7 +258,8 @@ internal class DynamicReadingTransaction(
                             (p.kind == Kind.HORIZONTAL && surface.position == null)
                         ) {
                             // Missing local progress evidence is not a failed page identity.
-                            if (clock() < deadline) return (deadline - clock()).coerceAtLeast(1L)
+                            val remaining = deadline - clock()
+                            if (remaining > 0L) return remaining
                             if (status != GestureStatus.NOT_DISPATCHED)
                                 unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
                             retirePending()
@@ -392,7 +393,7 @@ internal class DynamicReadingTransaction(
         var now = clock()
         if (phase != surface.kind) {
             retireAuxiliary()
-            if (now < deadline) return (deadline - now).coerceAtLeast(1L)
+            if (now < deadline) return deadline - now
             returnRequested = true
             return finish(live, existing = page)
         }
@@ -420,24 +421,24 @@ internal class DynamicReadingTransaction(
                 .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
             awaitingImagePosition = false
         }
-        val next = actions.getOrNull(index) ?: return (deadline - now).coerceAtLeast(1L)
+        val next = actions.getOrNull(index) ?: return deadline - now
         val due = started + next.timing.startOffsetMs
         if (now < due) return due - now
         val viewport = surface.viewport
         if (deadline - now < next.timing.durationMs) {
             index++
-            return 0L
+            return null
         }
         if (viewport == null) return null
         if (next.direction != null) {
             val pos = surface.position ?: return null
-            if (pos.total == 1) return (deadline - now).coerceAtLeast(1L)
+            if (pos.total == 1) return deadline - now
             // Keep the planned direction, but bind the adjacent target to the live
             // image index. Crossing the terminal image can open another page.
             val left = next.direction == ImageDirection.LEFT
             if ((left && pos.current == pos.total) || (!left && pos.current == 1)) {
                 index = actions.size
-                return (deadline - now).coerceAtLeast(1L)
+                return deadline - now
             }
             val expected = pos.current + if (left) 1 else -1
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
@@ -624,7 +625,7 @@ internal class DynamicReadingTransaction(
         if ((kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) &&
             deadline - clock() < (actions.getOrNull(index)?.timing?.durationMs ?: Long.MAX_VALUE)) {
             index++
-            return 0L
+            return null
         }
         val request = GestureIntentRequest(UUID.randomUUID().toString(), intent,
             GestureExecutionContext(coordinates), "dynamic-" + kind.name.lowercase())
