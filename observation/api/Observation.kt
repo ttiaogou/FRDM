@@ -446,9 +446,6 @@ class Observation internal constructor(
                     buffer.width !in 1..12000 || buffer.height !in 1..12000 ||
                     buffer.width.toLong() * buffer.height > 16_777_216L)
                     return ObservationFaultScene(windowId = id, missingReason = "FRAME_UNAVAILABLE")
-                val current = targetRoot(service)
-                val sameWindow = try { current?.windowId == id } finally { current?.recycle() }
-                if (!sameWindow) return ObservationFaultScene(windowId = id, missingReason = "TARGET_WINDOW_CHANGED")
                 if (!isolated && (rect.left < 0 || rect.top < 0 || rect.right > buffer.width || rect.bottom > buffer.height))
                     return ObservationFaultScene(windowId = id, missingReason = "DISPLAY_REGION_UNAVAILABLE")
                 val hardware = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace)
