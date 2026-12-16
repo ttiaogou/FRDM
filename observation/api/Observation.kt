@@ -21,8 +21,6 @@ import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.Executor
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeoutException
 import com.google.gson.stream.JsonWriter
 import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
@@ -276,38 +274,38 @@ class Observation internal constructor(
                 pipeline.recordSceneProcessingDrop()
         }
 
-        fun dispatch(worker: ThreadPoolExecutor, part: String, read: () -> ObservationFaultScene): Boolean = try {
+        fun dispatch(worker: ThreadPoolExecutor, part: String, read: ((ObservationFaultScene) -> Unit) -> Unit): Boolean = try {
             worker.execute {
                 val startedAt = System.nanoTime()
-                val scene = try { read() } catch (_: InterruptedException) {
+                fun captured(scene: ObservationFaultScene) {
+                    val readMillis = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0)
+                    fun save(value: ObservationFaultScene) {
+                        try { finish(value, part, startedAt, readMillis) }
+                        catch (_: Exception) { pipeline.recordSceneProcessingDrop() }
+                    }
+                    if (scene.image == null && scene.nodes == null) save(scene)
+                    else try {
+                        evidenceWorker.execute { save(scene) }
+                    } catch (_: RejectedExecutionException) {
+                        save(scene)
+                    }
+                }
+                try { read(::captured) } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    ObservationFaultScene(missingReason = "CAPTURE_CANCELLED")
+                    captured(ObservationFaultScene(missingReason = "CAPTURE_CANCELLED"))
                 } catch (_: Exception) {
-                    ObservationFaultScene(missingReason = "CAPTURE_FAILED")
-                }
-                val readMillis = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0)
-                fun save(value: ObservationFaultScene) {
-                    try { finish(value, part, startedAt, readMillis) }
-                    catch (_: Exception) { pipeline.recordSceneProcessingDrop() }
-                }
-                if (scene.image == null && scene.nodes == null) save(scene)
-                else try {
-                    evidenceWorker.execute { save(scene) }
-                } catch (_: RejectedExecutionException) {
-                    scene.image?.close()
-                    pipeline.recordSceneProcessingDrop()
-                    save(scene.copy(image = null, nodes = null, missingReason =
-                        if (evidenceWorker.isShutdown) "EVIDENCE_PROCESSING_CLOSED" else "EVIDENCE_PROCESSING_BUSY"))
+                    captured(ObservationFaultScene(missingReason = "CAPTURE_FAILED"))
                 }
             }
             true
         } catch (_: RejectedExecutionException) { false }
 
-        val screenshot = dispatch(sceneWorker, "SCREENSHOT") {
-            service?.let(::nativeScreenshot) ?: ObservationFaultScene(missingReason = "SERVICE_UNAVAILABLE")
+        val screenshot = dispatch(sceneWorker, "SCREENSHOT") { captured ->
+            if (service == null) captured(ObservationFaultScene(missingReason = "SERVICE_UNAVAILABLE"))
+            else nativeScreenshot(service, captured)
         }
-        val nodes = dispatch(faultNodeWorker, "NODES") {
-            service?.let(::nativeNodes) ?: ObservationFaultScene(missingReason = "SERVICE_UNAVAILABLE")
+        val nodes = dispatch(faultNodeWorker, "NODES") { captured ->
+            captured(service?.let(::nativeNodes) ?: ObservationFaultScene(missingReason = "SERVICE_UNAVAILABLE"))
         }
         return when {
             !screenshot && !nodes -> "CAPTURE_BUSY_BOTH"
@@ -399,14 +397,12 @@ class Observation internal constructor(
         } finally { root.recycle() }
     }
 
-    private class ScreenshotFailure(val code: Int) : Exception()
-
     @Suppress("DEPRECATION")
-    private fun nativeScreenshot(service: AccessibilityService): ObservationFaultScene {
-        if (Build.VERSION.SDK_INT < 30) return ObservationFaultScene(missingReason = "SCREENSHOT_UNSUPPORTED_API")
-        val root = targetRoot(service) ?: return ObservationFaultScene(missingReason = "TARGET_ROOT_UNAVAILABLE")
+    private fun nativeScreenshot(service: AccessibilityService, captured: (ObservationFaultScene) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) return captured(ObservationFaultScene(missingReason = "SCREENSHOT_UNSUPPORTED_API"))
+        val root = targetRoot(service) ?: return captured(ObservationFaultScene(missingReason = "TARGET_ROOT_UNAVAILABLE"))
         try {
-            val window = root.window ?: return ObservationFaultScene(missingReason = "TARGET_WINDOW_UNAVAILABLE")
+            val window = root.window ?: return captured(ObservationFaultScene(missingReason = "TARGET_WINDOW_UNAVAILABLE"))
             val id = root.windowId
             val rect = Rect()
             val isolated = Build.VERSION.SDK_INT >= 34
@@ -414,36 +410,29 @@ class Observation internal constructor(
                 window.getBoundsInScreen(rect)
                 if (!window.isActive || window.id != id || rect.isEmpty ||
                     !isolated && window.displayId != Display.DEFAULT_DISPLAY)
-                    return ObservationFaultScene(windowId = id, missingReason = "TARGET_WINDOW_UNAVAILABLE")
+                    return captured(ObservationFaultScene(windowId = id, missingReason = "TARGET_WINDOW_UNAVAILABLE"))
             } finally { window.recycle() }
-            val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
             val callback = object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                    if (!future.complete(result)) result.hardwareBuffer.close()
+                    val scene = try { detachScreenshot(result, id, rect, isolated) }
+                    catch (_: Exception) { ObservationFaultScene(windowId = id, missingReason = "CAPTURE_FAILED") }
+                    captured(scene)
                 }
                 override fun onFailure(errorCode: Int) {
-                    future.completeExceptionally(ScreenshotFailure(errorCode))
+                    captured(ObservationFaultScene(windowId = id, missingReason = "SCREENSHOT_PLATFORM_FAILED",
+                        screenshotErrorCode = errorCode))
                 }
             }
-            val requestedAt = SystemClock.uptimeMillis()
-            val shot: AccessibilityService.ScreenshotResult
-            try {
-                if (isolated) service.takeScreenshotOfWindow(id, Executor { it.run() }, callback)
-                else service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() }, callback)
-                shot = future.get(2_000L, TimeUnit.MILLISECONDS)
-            } catch (e: Exception) {
-                if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
-                if (e is InterruptedException) Thread.currentThread().interrupt()
-                return ObservationFaultScene(windowId = id, missingReason = when (e) {
-                    is TimeoutException -> "SCREENSHOT_TIMEOUT"
-                    is InterruptedException -> "CAPTURE_CANCELLED"
-                    else -> "SCREENSHOT_PLATFORM_FAILED"
-                }, screenshotErrorCode = ((e as? ExecutionException)?.cause as? ScreenshotFailure)?.code)
-            }
+            if (isolated) service.takeScreenshotOfWindow(id, Executor { it.run() }, callback)
+            else service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() }, callback)
+        } finally { root.recycle() }
+    }
+
+    private fun detachScreenshot(shot: AccessibilityService.ScreenshotResult, id: Int, rect: Rect,
+                                 isolated: Boolean): ObservationFaultScene {
             val buffer = shot.hardwareBuffer
             try {
-                if (nativeService !== service || shot.timestamp < requestedAt || shot.timestamp > SystemClock.uptimeMillis() ||
-                    buffer.width !in 1..12000 || buffer.height !in 1..12000 ||
+                if (buffer.width !in 1..12000 || buffer.height !in 1..12000 ||
                     buffer.width.toLong() * buffer.height > 16_777_216L)
                     return ObservationFaultScene(windowId = id, missingReason = "FRAME_UNAVAILABLE")
                 if (!isolated && (rect.left < 0 || rect.top < 0 || rect.right > buffer.width || rect.bottom > buffer.height))
@@ -463,7 +452,6 @@ class Observation internal constructor(
                     image = ObservationFaultImage(image) { image.recycle() },
                     screenshotWindowIsolated = isolated, screenshotUptimeMillis = shot.timestamp)
             } finally { buffer.close() }
-        } finally { root.recycle() }
     }
 
     private fun sceneDigest(bytes: ByteArray) =
