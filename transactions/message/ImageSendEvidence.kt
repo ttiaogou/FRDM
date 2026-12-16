@@ -189,6 +189,14 @@ internal object ImageSendEvidence {
         }
     } == true
 
+    private fun competingText(entry: Entry, labels: Set<String>): Boolean {
+        if (entry.node.protectedText() || entry.parents.any { it.protectedText() }) return false
+        return listOfNotNull(entry.node.text, entry.node.contentDescription).any {
+            val value = it.toString().trim()
+            value.isNotEmpty() && value !in labels
+        }
+    }
+
     /** The existing re-send rule requires no competing visible text or controls.
      * Check that negative evidence only for this dangerous action, stopping on the first conflict. */
     @Suppress("DEPRECATION")
@@ -202,8 +210,7 @@ internal object ImageSendEvidence {
             if (node.isPassword) return true
             val entry = Entry(node, parents)
             if (node.isVisibleToUser && node.bounds.valid()) {
-                val text = entry.text().orEmpty().trim()
-                if (text.isNotEmpty() && text !in labels || tree.usable(entry) && node.isClickable) return false
+                if (competingText(entry, labels) || tree.usable(entry) && node.isClickable) return false
             }
             if (node.protectedText()) return true
             for (i in 0 until node.childCount) {
@@ -234,9 +241,9 @@ internal object ImageSendEvidence {
             val confirm = exact("android:id/button1", "Button", "确认", true) ?: return null
             if (cancel.parents.lastOrNull() != confirm.parents.lastOrNull()) return null
             val visible = entries.filter { it.node.isVisibleToUser && it.node.bounds.valid() }
-            if (visible.any { it.text().orEmpty().trim().let { s ->
-                    s.isNotEmpty() && s !in setOf("提示", "重发该消息？", "取消", "确认")
-                } } || visible.filter { tree.usable(it) && it.node.isClickable }.toSet() != setOf(cancel, confirm)) return null
+            val labels = setOf("提示", "重发该消息？", "取消", "确认")
+            if (visible.any { competingText(it, labels) } ||
+                visible.filter { tree.usable(it) && it.node.isClickable }.toSet() != setOf(cancel, confirm)) return null
             if (!noCompetingDialogEvidence(tree, panel)) return null
             return confirm.node.bounds
         }
