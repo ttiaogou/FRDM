@@ -274,6 +274,7 @@ internal class PersonalDynamicTransaction(
                     tab = parentSurface(page)?.use(::personalDynamicTab)
                 }
                 if (tab == null || tab.bounds == null || tab.selected) {
+                    report("PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE", "FAULT")
                     failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
                     ending = true
                     finish(live, confirmedParent)
@@ -374,7 +375,11 @@ internal class PersonalDynamicTransaction(
                 childResult = step.result
                 return null
             }
-            val region = scrollRegion ?: return null
+            val region = scrollRegion ?: run {
+                if (remaining >= LIST_SWIPE_MS && list.scroll == null && list.regions.isEmpty())
+                    report("PERSONAL_DYNAMIC_ACTION_REGION_UNAVAILABLE", "FAULT")
+                return null
+            }
             val step = ActionStep()
             val status = actionConsumer.swipeUp({ active(live) }, page, region, step, "personal-dynamic-list-scroll") { fresh ->
                 feed(fresh)?.takeUnless { it.loading || it.end }?.scroll

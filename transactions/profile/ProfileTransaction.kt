@@ -421,7 +421,7 @@ internal class ProfileTransaction(
                     val source = readRoot({ active(live) }, accept = origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val target = avatar(source)
                     if (target == null) {
-                        report("PROFILE_AVATAR_UNAVAILABLE", "NORMAL")
+                        report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
                         val status = actionConsumer.tap({ active(live) }, source, target, entry) { fresh ->
@@ -478,7 +478,10 @@ internal class ProfileTransaction(
                             found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
                                 ProfileResult(ProfileOutcome.CONFLICT)
                             found.value != null -> ProfileResult(ProfileOutcome.CAPTURED, found.value)
-                            else -> ProfileResult(ProfileOutcome.MISSING)
+                            else -> {
+                                report("PROFILE_ID_UNAVAILABLE", "FAULT")
+                                ProfileResult(ProfileOutcome.MISSING)
+                            }
                         }
                     }
                 }

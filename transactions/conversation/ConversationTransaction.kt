@@ -488,7 +488,10 @@ internal class ConversationTransactionImpl(
                     // Receipt status is not the destination. A verified unchanged source
                     // hands back a deferred visit instead of reserving a child forever.
                     val page = nav.settledTransition({ active(live) }, selected.sourceMatches) { sameChat(it) != null }.owned()
-                        ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                        ?: run {
+                            if (active(live)) report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
+                            return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                        }
                     actionConsumer.retire(entry)
                     if (selected.sourceMatches(page)) {
                         report("ENTRY_NO_PROGRESS",
