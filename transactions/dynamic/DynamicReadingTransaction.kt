@@ -585,7 +585,7 @@ internal class DynamicReadingTransaction(
                 if (!current()) return@FutureTask native
                 if (isolated) service.takeScreenshotOfWindow(windowId, Executor { it.run() }, callback)
                 else service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() }, callback)
-                future.get(minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(1L)), TimeUnit.MILLISECONDS)
+                future.get(minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(0L)), TimeUnit.MILLISECONDS)
             } catch (failure: Exception) {
                 if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
                 if (failure is InterruptedException) Thread.currentThread().interrupt()
