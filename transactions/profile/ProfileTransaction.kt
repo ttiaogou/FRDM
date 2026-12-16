@@ -57,7 +57,6 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
             val parents = ArrayList<AccessibilityNodeInfo>()
             var current = node
             while (current != tree.root) {
-                if (parents.size >= 64) return null
                 val parent = current.parent ?: return null
                 own(parent)
                 if (!sameWindow(parent) || parents.any { it == parent }) return null
@@ -72,17 +71,19 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
     /** Only the actual profile pager is searched for list geometry. */
     fun lists(scope: Entry): List<Entry>? {
         val out = ArrayList<Entry>()
-        var count = 0
-        fun visit(entry: Entry, depth: Int): Boolean {
-            if (depth >= 64 || ++count > 5000) return false
+        val stack = ArrayDeque<Pair<Entry, Iterator<Entry>>>()
+        var entry = scope
+        while (true) {
+            if (stack.any { it.first.node == entry.node }) return null
             if (entry !== scope && entry.kind == "RecyclerView" && entry.visible() &&
                 entry.node.isEnabled && scope.node.bounds.contains(entry.node.bounds)) out += entry
-            if (entry.node.protectedText()) return true
-            for (child in children(entry) ?: return false)
-                if (!visit(child, depth + 1)) return false
-            return true
+            if (!entry.node.protectedText())
+                stack.addLast(entry to (children(entry) ?: return null).iterator())
+            while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
+            if (stack.isEmpty()) break
+            entry = stack.last().second.next()
         }
-        return if (visit(scope, 0)) out else null
+        return out
     }
 
     // Tab selection/labels refer to one small, explicitly located layout.
