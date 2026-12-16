@@ -10,7 +10,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationResult
-import com.freedom.observation.event.ObservationFailureClass
 import java.util.concurrent.atomic.AtomicLong
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
@@ -20,7 +19,6 @@ import com.freedom.input.api.InputStatus
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
 import com.freedom.transactions.message.createMessageTransaction
-import com.freedom.transactions.message.MessageOutcome
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
@@ -29,12 +27,6 @@ import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.business.privatemessages.createPrivateMessagesBusiness
-import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness
-import com.freedom.business.receivedgreetings.createReceivedGreetingsBusiness
-import com.freedom.business.nearbybrowse.createNearbyBrowseBusiness
-import com.freedom.transactions.profile.createProfileVisitTransaction
-import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.ui.floating.FloatingWindowService
@@ -76,12 +68,6 @@ class FreedomApplication : Application() {
     private var nativeService: FreedomAccessibilityService? = null
     private val sessionGeneration = AtomicLong()
     @Volatile private var running = false
-    // These are resource handles, not a business registry or execution loop.
-    private var privateMessages: AutoCloseable? = null
-    private var receivedGreetings: AutoCloseable? = null
-    private var dynamicBrowsing: AutoCloseable? = null
-    private var nearbyBrowse: AutoCloseable? = null
-
     private fun reportLifecycle(event: String, generation: Long? = null) {
         runCatching {
             observationOwner?.submit(ObservationRecord(
@@ -100,26 +86,13 @@ class FreedomApplication : Application() {
         running = true
         reportLifecycle("RUN_STARTED", generation)
         if (floatingFeedback.start(generation)) FloatingWindowService.feedbackChanged()
-        nativeService?.let { service -> gestureHost?.let { attachBusinesses(service, it, generation) } }
     }
 
     internal fun stop() {
         if (!running) return
         running = false
         reportLifecycle("RUN_STOPPED", sessionGeneration.get())
-        detachBusinesses()
         if (floatingFeedback.stop(sessionGeneration.get())) FloatingWindowService.feedbackChanged()
-    }
-
-    private fun detachBusinesses() {
-        privateMessages?.close()
-        receivedGreetings?.close()
-        dynamicBrowsing?.close()
-        nearbyBrowse?.close()
-        privateMessages = null
-        receivedGreetings = null
-        dynamicBrowsing = null
-        nearbyBrowse = null
     }
 
     private val floatingFeedback = FloatingRunFeedback()
@@ -277,58 +250,6 @@ class FreedomApplication : Application() {
             observeAction = { fact -> actionUi(generation, round, fact) })
     }
 
-    private fun attachBusinesses(service: FreedomAccessibilityService, gesture: GestureApi, generation: Long) {
-        if (!running || gestureHost !== gesture || FreedomAccessibilityService.connected !== service) return
-        val live = { running && sessionGeneration.get() == generation && gestureHost === gesture &&
-            FreedomAccessibilityService.connected === service }
-        fun businessUi(component: String): (String, String, String?) -> Unit = { reason, nature, round ->
-            val boundary = reason in setOf("ROUND_COMPLETE", "ROUND_DEFERRED", "ROUND_ABORTED")
-            val event = if (boundary || reason == "ROUND_STARTED") reason
-                else if (nature == "NORMAL") "COMPONENT_FACT" else "PAGE_ISSUE"
-            publishFloating(FloatingFactScope(generation, round), component, event, reason,
-                nature.toSourceEventNature(),
-                normalEvidence = reason == "ROUND_STARTED" || reason == "ROUND_COMPLETE",
-                boundary = "ROUND_ENDED".takeIf { boundary })
-        }
-        val actions: (TransactionAction.Fact) -> Unit = { fact ->
-            actionUi(generation, null, fact)
-        }
-        try {
-            privateMessages = createPrivateMessagesBusiness(service, service::registerEvent, gesture, conversationData,
-                { round, entry, request -> conversationTransaction(service, generation, gesture, "private-messages", round, entry, request, true) },
-                live, generation, observationOwner, businessUi("business.private-messages"), actions)
-            receivedGreetings = createReceivedGreetingsBusiness(service, service::registerEvent, gesture, conversationData,
-                GreetingConfiguration(this),
-                { round, entry, request -> conversationTransaction(service, generation, gesture, "received-greetings", round, entry, request) },
-                live, generation, observationOwner, businessUi("business.received-greetings"), actions)
-            dynamicBrowsing = createDynamicBrowsingBusiness(service, service::registerEvent, gesture, ocrOwner, live,
-                generation, observationOwner, businessUi("business.dynamic-browsing"), actions,
-                createDetail = { round, source, locate ->
-                    detailTransaction(service, generation, gesture, "dynamic-browsing", round, source, locate)
-                })
-            nearbyBrowse = createNearbyBrowseBusiness(service, service::registerEvent, gesture,
-                { round, source, locate ->
-                    createProfileVisitTransaction(service, gesture, source, locate,
-                        createDetail = { from, regions -> detailTransaction(service, generation, gesture, "nearby-browse", round, from, regions) },
-                        observation = observationOwner, observationOrigin = RoundOrigin("nearby-browse", generation, round, null),
-                        observe = { fact -> transactionUi(generation, "transactions.profile", fact.reason,
-                            fact.nature, round, fact.transactionId) },
-                        observeAction = { fact -> actionUi(generation, round, fact) })
-                }, live, generation, observationOwner, businessUi("business.nearby-browse"), actions)
-        } catch (_: RuntimeException) {
-            runCatching {
-                observationOwner?.submit(ObservationRecord(
-                    ObservationLevel.WARN, "app.lifecycle", "PAGE_ISSUE", ObservationResult.UNKNOWN,
-                    reason = "BUSINESS_ATTACH_FAILED", message = "Main host lifecycle: PAGE_ISSUE",
-                    correlation = ObservationCorrelation(runId = "run-$generation", generation = generation),
-                    nonSensitiveContentConfirmed = true, faultClass = ObservationFailureClass.UNKNOWN
-                ), occurredAtNanos = System.nanoTime())
-            }
-            stop()
-            transactionUi(generation, "app.lifecycle", "BUSINESS_ATTACH_FAILED", "FAULT")
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
         FreedomAccessibilityService.connectionChanged = ::serviceChanged
@@ -340,7 +261,6 @@ class FreedomApplication : Application() {
         val old = gestureHost
         gestureHost = null
         observationOwner?.bindNativeService(null)
-        detachBusinesses()
         old?.close()
         nativeService = service
         observationOwner?.bindNativeService(service)
@@ -349,7 +269,6 @@ class FreedomApplication : Application() {
         if (service != null) {
             val engine = AndroidGestureSystem.create(service)
             gestureHost = engine
-            if (running) attachBusinesses(service, engine, sessionGeneration.get())
         }
         onAccessibilityConnectionChanged?.invoke()
         FloatingWindowService.feedbackChanged()
