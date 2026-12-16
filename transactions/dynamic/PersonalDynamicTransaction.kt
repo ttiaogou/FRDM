@@ -262,7 +262,6 @@ internal class PersonalDynamicTransaction(
         if (ending) { finish(live); return null }
         var confirmedEntry: AccessibilityNodeInfo? = null
         if (plan == null) {
-            if (!actionConsumer.isDrained()) return null
             if (!entry.submitted) {
                 var page = readRoot(live) ?: return null
                 var confirmedParent: AccessibilityNodeInfo? = null
@@ -286,7 +285,6 @@ internal class PersonalDynamicTransaction(
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return null
             }
-            if (!actionConsumer.isDrained()) return null
             val arrived = nav.settledTransition({ active(live) }, ::parentMatches, ::sourceMatches).owned() ?: return null
             actionConsumer.retire(entry)
             if (parentMatches(arrived)) {
@@ -303,7 +301,6 @@ internal class PersonalDynamicTransaction(
         }
         // A confirmed child return can supply the same current parent evidence.
         // Post-scroll and other independent observations retain their original contract.
-        if (scroll != null && !actionConsumer.isDrained()) return null
         val page = confirmedEntry?.takeIf { active(live) && nativeActive(it) } ?: readRoot(live)
         val surface = page?.let(::scopedSurface)
         try {
@@ -340,7 +337,7 @@ internal class PersonalDynamicTransaction(
             time.resume(clock())
             scroll?.let {
                 // A fresh current page is required after the already reserved physical action.
-                if (!actionConsumer.isDrained() || it.status == null && it.submitted) return null
+                if (it.status == null && it.submitted) return null
                 if (it.status != GestureStatus.NOT_DISPATCHED) index++
                 actionConsumer.retire(it)
                 scroll = null
