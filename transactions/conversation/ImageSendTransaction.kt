@@ -316,7 +316,9 @@ internal class ImageSendTransaction(
             if (stage == Stage.SEND && !step.submitted && checkpoint != null &&
                 !releaseKnownNonDispatch()) return finishUnavailable(live, "IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
             recoverBeforeSend(live)
-            repeat(8) {
+            while (active(live)) {
+                val previousStage = stage
+                val previouslySubmitted = step.submitted
                 releaseRoots()
                 when (stage) {
                     Stage.OPEN -> {
@@ -481,8 +483,13 @@ internal class ImageSendTransaction(
                         return handBack(live, page, PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "IMAGE_SENT_RETURNED"))
                     }
                 }
+                if (stage == previousStage && (previouslySubmitted || !step.submitted))
+                    return pending("IMAGE_PROGRESS")
             }
-            return pending("IMAGE_PROGRESS")
+            actionConsumer.retire(step)
+            sendAttempt?.let(actionConsumer::retire)
+            return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
+                .also { reportTerminal(it); returned = it }
         } catch (e: ConversationDataException) {
             return finishUnavailable(live, "IMAGE_DATA_" + e.code.name,
                 if (sendAttempt == null && !step.submitted && restoredCheckpoint == null)
