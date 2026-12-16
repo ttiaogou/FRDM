@@ -34,6 +34,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         applyTarget(targetPackage)
+        if (connected === this) return
         connected = this
         Log.i(TAG, "connected target=$targetPackage events=$EVENTS")
         connectionChanged?.invoke(this)
