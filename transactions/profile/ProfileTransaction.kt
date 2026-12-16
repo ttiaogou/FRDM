@@ -455,7 +455,7 @@ internal class ProfileTransaction(
                         var found = initial.first
                         if (found.value == null && !found.conflict && !scroll.submitted) {
                             val viewport = initial.second
-                            if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "NORMAL")
+                            if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "FAULT")
                             else {
                                 val currentWindow = current.windowId
                                 val status = actionConsumer.swipeUp({ active(live) }, current, viewport, scroll) { fresh ->

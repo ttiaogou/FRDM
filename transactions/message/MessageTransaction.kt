@@ -1289,9 +1289,16 @@ internal class MessageTransactionImpl(
     /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
     private fun confirmReturn(live: () -> Boolean, result: MessageResult, entryFact: AccessibilityNodeInfo?): MessageResult {
         if (result.finished || !active(live) || !actionConsumer.isDrained()) return result
-        val page = readRoot(live) ?: return result
+        val page = readRoot(live)
         // An unproved destination is not a successful or final handoff.
-        if (!target.parentMatches(page)) return result
+        if (page == null || !target.parentMatches(page)) {
+            if (active(live)) observation?.let { archive -> runCatching {
+                archive.submit(ObservationRecord.fromTransaction("transactions.message",
+                    parseRoundScope(diagnosticScope, sessionGeneration, messageHash(id)), messageHash(id),
+                    "MESSAGE_RETURN_UNCONFIRMED", true), occurredAtNanos = System.nanoTime())
+            } }
+            return result
+        }
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.message",
                 parseRoundScope(diagnosticScope, sessionGeneration, messageHash(id)), messageHash(id),
