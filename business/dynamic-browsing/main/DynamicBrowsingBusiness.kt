@@ -11,7 +11,6 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.ocr.OcrRecognition
 import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
@@ -39,21 +38,6 @@ internal sealed interface ListStep {
 }
 
 /** Each business owns the direct detail invocation and its own reading budget. */
-fun createDynamicBrowsingBusiness(
-    service: AccessibilityService,
-    registerEvent: (() -> Unit) -> AutoCloseable,
-    gesture: GestureApi,
-    ocr: OcrRecognition,
-    live: () -> Boolean,
-    generation: Long,
-    observation: Observation?,
-    uiSink: ((String, String, String?) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
-    createDetail: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { _, source, locate -> createDynamicDetailTransaction(service, gesture, ocr, source, locate) }
-): AutoCloseable = DynamicBrowsingBusiness(service, gesture, generation = generation, observation = observation, uiSink = uiSink,
-    observeAction = observeAction, createDetail = createDetail).start(live, registerEvent)
-
 internal class DynamicBrowsingBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
@@ -249,14 +233,6 @@ internal class DynamicBrowsingBusiness(
         if (DynamicFeed.nearbySelected(page)) return !ending
         return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true ||
             DynamicFeed.otherCategorySelected(page)
-    }
-
-    /** A minimal event notification wakes this business. No nodes are delivered or retained. */
-    @Suppress("DEPRECATION")
-    private fun departureNow(): Boolean {
-        val root = service.rootInActiveWindow ?: return false
-        return try { root.packageName?.toString() != "com.immomo.momo" || departureConfirmed(root) }
-        finally { root.recycle() }
     }
 
     @Suppress("DEPRECATION")

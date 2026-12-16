@@ -23,18 +23,6 @@ import com.freedom.transactions.profile.profilePagePresent
 import java.util.UUID
 import kotlin.random.Random
 
-fun createNearbyBrowseBusiness(
-    service: AccessibilityService,
-    registerEvent: (() -> Unit) -> AutoCloseable,
-    gesture: GestureApi,
-    createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
-    live: () -> Boolean,
-    generation: Long,
-    observation: Observation?,
-    uiSink: ((String, String, String?) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): AutoCloseable = NearbyBrowseBusiness(service, gesture, createProfile, generation = generation, observation = observation, uiSink = uiSink, observeAction = observeAction).start(live, registerEvent)
-
 /** Owns the original list, advertisement, profile visit and local budget. */
 internal class NearbyBrowseBusiness(
     private val service: AccessibilityService,
@@ -112,14 +100,6 @@ internal class NearbyBrowseBusiness(
         if (!nativeActive(page)) return false
         if (NearbyPage.dynamicSelected(page)) return endingAction == null
         return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true || NearbyPage.otherCategorySelected(page)
-    }
-
-    /** A minimal event notification wakes this business. No nodes are delivered or retained. */
-    @Suppress("DEPRECATION")
-    private fun departureNow(): Boolean {
-        val root = service.rootInActiveWindow ?: return false
-        return try { root.packageName?.toString() != "com.immomo.momo" || departureConfirmed(root) }
-        finally { root.recycle() }
     }
 
     @Suppress("DEPRECATION")

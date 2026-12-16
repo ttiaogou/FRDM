@@ -254,19 +254,6 @@ internal class CompletedInbox(inbox: Inbox) {
 }
 
 /** One private inbox worker step, driven by this business's real facts and user lifetime. */
-fun createPrivateMessagesBusiness(
-    service: AccessibilityService,
-    registerEvent: (() -> Unit) -> AutoCloseable,
-    gesture: GestureApi,
-    data: ConversationVisits,
-    createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
-    live: () -> Boolean,
-    generation: Long,
-    observation: Observation?,
-    uiSink: ((String, String, String?) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): AutoCloseable = PrivateMessagesBusiness(service, gesture, data, createConversation, generation, observation, uiSink, observeAction).start(live, registerEvent)
-
 internal class PrivateMessagesBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
@@ -290,14 +277,6 @@ internal class PrivateMessagesBusiness(
         var reason = ""
         Inbox.matches(page) { reason = it }
         return reason == "INBOX_OTHER_TAB_CONFIRMED"
-    }
-
-    /** A minimal event notification wakes this business. No nodes are delivered or retained. */
-    @Suppress("DEPRECATION")
-    private fun departureNow(): Boolean {
-        val root = service.rootInActiveWindow ?: return false
-        return try { root.packageName?.toString() != "com.immomo.momo" || departureConfirmed(root) }
-        finally { root.recycle() }
     }
 
     @Suppress("DEPRECATION")

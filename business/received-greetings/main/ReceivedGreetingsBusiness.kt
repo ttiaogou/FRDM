@@ -33,21 +33,6 @@ import com.freedom.transactions.page.messageInboxWorkspace
 import java.util.UUID
 
 /** Sole process construction entry. Configuration is read only when a new root starts. */
-fun createReceivedGreetingsBusiness(
-    service: AccessibilityService,
-    registerEvent: (() -> Unit) -> AutoCloseable,
-    gesture: GestureApi,
-    visits: VisitRounds,
-    configuration: GreetingConfiguration,
-    createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
-    live: () -> Boolean,
-    generation: Long,
-    observation: Observation?,
-    uiSink: ((String, String, String?) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): AutoCloseable = ReceivedGreetingsBusiness(service, gesture, visits,
-    configuration::read, createConversation, generation, observation, uiSink, observeAction).start(live, registerEvent)
-
 /** Preserve the durable closing payload values exactly. */
 internal enum class GreetingRoundOutcome { COMPLETE, DEFERRED }
 
@@ -360,14 +345,6 @@ internal class ReceivedGreetingsBusiness(
         val inbox = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true
         if (inbox) return ending == null
         return selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
-    }
-
-    /** A minimal event notification wakes this business. No nodes are delivered or retained. */
-    @Suppress("DEPRECATION")
-    private fun departureNow(): Boolean {
-        val root = service.rootInActiveWindow ?: return false
-        return try { root.packageName?.toString() != "com.immomo.momo" || departureConfirmed(root) }
-        finally { root.recycle() }
     }
 
     @Suppress("DEPRECATION")
