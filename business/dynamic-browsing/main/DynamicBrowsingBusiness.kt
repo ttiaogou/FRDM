@@ -85,14 +85,10 @@ internal class DynamicBrowsingBusiness(
     }
     private var flight: Flight? = null
 
-    private class Pending(val action: ActionStep = ActionStep())
-    private var pending: Pending? = null
+    private var pending: ActionStep? = null
 
-    fun admissionRejection(page: AccessibilityNodeInfo): String? = when {
-        DynamicFeed.matches(page) -> null
-        DynamicFeed.nearbySelected(page) -> "DYNAMIC_HOME_UNCONFIRMED"
-        else -> "DYNAMIC_HOME_UNCONFIRMED"
-    }
+    fun admissionRejection(page: AccessibilityNodeInfo): String? =
+        if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (roundIdentity != null) report(reason, nature, phase = when (reason) {
@@ -103,7 +99,7 @@ internal class DynamicBrowsingBusiness(
         roundIdentity = null
         flight?.child?.execute { false }
         flight = null
-        pending?.let { actionConsumer.retire(it.action) }
+        pending?.let { actionConsumer.retire(it) }
         pending = null
         exitNavigation.returnTo({ false }, { false }, { false }) { null }
         plan = null
@@ -111,10 +107,8 @@ internal class DynamicBrowsingBusiness(
         ending = false
     }
 
-    internal fun advance(live: () -> Boolean, entry: AccessibilityNodeInfo): ListStep =
-        advancePage(live, entry)
-
-    private fun advancePage(live: () -> Boolean, page: AccessibilityNodeInfo): ListStep {
+    internal fun advance(live: () -> Boolean, entry: AccessibilityNodeInfo): ListStep {
+        val page = entry
         if (!live() || !nativeActive(page)) return ListStep.Waiting
         val home = DynamicFeed.homeScope(page) ?: run {
             if (roundIdentity != null && departureConfirmed(page)) {
@@ -138,7 +132,7 @@ internal class DynamicBrowsingBusiness(
             if (!current(live, page)) return ListStep.Waiting
             val current = checkNotNull(plan)
             pending?.let { action ->
-                val status = action.action.status ?: return ListStep.Waiting
+                val status = action.status ?: return ListStep.Waiting
                 // A settled, dispatched action occupies its scheduled slot, not a successful
                 // reading result. The next decision uses the current page, without requiring
                 // movement or a second stable viewport observation of the previous action.
@@ -177,7 +171,7 @@ internal class DynamicBrowsingBusiness(
             val target = region ?: return ListStep.Waiting
             val coordinates = gesture.coordinates() ?: return ListStep.Waiting
             val actionId = UUID.randomUUID().toString()
-            val checkpoint = Pending()
+            val checkpoint = ActionStep()
             pending = checkpoint
             val request = GestureIntentRequest(
                 actionId,
@@ -185,7 +179,7 @@ internal class DynamicBrowsingBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh ->
+            val result = actionConsumer.submit({ active(live) }, page, request, checkpoint) { fresh ->
                 DynamicFeed.scrollRegion(fresh)
             }
             if (result == GestureStatus.NOT_DISPATCHED) {
@@ -279,7 +273,7 @@ internal class DynamicBrowsingBusiness(
                 if (ending) return finish(live)
                 return when (val next = advance(live, entry)) {
                     ListStep.Scrolling -> {
-                        if (pending?.action?.status != null) continue
+                        if (pending?.status != null) continue
                         null
                     }
                     ListStep.Finishing -> finish(live)
