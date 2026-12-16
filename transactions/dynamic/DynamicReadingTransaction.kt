@@ -46,10 +46,8 @@ interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    /** A local next-step interval is not a completed visit. */
-    data class Step(val nextDelayMillis: Long?, val result: Result? = null)
     data class Fact(val transactionId: String, val reason: String, val nature: String, val actionId: String? = null)
-    fun execute(live: () -> Boolean): Step
+    fun execute(live: () -> Boolean): Result?
 }
 
 fun createDynamicDetailTransaction(
@@ -166,9 +164,9 @@ internal class DynamicReadingTransaction(
             else -> surface.kind == entered
         }
 
-    override fun execute(live: () -> Boolean): DynamicDetailTransaction.Step {
+    override fun execute(live: () -> Boolean): DynamicDetailTransaction.Result? {
         try {
-            completed?.let { return DynamicDetailTransaction.Step(null, it) }
+            completed?.let { return it }
             if (!active(live)) {
                 retirePending()
                 actionConsumer.retire(back)
@@ -177,9 +175,8 @@ internal class DynamicReadingTransaction(
                     archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
                         "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
                 } }
-                return DynamicDetailTransaction.Step(null,
-                    DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED")
-                        .also { completed = it })
+                return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED")
+                    .also { completed = it }
             }
             while (true) {
                 var plannedDelay: Long? = null
@@ -195,12 +192,12 @@ internal class DynamicReadingTransaction(
                     continue
                 }
                 val wait = plannedDelay
-                if (completed != null || wait == null) return DynamicDetailTransaction.Step(delay, completed)
+                if (completed != null || wait == null) return completed
                 roots.forEach { it.recycle() }
                 roots.clear()
-                if (!active(live)) return DynamicDetailTransaction.Step(null)
+                if (!active(live)) return null
                 navigationPause(wait)
-                if (!active(live)) return DynamicDetailTransaction.Step(null)
+                if (!active(live)) return null
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -211,9 +208,8 @@ internal class DynamicReadingTransaction(
                 archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
                     "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
             } }
-            return DynamicDetailTransaction.Step(null,
-                DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
-                    .also { completed = it })
+            return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
+                .also { completed = it }
         } finally {
             roots.forEach { it.recycle() }
             roots.clear()

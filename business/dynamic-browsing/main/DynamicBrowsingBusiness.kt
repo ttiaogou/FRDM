@@ -197,15 +197,13 @@ internal class DynamicBrowsingBusiness(
         return true
     }
 
-    private fun finish(live: () -> Boolean): Long? {
+    private fun finish(live: () -> Boolean) {
         val arrived = exitNavigation.returnTo(live, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {
             if (arrived != null && current(live, arrived)) {
                 stopRound("ROUND_COMPLETE")
-                return null
             }
-            return null
         } finally { arrived?.recycle() }
     }
 
@@ -225,18 +223,18 @@ internal class DynamicBrowsingBusiness(
     }
 
     @Suppress("DEPRECATION")
-    private fun execute(live: () -> Boolean): Long? {
+    private fun execute(live: () -> Boolean) {
         while (true) {
             var owned: AccessibilityNodeInfo? = null
             try {
-                val entry = service.rootInActiveWindow ?: return null
+                val entry = service.rootInActiveWindow ?: return
                 owned = entry
-                if (!live()) { stopRound(); return null }
+                if (!live()) { stopRound(); return }
                 if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
                     if (plan != null) stopRound("ROUND_DEFERRED")
-                    return null
+                    return
                 }
-                if (!nativeActive(entry)) return null
+                if (!nativeActive(entry)) return
                 val visiting = flight
                 if (visiting != null) {
                     if (visiting.result == null) {
@@ -249,16 +247,16 @@ internal class DynamicBrowsingBusiness(
                     val result = checkNotNull(visiting.result)
                     if (!result.returnedToParent) {
                         stopRound("ROUND_DEFERRED")
-                        return null
+                        return
                     }
                     val page = entry.takeIf { current(live, it) }
-                    if (page == null) return null
+                    if (page == null) return
                     if (!acceptReturned(live, visiting.chosen, result, page)) {
                         if (departureConfirmed(page)) {
                             stopRound("ROUND_DEFERRED")
-                            return null
+                            return
                         }
-                        return null
+                        return
                     }
                     flight = null
                     continue
@@ -267,10 +265,10 @@ internal class DynamicBrowsingBusiness(
                 return when (val next = advance(live, entry)) {
                     ListStep.Scrolling -> {
                         if (pending?.status != null) continue
-                        null
+                        Unit
                     }
                     ListStep.Finishing -> finish(live)
-                    ListStep.Waiting -> null
+                    ListStep.Waiting -> Unit
                     is ListStep.PlannedWait -> {
                         owned?.recycle()
                         owned = null
@@ -293,7 +291,7 @@ internal class DynamicBrowsingBusiness(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 stopRound()
-                return null
+                return
             } finally {
                 owned?.recycle()
             }

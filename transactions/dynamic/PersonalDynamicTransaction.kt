@@ -244,8 +244,7 @@ internal class PersonalDynamicTransaction(
         val detail = child
         if (detail != null) {
             if (childResult == null) {
-                val step = detail.execute { active(live) }
-                childResult = step.result
+                childResult = detail.execute { active(live) }
             }
             val returned = childResult ?: return null
             if (!active(live)) return null
@@ -368,8 +367,7 @@ internal class PersonalDynamicTransaction(
                 val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
                 child = detail
-                val step = detail.execute { active(live) }
-                childResult = step.result
+                childResult = detail.execute { active(live) }
                 return null
             }
             val region = scrollRegion ?: run {
