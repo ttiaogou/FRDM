@@ -76,7 +76,7 @@ internal class DynamicReadingTransaction(
     private val locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    navigationPause: (Long) -> Unit = { Thread.sleep(it) },
+    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
     private val observation: Observation? = null,
     private val observationOrigin: RoundOrigin? = null,
     private val observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null,
@@ -185,8 +185,17 @@ internal class DynamicReadingTransaction(
                     DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED")
                         .also { completed = it })
             }
-            val delay = advance(live)
-            return DynamicDetailTransaction.Step(delay, completed)
+            while (true) {
+                var plannedDelay: Long? = null
+                val delay = advance(live) { interval -> plannedDelay = interval; interval }
+                val wait = plannedDelay
+                if (completed != null || wait == null) return DynamicDetailTransaction.Step(delay, completed)
+                roots.forEach { it.recycle() }
+                roots.clear()
+                if (!active(live)) return DynamicDetailTransaction.Step(null)
+                navigationPause(wait)
+                if (!active(live)) return DynamicDetailTransaction.Step(null)
+            }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             retirePending()
@@ -206,7 +215,7 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun advance(live: () -> Boolean): Long? {
+    private fun advance(live: () -> Boolean, plannedWait: (Long) -> Long): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         // The exact action receipt must be available before reading its result page.
         // The tool owns its physical timeout; this visit does not block on that wait.
@@ -420,9 +429,9 @@ internal class DynamicReadingTransaction(
             awaitingImagePosition = false
         }
         val next = actions.getOrNull(index) ?: return if (awaitingImagePosition || auxiliary != null)
-            minOf(250L, deadline - now) else (deadline - now).coerceAtLeast(1L)
+            minOf(250L, deadline - now) else plannedWait(deadline - now)
         val due = started + next.timing.startOffsetMs
-        if (now < due) return if (auxiliary != null) minOf(250L, due - now) else due - now
+        if (now < due) return if (auxiliary != null) minOf(250L, due - now) else plannedWait(due - now)
         val viewport = surface.viewport
         if (deadline - now < next.timing.durationMs) {
             index++
@@ -432,14 +441,14 @@ internal class DynamicReadingTransaction(
         if (next.direction != null) {
             val pos = surface.position ?: return minOf(250L, deadline - now)
             if (pos.total == 1) return if (auxiliary != null) minOf(250L, deadline - now)
-                else (deadline - now).coerceAtLeast(1L)
+                else plannedWait(deadline - now)
             // Keep the planned direction, but bind the adjacent target to the live
             // image index. Crossing the terminal image can open another page.
             val left = next.direction == ImageDirection.LEFT
             if ((left && pos.current == pos.total) || (!left && pos.current == 1)) {
                 index = actions.size
                 return if (auxiliary != null) minOf(250L, deadline - now)
-                    else (deadline - now).coerceAtLeast(1L)
+                    else plannedWait(deadline - now)
             }
             val expected = pos.current + if (left) 1 else -1
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
