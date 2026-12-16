@@ -248,10 +248,8 @@ internal class DynamicBrowsingBusiness(
                         stopRound("ROUND_DEFERRED")
                         return
                     }
-                    val page = entry.takeIf { current(live, it) }
-                    if (page == null) return
-                    if (!acceptReturned(live, visiting.chosen, result, page)) {
-                        if (departureConfirmed(page)) {
+                    if (!acceptReturned(live, visiting.chosen, result, entry)) {
+                        if (departureConfirmed(entry)) {
                             stopRound("ROUND_DEFERRED")
                             return
                         }
@@ -279,10 +277,8 @@ internal class DynamicBrowsingBusiness(
                             val current = DynamicFeed.read(page)
                             if (current == null) emptyList() else current.regionsFor(next.card, next.shape)
                         }
-                        val started = Flight(next, child)
-                        flight = started
-                        started.result = child.execute(live)
-                        if (started.result != null) continue
+                        flight = Flight(next, child)
+                        continue
                     }
                 }
             } catch (_: InterruptedException) {
