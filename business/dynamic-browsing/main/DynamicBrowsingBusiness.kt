@@ -142,7 +142,6 @@ internal class DynamicBrowsingBusiness(
         }
         home.use {
             if (roundIdentity == null) {
-                if (!actionConsumer.isDrained()) return ListStep.Waiting
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 ending = false
