@@ -207,11 +207,10 @@ internal data class DynamicFeed(
                 projections += nodes.fold(1) { hash, node ->
                     31 * hash + listOf(node.className?.toString(), node.bounds,
                         if (node.isClickable && node.kind("TextView") && !node.protected())
-                            node.text?.toString()?.takeIf { it.length <= 4096 } else null).hashCode()
+                            node.text?.toString() else null).hashCode()
                 }
                 val bounds = row.bounds.intersection(viewport) ?: return@mapIndexedNotNull null
-                if (!row.usable() || nodes.any { it.isClickable && it.kind("TextView") && !it.protected() &&
-                        (it.text?.length ?: 0) > 4096 }) return@mapIndexedNotNull null
+                if (!row.usable()) return@mapIndexedNotNull null
                 val areas = dynamicContentRegions(row).mapNotNull { it.intersection(bounds) }.flatMap { uncovered(it, outside) }
                     .filter { it.width() > 2 && it.height() > 2 }
                 if (areas.isEmpty()) null else DynamicCard(index, bounds, areas.distinct())
