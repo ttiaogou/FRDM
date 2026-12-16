@@ -455,21 +455,20 @@ class Observation internal constructor(
                                  isolated: Boolean): ObservationFaultScene {
             val buffer = shot.hardwareBuffer
             try {
-                if (buffer.width !in 1..12000 || buffer.height !in 1..12000 ||
-                    buffer.width.toLong() * buffer.height > 16_777_216L)
-                    return ObservationFaultScene(windowId = id, missingReason = "FRAME_UNAVAILABLE")
                 if (!isolated && (rect.left < 0 || rect.top < 0 || rect.right > buffer.width || rect.bottom > buffer.height))
                     return ObservationFaultScene(windowId = id, missingReason = "DISPLAY_REGION_UNAVAILABLE")
                 val hardware = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace)
                     ?: return ObservationFaultScene(windowId = id, missingReason = "BITMAP_UNAVAILABLE")
-                val pixels = try { hardware.copy(Bitmap.Config.ARGB_8888, false) } finally { hardware.recycle() }
-                    ?: return ObservationFaultScene(windowId = id, missingReason = "BITMAP_UNAVAILABLE")
-                val image = if (isolated) pixels else try {
-                    Bitmap.createBitmap(pixels, rect.left, rect.top, rect.width(), rect.height())
-                        .also { if (it !== pixels) pixels.recycle() }
-                } catch (e: Exception) {
-                    pixels.recycle()
-                    throw e
+                val image = if (isolated) hardware else {
+                    val pixels = try { hardware.copy(Bitmap.Config.ARGB_8888, false) } finally { hardware.recycle() }
+                        ?: return ObservationFaultScene(windowId = id, missingReason = "BITMAP_UNAVAILABLE")
+                    try {
+                        Bitmap.createBitmap(pixels, rect.left, rect.top, rect.width(), rect.height())
+                            .also { if (it !== pixels) pixels.recycle() }
+                    } catch (e: Exception) {
+                        pixels.recycle()
+                        throw e
+                    }
                 }
                 return ObservationFaultScene(windowId = id,
                     image = ObservationFaultImage(image) { image.recycle() },
