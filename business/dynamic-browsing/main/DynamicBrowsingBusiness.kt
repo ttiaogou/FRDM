@@ -225,13 +225,12 @@ internal class DynamicBrowsingBusiness(
                 val visiting = flight
                 if (visiting != null) {
                     if (!nativeActive(entry)) return
-                    if (visiting.result == null) {
-                        visiting.result = visiting.child.execute(live)
-                        if (visiting.result == null) return
+                    val result = visiting.result
+                    if (result == null) {
+                        visiting.result = visiting.child.execute(live) ?: return
                         // Read the parent from a fresh native root after the child result.
                         continue
                     }
-                    val result = checkNotNull(visiting.result)
                     if (!result.returnedToParent) {
                         finishTask("ROUND_DEFERRED")
                         return
