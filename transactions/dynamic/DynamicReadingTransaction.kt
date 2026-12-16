@@ -189,7 +189,7 @@ internal class DynamicReadingTransaction(
                         it.action.status != GestureStatus.NOT_DISPATCHED } == true) continue
                 if (delay == null) return null
                 if (!active(live)) return null
-                navigationPause(delay)
+                if (delay > 0L) navigationPause(delay)
                 if (!active(live)) return null
             }
         } catch (_: InterruptedException) {
@@ -424,8 +424,9 @@ internal class DynamicReadingTransaction(
         if (now < due) return due - now
         val viewport = surface.viewport
         if (deadline - now < next.timing.durationMs) {
-            index++
-            return null
+            // All turns in this detail plan have the same duration.
+            index = actions.size
+            return deadline - now
         }
         if (viewport == null) return null
         if (next.direction != null) {
@@ -622,8 +623,8 @@ internal class DynamicReadingTransaction(
         val coordinates = gestureTool.coordinates() ?: return null
         if ((kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) &&
             deadline - clock() < (actions.getOrNull(index)?.timing?.durationMs ?: Long.MAX_VALUE)) {
-            index++
-            return null
+            index = actions.size
+            return (deadline - clock()).coerceAtLeast(0L)
         }
         val request = GestureIntentRequest(UUID.randomUUID().toString(), intent,
             GestureExecutionContext(coordinates), "dynamic-" + kind.name.lowercase())
