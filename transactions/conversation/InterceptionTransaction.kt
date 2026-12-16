@@ -178,7 +178,8 @@ internal class InterceptionTransaction(
             if (current != null && returnFailure == null && stage == Stage.BACK && InterceptionPage.settingsOn(current) == false &&
                 nav.confirmed({ active(live) }, current) { InterceptionPage.settingsOn(it) == false }.owned() != null)
                 next(Stage.CONTROL)
-            repeat(8) {
+            while (active(live)) {
+                val previousStage = stage
                 releaseRoots()
                 when (stage) {
                     Stage.OPEN -> {
@@ -248,8 +249,12 @@ internal class InterceptionTransaction(
                         return handBack(live, page)
                     }
                 }
+                // A backward transition requires new page evidence, not another immediate action.
+                if (stage.ordinal <= previousStage.ordinal) return pending("INTERCEPTION_PROGRESS")
             }
-            return pending("INTERCEPTION_PROGRESS")
+            actionConsumer.retire(step)
+            return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
+                .also { reportTerminal(it); returned = it }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             actionConsumer.retire(step)
