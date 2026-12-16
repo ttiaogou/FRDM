@@ -211,7 +211,7 @@ internal class PersonalDynamicTransaction(
                 if (!active(live)) return cancel()
                 if (completed != null) return completed
                 val progressed = (child !== previousChild && childResult != null) ||
-                    (scroll != null && scroll !== previousScroll && scroll?.status != null && actionConsumer.isDrained())
+                    (scroll != null && scroll !== previousScroll && scroll?.status != null)
                 if (wait == null && !progressed) return null
                 roots.forEach { it.recycle() }
                 roots.clear()
@@ -314,7 +314,7 @@ internal class PersonalDynamicTransaction(
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
                     val returned = nav.confirmed({ active(live) }, page, ::parentMatches).owned() ?: return null
-                    if (nativeActive(returned) && actionConsumer.isDrained() && active(live)) {
+                    if (nativeActive(returned) && active(live)) {
                         observation?.let { archive -> runCatching {
                             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                                 "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
@@ -403,7 +403,7 @@ internal class PersonalDynamicTransaction(
         if (page == null) return
         val reason = failureReason
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
-        if (nativeActive(page) && actionConsumer.isDrained() && active(live)) {
+        if (nativeActive(page) && active(live)) {
             observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                     "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)

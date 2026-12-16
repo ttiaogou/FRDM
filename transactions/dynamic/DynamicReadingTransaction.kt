@@ -190,7 +190,7 @@ internal class DynamicReadingTransaction(
                 val previousIndex = index
                 val delay = advance(live) { interval -> plannedDelay = interval; interval }
                 val progressed = pending?.let { it !== previousPending && it.action.status != null &&
-                    it.action.status != GestureStatus.NOT_DISPATCHED && actionConsumer.isDrained() } == true ||
+                    it.action.status != GestureStatus.NOT_DISPATCHED } == true ||
                     (pending == null && index > previousIndex && delay == 0L)
                 if (completed == null && progressed) {
                     roots.forEach { it.recycle() }
@@ -226,8 +226,7 @@ internal class DynamicReadingTransaction(
 
     private fun advance(live: () -> Boolean, plannedWait: (Long) -> Long): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        // An unresolved physical action is resumed on actual result/release facts.
-        if (pending != null && !actionConsumer.isDrained()) return null
+        // Resume a pending action on its actual result.
         if (pending?.action?.let { it.status == null } == true) return null
         val page = readRoot(live) ?: return null
         val atSource = sourceMatches(page)
@@ -698,7 +697,7 @@ internal class DynamicReadingTransaction(
             unconfirmedReason != null -> DynamicDetailTransaction.Result.Status.UNKNOWN
             else -> DynamicDetailTransaction.Result.Status.COMPLETED
         }
-        if (!actionConsumer.isDrained() || !active(live)) return null
+        if (!active(live)) return null
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
                 "DETAIL_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)

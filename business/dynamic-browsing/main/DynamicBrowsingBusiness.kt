@@ -104,7 +104,7 @@ internal class DynamicBrowsingBusiness(
         flight?.child?.execute { false }
         flight = null
         pending?.let { actionConsumer.retire(it.action) }
-        if (actionConsumer.isDrained()) pending = null
+        pending = null
         exitNavigation.returnTo({ false }, { false }, { false }) { null }
         plan = null
         selection = null
@@ -139,7 +139,6 @@ internal class DynamicBrowsingBusiness(
             val current = checkNotNull(plan)
             pending?.let { action ->
                 val status = action.action.status ?: return ListStep.Waiting
-                if (!actionConsumer.isDrained()) return ListStep.Waiting
                 // A settled, dispatched action occupies its scheduled slot, not a successful
                 // reading result. The next decision uses the current page, without requiring
                 // movement or a second stable viewport observation of the previous action.
@@ -190,7 +189,7 @@ internal class DynamicBrowsingBusiness(
                 DynamicFeed.scrollRegion(fresh)
             }
             if (result == GestureStatus.NOT_DISPATCHED) {
-                if (actionConsumer.isDrained()) pending = null
+                pending = null
                 return ListStep.Waiting
             }
             return ListStep.Scrolling
@@ -208,7 +207,6 @@ internal class DynamicBrowsingBusiness(
     }
 
     private fun finish(live: () -> Boolean): Long? {
-        if (!actionConsumer.isDrained()) return null
         val arrived = exitNavigation.returnTo({ active(live) }, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {
@@ -281,7 +279,7 @@ internal class DynamicBrowsingBusiness(
                 if (ending) return finish(live)
                 return when (val next = advance(live, entry)) {
                     ListStep.Scrolling -> {
-                        if (pending?.action?.status != null && actionConsumer.isDrained()) continue
+                        if (pending?.action?.status != null) continue
                         null
                     }
                     ListStep.Finishing -> finish(live)
