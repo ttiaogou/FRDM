@@ -179,8 +179,13 @@ class FloatingWindowService : Service() {
     }
 
     private fun onEffectiveClick(now: Long) {
+        val host = application as FreedomApplication
+        if (!host.isRunning()) {
+            clicks.reset()
+            return
+        }
         if (!clicks.click(now)) return
-        (application as FreedomApplication).stop()
+        host.stop()
         stateChanged?.invoke()
         // Explicit user action only; do not inject a gesture or use the business navigation path.
         val failure = floatingPlatformFailure {
@@ -189,7 +194,6 @@ class FloatingWindowService : Service() {
         }
         if (failure != null) {
             Toast.makeText(this, "运行已停止，无法返回桌面", Toast.LENGTH_SHORT).show()
-        } else {
         }
     }
 
