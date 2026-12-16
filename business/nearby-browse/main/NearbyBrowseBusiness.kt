@@ -10,7 +10,6 @@ import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.selectedMainTab
 import java.util.concurrent.atomic.AtomicBoolean
-import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -133,14 +132,11 @@ internal class NearbyBrowseBusiness(
                     while (current()) {
                         val delay = execute { current() }
                         if (!current() || roundIdentity == null) break
-                        if (delay == null) wake.take()
-                        else {
-                            val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))
-                            while (current()) {
-                                val left = due - System.nanoTime()
-                                if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
-                                if (departureNow()) { stopRound("ROUND_DEFERRED"); break }
-                            }
+                        val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(checkNotNull(delay).coerceAtLeast(1L))
+                        while (current()) {
+                            val left = due - System.nanoTime()
+                            if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
+                            if (departureNow()) { stopRound("ROUND_DEFERRED"); break }
                         }
                         if (roundIdentity == null) break
                     }
@@ -187,7 +183,6 @@ internal class NearbyBrowseBusiness(
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean): Long? {
-        if (Looper.myLooper() == Looper.getMainLooper()) return null
         var owned: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }

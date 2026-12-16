@@ -7,7 +7,6 @@ import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.RoundOrigin
 import com.freedom.observation.event.ObservationCyclePhase
 
-import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -373,7 +372,6 @@ internal class PrivateMessagesBusiness(
     /** Read at the actual local decision. */
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean): Long? {
-        if (Looper.myLooper() == Looper.getMainLooper()) return null
         var page: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) {

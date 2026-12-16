@@ -15,7 +15,6 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
-import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -381,14 +380,11 @@ internal class ReceivedGreetingsBusiness(
                     while (current()) {
                         val delay = execute { current() }
                         if (!current() || roundIdentity == null) break
-                        if (delay == null) wake.take()
-                        else {
-                            val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))
-                            while (current()) {
-                                val left = due - System.nanoTime()
-                                if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
-                                if (departureNow()) { stopRound("ROUND_DEFERRED"); break }
-                            }
+                        val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(checkNotNull(delay).coerceAtLeast(1L))
+                        while (current()) {
+                            val left = due - System.nanoTime()
+                            if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
+                            if (departureNow()) { stopRound("ROUND_DEFERRED"); break }
                         }
                         if (roundIdentity == null) break
                     }
@@ -435,7 +431,6 @@ internal class ReceivedGreetingsBusiness(
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean): Long? {
-        if (Looper.myLooper() == Looper.getMainLooper()) return null
         var page: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) {

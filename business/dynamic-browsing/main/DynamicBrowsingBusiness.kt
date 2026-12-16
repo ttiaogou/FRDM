@@ -17,7 +17,6 @@ import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.selectedMainTab
 import java.util.concurrent.atomic.AtomicBoolean
-import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -325,7 +324,6 @@ internal class DynamicBrowsingBusiness(
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean): Long? {
-        if (Looper.myLooper() == Looper.getMainLooper()) return null
         var owned: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
