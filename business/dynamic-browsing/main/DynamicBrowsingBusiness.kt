@@ -238,9 +238,8 @@ internal class DynamicBrowsingBusiness(
                 val visiting = flight
                 if (visiting != null) {
                     if (visiting.result == null) {
-                        val step = visiting.child.execute live
-                        visiting.result = step.result
-                        if (step.result == null) return step.nextDelayMillis
+                        visiting.result = visiting.child.execute(live)
+                        if (visiting.result == null) return
                         // Read the parent from a fresh native root after the child result.
                         continue
                     }
@@ -282,10 +281,8 @@ internal class DynamicBrowsingBusiness(
                         }
                         val started = Flight(next, child)
                         flight = started
-                        val step = child.execute live
-                        started.result = step.result
-                        if (step.result != null) continue
-                        step.nextDelayMillis
+                        started.result = child.execute(live)
+                        if (started.result != null) continue
                     }
                 }
             } catch (_: InterruptedException) {
