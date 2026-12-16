@@ -380,11 +380,14 @@ internal class ReceivedGreetingsBusiness(
                     while (current()) {
                         val delay = execute { current() }
                         if (!current() || roundIdentity == null) break
-                        val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(checkNotNull(delay).coerceAtLeast(1L))
-                        while (current()) {
-                            val left = due - System.nanoTime()
-                            if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
-                            if (departureNow()) { stopRound("ROUND_DEFERRED"); break }
+                        if (delay == null) wake.take()
+                        else {
+                            val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))
+                            while (current()) {
+                                val left = due - System.nanoTime()
+                                if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
+                                if (departureNow()) { stopRound("ROUND_DEFERRED"); break }
+                            }
                         }
                         if (roundIdentity == null) break
                     }
