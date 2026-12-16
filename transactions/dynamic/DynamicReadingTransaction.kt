@@ -184,7 +184,7 @@ internal class DynamicReadingTransaction(
                     roots.forEach { it.recycle() }
                     roots.clear()
                 }
-                if (completed != null) return completed
+                completed?.let { return it }
                 if (pending?.let { it !== previousPending && it.action.status != null &&
                         it.action.status != GestureStatus.NOT_DISPATCHED } == true) continue
                 if (delay == null) return null
