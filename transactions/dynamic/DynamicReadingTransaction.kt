@@ -179,24 +179,19 @@ internal class DynamicReadingTransaction(
                     .also { completed = it }
             }
             while (true) {
-                var plannedDelay: Long? = null
                 val previousPending = pending
                 val previousIndex = index
-                val delay = advance(live) { interval -> plannedDelay = interval; interval }
-                val progressed = pending?.let { it !== previousPending && it.action.status != null &&
-                    it.action.status != GestureStatus.NOT_DISPATCHED } == true ||
-                    (pending == null && index > previousIndex && delay == 0L)
-                if (completed == null && progressed) {
+                val delay = try { advance(live) } finally {
                     roots.forEach { it.recycle() }
                     roots.clear()
-                    continue
                 }
-                val wait = plannedDelay
-                if (completed != null || wait == null) return completed
-                roots.forEach { it.recycle() }
-                roots.clear()
+                if (completed != null) return completed
+                if (pending?.let { it !== previousPending && it.action.status != null &&
+                        it.action.status != GestureStatus.NOT_DISPATCHED } == true ||
+                    (pending == null && index > previousIndex && delay == 0L)) continue
+                if (delay == null || delay == 0L) return null
                 if (!active(live)) return null
-                navigationPause(wait)
+                navigationPause(delay)
                 if (!active(live)) return null
             }
         } catch (_: InterruptedException) {
@@ -216,7 +211,7 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun advance(live: () -> Boolean, plannedWait: (Long) -> Long): Long? {
+    private fun advance(live: () -> Boolean): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         // Resume a pending action on its actual result.
         if (pending?.action?.let { it.status == null } == true) return null
@@ -263,7 +258,7 @@ internal class DynamicReadingTransaction(
                             (p.kind == Kind.HORIZONTAL && surface.position == null)
                         ) {
                             // Missing local progress evidence is not a failed page identity.
-                            if (clock() < deadline) return plannedWait(deadline - clock())
+                            if (clock() < deadline) return (deadline - clock()).coerceAtLeast(1L)
                             if (status != GestureStatus.NOT_DISPATCHED)
                                 unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
                             retirePending()
@@ -384,7 +379,7 @@ internal class DynamicReadingTransaction(
             // of content completeness. The verified close still needs a live page.
             if (phase == null) return pageUnconfirmed("DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
             val remaining = deadline - clock()
-            if (remaining > 0) return plannedWait(remaining)
+            if (remaining > 0) return remaining
             returnRequested = true
             return finish(live, existing = page)
         }
@@ -397,7 +392,7 @@ internal class DynamicReadingTransaction(
         var now = clock()
         if (phase != surface.kind) {
             retireAuxiliary()
-            if (now < deadline) return plannedWait(deadline - now)
+            if (now < deadline) return (deadline - now).coerceAtLeast(1L)
             returnRequested = true
             return finish(live, existing = page)
         }
@@ -425,9 +420,9 @@ internal class DynamicReadingTransaction(
                 .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
             awaitingImagePosition = false
         }
-        val next = actions.getOrNull(index) ?: return plannedWait(deadline - now)
+        val next = actions.getOrNull(index) ?: return (deadline - now).coerceAtLeast(1L)
         val due = started + next.timing.startOffsetMs
-        if (now < due) return plannedWait(due - now)
+        if (now < due) return due - now
         val viewport = surface.viewport
         if (deadline - now < next.timing.durationMs) {
             index++
@@ -436,13 +431,13 @@ internal class DynamicReadingTransaction(
         if (viewport == null) return null
         if (next.direction != null) {
             val pos = surface.position ?: return null
-            if (pos.total == 1) return plannedWait(deadline - now)
+            if (pos.total == 1) return (deadline - now).coerceAtLeast(1L)
             // Keep the planned direction, but bind the adjacent target to the live
             // image index. Crossing the terminal image can open another page.
             val left = next.direction == ImageDirection.LEFT
             if ((left && pos.current == pos.total) || (!left && pos.current == 1)) {
                 index = actions.size
-                return plannedWait(deadline - now)
+                return (deadline - now).coerceAtLeast(1L)
             }
             val expected = pos.current + if (left) 1 else -1
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
