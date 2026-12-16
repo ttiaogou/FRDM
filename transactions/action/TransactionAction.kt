@@ -42,7 +42,12 @@ class ActionStep {
 
     internal fun markDrained(atMillis: Long) { drainedAtMillis = atMillis }
 
-    internal fun reserve() {
+    internal var requestId: String? = null
+    internal var requestLive = false
+
+    internal fun reserve(id: String) {
+        requestId = id
+        requestLive = true
         drainedAtMillis = -1L
         submitted = true
         status = null
@@ -69,6 +74,8 @@ class ActionStep {
 
     /** Reset only the local checkpoint after independent return evidence. */
     internal fun reset() {
+        requestId = null
+        requestLive = false
         drainedAtMillis = -1L
         submitted = false
         status = null
@@ -179,16 +186,16 @@ class TransactionAction(
     private class Pending(val id: String, val step: ActionStep, val awaitReceipt: Boolean) {
         val result = CompletableFuture<GestureStatus>()
         @Volatile var rejection: ActionStep.Reason? = null
+        var receipt: GestureResult? = null
     }
 
-    // Local request identity only; the gesture engine owns physical serialization.
-    private val requests = mutableMapOf<ActionStep, Pending>()
-
-    @Synchronized private fun owns(p: Pending) = requests[p.step] === p
+    // The caller's checkpoint owns its identity; cancellation does not erase receipt identity.
+    @Synchronized private fun owns(p: Pending) = p.step.requestId == p.id && p.step.requestLive
 
     @Synchronized private fun receipt(p: Pending, result: GestureResult) {
-        if (!owns(p) || result.id != p.id) return
-        p.step.settle(result, p.rejection)
+        if (result.id != p.id) return
+        p.receipt = result
+        if (p.step.requestId == p.id) p.step.settle(result, p.rejection)
         // Async consumers and unknown outcomes retain immediate result delivery.
         // A normal synchronous return also consumes the exact physical release.
         if (!p.awaitReceipt || result.status == GestureStatus.UNKNOWN)
@@ -198,18 +205,18 @@ class TransactionAction(
     /** Retirement cancels only the exact local request; it does not claim physical drain. */
     fun retire(step: ActionStep) {
         val old = synchronized(this) {
-            requests.remove(step)
+            step.requestId?.takeIf { step.requestLive }.also { step.requestLive = false }
         }
-        old?.let { gesture.cancel(it.id) }
+        old?.let { gesture.cancel(it) }
     }
 
     /** Navigation decides from independent page evidence; the gesture tool owns the slot. */
     fun clearReturnCheckpoint(step: ActionStep): GestureStatus? {
         val (status, old) = synchronized(this) {
-            val old = requests.remove(step)
+            val old = step.requestId?.takeIf { step.requestLive }
             (step.status to old).also { step.reset() }
         }
-        old?.let { gesture.cancel(it.id) }
+        old?.let { gesture.cancel(it) }
         return status
     }
 
@@ -316,7 +323,7 @@ class TransactionAction(
         val p = synchronized(this) {
             if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
             if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
-            Pending(request.id, step, awaitReceipt).also { requests[step] = it; step.reserve() }
+            Pending(request.id, step, awaitReceipt).also { step.reserve(request.id) }
         }
         val sourceOrigin = if (observeAction != null || observation != null) runCatching { origin() }.getOrNull() else null
         fun emit(type: String, status: GestureStatus? = null, reason: String? = null,
@@ -377,11 +384,11 @@ class TransactionAction(
                     override fun onDrained(id: String) {
                         if (id != p.id) return
                         synchronized(this@TransactionAction) {
-                            if (owns(p)) {
+                            if (p.step.requestId == p.id) {
                                 p.step.markDrained(factClock())
-                                requests.remove(p.step)
-                                p.step.receipt?.let { p.result.complete(it.status) }
+                                p.step.requestLive = false
                             }
+                            p.receipt?.let { p.result.complete(it.status) }
                         }
                         emit("ACTION_CHANNEL_RELEASED")
                     }
@@ -391,9 +398,9 @@ class TransactionAction(
                 // Without one, the call may have entered the physical tool: never invent non-dispatch.
                 val known = synchronized(this) {
                     if (!awaitReceipt && !p.result.isDone && owns(p)) step.settle(GestureStatus.UNKNOWN)
-                    p.step.receipt?.status ?: p.result.getNow(GestureStatus.UNKNOWN)
+                    p.receipt?.status ?: p.result.getNow(GestureStatus.UNKNOWN)
                 }
-                if (p.step.receipt == null && !p.result.isDone) gesture.cancel(request.id)
+                if (synchronized(this) { p.receipt == null } && !p.result.isDone) gesture.cancel(request.id)
                 emit("ACTION_SUBMISSION", known, "SUBMISSION_UNCONFIRMED")
                 if (!awaitReceipt || known == GestureStatus.UNKNOWN) return known
                 // A consumed receipt follows the same synchronous completion path.
@@ -403,9 +410,10 @@ class TransactionAction(
                 emit("ACTION_SUBMISSION", GestureStatus.NOT_DISPATCHED, "ENGINE_REJECTED")
                 return synchronized(this) {
                 // The tool refused ownership; no physical drain callback is required.
-                if (owns(p)) requests.remove(step)
-                p.step.receipt?.status ?: if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
-                else step.reject(ActionStep.Reason.SUBMISSION_REJECTED)
+                if (step.requestId == p.id) step.requestLive = false
+                p.receipt?.status ?: if (p.result.isDone) p.result.getNow(GestureStatus.UNKNOWN)
+                else if (step.requestId == p.id) step.reject(ActionStep.Reason.SUBMISSION_REJECTED)
+                else GestureStatus.NOT_DISPATCHED
                 }
             }
             // Non-blocking detail execution consumes the same checkpoint later. UNKNOWN here
@@ -425,7 +433,7 @@ class TransactionAction(
             return try {
                 p.result.get(limitMs, TimeUnit.MILLISECONDS).also { received = it }
             } catch (_: TimeoutException) {
-                val known = synchronized(this) { p.step.receipt?.status }
+                val known = synchronized(this) { p.receipt?.status }
                 endReason = if (known == null) "ACTION_RECEIPT_TIMEOUT" else "ACTION_DRAIN_PENDING"
                 fault = active(current)
                 known ?: GestureStatus.UNKNOWN
@@ -438,7 +446,7 @@ class TransactionAction(
             }
         } finally {
             synchronized(this) {
-                if (owns(p) && !step.submitted) requests.remove(step)
+                if (owns(p) && !step.submitted) step.requestLive = false
             }
         }
     }
