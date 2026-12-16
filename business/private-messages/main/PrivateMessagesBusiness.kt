@@ -289,35 +289,44 @@ internal class PrivateMessagesBusiness(
     /** Read at the actual local decision. */
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean) {
-        var page: AccessibilityNodeInfo? = null
-        try {
-            val root = service.rootInActiveWindow ?: return
-            page = root
-            if (!live()) {
-                stopRound()
-                completed = null
+        while (true) {
+            var page: AccessibilityNodeInfo? = null
+            try {
+                val root = service.rootInActiveWindow ?: return
+                page = root
+                if (!live()) {
+                    stopRound()
+                    completed = null
+                    return
+                }
+                if (root.packageName?.toString() != "com.immomo.momo" ||
+                    (roundIdentity != null || completed != null) && departureConfirmed(root)) {
+                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+                    completed = null
+                    return
+                }
+                if (!nativeActive(root)) return
+                if (roundIdentity == null) {
+                    pending = null
+                    val rejection = admissionRejection(root)
+                    if (rejection != null) return
+                    roundIdentity = UUID.randomUUID().toString()
+                    report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+                    traversal = Traversal()
+                }
+                val previousChild = flight
+                val previousResult = previousChild?.receipt
+                drive(live, root)
+                if (!active(live) && roundIdentity != null) stopRound()
+                if (roundIdentity == null) return
+                val currentChild = flight
+                // Only a newly confirmed child result or completed parent return permits immediate continuation.
+                if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue
+                if (previousChild != null && previousResult != null && currentChild == null) continue
                 return
-            }
-            if (root.packageName?.toString() != "com.immomo.momo" ||
-                (roundIdentity != null || completed != null) && departureConfirmed(root)) {
-                if (roundIdentity != null) stopRound("ROUND_DEFERRED")
-                completed = null
-                return
-            }
-            if (!nativeActive(root)) return
-            if (roundIdentity == null) {
-                pending = null
-                val rejection = admissionRejection(root)
-                if (rejection != null) return
-                roundIdentity = UUID.randomUUID().toString()
-                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
-                traversal = Traversal()
-            }
-            drive(live, root)
-            if (!active(live) && roundIdentity != null) stopRound()
-        } finally {
-            page?.recycle()
-        }
+            } finally {
+                page?.recycle()
+        }        }
     }
 
     private fun active(live: () -> Boolean) =

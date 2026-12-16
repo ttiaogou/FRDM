@@ -244,69 +244,71 @@ internal class DynamicBrowsingBusiness(
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean): Long? {
-        var owned: AccessibilityNodeInfo? = null
-        try {
-            val entry = service.rootInActiveWindow ?: return null
-            owned = entry
-            if (!live()) { stopRound(); return null }
-            if (entry.packageName?.toString() != "com.immomo.momo" || roundIdentity != null && departureConfirmed(entry)) {
-                if (roundIdentity != null) stopRound("ROUND_DEFERRED")
-                return null
-            }
-            if (!nativeActive(entry)) return null
-            val visiting = flight
-            if ((visiting != null || ending) && entry?.let(::departureConfirmed) == true) {
-                stopRound("ROUND_DEFERRED")
-                return null
-            }
-            if (visiting != null) {
-                if (visiting.result == null) {
-                    val step = visiting.child.execute { active(live) }
-                    visiting.result = step.result
-                    if (step.result == null) return step.nextDelayMillis
-                    // Read the parent after the child has actually finished, on the next step.
+        while (true) {
+            var owned: AccessibilityNodeInfo? = null
+            try {
+                val entry = service.rootInActiveWindow ?: return null
+                owned = entry
+                if (!live()) { stopRound(); return null }
+                if (entry.packageName?.toString() != "com.immomo.momo" || roundIdentity != null && departureConfirmed(entry)) {
+                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
                     return null
                 }
-                val result = checkNotNull(visiting.result)
-                if (!result.returnedToParent) {
+                if (!nativeActive(entry)) return null
+                val visiting = flight
+                if ((visiting != null || ending) && entry?.let(::departureConfirmed) == true) {
                     stopRound("ROUND_DEFERRED")
                     return null
                 }
-                val page = entry.takeIf { current(live, it) }
-                if (page == null) return null
-                if (!acceptReturned(live, visiting.chosen, result, page)) {
-                    if (departureConfirmed(page)) {
+                if (visiting != null) {
+                    if (visiting.result == null) {
+                        val step = visiting.child.execute { active(live) }
+                        visiting.result = step.result
+                        if (step.result == null) return step.nextDelayMillis
+                        // Read the parent from a fresh native root after the child result.
+                        continue
+                    }
+                    val result = checkNotNull(visiting.result)
+                    if (!result.returnedToParent) {
                         stopRound("ROUND_DEFERRED")
                         return null
                     }
-                    return null
-                }
-                flight = null
-                return nextWake()
-            }
-            if (ending) return finish(live)
-            return when (val next = advance(live, entry)) {
-                ListStep.Scrolling -> null
-                ListStep.Finishing -> finish(live)
-                ListStep.Waiting -> nextWake()
-                is ListStep.Selected -> {
-                    val child = createDetail(checkNotNull(roundIdentity), DynamicFeed::matches) { page ->
-                        val current = DynamicFeed.read(page)
-                        if (current == null) emptyList() else current.regionsFor(next.card, next.shape)
+                    val page = entry.takeIf { current(live, it) }
+                    if (page == null) return null
+                    if (!acceptReturned(live, visiting.chosen, result, page)) {
+                        if (departureConfirmed(page)) {
+                            stopRound("ROUND_DEFERRED")
+                            return null
+                        }
+                        return null
                     }
-                    val started = Flight(next, child)
-                    flight = started
-                    val step = child.execute { active(live) }
-                    started.result = step.result
-                    step.nextDelayMillis
+                    flight = null
+                    continue
                 }
-            }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            stopRound()
-            return null
-        } finally {
-            owned?.recycle()
-        }
+                if (ending) return finish(live)
+                return when (val next = advance(live, entry)) {
+                    ListStep.Scrolling -> null
+                    ListStep.Finishing -> finish(live)
+                    ListStep.Waiting -> nextWake()
+                    is ListStep.Selected -> {
+                        val child = createDetail(checkNotNull(roundIdentity), DynamicFeed::matches) { page ->
+                            val current = DynamicFeed.read(page)
+                            if (current == null) emptyList() else current.regionsFor(next.card, next.shape)
+                        }
+                        val started = Flight(next, child)
+                        flight = started
+                        val step = child.execute { active(live) }
+                        started.result = step.result
+                        if (step.result != null) continue
+                        step.nextDelayMillis
+                    }
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                stopRound()
+                return null
+            } finally {
+                owned?.recycle()
+        }        }
     }
 }

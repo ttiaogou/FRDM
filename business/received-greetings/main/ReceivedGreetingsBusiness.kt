@@ -356,26 +356,35 @@ internal class ReceivedGreetingsBusiness(
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean) {
-        var page: AccessibilityNodeInfo? = null
-        try {
-            val root = service.rootInActiveWindow ?: return
-            page = root
-            if (!live()) {
-                stopRound()
+        while (true) {
+            var page: AccessibilityNodeInfo? = null
+            try {
+                val root = service.rootInActiveWindow ?: return
+                page = root
+                if (!live()) {
+                    stopRound()
+                    return
+                }
+                if (root.packageName?.toString() != "com.immomo.momo" ||
+                    roundIdentity != null && departureConfirmed(root)) {
+                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+                    return
+                }
+                if (!nativeActive(root)) return
+                if (roundIdentity == null && (admissionRejection(root) != null || !begin(live, root))) return
+                val previousChild = flight
+                val previousResult = previousChild?.receipt
+                drive(live, root)
+                if (roundIdentity != null && !active(live)) stopRound()
+                if (roundIdentity == null) return
+                val currentChild = flight
+                // Only a newly confirmed child result or completed parent return permits immediate continuation.
+                if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue
+                if (previousChild != null && previousResult != null && currentChild == null) continue
                 return
-            }
-            if (root.packageName?.toString() != "com.immomo.momo" ||
-                roundIdentity != null && departureConfirmed(root)) {
-                if (roundIdentity != null) stopRound("ROUND_DEFERRED")
-                return
-            }
-            if (!nativeActive(root)) return
-            if (roundIdentity == null && (admissionRejection(root) != null || !begin(live, root))) return
-            drive(live, root)
-            if (roundIdentity != null && !active(live)) stopRound()
-        } finally {
-            page?.recycle()
-        }
+            } finally {
+                page?.recycle()
+        }        }
     }
 
     private fun drive(live: () -> Boolean, first: AccessibilityNodeInfo? = null) {

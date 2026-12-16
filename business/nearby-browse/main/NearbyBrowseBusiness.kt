@@ -111,32 +111,41 @@ internal class NearbyBrowseBusiness(
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean) {
-        var owned: AccessibilityNodeInfo? = null
-        try {
-            val root = service.rootInActiveWindow ?: return
-            owned = root
-            if (!live()) { stopRound(); return }
-            if (root.packageName?.toString() != "com.immomo.momo" ||
-                roundIdentity != null && departureConfirmed(root)) {
-                if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+        while (true) {
+            var owned: AccessibilityNodeInfo? = null
+            try {
+                val root = service.rootInActiveWindow ?: return
+                owned = root
+                if (!live()) { stopRound(); return }
+                if (root.packageName?.toString() != "com.immomo.momo" ||
+                    roundIdentity != null && departureConfirmed(root)) {
+                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+                    return
+                }
+                if (!nativeActive(root)) return
+                if (roundIdentity == null) {
+                    if (admissionRejection(root) != null) return
+                    roundIdentity = UUID.randomUUID().toString()
+                    report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+                    deadline = clock() + random.nextLong(600L, 801L) * 1_000L
+                }
+                val previousChild = visit
+                val previousResult = previousChild?.result
+                drive(live, root)
+                if (roundIdentity != null && !active(live)) stopRound()
+                if (roundIdentity == null) return
+                val currentChild = visit
+                // Only a newly confirmed child result or completed parent return permits immediate continuation.
+                if (currentChild?.result != null && (currentChild !== previousChild || previousResult == null)) continue
+                if (previousChild != null && previousResult != null && currentChild == null) continue
                 return
-            }
-            if (!nativeActive(root)) return
-            if (roundIdentity == null) {
-                if (admissionRejection(root) != null) return
-                roundIdentity = UUID.randomUUID().toString()
-                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
-                deadline = clock() + random.nextLong(600L, 801L) * 1_000L
-            }
-            drive(live, root)
-            if (roundIdentity != null && !active(live)) stopRound()
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            stopRound()
-            return
-        } finally {
-            owned?.recycle()
-        }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                stopRound()
+                return
+            } finally {
+                owned?.recycle()
+        }        }
     }
 
     private fun drive(live: () -> Boolean, first: AccessibilityNodeInfo?) {
