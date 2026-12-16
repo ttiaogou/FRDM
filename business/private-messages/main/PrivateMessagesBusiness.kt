@@ -27,10 +27,7 @@ import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.conversation.ConversationResult
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.UUID
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
 
 /** Selected row and its durable visit intent have one owner: this traversal. */
 internal class SessionSelection(
@@ -296,65 +293,6 @@ internal class PrivateMessagesBusiness(
     }
 
     /** A minimal event notification wakes this business. No nodes are delivered or retained. */
-    fun start(live: () -> Boolean, registerEvent: (() -> Unit) -> AutoCloseable): AutoCloseable {
-        val enabled = AtomicBoolean(true)
-        val lock = Any()
-        val wake = ArrayBlockingQueue<Unit>(1)
-        var worker: Thread? = null
-        fun current() = enabled.get() && live()
-
-        fun launchLocked() {
-            if (!current() || worker != null || wake.poll() == null) return
-            val next = Thread({
-                try {
-                    while (current()) {
-                        val delay = execute { current() }
-                        if (!current()) break
-                        // Consume the existing completed-inbox check interval, not a global
-                        // polling rule. A real event may trigger the next local decision sooner.
-                        if (roundIdentity == null) {
-                            if (delay == null) break
-                            wake.poll(delay, TimeUnit.MILLISECONDS)
-                            continue
-                        }
-                        if (delay == null) wake.take()
-                        else {
-                            val due = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay.coerceAtLeast(1L))
-                            while (current()) {
-                                val left = due - System.nanoTime()
-                                if (left <= 0L || wake.poll(left, TimeUnit.NANOSECONDS) == null) break
-                                if (departureNow()) { stopRound("ROUND_DEFERRED"); completed = null; break }
-                            }
-                        }
-                        if (roundIdentity == null) break
-                    }
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                } catch (_: RuntimeException) {
-                    if (roundIdentity != null) stopRound("BUSINESS_WORKER_EXCEPTION", FactNature.FAULT)
-                    else report("BUSINESS_WORKER_EXCEPTION", FactNature.FAULT)
-                } finally {
-                    try { if (roundIdentity != null) stopRound() }
-                    finally { synchronized(lock) { worker = null; launchLocked() } }
-                }
-            }, "private-messages-worker").apply { isDaemon = true }
-            worker = next
-            next.start()
-        }
-        val notify: () -> Unit = {
-            synchronized(lock) {
-                if (current()) { wake.offer(Unit); launchLocked() }
-            }
-        }
-        val subscription = registerEvent(notify)
-        notify()
-        return AutoCloseable {
-            enabled.set(false)
-            subscription.close()
-            synchronized(lock) { wake.clear(); worker?.interrupt() }
-        }
-    }
-
     @Suppress("DEPRECATION")
     private fun departureNow(): Boolean {
         val root = service.rootInActiveWindow ?: return false
