@@ -183,7 +183,7 @@ class TransactionAction(
         val faultConfirmed: Boolean = false
     )
 
-    private class Pending(val id: String, val step: ActionStep, val awaitReceipt: Boolean) {
+    private class Pending(val id: String, val step: ActionStep) {
         val result = CompletableFuture<GestureStatus>()
         @Volatile var rejection: ActionStep.Reason? = null
         var receipt: GestureResult? = null
@@ -196,9 +196,8 @@ class TransactionAction(
         if (result.id != p.id) return
         p.receipt = result
         if (p.step.requestId == p.id) p.step.settle(result, p.rejection)
-        // Async consumers and unknown outcomes retain immediate result delivery.
-        // A normal synchronous return also consumes the exact physical release.
-        if (!p.awaitReceipt || result.status == GestureStatus.UNKNOWN)
+        // Unknown outcomes return immediately; normal results consume physical release.
+        if (result.status == GestureStatus.UNKNOWN)
             p.result.complete(result.status)
     }
 
@@ -302,7 +301,6 @@ class TransactionAction(
         request: GestureIntentRequest,
         step: ActionStep,
         verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
-        awaitReceipt: Boolean = true,
         locateTarget: (AccessibilityNodeInfo) -> Rect?
     ): GestureStatus {
         if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
@@ -323,7 +321,7 @@ class TransactionAction(
         val p = synchronized(this) {
             if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
             if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
-            Pending(request.id, step, awaitReceipt).also { step.reserve(request.id) }
+            Pending(request.id, step).also { step.reserve(request.id) }
         }
         val sourceOrigin = if (observeAction != null || observation != null) runCatching { origin() }.getOrNull() else null
         fun emit(type: String, status: GestureStatus? = null, reason: String? = null,
@@ -397,12 +395,11 @@ class TransactionAction(
                 // A precise receipt already consumed is authoritative even when submission throws.
                 // Without one, the call may have entered the physical tool: never invent non-dispatch.
                 val known = synchronized(this) {
-                    if (!awaitReceipt && !p.result.isDone && owns(p)) step.settle(GestureStatus.UNKNOWN)
                     p.receipt?.status ?: p.result.getNow(GestureStatus.UNKNOWN)
                 }
                 if (synchronized(this) { p.receipt == null } && !p.result.isDone) gesture.cancel(request.id)
                 emit("ACTION_SUBMISSION", known, "SUBMISSION_UNCONFIRMED")
-                if (!awaitReceipt || known == GestureStatus.UNKNOWN) return known
+                if (known == GestureStatus.UNKNOWN) return known
                 // A consumed receipt follows the same synchronous completion path.
                 true
             }
@@ -416,9 +413,7 @@ class TransactionAction(
                 else GestureStatus.NOT_DISPATCHED
                 }
             }
-            // Non-blocking detail execution consumes the same checkpoint later. UNKNOWN here
-            // means a result is not yet available; it does not manufacture a physical receipt.
-            if (!awaitReceipt || p.result.isDone) return p.result.getNow(GestureStatus.UNKNOWN)
+            if (p.result.isDone) return p.result.getNow(GestureStatus.UNKNOWN)
             val limitMs = TimeUnit.SECONDS.toMillis(8)
             fun fact(started: Boolean, reason: String, status: GestureStatus?, fault: Boolean = false) {
                 observeWait?.let { sink ->
