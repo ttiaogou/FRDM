@@ -147,7 +147,7 @@ internal fun profileSurface(surface: ProfileSurface): ProfileSurface? {
             it.className?.toString()?.substringAfterLast('.')?.endsWith("Tab") == true && it.isSelected
         })
     } ?: return null
-    if (selected.any { !it.textAvailable() || it.label().startsWith("动态") }) return null
+    if (selected.any { it.label().startsWith("动态") }) return null
     return surface
 }
 
@@ -174,16 +174,15 @@ internal fun profileId(surface: ProfileSurface): IdRead? {
 
     fun eligible(entry: Entry) = entry.visible() && tree.window.contains(entry.node.bounds) &&
         !entry.node.protectedText() && entry.parents.none { it.protectedText() }
-    fun values(entry: Entry): List<String>? {
+    fun values(entry: Entry): List<String> {
         if (!eligible(entry)) return emptyList()
-        if (!entry.textAvailable()) return null
         return listOfNotNull(entry.node.text?.toString(), entry.node.contentDescription?.toString())
             .map(String::trim).distinct()
     }
     for (entry in entries.distinctBy { it.node }) {
         if (!eligible(entry)) continue
         val node = entry.node
-        val actual = values(entry) ?: return null
+        val actual = values(entry)
         for (value in actual) {
             labelled.findAll(value).forEach { candidates += it.groupValues[1] }
             if (entry.id in explicitIds && idValue.matches(value)) candidates += value
@@ -198,7 +197,7 @@ internal fun profileId(surface: ProfileSurface): IdRead? {
             val index = siblings.indexOfFirst { it.node == node }
             if (index < 0) return null
             for (sibling in siblings.drop(index + 1).take(2))
-                candidates += (values(sibling) ?: return null).filter(idValue::matches)
+                candidates += values(sibling).filter(idValue::matches)
         }
         if (entry.id == "name" && entry.kind == "TextView" &&
             parent.className?.toString()?.substringAfterLast('.') == "LinearLayout" &&
@@ -260,7 +259,6 @@ internal data class PersonalTab(val label: String, val bounds: Rect?, val select
 private fun profileTabTitles(surface: ProfileSurface): Triple<Entry, List<Entry>, List<Entry>>? {
     val (tabs, entries) = surface.tabStructure ?: return null
     val titles = entries.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
-    if (titles.any { !it.textAvailable() }) return null
     return Triple(tabs, titles, entries.filter { it.below(tabs) && it.kind.endsWith("Tab") })
 }
 

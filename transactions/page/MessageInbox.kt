@@ -37,7 +37,6 @@ fun <T> messageInboxWorkspace(
         val selectedTitles = tree.find("tab_title")?.filter { e ->
             e.visibleIn(w) && e.kind == "TextView" && e.node.isSelected && e.ancestor("tablayout_id")
         } ?: return reject("INBOX_PARTIAL_TREE")
-        if (selectedTitles.any { !it.textAvailable() }) return reject("INBOX_PARTIAL_TREE")
         val labels = selectedTitles.map { it.normalizedLabel() }
         if (labels.any { it in setOf("招呼", "收到的招呼") }) return reject("INBOX_OTHER_TAB_CONFIRMED")
 
@@ -63,11 +62,6 @@ fun <T> messageInboxWorkspace(
         val entries = if (requireRows) {
             val rows = tree.descendants(list)?.filter { !it.node.protectedText() }
                 ?: return reject("INBOX_TRUNCATED_TREE")
-            if (rows.any { e ->
-                    e.below(list) && e.id in setOf("chatlist_item_tv_name", "chatlist_item_tv_content",
-                        "chatlist_item_tv_timestamp", "chatlist_item_tv_status_new", "chatlist_item_iv_status_point") &&
-                        !e.textAvailable()
-                }) return reject("INBOX_PARTIAL_TREE")
             rows
         } else listOf(list)
         return consume(list.node, entries.map { it.node to it.parents })

@@ -185,7 +185,7 @@ internal object ImageSendEvidence {
 
     fun offline(root: AccessibilityNodeInfo): Boolean = PageTree.read(root)?.use { tree ->
         tree.find("toptip_text")?.any {
-            it.node.isVisibleToUser && it.textAvailable() && it.label() == "当前没有网络，通讯已断开"
+            it.node.isVisibleToUser && it.label() == "当前没有网络，通讯已断开"
         }
     } == true
 
@@ -202,7 +202,6 @@ internal object ImageSendEvidence {
             if (node.isPassword) return true
             val entry = Entry(node, parents)
             if (node.isVisibleToUser && node.bounds.valid()) {
-                if (!entry.textAvailable()) return false
                 val text = entry.text().orEmpty().trim()
                 if (text.isNotEmpty() && text !in labels || tree.usable(entry) && node.isClickable) return false
             }
@@ -235,7 +234,7 @@ internal object ImageSendEvidence {
             val confirm = exact("android:id/button1", "Button", "确认", true) ?: return null
             if (cancel.parents.lastOrNull() != confirm.parents.lastOrNull()) return null
             val visible = entries.filter { it.node.isVisibleToUser && it.node.bounds.valid() }
-            if (visible.any { !it.textAvailable() || it.text().orEmpty().trim().let { s ->
+            if (visible.any { it.text().orEmpty().trim().let { s ->
                     s.isNotEmpty() && s !in setOf("提示", "重发该消息？", "取消", "确认")
                 } } || visible.filter { tree.usable(it) && it.node.isClickable }.toSet() != setOf(cancel, confirm)) return null
             if (!noCompetingDialogEvidence(tree, panel)) return null

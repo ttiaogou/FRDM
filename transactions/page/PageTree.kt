@@ -29,11 +29,9 @@ internal class Entry(
     fun ancestor(id: String) = parents.any { it.viewIdResourceName == "$MOMO:id/$id" }
 
     private fun allowsText() = !node.protectedText() && parents.none { it.protectedText() }
-    fun textAvailable() = !allowsText() ||
-        (node.text?.length ?: 0) <= 4096 && (node.contentDescription?.length ?: 0) <= 4096
-    fun text(): String? = if (allowsText()) node.text?.toString()?.takeIf { it.length <= 4096 } else null
+    fun text(): String? = if (allowsText()) node.text?.toString() else null
     fun label() = text()?.trim()?.takeIf { it.isNotBlank() } ?:
-        (if (allowsText()) node.contentDescription?.toString()?.takeIf { it.length <= 4096 }?.trim() else null).orEmpty()
+        (if (allowsText()) node.contentDescription?.toString()?.trim() else null).orEmpty()
 }
 
 /** Synchronous structural reads of a caller-owned root; no page-wide node collection. */
