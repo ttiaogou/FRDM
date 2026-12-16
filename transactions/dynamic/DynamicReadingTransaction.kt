@@ -187,7 +187,17 @@ internal class DynamicReadingTransaction(
             }
             while (true) {
                 var plannedDelay: Long? = null
+                val previousPending = pending
+                val previousIndex = index
                 val delay = advance(live) { interval -> plannedDelay = interval; interval }
+                val progressed = pending?.let { it !== previousPending && it.action.status != null &&
+                    it.action.status != GestureStatus.NOT_DISPATCHED && actionConsumer.isDrained() } == true ||
+                    (pending == null && index > previousIndex && delay == 0L)
+                if (completed == null && progressed) {
+                    roots.forEach { it.recycle() }
+                    roots.clear()
+                    continue
+                }
                 val wait = plannedDelay
                 if (completed != null || wait == null) return DynamicDetailTransaction.Step(delay, completed)
                 roots.forEach { it.recycle() }
@@ -217,9 +227,8 @@ internal class DynamicReadingTransaction(
 
     private fun advance(live: () -> Boolean, plannedWait: (Long) -> Long): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        // The exact action receipt must be available before reading its result page.
-        // The tool owns its physical timeout; this visit does not block on that wait.
-        if (pending != null && !actionConsumer.isDrained()) return 250L
+        // An unresolved physical action is resumed on actual result/release facts.
+        if (pending != null && !actionConsumer.isDrained()) return null
         if (pending?.action?.let { it.status == null } == true) return null
         val page = readRoot(live) ?: return null
         val atSource = sourceMatches(page)
@@ -235,7 +244,7 @@ internal class DynamicReadingTransaction(
                         retirePending()
                     }
                     atSource -> {
-                        if (!stable(p)) return 500L
+                        if (!stable(p)) return null
                         val regions = locateRegions(page)
                         // The source page is confirmed after the action settled. Missing
                         // old target geometry cannot prevent returning the local failure.
@@ -265,7 +274,7 @@ internal class DynamicReadingTransaction(
                             (p.kind == Kind.HORIZONTAL && surface.position == null)
                         ) {
                             // Missing local progress evidence is not a failed page identity.
-                            if (clock() < deadline) return 250L
+                            if (clock() < deadline) return plannedWait(deadline - clock())
                             if (status != GestureStatus.NOT_DISPATCHED)
                                 unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
                             retirePending()
@@ -283,7 +292,7 @@ internal class DynamicReadingTransaction(
                         else surface.progress != p.before?.progress
                         if (!progressed && (p.kind == Kind.HORIZONTAL || !surface.bottom)) {
                             val settled = clock() < deadline
-                            if (settled && !stable(p)) return 250L
+                            if (settled && !stable(p)) return null
                             val unchanged = if (p.kind == Kind.HORIZONTAL)
                                 surface.position == p.before?.position
                             else surface.progress == p.before?.progress
@@ -326,7 +335,7 @@ internal class DynamicReadingTransaction(
                     observed?.kind == ReadingKind.IMAGE -> {
                         if (page.windowId != p.commentSourceWindow || observed.position != p.before?.position)
                             p.commentSourceWindow = null
-                        if (status != GestureStatus.NOT_DISPATCHED && !stable(p)) return 500L
+                        if (status != GestureStatus.NOT_DISPATCHED && !stable(p)) return null
                         if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null) {
                             val reason = "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS"
                             failureReason = failureReason ?: reason
@@ -387,7 +396,7 @@ internal class DynamicReadingTransaction(
             // of content completeness. The verified close still needs a live page.
             if (phase == null) return pageUnconfirmed("DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
             val remaining = deadline - clock()
-            if (remaining > 0) return minOf(250L, remaining)
+            if (remaining > 0) return plannedWait(remaining)
             returnRequested = true
             return finish(live, existing = page)
         }
@@ -400,7 +409,7 @@ internal class DynamicReadingTransaction(
         var now = clock()
         if (phase != surface.kind) {
             retireAuxiliary()
-            if (now < deadline) return 250L
+            if (now < deadline) return plannedWait(deadline - now)
             returnRequested = true
             return finish(live, existing = page)
         }
@@ -435,11 +444,11 @@ internal class DynamicReadingTransaction(
         val viewport = surface.viewport
         if (deadline - now < next.timing.durationMs) {
             index++
-            return 1L
+            return 0L
         }
-        if (viewport == null) return minOf(250L, deadline - now)
+        if (viewport == null) return null
         if (next.direction != null) {
-            val pos = surface.position ?: return minOf(250L, deadline - now)
+            val pos = surface.position ?: return null
             if (pos.total == 1) return if (auxiliary != null) minOf(250L, deadline - now)
                 else plannedWait(deadline - now)
             // Keep the planned direction, but bind the adjacent target to the live
@@ -649,7 +658,7 @@ internal class DynamicReadingTransaction(
         if ((kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) &&
             deadline - clock() < (actions.getOrNull(index)?.timing?.durationMs ?: Long.MAX_VALUE)) {
             index++
-            return 1L
+            return 0L
         }
         val request = GestureIntentRequest(UUID.randomUUID().toString(), intent,
             GestureExecutionContext(coordinates), "dynamic-" + kind.name.lowercase())
@@ -659,8 +668,7 @@ internal class DynamicReadingTransaction(
         val entryRegion = (intent as? GestureIntent.Tap)?.targetBounds?.let {
             Rect(it.left, it.top, it.right, it.bottom)
         }
-        val submitted = actionConsumer.submit({ active(live) }, page, request, step.action,
-            awaitReceipt = false) { fresh ->
+        val submitted = actionConsumer.submit({ active(live) }, page, request, step.action) { fresh ->
             if (kind == Kind.ENTRY) {
                 if (sourceMatches(fresh)) locateRegions(fresh)?.singleOrNull { it == entryRegion } else null
             } else {
@@ -683,7 +691,7 @@ internal class DynamicReadingTransaction(
             if (kind == Kind.COMMENTS) returnRequested = true
             return null
         }
-        return 250L
+        return null
     }
 
     private fun finish(live: () -> Boolean, confirmedParent: AccessibilityNodeInfo? = null,
@@ -716,7 +724,7 @@ internal class DynamicReadingTransaction(
                 occurredAtNanos = System.nanoTime())
         } }
         completed = DynamicDetailTransaction.Result(status, true, reason)
-        return 500L
+        return null
     }
 
     private fun pageUnconfirmed(code: String): Long? {
