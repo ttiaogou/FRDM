@@ -216,9 +216,6 @@ class Observation internal constructor(
                         .also { if (it == null) missing = "ATTACHMENT_BUDGET" }
                     else null
                 } else scene.nodes?.let(::sceneNodes)
-            } catch (_: ObservationCodec.NodeAttachmentBudgetExceeded) {
-                missing = "ATTACHMENT_BUDGET"
-                null
             } catch (_: Exception) {
                 missing = "EVIDENCE_ENCODING_FAILED"
                 null
@@ -333,16 +330,14 @@ class Observation internal constructor(
     /** A bounded native read with actual partial gaps. Native objects never enter the archive queue. */
     @Suppress("DEPRECATION")
     private fun detachNodes(root: AccessibilityNodeInfo): ObservationFaultNode {
-        var remaining = 512
         val target = root.packageName?.toString()
         fun visit(node: AccessibilityNodeInfo, depth: Int, index: Int?, sensitiveParent: Boolean): ObservationFaultNode {
-            remaining--
             val sensitive = sensitiveParent || node.isEditable || node.isPassword
             val childCount = node.childCount
             val children = ArrayList<ObservationFaultNode>()
             val gaps = ArrayList<ObservationFaultNode.ChildGap>()
             for (i in 0 until childCount) {
-                if (remaining <= 0 || depth >= 32 || gaps.size >= 64) {
+                if (depth >= 32) {
                     gaps += ObservationFaultNode.ChildGap(i, childCount, "NODE_BUDGET")
                     break
                 }
@@ -357,10 +352,8 @@ class Observation internal constructor(
                     else children += visit(child, depth + 1, i, sensitive)
                 } finally { child.recycle() }
             }
-            val actions = node.actionList.take(64).map { it.id }
-            fun text(value: CharSequence?): String? = value?.let {
-                if (it.length > 4096) "[REDACTED]" else it.toString()
-            }
+            val actions = node.actionList.map { it.id }
+            fun text(value: CharSequence?): String? = value?.toString()
             val collection = node.collectionInfo
             val item = node.collectionItemInfo
             return ObservationFaultNode(
@@ -463,7 +456,7 @@ class Observation internal constructor(
     /** Preserve diagnostic attributes and hierarchy; never persist editable/password
      * values or explicit credential/contact identifiers in the diagnostic attachment. */
     internal fun sceneNodes(root: ObservationFaultNode): ByteArray {
-        val output = ObservationCodec.NodeAttachmentBuffer()
+        val output = ByteArrayOutputStream()
         val classCode = Regex("[A-Za-z_][A-Za-z0-9_.]{0,127}")
         val resourceCode = Regex("[A-Za-z_][A-Za-z0-9_.]{0,127}:id/[A-Za-z0-9_]{1,96}")
         val fieldReadCodes = setOf("COMPLETE", "TRUNCATED", "NOT_REQUESTED", "SUPPRESSED", "UNKNOWN")
@@ -576,7 +569,7 @@ class Observation internal constructor(
         try {
             val output = ByteArrayOutputStream()
             if (!scaled.compress(Bitmap.CompressFormat.JPEG, 80, output)) return null
-            return output.toByteArray().takeIf { it.size <= 1536 * 1024 }
+            return output.toByteArray()
         } finally {
             if (scaled !== raw) scaled.recycle()
         }
@@ -652,7 +645,6 @@ class Observation internal constructor(
             java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date(wallTimeMillis)) + ".zip"
         /** Maximum combined attachment bytes per event, also used by the producer and reader. */
         const val MAX_ATTACHMENT_BYTES = 6L * 1024 * 1024
-        internal const val MAX_NODE_ATTACHMENT_BYTES = 4 * 1024 * 1024
         private var processObservation: Observation? = null
 
         /** One observation session per Android process, never owned by an Activity. */
