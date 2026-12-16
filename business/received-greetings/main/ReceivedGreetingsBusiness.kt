@@ -331,8 +331,7 @@ internal class ReceivedGreetingsBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        actionConsumer.submit({ active(live) }, page, request, pending.action,
-            awaitReceipt = false) { fresh ->
+        actionConsumer.submit({ active(live) }, page, request, pending.action) { fresh ->
             GreetingList.read(fresh)?.let(::scrollTarget)
         }
         return
@@ -372,19 +371,24 @@ internal class ReceivedGreetingsBusiness(
                 }
                 if (!nativeActive(root)) return
                 if (roundIdentity == null && (admissionRejection(root) != null || !begin(live, root))) return
+                val previousScroll = scroll
                 val previousChild = flight
                 val previousResult = previousChild?.receipt
                 drive(live, root)
                 if (roundIdentity != null && !active(live)) stopRound()
                 if (roundIdentity == null) return
+                val currentScroll = scroll
+                if (currentScroll != null && currentScroll !== previousScroll &&
+                    currentScroll.status != null && actionConsumer.isDrained()) continue
                 val currentChild = flight
-                // Only a newly confirmed child result or completed parent return permits immediate continuation.
+                // Continue only on a newly settled action or confirmed child transition.
                 if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue
                 if (previousChild != null && previousResult != null && currentChild == null) continue
                 return
             } finally {
                 page?.recycle()
-        }        }
+            }
+        }
     }
 
     private fun drive(live: () -> Boolean, first: AccessibilityNodeInfo? = null) {

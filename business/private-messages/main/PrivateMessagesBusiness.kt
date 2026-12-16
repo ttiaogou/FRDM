@@ -314,19 +314,24 @@ internal class PrivateMessagesBusiness(
                     report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                     traversal = Traversal()
                 }
+                val previousScroll = pending
                 val previousChild = flight
                 val previousResult = previousChild?.receipt
                 drive(live, root)
                 if (!active(live) && roundIdentity != null) stopRound()
                 if (roundIdentity == null) return
+                val currentScroll = pending
+                if (currentScroll != null && currentScroll !== previousScroll &&
+                    currentScroll.status != null && actionConsumer.isDrained()) continue
                 val currentChild = flight
-                // Only a newly confirmed child result or completed parent return permits immediate continuation.
+                // Continue only on a newly settled action or confirmed child transition.
                 if (currentChild?.receipt != null && (currentChild !== previousChild || previousResult == null)) continue
                 if (previousChild != null && previousResult != null && currentChild == null) continue
                 return
             } finally {
                 page?.recycle()
-        }        }
+            }
+        }
     }
 
     private fun active(live: () -> Boolean) =
@@ -434,8 +439,7 @@ internal class PrivateMessagesBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), next.direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
-        val status = actionConsumer.submit({ active(live) }, page, request, p.action,
-            awaitReceipt = false) { fresh ->
+        val status = actionConsumer.submit({ active(live) }, page, request, p.action) { fresh ->
             list(fresh)?.let { scrollDecision(it, next.direction) as? Decision.Scroll }?.bounds
         }
         return status != GestureStatus.NOT_DISPATCHED
