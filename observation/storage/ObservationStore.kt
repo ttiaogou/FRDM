@@ -36,6 +36,8 @@ internal class ObservationStore(private val rootPath: File) {
         } ?: "normal"
         private var remaining = limit
         private var previous = 0L
+        var lastLineTerminated = false
+            private set
 
         fun next(
             sessionId: String,
@@ -47,6 +49,7 @@ internal class ObservationStore(private val rootPath: File) {
                 check()
                 val bytes = ByteArrayOutputStream()
                 var oversized = false
+                lastLineTerminated = false
                 while (remaining > 0) {
                     if (remaining % 4096L == 0L) check()
                     val value = input.read()
@@ -56,7 +59,10 @@ internal class ObservationStore(private val rootPath: File) {
                         return null
                     }
                     remaining--
-                    if (value == '\n'.code) break
+                    if (value == '\n'.code) {
+                        lastLineTerminated = true
+                        break
+                    }
                     if (bytes.size() < ObservationCodec.MAX_EVENT_BYTES) bytes.write(value) else oversized = true
                 }
                 val raw = bytes.toByteArray()
@@ -220,20 +226,68 @@ internal class ObservationStore(private val rootPath: File) {
         requireCurrentFormat()
         ensureDirectory(normalRoot, root)
         ensureDirectory(faultsRoot, root)
+        // Only unpublished temporary files from the existing atomic writers are disposable.
+        for (archive in listOf(normalRoot) + faultDirectories()) {
+            archive.listFiles().orEmpty().filter { file ->
+                val name = file.name
+                (name.endsWith(".tmp") && ATTACHMENT_FILE.matches(name.removeSuffix(".tmp"))) ||
+                    (name.endsWith(".export-clean.tmp") &&
+                        isPart(File(archive, name.removeSuffix(".export-clean.tmp"))))
+            }.forEach { file ->
+                val safe = checkedFile(archive, file)
+                check(safe.isFile && safe.delete()) { "TEMP_CLEANUP_FAILED" }
+            }
+        }
+        for (session in sessions()) {
+            for (name in listOf(FORMAT, OPEN, SEALED, "losses.csv")) {
+                val temporary = checkedFile(session, File(session, "$name.tmp"))
+                if (temporary.exists()) check(temporary.isFile && temporary.delete()) { "TEMP_CLEANUP_FAILED" }
+            }
+        }
         // A process may have exited after writing a payload but before its event.
         // Normal attachments are owned by persisted events. Do not remove payloads
         // when the corresponding event stream is corrupt or unreadable.
         val ownedPayloads = LinkedHashSet<File>()
         var readable = true
+        val validPublished = HashSet<File>()
+        val publishedCounts = HashMap<File, Long>()
         for (file in normalRoot.listFiles().orEmpty().filter(::isPart)) {
+            val published = partName(file).startsWith("done-")
+            var intact = true
+            var count = 0L
+            var first: ObservationEvent? = null
+            var last: ObservationEvent? = null
             runCatching {
                 Part(checkedFile(normalRoot, file), file.length()).use { part ->
                     while (true) {
-                        val event = part.next(partSession(file), false, {}, { readable = false })?.event ?: break
+                        val event = part.next(partSession(file), false, {}, {
+                            readable = false
+                            intact = false
+                        })?.event ?: break
                         ownedPayloads.addAll(normalPayloads(normalRoot, event))
+                        if (published) {
+                            if (first == null) first = event
+                            if (last?.attributes?.get("obs_cycle_phase") == "COMPLETE") intact = false
+                            last = event
+                            count += event.repeat?.count?.toLong() ?: 1L
+                            val phase = event.attributes["obs_cycle_phase"]
+                            if (!part.lastLineTerminated || !isNormal(event) ||
+                                cycleKey(event) != first?.let(::cycleKey) ||
+                                event.attributes["obs_cycle_admission"] != "CLEAN" ||
+                                (phase != "STEP" && event.result != ObservationResult.SUCCESS) ||
+                                (phase == "START" && count != 1L) ||
+                                (phase !in setOf("START", "STEP", "COMPLETE"))) intact = false
+                        }
                     }
                 }
-            }.onFailure { readable = false }
+            }.onFailure { readable = false; intact = false }
+            if (published) publishedCounts[file] = count
+            if (published && intact && first?.let(::cycleKey)?.first?.let(::kindHash) == partName(file).split('-')[2] && count == partName(file).split('-')[1].toLong() &&
+                first?.attributes?.get("obs_cycle_phase") == "START" &&
+                last?.attributes?.get("obs_cycle_phase") == "COMPLETE" &&
+                last?.attributes?.get("obs_cycle_commit") == "VALID" &&
+                last?.result == ObservationResult.SUCCESS
+            ) validPublished.add(file)
         }
         if (readable) normalRoot.listFiles().orEmpty()
             .filter { ATTACHMENT_FILE.matches(it.name) && it !in ownedPayloads }
@@ -284,8 +338,8 @@ internal class ObservationStore(private val rootPath: File) {
                     else -> null
                 }
             )
-            // Only published, complete cycle files are candidates. No history event scan is needed for replacement.
-            files.filter { partName(it).startsWith("done-") && it.isFile }.sortedBy { it.lastModified() }.forEach { file ->
+            // Only intact published cycles may replace a previous complete sample.
+            files.filter { it in validPublished }.sortedBy { it.lastModified() }.forEach { file ->
                 completedCycles.getOrPut(partName(file).split('-')[2]) { LinkedHashSet() }.add(file)
             }
         }
@@ -302,9 +356,10 @@ internal class ObservationStore(private val rootPath: File) {
             files.filter { it != latest }.forEach { if (retireCycle(it)) files.remove(it) }
         }
         // Rebuild the rolling log inventory.
-        rollingFiles().filter { it.isFile && (partName(it).startsWith("normal-") || isPayloadPart(it)) }
+        rollingFiles().filter { it.isFile && (partName(it).startsWith("normal-") || isPayloadPart(it) ||
+            (partName(it).startsWith("done-") && it !in validPublished)) }
             .sortedBy { it.lastModified() }.forEach { file ->
-                ordinary.addLast(Segment(file, count = countPart(file), bytes = file.length()))
+                ordinary.addLast(Segment(file, count = publishedCounts[file] ?: countPart(file), bytes = file.length()))
             }
         // A previous process cannot publish an unfinished cycle as a complete sample.
         rollingFiles().filter { it.isFile && partName(it).startsWith("cycle-") }.forEach { file ->
@@ -928,11 +983,15 @@ internal class ObservationStore(private val rootPath: File) {
         contents: String
     ) {
         val temp = checkedFile(target.parentFile!!, File(target.parentFile, target.name + ".tmp"))
-        FileOutputStream(temp, false).use {
-            it.write(contents.toByteArray(Charsets.UTF_8));
-            it.fd.sync()
+        try {
+            FileOutputStream(temp, false).use {
+                it.write(contents.toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            check(temp.renameTo(target))
+        } finally {
+            temp.delete()
         }
-        check(temp.renameTo(target))
     }
 
     private fun requireCurrentFormat() {
