@@ -284,7 +284,6 @@ internal class PrivateMessagesBusiness(
     private val id = "private-messages"
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction,
         observation = observation, observationOrigin = RoundOrigin("private-messages", generation, null, null))
-    private val busy = AtomicBoolean(false)
     @Volatile private var roundIdentity: String? = null
     @Volatile private var completed: CompletedInbox? = null
 
@@ -373,8 +372,8 @@ internal class PrivateMessagesBusiness(
 
     /** Read at the actual local decision. */
     @Suppress("DEPRECATION")
-    fun execute(live: () -> Boolean): Long? {
-        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
+    private fun execute(live: () -> Boolean): Long? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
         var page: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) {
@@ -404,7 +403,6 @@ internal class PrivateMessagesBusiness(
             return if (again || roundIdentity != null) 500L else if (completed != null) 30_000L else null
         } finally {
             page?.recycle()
-            busy.set(false)
         }
     }
 

@@ -52,7 +52,6 @@ internal class NearbyBrowseBusiness(
     private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
-    private val busy = AtomicBoolean(false)
     @Volatile private var roundIdentity: String? = null
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
         observation = observation, observationOrigin = RoundOrigin("nearby-browse", generation, null, null))
@@ -187,8 +186,8 @@ internal class NearbyBrowseBusiness(
     }
 
     @Suppress("DEPRECATION")
-    fun execute(live: () -> Boolean): Long? {
-        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
+    private fun execute(live: () -> Boolean): Long? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
         var owned: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
@@ -215,7 +214,6 @@ internal class NearbyBrowseBusiness(
             return null
         } finally {
             owned?.recycle()
-            busy.set(false)
         }
     }
 

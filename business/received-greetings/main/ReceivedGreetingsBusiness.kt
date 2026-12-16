@@ -178,7 +178,6 @@ internal class ReceivedGreetingsBusiness(
     private val id = "received-greetings"
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
         observation = observation, observationOrigin = RoundOrigin("received-greetings", generation, null, null))
-    private val busy = AtomicBoolean(false)
     @Volatile private var roundIdentity: String? = null
     private var round: GreetingRound? = null
     private var returnNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
@@ -435,8 +434,8 @@ internal class ReceivedGreetingsBusiness(
     }
 
     @Suppress("DEPRECATION")
-    fun execute(live: () -> Boolean): Long? {
-        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
+    private fun execute(live: () -> Boolean): Long? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
         var page: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) {
@@ -457,7 +456,6 @@ internal class ReceivedGreetingsBusiness(
             return if (roundIdentity != null) delay ?: 500L else null
         } finally {
             page?.recycle()
-            busy.set(false)
         }
     }
 

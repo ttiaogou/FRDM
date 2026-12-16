@@ -71,7 +71,6 @@ internal class DynamicBrowsingBusiness(
         { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) },
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
-    private val busy = AtomicBoolean(false)
     @Volatile private var roundIdentity: String? = null
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
         observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", generation, null, null))
@@ -325,8 +324,8 @@ internal class DynamicBrowsingBusiness(
     }
 
     @Suppress("DEPRECATION")
-    fun execute(live: () -> Boolean): Long? {
-        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
+    private fun execute(live: () -> Boolean): Long? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
         var owned: AccessibilityNodeInfo? = null
         try {
             if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
@@ -391,7 +390,6 @@ internal class DynamicBrowsingBusiness(
             return null
         } finally {
             owned?.recycle()
-            busy.set(false)
         }
     }
 }
