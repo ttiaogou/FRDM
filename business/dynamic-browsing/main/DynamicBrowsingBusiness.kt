@@ -96,7 +96,7 @@ internal class DynamicBrowsingBusiness(
         roundIdentity = null
         flight?.child?.execute { false }
         flight = null
-        pending?.let { actionConsumer.retire(it) }
+        pending?.let(actionConsumer::retire)
         pending = null
         exitNavigation.returnTo({ false }, { false }, { false }) { null }
         plan = null
@@ -104,8 +104,7 @@ internal class DynamicBrowsingBusiness(
         ending = false
     }
 
-    internal fun advance(live: () -> Boolean, entry: AccessibilityNodeInfo): ListStep {
-        val page = entry
+    internal fun advance(live: () -> Boolean, page: AccessibilityNodeInfo): ListStep {
         if (!live() || !nativeActive(page)) return ListStep.Waiting
         val home = DynamicFeed.homeScope(page) ?: run {
             if (plan != null && departureConfirmed(page)) {
@@ -274,8 +273,7 @@ internal class DynamicBrowsingBusiness(
                     }
                     is ListStep.Selected -> {
                         val child = createDetail(checkNotNull(roundIdentity), DynamicFeed::matches) { page ->
-                            val current = DynamicFeed.read(page)
-                            if (current == null) emptyList() else current.regionsFor(next.card, next.shape)
+                            DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
                         flight = Flight(next, child)
                         continue

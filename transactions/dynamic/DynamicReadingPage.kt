@@ -25,7 +25,7 @@ internal data class ReadingSurface(
     val readingEvidenceComplete: Boolean = true
 )
 
-private fun AccessibilityNodeInfo.control() = isEnabled && !isEditable && !isPassword && visibleRegion()
+private fun AccessibilityNodeInfo.control() = usable() && !isEditable && !isPassword
 private fun AccessibilityNodeInfo.safe(w: Rect) = bounds.intersection(w)?.takeIf { it == bounds && control() }
 private fun area(b: Rect) = (b.right - b.left).toLong() * (b.bottom - b.top)
 private fun safeViewport(bounds: Rect?, exclusions: List<Rect>): Rect? =
