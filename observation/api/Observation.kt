@@ -209,6 +209,7 @@ class Observation internal constructor(
     private fun captureScene(original: ObservationRecord, occurredAtNanos: Long, service: AccessibilityService?,
                              parent: CompletableFuture<ObservationSubmission>): String {
         fun finish(scene: ObservationFaultScene, part: String, startedAt: Long, readMillis: Long) {
+            val evidenceEventId = java.util.UUID.randomUUID().toString()
             val screenshot = part == "SCREENSHOT"
             var missing = scene.missingReason ?: "CAPTURE_FAILED"
             val bytes = try {
@@ -269,7 +270,8 @@ class Observation internal constructor(
                     attachmentContents = if (payload == null) emptyMap() else mapOf(id to payload),
                     metric = ObservationMetric("capture_read_duration", readMillis.toDouble(), "ms"),
                     cycle = if (accepted == null) null else original.cycle?.copy(phase = ObservationCyclePhase.STEP)
-                ), authorizedFaultEvidence = true, occurredAtNanos = startedAt) is ObservationSubmission.Rejected)
+                ), authorizedFaultEvidence = true, occurredAtNanos = startedAt,
+                evidenceEventId = evidenceEventId) is ObservationSubmission.Rejected)
                 pipeline.recordSceneProcessingDrop()
         }
 

@@ -124,16 +124,19 @@ internal class ObservationPipeline(
         record: ObservationRecord,
         authorizedFaultEvidence: Boolean = false,
         captureState: String? = null,
-        occurredAtNanos: Long? = null
+        occurredAtNanos: Long? = null,
+        evidenceEventId: String? = null
     ): ObservationSubmission {
-        return admit(record, authorizedFaultEvidence, captureState, occurredAtNanos)
+        require(evidenceEventId == null || authorizedFaultEvidence)
+        return admit(record, authorizedFaultEvidence, captureState, occurredAtNanos, evidenceEventId)
     }
 
     private fun admit(
         record: ObservationRecord,
         authorizedFaultEvidence: Boolean,
         captureState: String?,
-        occurredAtNanos: Long?
+        occurredAtNanos: Long?,
+        evidenceEventId: String?
     ): ObservationSubmission {
         return try {
             val invalid = ObservationCodec.validate(record, submitting = true,
@@ -152,7 +155,7 @@ internal class ObservationPipeline(
                 attachmentContents = record.attachmentContents.mapValues { it.value.copyOf() })
             val originalContentSize = detached.attachmentContents.values.sumOf { it.size.toLong() }
             val baseEvent = ObservationEvent(
-                ObservationCodec.SCHEMA_VERSION, UUID.randomUUID().toString(), sessionId, 0,
+                ObservationCodec.SCHEMA_VERSION, evidenceEventId ?: UUID.randomUUID().toString(), sessionId, 0,
                 wallTime, 0, detached.level, detached.component, detached.eventType,
                 detached.result, detached.reason, detached.message, detached.correlation,
                 detached.stage, detached.attributes, detached.exception, detached.metric,
