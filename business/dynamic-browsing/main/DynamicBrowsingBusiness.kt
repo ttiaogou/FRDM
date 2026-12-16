@@ -270,12 +270,6 @@ internal class DynamicBrowsingBusiness(
             val next = Thread({
                 try {
                     while (current()) {
-                        // A retired request still owns its physical slot until actual drain.
-                        // Do not acquire a new root just to wait for that receipt.
-                        if (roundIdentity == null && !actionConsumer.isDrained()) {
-                            wake.poll(500L, TimeUnit.MILLISECONDS)
-                            continue
-                        }
                         val delay = execute { current() }
                         if (!current() || roundIdentity == null) break
                         if (delay == null) wake.take()
@@ -337,7 +331,6 @@ internal class DynamicBrowsingBusiness(
         try {
             if (!live() || Thread.currentThread().isInterrupted) { stopRound(); return null }
             if (roundIdentity != null && !active(live)) stopRound()
-            if (!actionConsumer.isDrained()) return 500L
             val entry = service.rootInActiveWindow ?: return null
             owned = entry
             if (entry.packageName?.toString() != "com.immomo.momo" || roundIdentity != null && departureConfirmed(entry)) {

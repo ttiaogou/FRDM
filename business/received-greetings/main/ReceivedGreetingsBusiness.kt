@@ -380,12 +380,6 @@ internal class ReceivedGreetingsBusiness(
             val next = Thread({
                 try {
                     while (current()) {
-                        // A retired request still owns its physical slot until actual drain.
-                        // Do not acquire a new root just to wait for that receipt.
-                        if (roundIdentity == null && !actionConsumer.isDrained()) {
-                            wake.poll(500L, TimeUnit.MILLISECONDS)
-                            continue
-                        }
                         val delay = execute { current() }
                         if (!current() || roundIdentity == null) break
                         if (delay == null) wake.take()
@@ -449,7 +443,6 @@ internal class ReceivedGreetingsBusiness(
                 stopRound()
                 return null
             }
-            if (!actionConsumer.isDrained()) return 500L
             val root = service.rootInActiveWindow ?: return null
             page = root
             if (root.packageName?.toString() != "com.immomo.momo" ||

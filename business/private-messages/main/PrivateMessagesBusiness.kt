@@ -310,12 +310,6 @@ internal class PrivateMessagesBusiness(
             val next = Thread({
                 try {
                     while (current()) {
-                        // A retired request still owns its physical slot until actual drain.
-                        // Do not acquire a new root just to wait for that receipt.
-                        if (roundIdentity == null && !actionConsumer.isDrained()) {
-                            wake.poll(500L, TimeUnit.MILLISECONDS)
-                            continue
-                        }
                         val delay = execute { current() }
                         if (!current()) break
                         // Consume the existing completed-inbox check interval, not a global
@@ -377,7 +371,7 @@ internal class PrivateMessagesBusiness(
         return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
     }
 
-    /** Read only at the actual local decision, after the business's physical action drains. */
+    /** Read at the actual local decision. */
     @Suppress("DEPRECATION")
     fun execute(live: () -> Boolean): Long? {
         if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true)) return null
@@ -388,7 +382,6 @@ internal class PrivateMessagesBusiness(
                 completed = null
                 return null
             }
-            if (!actionConsumer.isDrained()) return 500L
             val root = service.rootInActiveWindow ?: return null
             page = root
             if (root.packageName?.toString() != "com.immomo.momo" ||
