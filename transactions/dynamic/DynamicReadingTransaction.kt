@@ -39,7 +39,6 @@ import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 /** A direct caller supplies target locators and its real stop condition, not page samples. */
@@ -85,7 +84,6 @@ internal class DynamicReadingTransaction(
 ) : DynamicDetailTransaction {
     private val id = "dynamic-detail-" + UUID.randomUUID()
     private val diagnosticScope = diagnosticRoundScope?.let { "$it/$id" } ?: id
-    private val running = AtomicBoolean(false)
     private var completed: DynamicDetailTransaction.Result? = null
 
     private enum class Kind { ENTRY, VERTICAL, HORIZONTAL, COMMENTS }
@@ -169,7 +167,6 @@ internal class DynamicReadingTransaction(
         }
 
     override fun execute(live: () -> Boolean): DynamicDetailTransaction.Step {
-        if (!running.compareAndSet(false, true)) return DynamicDetailTransaction.Step(null)
         try {
             completed?.let { return DynamicDetailTransaction.Step(null, it) }
             if (!active(live)) {
@@ -220,7 +217,6 @@ internal class DynamicReadingTransaction(
         } finally {
             roots.forEach { it.recycle() }
             roots.clear()
-            running.set(false)
         }
     }
 
