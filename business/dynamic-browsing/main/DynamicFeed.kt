@@ -5,22 +5,17 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.dynamic.dynamicContentRegions
 import com.freedom.transactions.dynamic.dynamicObstacles
 import com.freedom.transactions.dynamic.valid
+import com.freedom.transactions.dynamic.kind
+import com.freedom.transactions.dynamic.id
+import com.freedom.transactions.dynamic.bounds
+import com.freedom.transactions.dynamic.visibleRegion
+import com.freedom.transactions.dynamic.usable
+import com.freedom.transactions.dynamic.intersection
+import com.freedom.transactions.dynamic.subtract
 
 private const val MOMO = "com.immomo.momo"
-private fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
-private fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "$MOMO:id/$name"
-private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
-private fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
-private fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
 private fun AccessibilityNodeInfo.protected() = isPassword || isEditable ||
     kind("EditText") || actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
-private fun Rect.intersection(other: Rect): Rect? =
-    Rect(maxOf(left, other.left), maxOf(top, other.top), minOf(right, other.right), minOf(bottom, other.bottom)).takeIf { it.valid() }
-private fun Rect.subtract(other: Rect): List<Rect> {
-    val i = intersection(other) ?: return listOf(this)
-    return listOf(Rect(left, top, right, i.top), Rect(left, i.bottom, right, bottom),
-        Rect(left, i.top, i.left, i.bottom), Rect(i.right, i.top, right, i.bottom)).filter { it.valid() }
-}
 
 /** Local ownership of the requested home/tab/list references. No page tree is materialized. */
 @Suppress("DEPRECATION")

@@ -7,20 +7,21 @@ import java.util.IdentityHashMap
 fun Rect.valid() = left < right && top < bottom
 
 // Non-mutating geometry: Rect.intersect would modify the original evidence.
-internal fun Rect.intersection(b: Rect): Rect? =
+fun Rect.intersection(b: Rect): Rect? =
     Rect(maxOf(left, b.left), maxOf(top, b.top), minOf(right, b.right), minOf(bottom, b.bottom))
         .takeIf { it.valid() }
 
-internal fun Rect.subtract(b: Rect): List<Rect> {
+fun Rect.subtract(b: Rect): List<Rect> {
     val i = intersection(b) ?: return listOf(this)
     return listOf(Rect(left, top, right, i.top), Rect(left, i.bottom, right, bottom),
         Rect(left, i.top, i.left, i.bottom), Rect(i.right, i.top, right, i.bottom)).filter { it.valid() }
 }
 
-private fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
-private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
-private fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
-private fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
+fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
+val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
+fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
+fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
+fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "com.immomo.momo:id/$name"
 private fun AccessibilityNodeInfo.control() = isClickable || isLongClickable || isEditable || isPassword ||
     actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 

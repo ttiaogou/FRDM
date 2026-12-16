@@ -25,10 +25,6 @@ internal data class ReadingSurface(
     val readingEvidenceComplete: Boolean = true
 )
 
-private fun AccessibilityNodeInfo.kind(value: String) = className?.toString()?.substringAfterLast('.') == value
-private fun AccessibilityNodeInfo.id(value: String) = viewIdResourceName == "com.immomo.momo:id/$value"
-private fun AccessibilityNodeInfo.visible() = isVisibleToUser && bounds.valid()
-private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
 private fun AccessibilityNodeInfo.control() = isEnabled && !isEditable && !isPassword && visible()
 private fun AccessibilityNodeInfo.safe(w: Rect) = bounds.intersection(w)?.takeIf { it == bounds && control() }
 private fun area(b: Rect) = (b.right - b.left).toLong() * (b.bottom - b.top)
@@ -64,7 +60,7 @@ internal object DynamicReadingPage {
             safeText(this)?.trim()?.takeIf(String::isNotEmpty) ?:
                 (if (textAllowed(this)) contentDescription?.toString()?.trim() else null).orEmpty()
         fun textSamples(nodes: List<AccessibilityNodeInfo>, viewport: Rect?, excluded: List<Rect> = emptyList()) =
-        nodes.filter { it.visible() && !it.isEditable && !it.isPassword }
+        nodes.filter { it.visibleRegion() && !it.isEditable && !it.isPassword }
             .mapNotNull { n ->
                 val b = viewport?.intersection(n.bounds) ?: return@mapNotNull null
                 // Never OCR a crop containing floating controls or author/action metadata.
@@ -74,7 +70,7 @@ internal object DynamicReadingPage {
 
     /** Transient movement evidence only, not a cross-screen content history. */
         fun projection(nodes: List<AccessibilityNodeInfo>, viewport: Rect?): List<Pair<Rect, Int>> =
-        nodes.filter { it.visible() && viewport?.intersection(it.bounds) != null }
+        nodes.filter { it.visibleRegion() && viewport?.intersection(it.bounds) != null }
             .map { it.bounds to listOf(it.className?.toString(), it.viewIdResourceName, safeText(it), it.childCount).hashCode() }
         try {
             // A selected feed is not a detail. Find only the required page anchors.
@@ -121,25 +117,25 @@ internal object DynamicReadingPage {
                 val info = named("image_info_view")
                 // The comment container also exists while collapsed. Its displayed
                 // panel state, unlike image identity, is a geometric UI-state fact.
-                val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visible() && it.bounds.intersection(w) != null }
+                val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visibleRegion() && it.bounds.intersection(w) != null }
                 if (overlay != null) {
                     val list = named("list_view_feed_comment", "RecyclerView", overlay)
                     val listNodes = list?.walk()?.toList().orEmpty()
-                    val input = nodes.find("feed_comment_input_layout", overlay).singleOrNull { it.visible() }
-                    val readingRegion = safeViewport(list?.takeIf { it.visible() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
+                    val input = nodes.find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
+                    val readingRegion = safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
                         listOfNotNull(input?.bounds))
                     val region = readingRegion.takeIf { list?.isEnabled == true }
                     // The platform can mark rendered comment TextViews isEditable. Only the
                     // confirmed comment row's body qualifies for a read-only visual sample.
                     // Actual input fields and protected native text remain excluded.
                     val bodies = listNodes.asSequence().filter { it.id("view_comment_info") && it.kind("LinearLayout") &&
-                        it.visible() && it.walk().any { child -> child.id("iv_comment_photo") && child.kind("ImageView") }
+                        it.visibleRegion() && it.walk().any { child -> child.id("iv_comment_photo") && child.kind("ImageView") }
                     }.flatMap { row ->
                         row.children().asSequence().filter { it.kind("LinearLayout") && !it.isEditable && !it.isPassword }
                             .filter { column -> column.walk().any { it.id("tv_comment_name") } &&
                                 column.children().any { it.id("tv_comment_time") } }
                             .flatMap { it.children().asSequence() }
-                            .filter { it.id("tv_comment_content") && it.kind("TextView") && it.visible() &&
+                            .filter { it.id("tv_comment_content") && it.kind("TextView") && it.visibleRegion() &&
                                 !it.isPassword && !it.isClickable && it.isFocusable != true }
                     }.toList()
                     val commentSamples = if (input == null) emptyList() else bodies.mapNotNull { node ->
@@ -147,17 +143,17 @@ internal object DynamicReadingPage {
                         if (input.bounds.intersection(bounds) != null) return@mapNotNull null
                         ReadingTextSample(bounds, safeText(node)?.takeIf { !node.isEditable && it.isNotBlank() })
                     }.distinctBy { it.bounds }
-                    val end = listNodes.any { it.visible() && it.label() in setOf("没有更多评论了", "暂无评论") }
+                    val end = listNodes.any { it.visibleRegion() && it.label() in setOf("没有更多评论了", "暂无评论") }
                     val headerCount = listNodes.firstNotNullOfOrNull { commentCount(it.label()) }
                     return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region,
-                        end || (list?.visible() == true && list.isEnabled && list.actionList.none { action -> action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }), position,
+                        end || (list?.visibleRegion() == true && list.isEnabled && list.actionList.none { action -> action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }), position,
                         comments = commentSamples, images = total, commentCount = headerCount ?: count,
                         likes = like, progress = projection(listNodes, readingRegion))
                 }
                 val top = named("include_feed_top", "FrameLayout")
                 val functions = named("include_feed_function_layout", "LinearLayout")
-                val exclusions = listOfNotNull(top, info, functions).filter { it.visible() }.map { it.bounds }
-                val viewport = safeViewport(pager.takeIf { it.visible() && it.isEnabled }?.bounds?.intersection(w),
+                val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
+                val viewport = safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w),
                     exclusions)
                 val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty()
                 val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
@@ -194,15 +190,15 @@ internal object DynamicReadingPage {
             val (header, holder, list) = match ?: return null
             val screen = matchedScreen ?: return null
             val outside = screen.children().filter { it !== holder && it.children().none { child -> child === list } }
-                .filter { it.visible() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
+                .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             // End markers, post counts, text and progress consume this list.
             // The surrounding header's unrelated text is not part of that proof.
             val listNodes = list.walk().toList()
-            val relevant = listNodes.filter { it.visible() }
+            val relevant = listNodes.filter { it.visibleRegion() }
             val terminal = relevant.firstOrNull { it.label() in setOf("没有更多评论了", "暂无评论", "相似动态") }
             val limit = terminal?.bounds?.top ?: list.bounds.bottom
-            val readingArea = list.takeIf { it.visible() }?.bounds?.intersection(w)?.let {
-                Rect(it.left, maxOf(it.top, holder.takeIf { h -> h.visible() }?.bounds?.bottom ?: it.top),
+            val readingArea = list.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.let {
+                Rect(it.left, maxOf(it.top, holder.takeIf { h -> h.visibleRegion() }?.bounds?.bottom ?: it.top),
                     it.right, minOf(it.bottom, limit))
                     .takeIf(Rect::valid)
             }
@@ -216,7 +212,7 @@ internal object DynamicReadingPage {
                     n.children()[0].children().any { it.kind("View") || it.kind("ViewGroup") }
             }
             val content = post?.children()?.firstOrNull()
-            val bodyNodes = content?.children()?.filter { (it.kind("View") || it.kind("TextView")) && it.visible() }.orEmpty()
+            val bodyNodes = content?.children()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
             val imageCount = content?.walk()?.count { n ->
                 n.kind("FrameLayout") && n.isClickable && n.children().any { it.kind("ImageView") }
             }
