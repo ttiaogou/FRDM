@@ -96,7 +96,6 @@ internal class DynamicReadingTransaction(
         var commentSourceWindow: Int? = null
     ) {
         val action = ActionStep()
-        var stableAt: Long? = null
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
@@ -244,7 +243,6 @@ internal class DynamicReadingTransaction(
                         retirePending()
                     }
                     atSource -> {
-                        if (!stable(p)) return null
                         val regions = locateRegions(page)
                         // The source page is confirmed after the action settled. Missing
                         // old target geometry cannot prevent returning the local failure.
@@ -292,7 +290,6 @@ internal class DynamicReadingTransaction(
                         else surface.progress != p.before?.progress
                         if (!progressed && (p.kind == Kind.HORIZONTAL || !surface.bottom)) {
                             val settled = clock() < deadline
-                            if (settled && !stable(p)) return null
                             val unchanged = if (p.kind == Kind.HORIZONTAL)
                                 surface.position == p.before?.position
                             else surface.progress == p.before?.progress
@@ -335,7 +332,6 @@ internal class DynamicReadingTransaction(
                     observed?.kind == ReadingKind.IMAGE -> {
                         if (page.windowId != p.commentSourceWindow || observed.position != p.before?.position)
                             p.commentSourceWindow = null
-                        if (status != GestureStatus.NOT_DISPATCHED && !stable(p)) return null
                         if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null) {
                             val reason = "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS"
                             failureReason = failureReason ?: reason
@@ -437,10 +433,9 @@ internal class DynamicReadingTransaction(
                 .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
             awaitingImagePosition = false
         }
-        val next = actions.getOrNull(index) ?: return if (awaitingImagePosition || auxiliary != null)
-            minOf(250L, deadline - now) else plannedWait(deadline - now)
+        val next = actions.getOrNull(index) ?: return plannedWait(deadline - now)
         val due = started + next.timing.startOffsetMs
-        if (now < due) return if (auxiliary != null) minOf(250L, due - now) else plannedWait(due - now)
+        if (now < due) return plannedWait(due - now)
         val viewport = surface.viewport
         if (deadline - now < next.timing.durationMs) {
             index++
@@ -449,15 +444,13 @@ internal class DynamicReadingTransaction(
         if (viewport == null) return null
         if (next.direction != null) {
             val pos = surface.position ?: return null
-            if (pos.total == 1) return if (auxiliary != null) minOf(250L, deadline - now)
-                else plannedWait(deadline - now)
+            if (pos.total == 1) return plannedWait(deadline - now)
             // Keep the planned direction, but bind the adjacent target to the live
             // image index. Crossing the terminal image can open another page.
             val left = next.direction == ImageDirection.LEFT
             if ((left && pos.current == pos.total) || (!left && pos.current == 1)) {
                 index = actions.size
-                return if (auxiliary != null) minOf(250L, deadline - now)
-                    else plannedWait(deadline - now)
+                return plannedWait(deadline - now)
             }
             val expected = pos.current + if (left) 1 else -1
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
@@ -543,17 +536,6 @@ internal class DynamicReadingTransaction(
         deadline = started + plan.totalMs
         actions = if (phase == ReadingKind.IMAGE || surface.bottom) emptyList() else plan.swipes.map { Turn(it) }
         index = 0
-    }
-
-    /** This is local no-progress evidence after actual drain; each advance reads a new root. */
-    private fun stable(p: Pending): Boolean {
-        val now = clock()
-        val first = p.stableAt
-        if (first == null) {
-            p.stableAt = now
-            return false
-        }
-        return now - first >= 500L
     }
 
     /** The existing optional worker is owned by this actual detail task. It reads one

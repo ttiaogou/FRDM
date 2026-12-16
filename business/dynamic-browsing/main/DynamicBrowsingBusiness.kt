@@ -35,6 +35,7 @@ internal sealed interface ListStep {
     data object Scrolling : ListStep
     data object Finishing : ListStep
     data object Waiting : ListStep
+    data class PlannedWait(val millis: Long) : ListStep
 }
 
 /** Each business owns the direct detail invocation and its own reading budget. */
@@ -154,8 +155,8 @@ internal class DynamicBrowsingBusiness(
             }
             while (index + 1 < current.actions.size &&
                 elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
-            val action = current.actions.getOrNull(index) ?: return ListStep.Waiting
-            if (elapsed < action.timing.startOffsetMs) return ListStep.Waiting
+            val action = current.actions.getOrNull(index) ?: return ListStep.PlannedWait(current.totalMs - elapsed)
+            if (elapsed < action.timing.startOffsetMs) return ListStep.PlannedWait(action.timing.startOffsetMs - elapsed)
             // The scheduled preference applies when both actions are available. A missing
             // safe target region excludes only its own action; an alternative must fit the
             // original round budget using its own serial gesture allowance.
@@ -204,17 +205,6 @@ internal class DynamicBrowsingBusiness(
         index++
         selection = null
         return true
-    }
-
-    private fun nextWake(): Long? {
-        if (roundIdentity == null) return null
-        if (pending != null) return null
-        val current = plan ?: return null
-        val elapsed = (clock() - started).coerceAtLeast(0L)
-        val remaining = current.totalMs - elapsed
-        if (remaining <= 0) return null
-        val due = current.actions.getOrNull(index)?.timing?.startOffsetMs ?: current.totalMs
-        return minOf(remaining, if (due > elapsed) due - elapsed else 0L)
     }
 
     private fun finish(live: () -> Boolean): Long? {
@@ -295,7 +285,13 @@ internal class DynamicBrowsingBusiness(
                         null
                     }
                     ListStep.Finishing -> finish(live)
-                    ListStep.Waiting -> nextWake()
+                    ListStep.Waiting -> null
+                    is ListStep.PlannedWait -> {
+                        owned?.recycle()
+                        owned = null
+                        Thread.sleep(next.millis)
+                        continue
+                    }
                     is ListStep.Selected -> {
                         val child = createDetail(checkNotNull(roundIdentity), DynamicFeed::matches) { page ->
                             val current = DynamicFeed.read(page)
