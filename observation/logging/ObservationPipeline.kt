@@ -14,7 +14,6 @@ import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.ObservationRepeat
 import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationCycle
@@ -52,7 +51,7 @@ internal class ObservationPipeline(
     }
 
     private data class Pending(val event: ObservationEvent, val normal: Boolean,
-        val contents: Map<String, ByteArray>, val repeatRecord: ObservationRecord?,
+        val contents: Map<String, ByteArray>,
         val rejectedCycleEnds: List<Pair<String, String>>)
 
     private val normalCapacity: Int
@@ -146,7 +145,6 @@ internal class ObservationPipeline(
             // attempting publication; a delayed clock read cannot hold other producers.
             val wallTime = clock.wallTimeMillis()
             // Detach source facts and payloads before publication.
-            val captureRequested = captureState != null
             val detached = record.copy(attributes = record.attributes.toMap() +
                 (captureState?.let { mapOf("scene_state" to it) } ?: emptyMap()) +
                 (record.faultClass?.let { mapOf("obs_fault_class" to it.name) } ?: emptyMap()),
@@ -192,34 +190,15 @@ internal class ObservationPipeline(
                     record.attributes["scene_state"] == "REQUESTED" ||
                     record.attachments.any { it.requiresEvidenceRetention() } ||
                     record.eventType == "PAGE_FAULT_SCENE"
-                val correlation = record.correlation
                 // A rejected terminal cannot occupy an event slot. Transfer its exact
                 // identity on the next admitted log entry, in original queue order.
                 val rejectedEnds = state.cycles.filterValues {
                     it == CycleAdmission.REJECTED_END
                 }.keys.toList()
                 val cycleAdmission = record.cycle?.let { cycleAdmission(state, it, rejectedEnds.size) }
-                val repeatRecord = record.takeIf {
-                    it.nature == ObservationNature.NORMAL && !authorizedFaultEvidence && !recoveryResult &&
-                        rejectedEnds.isEmpty() && !captureRequested && it.attachments.isEmpty() && it.attachmentContents.isEmpty() &&
-                        correlation.parentEventId == null &&
-                        it.attributes["scene_state"] == null &&
-                        it.eventType !in setOf("PAGE_FAULT_SCENE", "UNKNOWN_EVENT") &&
-                        (it.cycle == null || it.cycle.phase == ObservationCyclePhase.STEP) &&
-                        (correlation.transactionId != null || correlation.actionId != null ||
-                            correlation.requestId != null || correlation.traceId != null || correlation.generation != null)
-                }
-                val tail = state.queue.lastOrNull()
-                // Only identical normal facts can share a bounded queue entry.
-                val previous = tail?.takeIf {
-                    repeatRecord != null &&
-                        it.repeatRecord == repeatRecord && it.event.sequence == state.sequence &&
-                        (it.event.repeat?.count ?: 1) < 1_000_000
-                }
                 val nextSequence = state.sequence + 1
-                val eventId = previous?.event?.eventId ?: baseEvent.eventId
-                if ((previous == null && (state.queue.size >= eventCapacity + (if (fatal) 1 else 0) ||
-                    (!highPriority && state.normalQueued >= normalCapacity))) ||
+                if (state.queue.size >= eventCapacity + (if (fatal) 1 else 0) ||
+                    (!highPriority && state.normalQueued >= normalCapacity) ||
                     state.payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES
                 ) {
                     val rejected = state.rejectCycle(record.cycle).copy(queueDrops = state.queueDrops + 1)
@@ -228,7 +207,7 @@ internal class ObservationPipeline(
                 }
                 val now = occurredAtNanos ?: clock.elapsedTimeNanos()
                 val event = baseEvent.copy(
-                    eventId = eventId, sequence = nextSequence,
+                    sequence = nextSequence,
                     elapsedTimeNanos = (now - sessionStartNanos).coerceAtLeast(0),
                     level = record.level, result = record.result,
                     attributes = (
@@ -242,12 +221,7 @@ internal class ObservationPipeline(
                         )
                     ).toSortedMap(),
                     attachments = if (record === detached) baseEvent.attachments else record.attachments,
-                    repeat = previous?.event?.let { last ->
-                        val repeat = last.repeat
-                        ObservationRepeat((repeat?.count ?: 1) + 1, repeat?.firstSequence ?: last.sequence,
-                            repeat?.firstWallTimeMillis ?: last.wallTimeMillis,
-                            repeat?.firstElapsedNanos ?: last.elapsedTimeNanos)
-                    }, nature = nature
+                    nature = nature
                 )
                 if (ObservationCodec.encodedSizeBound(event) > ObservationCodec.MAX_EVENT_BYTES &&
                     ObservationCodec.encodeLine(event).size - 1 > ObservationCodec.MAX_EVENT_BYTES) {
@@ -256,25 +230,21 @@ internal class ObservationPipeline(
                     return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
                 }
                 val normal = !highPriority
-                val pending = Pending(event, normal, record.attachmentContents, repeatRecord, rejectedEnds)
-                // Replace the original tail only when the original repeat contract
-                // permits it. This is a bounded snapshot of references, not a second queue.
-                val queued = ArrayList(state.queue).apply {
-                    if (previous != null) set(lastIndex, pending) else add(pending)
-                }
+                val pending = Pending(event, normal, record.attachmentContents, rejectedEnds)
+                val queued = state.queue + pending
                 val cycles = if (rejectedEnds.isEmpty()) state.cycles else state.cycles - rejectedEnds.toSet()
                 val next = state.copy(
                     queue = queued,
                     cycles = record.cycle?.let { acceptCycle(cycles, it, requireNotNull(cycleAdmission)) } ?: cycles,
                     payloadBytes = state.payloadBytes + contentSize,
                     sequence = nextSequence,
-                    normalQueued = state.normalQueued + if (previous == null && normal) 1 else 0,
+                    normalQueued = state.normalQueued + if (normal) 1 else 0,
                     accepted = state.accepted + 1,
                     queueHighWater = maxOf(state.queueHighWater, queued.size)
                 )
                 if (!admission.compareAndSet(state, next)) continue
                 if (authorizedFaultEvidence && originalContentSize > contentSize) sceneProcessingDrops.incrementAndGet()
-                if (previous == null) available.release()
+                available.release()
                 return ObservationSubmission.Accepted(event.eventId, event.sequence)
             }
             @Suppress("UNREACHABLE_CODE")
