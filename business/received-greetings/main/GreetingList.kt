@@ -6,19 +6,20 @@ import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.page.walkNodes
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.id
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.activeBounds
 
 private const val MOMO = "com.immomo.momo"
-private fun AccessibilityNodeInfo.id(id: String) = viewIdResourceName == "$MOMO:id/$id"
-private fun AccessibilityNodeInfo.kind(kind: String) = className?.toString()?.substringAfterLast('.') == kind
 private fun AccessibilityNodeInfo.label() = text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
     ?: contentDescription?.toString()?.trim().orEmpty()
-private fun Rect.valid() = left < right && top < bottom
 private fun Rect.overlaps(b: Rect) = valid() && b.valid() &&
     left < b.right && b.left < right && top < b.bottom && b.top < bottom
 private fun AccessibilityNodeInfo.visibleIn(bounds: Rect) =
     isVisibleToUser && !isPassword && !isEditable && this.bounds.valid() && bounds.contains(this.bounds)
 private fun AccessibilityNodeInfo.usable(bounds: Rect) = isEnabled && visibleIn(bounds)
-private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
 private fun AccessibilityNodeInfo.protected() = isPassword || isEditable ||
     className?.toString() == "android.widget.EditText" ||
     actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
@@ -129,12 +130,7 @@ internal class GreetingList(
         @Suppress("DEPRECATION")
         private fun <T> workspace(page: AccessibilityNodeInfo, onExcluded: () -> Unit = {},
                                   consume: (GreetingRead, AccessibilityNodeInfo, AccessibilityNodeInfo) -> T): T? {
-            if (page.packageName?.toString() != MOMO) return null
-            val window = page.window ?: return null
-            val bounds = try {
-                if (!window.isActive || window.id != page.windowId) return null
-                Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() } ?: return null
-            } finally { window.recycle() }
+            val bounds = activeBounds(page) ?: return null
             return try {
                 GreetingRead(page).use { read ->
                     val listIds = read.find(page, "listview")

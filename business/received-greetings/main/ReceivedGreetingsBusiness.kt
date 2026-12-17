@@ -22,6 +22,7 @@ import com.freedom.gesture.api.GestureApi
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.selectedMainTab
+import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.conversation.ConversationResult
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationOutcome
@@ -343,12 +344,6 @@ internal class ReceivedGreetingsBusiness(
         return selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
     }
 
-    @Suppress("DEPRECATION")
-    private fun nativeActive(page: AccessibilityNodeInfo): Boolean {
-        if (page.packageName?.toString() != "com.immomo.momo") return false
-        val window = page.window ?: return false
-        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
-    }
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean) {

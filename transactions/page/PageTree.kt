@@ -6,14 +6,14 @@ import android.view.accessibility.AccessibilityNodeInfo
 internal const val MOMO = "com.immomo.momo"
 
 @Suppress("DEPRECATION")
-internal fun nativeActive(page: AccessibilityNodeInfo): Boolean {
+fun nativeActive(page: AccessibilityNodeInfo): Boolean {
     if (page.packageName?.toString() != MOMO) return false
     val window = page.window ?: return false
     return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
 }
 
 @Suppress("DEPRECATION")
-internal fun activeBounds(page: AccessibilityNodeInfo): Rect? {
+fun activeBounds(page: AccessibilityNodeInfo): Rect? {
     if (page.packageName?.toString() != MOMO) return null
     val window = page.window ?: return null
     return try {
