@@ -273,10 +273,6 @@ internal class ConversationTransactionImpl(
         } finally { if (!retained) root.recycle() }
     }
 
-    /** The conversation owns page evidence and decides whether a transition actually arrived. */
-    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        readRoot(current, accept)
-
     private fun settledTransition(current: () -> Boolean,
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
@@ -336,7 +332,7 @@ internal class ConversationTransactionImpl(
         }
         if (gestureTool.tap(service, current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        val arrived = confirmed(current) { side(it) == true } ?: return null
+        val arrived = readRoot(current) { side(it) == true } ?: return null
         if (!active(current)) return null
         gestureTool.clearActionStep(step)
         return arrived
@@ -582,7 +578,7 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && (messageResult == null || message != null)) {
                 if (message == null) {
-                    val page = confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
+                    val page = readRoot({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
                     if (page == null) {
                         report("LATEST_POSITION_UNCONFIRMED", "FAULT")
                         final = retry("LATEST_POSITION_UNCONFIRMED")
@@ -680,7 +676,7 @@ internal class ConversationTransactionImpl(
         // A local action receipt alone cannot finish navigation. A private
         // follow-up may finish with an unknown return, without inventing arrival.
         if (followUpReceipt?.returnedToParent == false &&
-            confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
+            readRoot({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
             if (!active(live)) return cancel("STOPPED")
             report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
             return ConversationResult(outcome.outcome, outcome.reason,
