@@ -44,8 +44,7 @@ internal class DynamicBrowsingBusiness(
     private val random: Random = Random.Default,
     private val observation: Observation?,
     private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) },
-    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
+        { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) }
 ) {
     @Volatile private var roundIdentity: String? = null
 
@@ -64,11 +63,6 @@ internal class DynamicBrowsingBusiness(
     @Volatile private var ending = false
     private val exitStep = ActionStep()
     private var selection: ListStep.Selected? = null
-
-    private class Flight(val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
-        var result: DynamicDetailTransaction.Result? = null
-    }
-    private var flight: Flight? = null
 
     private var pending: ActionStep? = null
 
@@ -92,13 +86,22 @@ internal class DynamicBrowsingBusiness(
                 gesture.clearActionStep(exitStep)
                 return observation.first
             }
-            if (exitStep.status == null) return null
+            if (exitStep.status == null) {
+                observation.first.recycle()
+                return null
+            }
             gesture.clearActionStep(exitStep)
         }
-        val target = DynamicFeed.nearbyControl(observation.first) ?: return null
-        if (gesture.tap(service, live, observation.first, target, exitStep) { fresh ->
+        val current = observation.first
+        val target = DynamicFeed.nearbyControl(current) ?: run {
+            current.recycle()
+            return null
+        }
+        val status = gesture.tap(service, live, current, target, exitStep) { fresh ->
                 if (!DynamicFeed.nearbySelected(fresh)) DynamicFeed.nearbyControl(fresh) else null
-            } == GestureStatus.NOT_DISPATCHED) return null
+            }
+        current.recycle()
+        if (status == GestureStatus.NOT_DISPATCHED) return null
         val arrived = readSide() ?: return null
         if (!arrived.second || !live()) { arrived.first.recycle(); return null }
         gesture.clearActionStep(exitStep)
@@ -112,8 +115,6 @@ internal class DynamicBrowsingBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        flight?.child?.execute { false }
-        flight = null
         pending?.let(gesture::retire)
         pending = null
         gesture.clearActionStep(exitStep)
@@ -234,23 +235,6 @@ internal class DynamicBrowsingBusiness(
                     if (plan != null) finishTask("ROUND_DEFERRED")
                     return
                 }
-                val visiting = flight
-                if (visiting != null) {
-                    if (!nativeActive(entry)) return
-                    val result = visiting.result
-                    if (result == null) {
-                        visiting.result = visiting.child.execute(live) ?: return
-                        // Read the parent from a fresh native root after the child result.
-                        continue
-                    }
-                    if (!result.returnedToParent) {
-                        finishTask("ROUND_DEFERRED")
-                        return
-                    }
-                    if (!acceptReturned(live, visiting.chosen, result, entry)) return
-                    flight = null
-                    continue
-                }
                 if (ending) return finish(live)
                 return when (val next = advance(live, entry)) {
                     ListStep.Scrolling -> {
@@ -269,7 +253,21 @@ internal class DynamicBrowsingBusiness(
                         val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
-                        flight = Flight(next, child)
+                        val result = child.execute(live) ?: return
+                        if (!result.returnedToParent) {
+                            finishTask("ROUND_DEFERRED")
+                            return
+                        }
+                        val returned = service.rootInActiveWindow ?: run {
+                            finishTask("ROUND_DEFERRED")
+                            return
+                        }
+                        try {
+                            if (!acceptReturned(live, next, result, returned)) {
+                                finishTask("ROUND_DEFERRED")
+                                return
+                            }
+                        } finally { returned.recycle() }
                         continue
                     }
                 }
