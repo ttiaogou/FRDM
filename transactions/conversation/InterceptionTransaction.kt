@@ -59,16 +59,6 @@ internal class InterceptionTransaction(
     }
 
     private fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                                  sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-                                  destination: (AccessibilityNodeInfo) -> Boolean,
-                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
-        returnToComponent(current, step, { page ->
-            val from = sourceMatches(page)
-            val to = destination(page)
-            if (from == to) null else to
-        }, control)
-
-    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
                                   side: (AccessibilityNodeInfo) -> Boolean?,
                                   control: (AccessibilityNodeInfo) -> Rect?,
                                   existing: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
@@ -133,7 +123,11 @@ internal class InterceptionTransaction(
         if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(live, page, result)
         nextAction()
         val parent = returnToComponent({ active(live) }, step,
-            { InterceptionPage.settings(it) != null }, parentMatches, control = InterceptionPage::back).owned()
+            { page ->
+                val from = InterceptionPage.settings(page) != null
+                val to = parentMatches(page)
+                if (from == to) null else to
+            }, control = InterceptionPage::back).owned()
         return handBack(live, parent, result.copy(returnedToParent = parent != null))
     }
 
