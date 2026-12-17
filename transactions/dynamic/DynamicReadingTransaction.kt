@@ -654,36 +654,37 @@ internal class DynamicReadingTransaction(
                 side?.let { existing to it }
             } else null
             var returnObservation = prepared ?: readSide() ?: return null
+            val current: AccessibilityNodeInfo
             if (back.submitted || returnObservation.second) {
                 if (prepared != null) returnObservation = readSide() ?: return null
                 if (returnObservation.second) {
                     if (!active(live)) return null
                     gestureTool.clearActionStep(back)
-                    returnObservation.first
+                    current = returnObservation.first
                 } else {
                     if (back.submitted && back.status == null) return null
                     gestureTool.clearActionStep(back)
-                    returnObservation
+                    current = returnObservation.first
                 }
-            } else returnObservation
-            .let { current ->
-                if (sourceMatches(current)) return current
-                val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: return null
-                val status = gestureTool.tap(service, live, current, target, back) { fresh ->
-                    if (sourceMatches(fresh)) DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close else null
-                }
-                if (status == GestureStatus.NOT_DISPATCHED) {
-                    report("DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
-                    return null
-                }
-                val arrived = confirmed(live) { fresh -> sourceMatches(fresh) } ?: run {
-                    if (status == GestureStatus.COMPLETED) report("DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
-                    return null
-                }
-                if (!active(live)) return null
-                gestureTool.clearActionStep(back)
-                arrived
+            } else {
+                current = returnObservation.first
             }
+            if (sourceMatches(current)) return current
+            val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: return null
+            val status = gestureTool.tap(service, live, current, target, back) { fresh ->
+                if (sourceMatches(fresh)) DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close else null
+            }
+            if (status == GestureStatus.NOT_DISPATCHED) {
+                report("DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
+                return null
+            }
+            val arrived = confirmed(live) { fresh -> sourceMatches(fresh) } ?: run {
+                if (status == GestureStatus.COMPLETED) report("DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
+                return null
+            }
+            if (!active(live)) return null
+            gestureTool.clearActionStep(back)
+            arrived
         }.owned() ?: return null
         if (activeBounds(page) == null) return null
         val reason = failureReason ?: unconfirmedReason
