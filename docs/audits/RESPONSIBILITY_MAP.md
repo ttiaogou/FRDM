@@ -16,7 +16,7 @@
 | business/dynamic-browsing | 入口、阅读预算、滑动点击规则、详情调用、结果及退出 | OCR/手势引擎、其他业务控制 |
 | business/nearby-browse | 入口、轮次、广告关闭、滑动/资料选择、子结果与导航退出 | 资料/动态实现、启动其他主业务 |
 | transactions/conversation | 会话身份、进入、调用资料/消息/图片/拦截、返回及结果 | 主业务遍历、中央授权 |
-| transactions/profile | 资料识别、调用个人动态、返回及结果 | 主业务入口、数据所有权 |
+| transactions/profile | 资料识别、按主业务提供的访问阈值调用个人动态、返回及结果 | 主业务入口、访问阈值制定、数据所有权 |
 | transactions/dynamic | 个人动态/详情阅读、局部规则、子调用、返回 | OCR 引擎、全局控制 |
 | transactions/message | 会话内解析、数据、AI、输入、发送及真实回读 | 根准入、独立数据/AI、物理派发 |
 | transactions/page | 共享纯页面结构及字段解析 | 节点采集、业务控制 |

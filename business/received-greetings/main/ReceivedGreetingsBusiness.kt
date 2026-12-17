@@ -549,7 +549,7 @@ internal class ReceivedGreetingsBusiness(
             { current -> GreetingList.selection(current, ::locate) },
             false,
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
-            browsePersonalDynamics = visit.contactId == null)
+            dynamicCountThreshold = if (visit.contactId == null) 10 else null)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             MessageMode.Generated(includeHistory = false),
             resumeOnly = changed)

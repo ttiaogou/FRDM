@@ -34,7 +34,7 @@ class ConversationEntry(
     /** The caller persists the verified peer binding before message work. */
     val onCapturedIdentity: (String) -> Unit,
     val matchedContactId: String? = null,
-    val browsePersonalDynamics: Boolean = false
+    val dynamicCountThreshold: Int? = null
 ) {
     /** The parent's selected-row facts for this invocation only; not a write grant. */
     /** The locator transfers native row/avatar references to the caller of Selection. */
@@ -66,7 +66,7 @@ class ConversationEntry(
         require(expectedContactId == null || expectedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
         require(matchedContactId == null || matchedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
         require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
-        require(matchedContactId == null || captureListAvatar && !browsePersonalDynamics)
+        require(matchedContactId == null || captureListAvatar && dynamicCountThreshold == null)
     }
     /** Validate the selected node's actual native ancestry; no search of other list rows. */
     @Suppress("DEPRECATION")
@@ -321,7 +321,7 @@ internal class ConversationTransactionImpl(
         if (final == null && (contactId == null || profile != null)) {
             if (profile == null) {
                 val child = ProfileTransaction(
-                    service, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observation = observation, observationOrigin = observationOrigin
+                    service, gestureTool, source, avatar, selected.expectedContactId, selected.dynamicCountThreshold, createDetail, observation = observation, observationOrigin = observationOrigin
                 )
                 profile = child
             }

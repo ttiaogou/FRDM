@@ -27,7 +27,7 @@ import kotlin.random.Random
 internal class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
+    private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, Int?, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val observation: Observation?
@@ -229,7 +229,7 @@ internal class NearbyBrowseBusiness(
                 scope.read(ad)?.targets()?.randomOrNull(random)
             else null
             if (target != null) {
-                val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
+                val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches, 10) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
                 visit = child

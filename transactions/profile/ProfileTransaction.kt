@@ -304,9 +304,10 @@ fun createProfileVisitTransaction(
     origin: (AccessibilityNodeInfo) -> Boolean,
     locate: (AccessibilityNodeInfo) -> Rect?,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    dynamicCountThreshold: Int?,
     observation: Observation? = null,
     observationOrigin: RoundOrigin? = null
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, browseDynamics = true, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin)
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, dynamicCountThreshold = dynamicCountThreshold, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
@@ -316,7 +317,7 @@ internal class ProfileTransaction(
     private val origin: (AccessibilityNodeInfo) -> Boolean,
     private val avatar: (AccessibilityNodeInfo) -> Rect?,
     private val expectedId: String? = null,
-    private val browseDynamics: Boolean = false,
+    private val dynamicCountThreshold: Int? = null,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
     private val observation: Observation? = null,
@@ -459,7 +460,7 @@ internal class ProfileTransaction(
                     }
                 }
             }
-            if (browseDynamics && !dynamicDone && readout?.outcome == ProfileOutcome.CAPTURED) {
+            if (dynamicCountThreshold != null && !dynamicDone && readout?.outcome == ProfileOutcome.CAPTURED) {
                 fun sameProfile(surface: ProfileSurface): Boolean {
                     if (surface.tree.root.windowId != profileWindow) return false
                     val confirmed = profileSurface(surface) ?: return false
@@ -472,7 +473,7 @@ internal class ProfileTransaction(
                         if (sameProfile(it)) true to personalDynamicTab(it)?.count else null
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val count = accepted.second
-                    if (count == null || count <= 10) {
+                    if (count == null || count <= dynamicCountThreshold) {
                         dynamicDone = true
                     } else {
                         val child = PersonalDynamicTransaction(
