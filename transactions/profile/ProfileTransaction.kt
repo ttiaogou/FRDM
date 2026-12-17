@@ -527,9 +527,15 @@ internal class ProfileTransaction(
                     return result
                 }
                 if (gestureTool.tap(service, { active(live) }, page, target, back) { fresh ->
-                        if (!origin(fresh)) PageTree.read(fresh)?.use(::profileBackControl) else null
+                        val from = fresh.windowId == profileWindow &&
+                            profileSurface(fresh)?.use { true } == true
+                        val to = origin(fresh)
+                        if (from && !to) PageTree.read(fresh)?.use(::profileBackControl) else null
                     } == GestureStatus.NOT_DISPATCHED) return result
-                val arrived = readRoot({ active(live) }) { origin(it) } ?: return result
+                val arrived = readRoot({ active(live) }) { fresh ->
+                    origin(fresh) && !(fresh.windowId == profileWindow &&
+                        profileSurface(fresh)?.use { true } == true)
+                } ?: return result
                 if (!active(live)) return result
                 gestureTool.clearActionStep(back)
                 arrived
