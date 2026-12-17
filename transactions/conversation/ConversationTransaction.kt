@@ -273,10 +273,6 @@ internal class ConversationTransactionImpl(
         } finally { if (!retained) root.recycle() }
     }
 
-    /** The conversation owns page evidence and decides whether a transition actually arrived. */
-    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        readRoot(current, accept)
-
     private fun settledTransition(current: () -> Boolean,
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
@@ -287,59 +283,6 @@ internal class ConversationTransactionImpl(
             return null
         }
         return page
-    }
-
-    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                                  sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-                                  destination: (AccessibilityNodeInfo) -> Boolean,
-                                  existing: AccessibilityNodeInfo? = null,
-                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
-        returnToComponent(current, step, { page ->
-            val from = sourceMatches(page)
-            val to = destination(page)
-            if (from == to) null else to
-        }, existing, control)
-
-    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                                  side: (AccessibilityNodeInfo) -> Boolean?,
-                                  existing: AccessibilityNodeInfo? = null,
-                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? {
-        if (!active(current)) return null
-        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
-            val page = readRoot(current) ?: return null
-            val value = side(page)
-            if (value == null) {
-                roots.remove(page)
-                page.recycle()
-                return null
-            }
-            return page to value
-        }
-        val prepared = if (!step.submitted && existing != null && nativeActive(existing))
-            side(existing)?.let { existing to it } else null
-        var observation = prepared ?: readSide() ?: return null
-        if (step.submitted || observation.second) {
-            if (prepared != null) observation = readSide() ?: return null
-            if (observation.second) {
-                if (!active(current)) return null
-                gestureTool.clearActionStep(step)
-                return observation.first
-            }
-            if (step.submitted && step.status == null) return null
-            if (gestureTool.clearActionStep(step) == GestureStatus.COMPLETED)
-                report("RETURN_NO_PROGRESS", "FAULT")
-        }
-        val page = observation.first
-        val target = control(page) ?: run {
-            report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
-            return null
-        }
-        if (gestureTool.tap(service, current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
-            GestureStatus.NOT_DISPATCHED) return null
-        val arrived = confirmed(current) { side(it) == true } ?: return null
-        if (!active(current)) return null
-        gestureTool.clearActionStep(step)
-        return arrived
     }
 
     private fun report(reason: String, nature: String) {
@@ -582,7 +525,7 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && (messageResult == null || message != null)) {
                 if (message == null) {
-                    val page = confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
+                    val page = readRoot({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
                     if (page == null) {
                         report("LATEST_POSITION_UNCONFIRMED", "FAULT")
                         final = retry("LATEST_POSITION_UNCONFIRMED")
@@ -680,14 +623,56 @@ internal class ConversationTransactionImpl(
         // A local action receipt alone cannot finish navigation. A private
         // follow-up may finish with an unknown return, without inventing arrival.
         if (followUpReceipt?.returnedToParent == false &&
-            confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
+            readRoot({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
             if (!active(live)) return cancel("STOPPED")
             report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
             return ConversationResult(outcome.outcome, outcome.reason,
                 finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
         }
-        val returned = returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
-            control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
+        val returned = run returnToParent@{
+            if (!active(live)) return@returnToParent null
+            fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+                val page = readRoot({ active(live) }) ?: return null
+                val from = sameChat(page) != null
+                val to = selected.sourceMatches(page)
+                val side = if (from == to) null else to
+                if (side == null) {
+                    roots.remove(page)
+                    page.recycle()
+                    return null
+                }
+                return page to side
+            }
+            var observation = readSide() ?: return@returnToParent null
+            if (back.submitted || observation.second) {
+                if (observation.second) {
+                    if (!active(live)) return@returnToParent null
+                    gestureTool.clearActionStep(back)
+                    return@returnToParent observation.first
+                }
+                if (back.status == null) return@returnToParent null
+                if (gestureTool.clearActionStep(back) == GestureStatus.COMPLETED)
+                    report("RETURN_NO_PROGRESS", "FAULT")
+            }
+            val page = observation.first
+            val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
+                report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
+                return@returnToParent null
+            }
+            if (gestureTool.tap(service, { active(live) }, page, control, back) { fresh ->
+                    val from = sameChat(fresh) != null
+                    val to = selected.sourceMatches(fresh)
+                    if (from && !to) PageTree.read(fresh)?.use(::chatBackControl) else null
+                } == GestureStatus.NOT_DISPATCHED) return@returnToParent null
+            val arrived = readRoot({ active(live) }) {
+                val from = sameChat(it) != null
+                val to = selected.sourceMatches(it)
+                from != to && to
+            } ?: return@returnToParent null
+            if (!active(live)) return@returnToParent null
+            gestureTool.clearActionStep(back)
+            arrived
+        }.owned()
             ?: run {
                 if (!active(live)) return cancel("STOPPED")
                 // Retain the private deferred exit and greeting's independent return policy.

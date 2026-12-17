@@ -64,10 +64,6 @@ internal class ImageSendTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    /** Image sending owns page confirmation and return semantics; GestureApi only dispatches. */
-    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        readRoot(current, accept)
-
     private fun settledTransition(current: () -> Boolean,
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
@@ -144,8 +140,6 @@ internal class ImageSendTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
-        gestureTool.retire(step)
-        sendAttempt?.let(gestureTool::retire)
         reportTerminal(actual)
         return actual
     }
@@ -168,7 +162,7 @@ internal class ImageSendTransaction(
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(live: () -> Boolean, reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        val page = confirmed({ active(live) }, accept = ::original).owned()
+        val page = readRoot({ active(live) }, accept = ::original).owned()
         return handBack(live, page, PrivateFollowUpResult(status, page != null, reason))
     }
 
@@ -207,7 +201,7 @@ internal class ImageSendTransaction(
                         val page = readRoot({ active(live) }, accept = ::original) ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
                         baseline = ImageSendEvidence.baseline(page)
                         if (baseline == null || ImageAlbumPage.entry(page) == null) {
-                            val fresh = confirmed({ active(live) }, ::original).owned() ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
+                            val fresh = readRoot({ active(live) }, ::original).owned() ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
                             baseline = ImageSendEvidence.baseline(fresh)
                             val reason = when {
                                 baseline == null -> "IMAGE_BASELINE_UNAVAILABLE"
@@ -363,7 +357,12 @@ internal class ImageSendTransaction(
             Thread.currentThread().interrupt()
             return handBack(live, null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
         } finally {
-            releaseRoots()
+            try {
+                gestureTool.retire(step)
+                sendAttempt?.takeIf { it !== step }?.let(gestureTool::retire)
+            } finally {
+                releaseRoots()
+            }
         }
     }
 

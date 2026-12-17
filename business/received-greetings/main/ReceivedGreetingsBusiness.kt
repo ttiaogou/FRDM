@@ -149,7 +149,6 @@ internal class ReceivedGreetingsBusiness(
     private val configuration: () -> GreetingSettings?,
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
     private val observation: Observation?,
-    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val id = "received-greetings"
     @Volatile private var roundIdentity: String? = null
@@ -174,9 +173,7 @@ internal class ReceivedGreetingsBusiness(
     private class Ending(
         val checkpoint: VisitRoundCheckpoint,
         val outcome: GreetingRoundOutcome
-    ) {
-        @Volatile var confirmed = false
-    }
+    )
     @Volatile private var ending: Ending? = null
 
     private class Flight(
@@ -210,10 +207,7 @@ internal class ReceivedGreetingsBusiness(
     }
 
     private fun close(end: Ending): Boolean {
-        if (end.confirmed) return true
-        val committed = runCatching { visits.commitRound(end.checkpoint, null) }.getOrDefault(false)
-        if (committed) end.confirmed = true
-        return committed
+        return runCatching { visits.commitRound(end.checkpoint, null) }.getOrDefault(false)
     }
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
@@ -260,33 +254,72 @@ internal class ReceivedGreetingsBusiness(
         if (!active(live)) return null
         fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
             val page = service.rootInActiveWindow ?: return null
-            if (!nativeActive(page) || !active(live)) { page.recycle(); return null }
-            val source = if (!GreetingList.matches(page)) false else {
-                var rejection: String? = null
-                messageInboxWorkspace(page, requireRows = false, rejected = { rejection = it }) { _, _ -> true }
-                rejection == "INBOX_LIST_EXCLUDED" || rejection == "INBOX_OTHER_TAB_CONFIRMED"
+            var delivered = false
+            try {
+                if (!nativeActive(page) || !active(live)) return null
+                val source = if (!GreetingList.matches(page)) false else {
+                    var rejection: String? = null
+                    messageInboxWorkspace(page, requireRows = false, rejected = { rejection = it }) { _, _ -> true }
+                    rejection == "INBOX_LIST_EXCLUDED" || rejection == "INBOX_OTHER_TAB_CONFIRMED"
+                }
+                val destination = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true &&
+                    GreetingList.excludes(page)
+                if (source == destination) return null
+                delivered = true
+                return page to destination
+            } catch (_: RuntimeException) {
+                return null
+            } finally {
+                if (!delivered) page.recycle()
             }
-            val destination = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true && GreetingList.excludes(page)
-            return if (source == destination) { page.recycle(); null } else page to destination
         }
-        var observation = readSide() ?: return null
-        if (returnStep.submitted || observation.second) {
-            if (observation.second) {
+        var page: AccessibilityNodeInfo? = null
+        try {
+            val observation = readSide() ?: return null
+            val sourcePage = observation.first
+            page = sourcePage
+            if (returnStep.submitted || observation.second) {
+                if (observation.second) {
+                    gesture.clearActionStep(returnStep)
+                    val result = page
+                    page = null
+                    return result
+                }
+                if (returnStep.status == null) return null
                 gesture.clearActionStep(returnStep)
-                return observation.first
             }
-            if (returnStep.status == null) return null
+            val target = GreetingList.backControl(sourcePage) ?: run {
+                if (active(live)) report("GREETINGS_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+                return null
+            }
+            val status = gesture.tap(service, live, sourcePage, target, returnStep) { fresh ->
+                    val destination = messageInboxWorkspace(fresh, requireRows = false) { _, _ -> true } == true && GreetingList.excludes(fresh)
+                    if (!destination) GreetingList.backControl(fresh) else null
+                }
+            if (status == GestureStatus.NOT_DISPATCHED) {
+                if (active(live)) report("GREETINGS_RETURN_NOT_DISPATCHED", "FAULT")
+                return null
+            }
+            page.recycle()
+            page = null
+            val arrived = readSide() ?: run {
+                if (active(live) && status != GestureStatus.CANCELLED)
+                    report("GREETINGS_RETURN_UNCONFIRMED", "FAULT")
+                return null
+            }
+            page = arrived.first
+            if (!arrived.second || !active(live)) {
+                if (active(live) && status != GestureStatus.CANCELLED)
+                    report("GREETINGS_RETURN_UNCONFIRMED", "FAULT")
+                return null
+            }
             gesture.clearActionStep(returnStep)
+            val result = page
+            page = null
+            return result
+        } finally {
+            page?.recycle()
         }
-        val target = GreetingList.backControl(observation.first) ?: return null
-        if (gesture.tap(service, live, observation.first, target, returnStep) { fresh ->
-                val destination = messageInboxWorkspace(fresh, requireRows = false) { _, _ -> true } == true && GreetingList.excludes(fresh)
-                if (!destination) GreetingList.backControl(fresh) else null
-            } == GestureStatus.NOT_DISPATCHED) return null
-        val arrived = readSide() ?: return null
-        if (!arrived.second || !active(live)) { arrived.first.recycle(); return null }
-        gesture.clearActionStep(returnStep)
-        return arrived.first
     }
 
     private fun finish(live: () -> Boolean, work: GreetingRound) {

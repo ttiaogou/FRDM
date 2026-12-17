@@ -403,7 +403,7 @@ internal class PrivateMessagesBusiness(
         traversal = Traversal()
     }
 
-    @Synchronized private fun settleScroll(inbox: Inbox): Decision? {
+    private fun settleScroll(inbox: Inbox): Decision? {
         val p = pending ?: return null
         if (p.status == null) return Decision.Wait("SCROLL_RECEIPT_PENDING")
         val result = p.check(inbox)

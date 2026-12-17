@@ -46,10 +46,6 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    /** Interception owns its page evidence and return decision; GestureApi only dispatches. */
-    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        readRoot(current, accept)
-
     private fun settledTransition(current: () -> Boolean,
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
@@ -61,16 +57,6 @@ internal class InterceptionTransaction(
         }
         return page
     }
-
-    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                                  sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-                                  destination: (AccessibilityNodeInfo) -> Boolean,
-                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
-        returnToComponent(current, step, { page ->
-            val from = sourceMatches(page)
-            val to = destination(page)
-            if (from == to) null else to
-        }, control)
 
     private fun returnToComponent(current: () -> Boolean, step: ActionStep,
                                   side: (AccessibilityNodeInfo) -> Boolean?,
@@ -104,7 +90,7 @@ internal class InterceptionTransaction(
         val target = control(page) ?: return null
         if (gestureTool.tap(service, current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        val arrived = confirmed(current) { side(it) == true } ?: return null
+        val arrived = readRoot(current) { side(it) == true } ?: return null
         if (!active(current)) return null
         gestureTool.clearActionStep(step)
         return arrived
@@ -137,7 +123,11 @@ internal class InterceptionTransaction(
         if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(live, page, result)
         nextAction()
         val parent = returnToComponent({ active(live) }, step,
-            { InterceptionPage.settings(it) != null }, parentMatches, control = InterceptionPage::back).owned()
+            { page ->
+                val from = InterceptionPage.settings(page) != null
+                val to = parentMatches(page)
+                if (from == to) null else to
+            }, control = InterceptionPage::back).owned()
         return handBack(live, parent, result.copy(returnedToParent = parent != null))
     }
 
@@ -148,7 +138,6 @@ internal class InterceptionTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
-        gestureTool.retire(step)
         reportTerminal(actual)
         return actual
     }
@@ -171,7 +160,7 @@ internal class InterceptionTransaction(
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(live: () -> Boolean, reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        val page = confirmed({ active(live) }, accept = parentMatches).owned()
+        val page = readRoot({ active(live) }, accept = parentMatches).owned()
         // A completed physical return with no confirmed parent is a concrete local
         // failure, not merely an unavailable sample. Preserve the terminal fault
         // record while leaving transient reads as UNKNOWN.
@@ -187,7 +176,7 @@ internal class InterceptionTransaction(
             val chat = readRoot({ active(live) }, accept = parentMatches)
                 ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
             if (InterceptionPage.avatar(chat) == null) {
-                val stable = confirmed({ active(live) }, parentMatches).owned()
+                val stable = readRoot({ active(live) }, parentMatches).owned()
                     ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                 if (InterceptionPage.avatar(stable) == null)
                     return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
@@ -213,26 +202,35 @@ internal class InterceptionTransaction(
                     nextAction()
                 }
                 val dismissed = returnToComponent({ active(live) }, step,
-                    { InterceptionPage.checked(it) == true },
-                    { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss).owned()
+                    { page ->
+                        val from = InterceptionPage.checked(page) == true
+                        val to = InterceptionPage.settings(page) != null || parentMatches(page)
+                        if (from == to) null else to
+                    }, control = InterceptionPage::dismiss).owned()
                     ?: return finishUnavailable(live, "INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(dismissed)) return handBack(live, dismissed)
                 if (InterceptionPage.settingsOn(dismissed) == false) return noProgress(live, dismissed, "DISMISS")
                 nextAction()
             }
             val parent = returnToComponent({ active(live) }, step,
-                { InterceptionPage.settings(it) != null && InterceptionPage.settingsOn(it) != false },
-                parentMatches, control = InterceptionPage::back).owned()
+                { page ->
+                    val from = InterceptionPage.settings(page) != null && InterceptionPage.settingsOn(page) != false
+                    val to = parentMatches(page)
+                    if (from == to) null else to
+                }, control = InterceptionPage::back).owned()
                 ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
             return handBack(live, parent)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             val result = PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-            gestureTool.retire(step)
             reportTerminal(result)
             return result
         } finally {
-            releaseRoots()
+            try {
+                gestureTool.retire(step)
+            } finally {
+                releaseRoots()
+            }
         }
     }
 
