@@ -137,17 +137,32 @@ internal fun <T> walkNodes(
     identity: (T) -> AccessibilityNodeInfo,
     descend: (T) -> Boolean,
     childCount: (T) -> Int,
+    release: (T) -> Unit = {},
+    proceed: () -> Boolean = { true },
     child: (T, Int) -> T
 ): Sequence<T> = sequence {
     val stack = ArrayDeque<Pair<T, Iterator<Int>>>()
     var current = scope
-    while (true) {
-        if (stack.any { identity(it.first) == identity(current) }) throw NodeUnavailable()
-        yield(current)
-        if (descend(current)) stack.addLast(current to (0 until childCount(current)).iterator())
-        while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
-        if (stack.isEmpty()) break
-        val (parent, indices) = stack.last()
-        current = child(parent, indices.next())
+    var retained = true
+    try {
+        while (proceed()) {
+            if (stack.any { identity(it.first) == identity(current) }) throw NodeUnavailable()
+            yield(current)
+            if (descend(current)) {
+                stack.addLast(current to (0 until childCount(current)).iterator())
+                retained = false
+            } else {
+                retained = false
+                release(current)
+            }
+            while (stack.isNotEmpty() && !stack.last().second.hasNext()) release(stack.removeLast().first)
+            if (stack.isEmpty() || !proceed()) break
+            val (parent, indices) = stack.last()
+            current = child(parent, indices.next())
+            retained = true
+        }
+    } finally {
+        if (retained) release(current)
+        while (stack.isNotEmpty()) release(stack.removeLast().first)
     }
 }

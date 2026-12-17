@@ -143,43 +143,30 @@ fun dynamicObstacles(root: AccessibilityNodeInfo, list: AccessibilityNodeInfo, v
             val listPath = nodes.path(list)
             val outside = mutableListOf<Rect>()
             var remaining = listOf(viewport)
-            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Iterator<Int>>>()
             fun release(node: AccessibilityNodeInfo) {
                 if (node !== root && listPath.none { it === node }) node.recycle()
             }
-            fun enter(node: AccessibilityNodeInfo): Boolean {
-                if (remaining.isEmpty() || node == list) return false
-                if (stack.any { it.first == node }) throw DynamicNodes.Unavailable()
-                if (node.visibleRegion() && node.control() && listPath.none { it == node }) {
+            walkNodes(root, { it }, descend = { node ->
+                if (remaining.isEmpty() || node == list) false
+                else if (node.visibleRegion() && node.control() && listPath.none { it == node }) {
                     val cut = node.bounds.intersection(viewport)
                     if (cut != null && remaining.any { it.intersection(cut) != null }) {
                         outside.add(cut)
                         remaining = remaining.flatMap { it.subtract(cut) }
                     }
-                    return false
+                    false
+                } else true
+            }, childCount = { it.childCount }, release = ::release,
+                proceed = { remaining.isNotEmpty() }) { parent, index ->
+                val child = parent.getChild(index) ?: throw DynamicNodes.Unavailable()
+                if (child.packageName?.toString() != root.packageName?.toString() ||
+                    child.windowId != root.windowId) {
+                    release(child)
+                    throw DynamicNodes.Unavailable()
                 }
-                stack.addLast(node to (0 until node.childCount).iterator())
-                return true
-            }
-            try {
-                enter(root)
-                while (stack.isNotEmpty() && remaining.isNotEmpty()) {
-                    val (parent, indices) = stack.last()
-                    if (!indices.hasNext()) {
-                        release(stack.removeLast().first)
-                        continue
-                    }
-                    val child = parent.getChild(indices.next()) ?: throw DynamicNodes.Unavailable()
-                    var retained = false
-                    try {
-                        if (child.packageName?.toString() != root.packageName?.toString() ||
-                            child.windowId != root.windowId) throw DynamicNodes.Unavailable()
-                        retained = enter(child)
-                    } finally { if (!retained) release(child) }
-                }
-            } finally {
-                while (stack.isNotEmpty()) release(stack.removeLast().first)
-            }
+                child
+            }.forEach { }
             outside
         }
     } catch (_: DynamicNodes.Unavailable) { null }
+      catch (_: NodeUnavailable) { null }
