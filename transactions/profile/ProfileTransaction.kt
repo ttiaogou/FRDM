@@ -338,7 +338,6 @@ internal class ProfileTransaction(
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    @Suppress("DEPRECATION")
     private fun readRoot(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
         if (!current()) return null
         val root = service.rootInActiveWindow ?: return null

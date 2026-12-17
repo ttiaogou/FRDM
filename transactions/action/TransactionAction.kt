@@ -54,7 +54,7 @@ class TransactionAction(
         runCatching {
             val scope = observationOrigin
             val record = ObservationRecord.fromTransaction("transactions.action", scope, scope?.transactionId ?: origin(),
-                reason ?: status?.name ?: event, faultConfirmed = fault, actionId = id,
+                reason ?: status?.name ?: event, fault = fault, actionId = id,
                 result = when (status) { GestureStatus.COMPLETED -> ObservationResult.SUCCESS; GestureStatus.CANCELLED -> ObservationResult.CANCELLED; GestureStatus.FAILED -> ObservationResult.FAILURE; else -> ObservationResult.UNKNOWN }
             ).copy(attributes = buildMap {
                     put("gesture_description", description); put("window_id", windowId.toString()); status?.let { put("gesture_status", it.name) }
