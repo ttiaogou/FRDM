@@ -10,7 +10,6 @@ import com.freedom.observation.event.ObservationCyclePhase
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
-import android.os.SystemClock
 import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
@@ -243,15 +242,13 @@ internal class Traversal {
 }
 
 /** Read-only evidence of a completed round. Changed visible rows or a new platform scope
- * wake immediately; a bounded periodic check covers unread rows outside the viewport. */
+ * permit a new traversal. */
 internal class CompletedInbox(inbox: Inbox) {
     private val scope = scope(inbox)
     private val signature = inbox.signature
-    private val completedAt = SystemClock.elapsedRealtime()
 
     fun shouldRescan(inbox: Inbox): Boolean =
-        scope != scope(inbox) ||
-            signature != inbox.signature || SystemClock.elapsedRealtime() - completedAt >= 30_000L
+        scope != scope(inbox) || signature != inbox.signature
 }
 
 /** One private inbox worker step, driven by this business's real facts and user lifetime. */
