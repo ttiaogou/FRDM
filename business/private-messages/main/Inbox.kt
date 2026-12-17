@@ -6,12 +6,13 @@ import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.page.messageInboxWorkspace
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.id
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.intersection
 
 private const val MOMO = "com.immomo.momo"
-
-private fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "$MOMO:id/$name"
-
-private fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
 
 private fun AccessibilityNodeInfo.label() =
     (text?.toString()?.takeIf { it.isNotBlank() } ?: contentDescription?.toString())
@@ -19,24 +20,16 @@ private fun AccessibilityNodeInfo.label() =
         ?.replace(Regex("\\s+"), " ")
         .orEmpty()
 
-private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
 private fun AccessibilityNodeInfo.clickAction() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
-private fun Rect.valid() = right > left && bottom > top
 
-private fun Rect.intersects(b: Rect) =
-    valid() &&
-        b.valid() &&
-        left < b.right &&
-        right > b.left &&
-        top < b.bottom &&
-        bottom > b.top
+private fun Rect.intersects(b: Rect) = intersection(b) != null
 
 private fun AccessibilityNodeInfo.visibleIn(b: Rect) =
     isVisibleToUser &&
         isEnabled &&
         !isPassword &&
         !isEditable &&
-        bounds.valid() && b.contains(bounds)
+        bounds.let { it.valid() && b.contains(it) }
 
 private val unknown = Badge(Unread.UNKNOWN)
 private val read = Badge(Unread.READ, 0)

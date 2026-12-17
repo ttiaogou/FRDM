@@ -113,9 +113,6 @@ class MainActivity : Activity() {
         super.onStart()
         lifecycleEvent("started")
         FloatingWindowService.stateChanged = { uiHost?.refreshFloatingState() }
-        (application as FreedomApplication).onAccessibilityConnectionChanged = {
-            uiHost?.post { uiHost?.refreshConnectionState() }
-        }
     }
 
     override fun onResume() {
@@ -137,7 +134,6 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         FloatingWindowService.stateChanged = null
-        (application as FreedomApplication).onAccessibilityConnectionChanged = null
         lifecycleEvent("stopped")
         super.onStop()
     }

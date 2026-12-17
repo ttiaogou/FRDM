@@ -2,22 +2,19 @@ package com.freedom.business.nearbybrowse
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.transactions.page.walkNodes
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.id
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.usable
+import com.freedom.transactions.page.intersection
+import com.freedom.transactions.page.subtract
+import com.freedom.transactions.page.activeBounds
 
 private const val MOMO = "com.immomo.momo"
-private fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
-private fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "$MOMO:id/$name"
-private val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
-private fun Rect.valid() = left < right && top < bottom
-private fun AccessibilityNodeInfo.usable() = isVisibleToUser && isEnabled && bounds.valid()
 private fun AccessibilityNodeInfo.protected() = isPassword || isEditable ||
     kind("EditText") || actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
-private fun Rect.intersection(other: Rect): Rect? =
-    Rect(maxOf(left, other.left), maxOf(top, other.top), minOf(right, other.right), minOf(bottom, other.bottom)).takeIf { it.valid() }
-private fun Rect.subtract(other: Rect): List<Rect> {
-    val i = intersection(other) ?: return listOf(this)
-    return listOf(Rect(left, top, right, i.top), Rect(left, i.bottom, right, bottom),
-        Rect(left, i.top, i.left, i.bottom), Rect(i.right, i.top, right, i.bottom)).filter { it.valid() }
-}
 
 /** Only the native references acquired for one nearby-page read. */
 @Suppress("DEPRECATION")
@@ -35,23 +32,14 @@ internal class NearbyRead(private val root: AccessibilityNodeInfo) : AutoCloseab
         return found.map(::accept)
     }
     fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-        if (node.childCount > 5000) throw Unavailable()
         return (0 until node.childCount).map { accept(node.getChild(it) ?: throw Unavailable()) }
     }
     fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
-        var count = 0
-        fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
-            if (depth >= 64 || ++count > 5000) throw Unavailable()
-            yield(node)
-            if (!node.protected() && descend(node)) {
-                if (node.childCount > 5000) throw Unavailable()
-                for (i in 0 until node.childCount) {
-                    val child = accept(node.getChild(i) ?: throw Unavailable())
-                    yieldAll(visit(child, depth + 1))
-                }
-            }
-        }
-        return visit(scope, 0)
+        return walkNodes(scope, identity = { it },
+            descend = { !it.protected() && descend(it) },
+            childCount = { it.childCount },
+            child = { parent, index -> accept(parent.getChild(index) ?: throw Unavailable()) },
+            failure = { Unavailable() })
     }
     override fun close() { owned.forEach { it.recycle() } }
 }
@@ -70,15 +58,6 @@ internal object NearbyPage {
         return home to tabs
     }
 
-    @Suppress("DEPRECATION")
-    private fun activeBounds(page: AccessibilityNodeInfo): Rect? {
-        if (page.packageName?.toString() != MOMO) return null
-        val window = page.window ?: return null
-        return try {
-            if (!window.isActive || window.id != page.windowId) null
-            else Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() }
-        } finally { window.recycle() }
-    }
 
     private fun selected(page: AccessibilityNodeInfo, label: String): Boolean {
         if (activeBounds(page) == null) return false

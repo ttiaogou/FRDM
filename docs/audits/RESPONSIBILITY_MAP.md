@@ -10,18 +10,16 @@
 |---|---|---|
 | app | 装配、用户全局启停、配置/UI、悬浮窗、应用资源及接线 | 业务判定、节点代理、调度、跨业务控制 |
 | accessibility | 原生服务连接、授权/配置、目标包名、事件范围与最小变化通知 | 公共节点事实生产、缓存、同步、供应、传输、业务判定、公共异常隔离 |
-| gesture | 实际手势算法、物理队列/互斥、目标安全、原生派发、同源可视化、回执及排空 | 业务动作选择、准入、推进 |
-| business/private-messages | 入口、未读遍历、历史访问补查、目标、直接会话调用、结果及退出 | 公共会话实现、其他业务控制 |
+| gesture | 实际手势算法、物理队列/互斥、目标窗口安全、原生派发、同源可视化、回执及排空；提供调用者动作检查点与事实回调 | 业务动作选择、页面识别、准入、推进及观测归档决策 |
+| business/private-messages | 入口、未读遍历、历史访问补查、目标、直接会话调用、专属图片发送及证据、拦截、结果及退出 | 公共会话实现、其他业务控制 |
 | business/received-greetings | 入口、未读筛选、轮次、目标、计数、会话结果及退出 | 重复会话实现、其他业务控制 |
 | business/dynamic-browsing | 入口、阅读预算、滑动点击规则、详情调用、结果及退出 | OCR/手势引擎、其他业务控制 |
 | business/nearby-browse | 入口、轮次、广告关闭、滑动/资料选择、子结果与导航退出 | 资料/动态实现、启动其他主业务 |
-| transactions/conversation | 会话身份、进入、调用资料/消息/图片/拦截、返回及结果 | 主业务遍历、中央授权 |
-| transactions/profile | 资料识别、调用个人动态、返回及结果 | 主业务入口、数据所有权 |
+| transactions/conversation | 会话身份、进入、调用资料/消息、返回及结果 | 主业务遍历、中央授权 |
+| transactions/profile | 资料识别、按主业务提供的访问阈值调用个人动态、返回及结果 | 主业务入口、访问阈值制定、数据所有权 |
 | transactions/dynamic | 个人动态/详情阅读、局部规则、子调用、返回 | OCR 引擎、全局控制 |
 | transactions/message | 会话内解析、数据、AI、输入、发送及真实回读 | 根准入、独立数据/AI、物理派发 |
-| transactions/action | 必要局部动作检查点、工具调用与结果关联 | 公共事实采样/供应、物理资源所有权、业务编排 |
 | transactions/page | 共享纯页面结构及字段解析 | 节点采集、业务控制 |
-| transactions/navigation | 真实返回及结果、调用者实际目标 | 中央控制、系统 BACK 旁路 |
 | reading | 阅读预算及计划纯计算 | 页面、任务生命周期、物理执行 |
 | message | 载荷、结构、方向、正文、媒体/OCR及只读证据 | 发送、回复决策、持久化 |
 | input | 分段输入、实际编辑及读回 | 发送决策、业务控制 |
@@ -37,11 +35,12 @@
 ```mermaid
 flowchart TD
  A[App 启停及装配] --> S[Android 原生无障碍服务]
- S --> E[目标包名及最小事件通知]
- E --> B[动态浏览]
- E --> C[私聊消息]
- E --> D[收到的招呼]
- E --> F[附近浏览]
+ S --> E[目标包名及原生事件配置]
+ S -->|连接变化| A
+ B[动态浏览]
+ C[私聊消息]
+ D[收到的招呼]
+ F[附近浏览]
  B <-->|原生能力及真实结果| S
  C <-->|原生能力及真实结果| S
  D <-->|原生能力及真实结果| S
@@ -55,7 +54,7 @@ flowchart TD
  O -->|故障独立原生只读取证| S
 ```
 
-业务按需取得原生节点，自行识别、执行、确认、退出；实际任务执行者直接使用必要原生能力及真实公共工具，纯组件使用传入参数。父子直接协作，不设公共事实供应、规则执行器、中央调度、准入、授权、交接或异常隔离。真实物理执行、安全、回执、资源释放、发送及隐私契约保留；独立观测不参与业务。删除任意业务目录及最小装配/构建调用点不影响其他业务；删除全部业务后仍可连接、通知及提供能力，不主动产生业务动作。
+图示为批准的职责关系，不代表业务接线已完成；本专项候选不建立业务入口桥梁。业务按需取得原生节点，自行识别、执行、确认、退出；实际任务执行者直接使用必要原生能力及真实公共工具，纯组件使用传入参数。父子直接协作，不设公共事实供应、规则执行器、中央调度、准入、授权、交接或异常隔离。真实物理执行、安全、回执、资源释放、发送及隐私契约保留；独立观测不参与业务。删除任意业务目录及最小装配/构建调用点不影响其他业务；删除全部业务后仍可连接、通知及提供能力，不主动产生业务动作。
 
 ## 3. 实际依赖关系
 
@@ -64,7 +63,7 @@ flowchart TD
 | 模块 | 直接项目依赖 |
 |---|---|
 | :app | :accessibility, :observation, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr |
-| :private-messages | :observation, :gesture, :transactions, :conversation |
+| :private-messages | :observation, :gesture, :transactions, :conversation, :message |
 | :received-greetings | :observation, :conversation, :gesture, :transactions |
 | :dynamic-browsing | :observation, :gesture, :transactions, :ocr, :reading |
 | :nearby-browse | :observation, :transactions, :gesture |
@@ -81,15 +80,15 @@ flowchart TD
 | :reading | 无项目依赖 |
 | :ocr-plugin-api | 无项目依赖 |
 
-四个业务模块位于 business/。共17个模块、44条直接项目依赖边；observation 无反向项目依赖。
+四个业务模块位于 business/。共17个模块、45条直接项目依赖边（含本专项私聊新增直接消息依赖）；observation 无反向项目依赖。
 
 
 ## 4. 权威状态归属
 
 | 状态/事实 | 责任者 |
 |---|---|
-| 用户全局启停及工作会话 | App |
-| 服务连接、权限、配置及事件范围 | 原生无障碍服务及最小宿主 |
+| 用户全局启停 | App |
+| 服务连接、权限、配置及事件范围 | 原生无障碍服务；宿主仅消费连接变化以装配及释放资源 |
 | 本次原生节点读取、业务识别及证据适用性 | 实际任务执行者，无公共事实权威/缓存 |
 | 物理手势、队列、回执及排空 | gesture |
 | 入口、任务、流程、轮次、结果及退出 | 各业务自身 |

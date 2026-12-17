@@ -71,9 +71,8 @@ class HomePage(
     private val metricInset = context.dp(6)
 
     private fun valueText(field: Field): String = greetingSettings?.get(field.greeting)?.toString() ?: "—"
-    private val defaultTarget = "com.immomo.momo"
     private val selectedPackage get() = FreedomAccessibilityService.targetPackage
-    private val targetName get() = if (selectedPackage == defaultTarget) "陌陌" else selectedPackage
+    private val targetName get() = if (selectedPackage == FreedomAccessibilityService.DEFAULT_TARGET) "陌陌" else selectedPackage
     private val application get() = context.applicationContext as FreedomApplication
     private var runControl: ImageView? = null
 
@@ -543,8 +542,8 @@ class HomePage(
                 addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
                 row.setOnClickListener {
                     if (item == "陌陌") {
-                        if (selectedPackage != defaultTarget) application.stop()
-                        FreedomAccessibilityService.setTargetPackage(defaultTarget)
+                        if (selectedPackage != FreedomAccessibilityService.DEFAULT_TARGET) application.stop()
+                        FreedomAccessibilityService.setTargetPackage(FreedomAccessibilityService.DEFAULT_TARGET)
                         targetLabel.text = targetName
                         windowDialog?.dismiss()
                     } else {

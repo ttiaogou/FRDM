@@ -3,25 +3,17 @@ package com.freedom.transactions.dynamic
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.IdentityHashMap
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.intersection
+import com.freedom.transactions.page.subtract
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.visibleRegion
+import com.freedom.transactions.page.usable
+import com.freedom.transactions.page.id
+import com.freedom.transactions.page.walkNodes
+import com.freedom.transactions.page.NodeUnavailable
 
-fun Rect.valid() = left < right && top < bottom
-
-// Non-mutating geometry: Rect.intersect would modify the original evidence.
-fun Rect.intersection(b: Rect): Rect? =
-    Rect(maxOf(left, b.left), maxOf(top, b.top), minOf(right, b.right), minOf(bottom, b.bottom))
-        .takeIf { it.valid() }
-
-fun Rect.subtract(b: Rect): List<Rect> {
-    val i = intersection(b) ?: return listOf(this)
-    return listOf(Rect(left, top, right, i.top), Rect(left, i.bottom, right, bottom),
-        Rect(left, i.top, i.left, i.bottom), Rect(i.right, i.top, right, i.bottom)).filter { it.valid() }
-}
-
-fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
-val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
-fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
-fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
-fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "com.immomo.momo:id/$name"
 private fun AccessibilityNodeInfo.control() = isClickable || isLongClickable || isEditable || isPassword ||
     actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 
@@ -52,20 +44,15 @@ internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoClose
         result
     }
 
-    /** Lazy traversal: a positive consumer can stop without reading the remaining branches. */
-    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
-        return sequence {
-            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Iterator<AccessibilityNodeInfo>>>()
-            var node = scope
-            while (true) {
-                if (stack.any { it.first == node }) throw Unavailable()
-                yield(node)
-                if (descend(node)) stack.addLast(node to children(node).iterator())
-                while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
-                if (stack.isEmpty()) break
-                node = stack.last().second.next()
-            }
-        }
+    /** Read one native child at a time; stop when the consumer has enough evidence. */
+    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> = sequence {
+        try {
+            yieldAll(walkNodes(scope, { it }, descend, { direct[it]?.size ?: it.childCount }) { parent, index ->
+                direct[parent]?.get(index) ?: accept(parent.getChild(index) ?: throw Unavailable()).also {
+                    parents[it] = parent
+                }
+            })
+        } catch (_: NodeUnavailable) { throw Unavailable() }
     }
 
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
@@ -102,10 +89,22 @@ fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
             fun AccessibilityNodeInfo.children() = nodes.children(this)
             fun AccessibilityNodeInfo.nodes() = nodes.walk(this)
             fun interactions(n: AccessibilityNodeInfo): Boolean = n.kind("ViewGroup") && n.children().any { wrapper ->
-                wrapper.kind("FrameLayout") && wrapper.children().count { action ->
-                    action.nodes().any { it.kind("ImageView") } && action.nodes().any { it.kind("TextView") } } >= 2 &&
-                    wrapper.children().any { action -> action.nodes().any { it.kind("ImageView") } &&
-                        action.nodes().none { it.kind("TextView") } }
+                if (!wrapper.kind("FrameLayout")) false else {
+                    var labeled = 0
+                    var imageOnly = false
+                    for (action in wrapper.children()) {
+                        var image = false
+                        var text = false
+                        for (node in action.nodes()) {
+                            image = image || node.kind("ImageView")
+                            text = text || node.kind("TextView")
+                            if (image && text) break
+                        }
+                        if (image && text) labeled++
+                        if (image && !text) imageOnly = true
+                    }
+                    labeled >= 2 && imageOnly
+                }
             }
             val group = row.nodes().firstOrNull { n ->
                 n.kind("ViewGroup") && n.children().size >= 3 && n.children().drop(2).any(::interactions)
@@ -134,43 +133,30 @@ fun dynamicObstacles(root: AccessibilityNodeInfo, list: AccessibilityNodeInfo, v
             val listPath = nodes.path(list)
             val outside = mutableListOf<Rect>()
             var remaining = listOf(viewport)
-            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Iterator<Int>>>()
             fun release(node: AccessibilityNodeInfo) {
                 if (node !== root && listPath.none { it === node }) node.recycle()
             }
-            fun enter(node: AccessibilityNodeInfo): Boolean {
-                if (remaining.isEmpty() || node == list) return false
-                if (stack.any { it.first == node }) throw DynamicNodes.Unavailable()
-                if (node.visibleRegion() && node.control() && listPath.none { it == node }) {
+            walkNodes(root, { it }, descend = { node ->
+                if (remaining.isEmpty() || node == list) false
+                else if (node.visibleRegion() && node.control() && listPath.none { it == node }) {
                     val cut = node.bounds.intersection(viewport)
                     if (cut != null && remaining.any { it.intersection(cut) != null }) {
                         outside.add(cut)
                         remaining = remaining.flatMap { it.subtract(cut) }
                     }
-                    return false
+                    false
+                } else true
+            }, childCount = { it.childCount }, release = ::release,
+                proceed = { remaining.isNotEmpty() }) { parent, index ->
+                val child = parent.getChild(index) ?: throw DynamicNodes.Unavailable()
+                if (child.packageName?.toString() != root.packageName?.toString() ||
+                    child.windowId != root.windowId) {
+                    release(child)
+                    throw DynamicNodes.Unavailable()
                 }
-                stack.addLast(node to (0 until node.childCount).iterator())
-                return true
-            }
-            try {
-                enter(root)
-                while (stack.isNotEmpty() && remaining.isNotEmpty()) {
-                    val (parent, indices) = stack.last()
-                    if (!indices.hasNext()) {
-                        release(stack.removeLast().first)
-                        continue
-                    }
-                    val child = parent.getChild(indices.next()) ?: throw DynamicNodes.Unavailable()
-                    var retained = false
-                    try {
-                        if (child.packageName?.toString() != root.packageName?.toString() ||
-                            child.windowId != root.windowId) throw DynamicNodes.Unavailable()
-                        retained = enter(child)
-                    } finally { if (!retained) release(child) }
-                }
-            } finally {
-                while (stack.isNotEmpty()) release(stack.removeLast().first)
-            }
+                child
+            }.forEach { }
             outside
         }
     } catch (_: DynamicNodes.Unavailable) { null }
+      catch (_: NodeUnavailable) { null }

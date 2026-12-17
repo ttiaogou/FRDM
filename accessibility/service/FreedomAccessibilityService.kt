@@ -4,12 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
-import java.util.concurrent.CopyOnWriteArrayList
 
-/** System connection and change notification only. The receiver reads native nodes itself. */
+/** Native service connection and event configuration. */
 class FreedomAccessibilityService : AccessibilityService() {
     companion object {
-        private const val DEFAULT_TARGET = "com.immomo.momo"
+        const val DEFAULT_TARGET = "com.immomo.momo"
         private const val TAG = "FreedomAccessibility"
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
@@ -32,11 +31,10 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
-    private val listeners = CopyOnWriteArrayList<() -> Unit>()
-
     override fun onServiceConnected() {
         super.onServiceConnected()
         applyTarget(targetPackage)
+        if (connected === this) return
         connected = this
         Log.i(TAG, "connected target=$targetPackage events=$EVENTS")
         connectionChanged?.invoke(this)
@@ -49,25 +47,9 @@ class FreedomAccessibilityService : AccessibilityService() {
         serviceInfo = config
     }
 
-    /** No page data, replay, background worker or event queue. */
-    fun registerEvent(listener: () -> Unit): AutoCloseable {
-        check(connected === this) { "Accessibility service is not connected" }
-        listeners.add(listener)
-        if (connected !== this) {
-            listeners.remove(listener)
-            error("Accessibility service disconnected")
-        }
-        return AutoCloseable { listeners.remove(listener) }
-    }
-
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (connected !== this || event.packageName?.toString() != targetPackage ||
-            event.eventType and EVENTS == 0) return
+        if (connected !== this) return
         Log.d(TAG, "event type=${event.eventType}")
-        for (listener in listeners) {
-            if (connected !== this) break
-            listener()
-        }
     }
 
     override fun onInterrupt() {
@@ -78,10 +60,9 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun disconnect() {
         if (connected === this) {
             connected = null
-            listeners.clear()
             Log.i(TAG, "disconnected")
             connectionChanged?.invoke(null)
-        } else listeners.clear()
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

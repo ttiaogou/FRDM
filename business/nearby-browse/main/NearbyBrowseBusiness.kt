@@ -5,10 +5,10 @@ import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.RoundOrigin
 import com.freedom.observation.event.ObservationCyclePhase
 
-import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.*
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
+import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -27,18 +27,12 @@ import kotlin.random.Random
 internal class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
+    private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, Int?, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val generation: Long,
-    private val observation: Observation?,
-    private val uiSink: ((String, String, String?) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
-    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
+    private val observation: Observation?
 ) {
     @Volatile private var roundIdentity: String? = null
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
-        observation = observation, observationOrigin = RoundOrigin("nearby-browse", generation, null, null))
 
     private fun active(live: () -> Boolean) =
         live() && roundIdentity != null
@@ -50,33 +44,22 @@ internal class NearbyBrowseBusiness(
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("nearby-browse", generation, round,
+            archive.submit(ObservationRecord.fromBusiness("nearby-browse", round,
                 reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
-        uiSink?.let { sink -> runCatching { sink(reason, nature, round) } }
-    }
-
-    private class PendingAction(val action: ActionStep = ActionStep()) {
-        val status: GestureStatus? get() = action.status
-    }
-
-    private class Visit(val child: ProfileVisitTransaction) {
-        var result: ProfileVisitTransaction.Result? = null
     }
 
     private var deadline = 0L
-    @Volatile private var endingAction: PendingAction? = null
-    private var closing: PendingAction? = null
+    @Volatile private var endingAction: ActionStep? = null
+    private var closing: ActionStep? = null
     private var closeAttempted = false
-    private var swipe: PendingAction? = null
+    private var swipe: ActionStep? = null
     private var preferProfile = false
-    private var visit: Visit? = null
+    private var visit: ProfileVisitTransaction? = null
+    private var visitResult: ProfileVisitTransaction.Result? = null
 
-    fun admissionRejection(page: AccessibilityNodeInfo): String? = when {
-        NearbyPage.matches(page) -> null
-        NearbyPage.dynamicSelected(page) -> "NEARBY_HOME_UNCONFIRMED"
-        else -> "NEARBY_HOME_UNCONFIRMED"
-    }
+    fun admissionRejection(page: AccessibilityNodeInfo): String? =
+        if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (roundIdentity != null) report(reason, nature, phase = when (reason) {
@@ -85,9 +68,10 @@ internal class NearbyBrowseBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        visit?.child?.execute { false }
+        visit?.execute { false }
         visit = null
-        listOfNotNull(endingAction, closing, swipe).forEach { actionConsumer.retire(it.action) }
+        visitResult = null
+        listOfNotNull(endingAction, closing, swipe).forEach(gesture::retire)
         endingAction = null
         closing = null
         swipe = null
@@ -102,12 +86,6 @@ internal class NearbyBrowseBusiness(
         return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true || NearbyPage.otherCategorySelected(page)
     }
 
-    @Suppress("DEPRECATION")
-    private fun nativeActive(page: AccessibilityNodeInfo): Boolean {
-        if (page.packageName?.toString() != "com.immomo.momo") return false
-        val window = page.window ?: return false
-        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
-    }
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean) {
@@ -133,7 +111,7 @@ internal class NearbyBrowseBusiness(
                 val previousClose = closing
                 val previousEnding = endingAction
                 val previousChild = visit
-                val previousResult = previousChild?.result
+                val previousResult = visitResult
                 drive(live, root)
                 if (roundIdentity != null && !active(live)) stopRound()
                 if (roundIdentity == null) return
@@ -144,7 +122,7 @@ internal class NearbyBrowseBusiness(
                         it.status != GestureStatus.NOT_DISPATCHED } == true) continue
                 val currentChild = visit
                 // Continue on a newly settled action or confirmed child transition.
-                if (currentChild?.result != null && (currentChild !== previousChild || previousResult == null)) continue
+                if (visitResult != null && (currentChild !== previousChild || previousResult == null)) continue
                 if (previousChild != null && previousResult != null && currentChild == null) continue
                 return
             } catch (_: InterruptedException) {
@@ -165,14 +143,14 @@ internal class NearbyBrowseBusiness(
             return
         }
         if (active != null) {
-            if (active.result == null) {
-                val result = active.child.execute { active(live) }
+            if (visitResult == null) {
+                val result = active.execute { active(live) }
                 if (!result.finished) return
-                active.result = result
+                visitResult = result
                 // Re-read the parent only after the child result, on the next step.
                 return
             }
-            val receipt = checkNotNull(active.result)
+            val receipt = checkNotNull(visitResult)
             if (!receipt.returnedToParent) {
                 stopRound("ROUND_DEFERRED")
                 return
@@ -185,6 +163,7 @@ internal class NearbyBrowseBusiness(
             }
             // A failed but actually returned child ends this visit, not the main business.
             visit = null
+            visitResult = null
             preferProfile = false
             return
         }
@@ -237,11 +216,11 @@ internal class NearbyBrowseBusiness(
                 val actionId = UUID.randomUUID().toString()
                 val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
                 closeAttempted = true
-                val checkpoint = PendingAction()
+                val checkpoint = ActionStep()
                 closing = checkpoint
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                     GestureExecutionContext(coordinates), "nearby-ad-close")
-                actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
+                gesture.submitDirect(service, { active(live) }, page, request, checkpoint) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
                 return
             }
 
@@ -250,27 +229,27 @@ internal class NearbyBrowseBusiness(
                 scope.read(ad)?.targets()?.randomOrNull(random)
             else null
             if (target != null) {
-                val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
+                val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches, 10) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
-                val started = Visit(child)
-                visit = started
+                visit = child
+                visitResult = null
                 val result = child.execute { active(live) }
-                if (result.finished) started.result = result
+                if (result.finished) visitResult = result
                 return
             }
 
             if (region == null) return
             val coordinates = gesture.coordinates() ?: return
             val id = UUID.randomUUID().toString()
-            val checkpoint = PendingAction()
+            val checkpoint = ActionStep()
             swipe = checkpoint
             val request = GestureIntentRequest(
                 id, GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "nearby-list-scroll"
             )
-            val submitted = actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.scrollRegion(fresh) }
+            val submitted = gesture.submitDirect(service, { active(live) }, page, request, checkpoint) { fresh -> NearbyPage.scrollRegion(fresh) }
             if (submitted == GestureStatus.NOT_DISPATCHED) {
                 preferProfile = true
                 swipe = null
@@ -311,11 +290,11 @@ internal class NearbyBrowseBusiness(
         val coordinate = gesture.coordinates() ?: return
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
         val actionId = UUID.randomUUID().toString()
-        val checkpoint = PendingAction()
+        val checkpoint = ActionStep()
         endingAction = checkpoint
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        val status = actionConsumer.submit({ active(live) }, page, request, checkpoint.action, locateTarget = NearbyPage::dynamicControl)
+        val status = gesture.submitDirect(service, { active(live) }, page, request, checkpoint, locateTarget = NearbyPage::dynamicControl)
         if (status == GestureStatus.NOT_DISPATCHED) endingAction = null
         return
     }

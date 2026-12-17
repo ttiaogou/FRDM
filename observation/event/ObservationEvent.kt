@@ -11,13 +11,11 @@ enum class ObservationFailureClass { NONE, CANCELLED, TRANSIENT, PERMANENT, UNKN
 enum class AttachmentAvailability { AVAILABLE, NOT_AVAILABLE, NOT_AUTHORIZED, REJECTED, CORRUPT }
 
 data class ObservationCorrelation(
-    val runId: String? = null,
     val taskId: String? = null,
     val transactionId: String? = null,
     val actionId: String? = null,
     val pageIdentity: String? = null,
     val windowIdentity: String? = null,
-    val generation: Long? = null,
     val traceId: String? = null,
     val requestId: String? = null,
     val parentEventId: String? = null
@@ -114,16 +112,13 @@ data class ObservationRecord(
 
     /** Project a host-validated origin; this layer never parses or infers its source identity. */
     fun inRound(roundCorrelation: ObservationCorrelation?, roundCycle: ObservationCycle?): ObservationRecord {
-        if (roundCorrelation?.generation == null || roundCorrelation.taskId == null || roundCycle == null ||
-            roundCorrelation.generation < 0 ||
+        if (roundCorrelation?.taskId == null || roundCycle == null ||
             roundCycle.id != roundCorrelation.taskId ||
-            correlation.generation?.let { it != roundCorrelation.generation } == true ||
             roundCorrelation.transactionId?.let { transactionId ->
                 correlation.transactionId?.let { it != transactionId }
             } == true) return this
         return copy(
-            correlation = correlation.copy(runId = roundCorrelation.runId ?: correlation.runId,
-                generation = roundCorrelation.generation, taskId = roundCorrelation.taskId,
+            correlation = correlation.copy(taskId = roundCorrelation.taskId,
                 transactionId = roundCorrelation.transactionId ?: correlation.transactionId,
                 traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != roundCorrelation.taskId }),
             cycle = roundCycle
@@ -133,7 +128,7 @@ data class ObservationRecord(
     companion object {
         /** Encode the business's explicit retention boundary and fault declaration; no runtime decision. */
         fun fromBusiness(
-            business: String, generation: Long, round: String?, reason: String,
+            business: String, round: String?, reason: String,
             phase: ObservationCyclePhase, fault: Boolean
         ): ObservationRecord = ObservationRecord(
             level = if (fault) ObservationLevel.WARN else ObservationLevel.INFO,
@@ -145,7 +140,7 @@ data class ObservationRecord(
                 else -> ObservationResult.UNKNOWN
             },
             reason = reason,
-            correlation = ObservationCorrelation(runId = "run-$generation", generation = generation, taskId = round),
+            correlation = ObservationCorrelation(taskId = round),
             cycle = round?.let { ObservationCycle(business, it, phase) },
             nonSensitiveContentConfirmed = true,
             faultClass = ObservationFailureClass.UNKNOWN.takeIf { fault },
@@ -495,50 +490,40 @@ internal fun ObservationEvent.detached() =
 
 data class RoundOrigin(
     val businessId: String,
-    val generation: Long,
     val taskId: String?,
     val transactionId: String?
 ) {
-    val correlation get() = ObservationCorrelation(runId = "run-$generation", generation = generation,
-        taskId = taskId, transactionId = transactionId)
+    val correlation get() = ObservationCorrelation(taskId = taskId, transactionId = transactionId)
     val cycle get() = taskId?.let { ObservationCycle(businessId, it, ObservationCyclePhase.STEP) }
 }
 
 fun ObservationRecord.withRoundOrigin(origin: RoundOrigin?): ObservationRecord =
     if (origin == null) this
     else if (origin.cycle != null) inRound(origin.correlation, origin.cycle)
-    else if (correlation.generation?.let { it != origin.generation } == true ||
-        correlation.transactionId?.let { it != origin.transactionId } == true) this
-    else copy(correlation = correlation.copy(runId = origin.correlation.runId,
-        generation = origin.generation, transactionId = origin.transactionId))
+    else if (correlation.transactionId?.let { it != origin.transactionId } == true) this
+    else copy(correlation = correlation.copy(transactionId = origin.transactionId))
 
 /** Parse the original producer identity once, without a lookup of the currently running task. */
 fun parseRoundScope(
-    token: String?, expectedGeneration: Long? = null, expectedTransaction: String? = null
+    token: String?, expectedTransaction: String? = null
 ): RoundOrigin? {
     val parts = token?.split('/') ?: return null
-    if (parts.size == 5 && parts[0] == "direct") {
+    if (parts.size == 4 && parts[0] == "direct") {
         val business = parts[1].takeIf { it in setOf("private-messages", "received-greetings", "dynamic-browsing", "nearby-browse") } ?: return null
-        val generation = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        val round = parts[3].takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,96}")) } ?: return null
-        val transaction = parts[4].takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,96}")) } ?: return null
-        if (expectedGeneration != null && expectedGeneration != generation ||
-            expectedTransaction != null && expectedTransaction != transaction) return null
-        return RoundOrigin(business, generation, round, transaction)
+        val round = parts[2].takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,96}")) } ?: return null
+        val transaction = parts[3].takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,96}")) } ?: return null
+        if (expectedTransaction != null && expectedTransaction != transaction) return null
+        return RoundOrigin(business, round, transaction)
     }
-    if (parts.size == 3 && parts[0] == "transaction") {
-        val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        val transaction = parts[2].takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: return null
-        if (expectedGeneration != null && expectedGeneration != generation ||
-            expectedTransaction != null && expectedTransaction != transaction) return null
-        return RoundOrigin("transaction", generation, null, transaction)
+    if (parts.size == 2 && parts[0] == "transaction") {
+        val transaction = parts[1].takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: return null
+        if (expectedTransaction != null && expectedTransaction != transaction) return null
+        return RoundOrigin("transaction", null, transaction)
     }
-    if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
-        !parts[2].matches(Regex("[a-f0-9]{64}"))) return null
-    val leaf = parts.getOrNull(3)
+    if (parts.size !in 2..3 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
+        !parts[1].matches(Regex("[a-f0-9]{64}"))) return null
+    val leaf = parts.getOrNull(2)
     if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
             (expectedTransaction != null && expectedTransaction != leaf))) return null
-    val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-    if (expectedGeneration != null && expectedGeneration != generation) return null
-    return RoundOrigin(parts[0], generation, parts[2], leaf ?: expectedTransaction)
+    return RoundOrigin(parts[0], parts[1], leaf ?: expectedTransaction)
 }

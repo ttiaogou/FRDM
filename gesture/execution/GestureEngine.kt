@@ -15,7 +15,8 @@ internal class GestureEngine(
     private val platform: GestureExecutionPort,
     private val visualizer: GestureVisualizationPort,
     settings: GesturePolicySettingsProvider,
-    random: Random = Random.Default
+    random: Random = Random.Default,
+    private val observeResult: ((GestureResult, Boolean) -> Unit)? = null
 ) : GestureApi {
     private class Entry(
         val request: GestureIntentRequest,
@@ -31,7 +32,10 @@ internal class GestureEngine(
     }
 
     private val lock = Any()
-    private val worker = ScheduledThreadPoolExecutor(1).apply {
+    @Volatile private var workerThread: Thread? = null
+    private val worker = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "FRDM-gesture").also { workerThread = it }
+    }.apply {
         removeOnCancelPolicy = true
         setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
     }
@@ -42,22 +46,79 @@ internal class GestureEngine(
     private var active: Entry? = null
     private var closed = false
 
+    override fun submitAndAwait(
+        request: GestureIntentRequest,
+        guard: GestureRequestGuard,
+        listener: GestureListener,
+        waitLimitMs: Long
+    ): GestureStatus {
+        require(waitLimitMs > 0)
+        check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+        check(Thread.currentThread() !== workerThread) { "Cannot await on gesture worker" }
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val completion = java.util.concurrent.CompletableFuture<GestureStatus>()
+        var receipt: GestureResult? = null
+        val entry = Entry(request, guard, object : GestureListener {
+            override fun onResult(result: GestureResult) {
+                receipt = result
+                try {
+                    listener.onResult(result)
+                } finally {
+                    if (result.status == GestureStatus.UNKNOWN) completion.complete(result.status)
+                }
+            }
+
+            override fun onReceiptWaitStarted(id: String, limitMs: Long) =
+                listener.onReceiptWaitStarted(id, limitMs)
+
+            override val onSegmentFact get() = listener.onSegmentFact
+
+            override fun onDrained(id: String) {
+                try {
+                    listener.onDrained(id)
+                } finally {
+                    receipt?.let { completion.complete(it.status) }
+                }
+            }
+        })
+        val accepted = try {
+            enqueue(entry)
+        } catch (_: RuntimeException) {
+            cancelEntry(entry)
+            return completion.getNow(GestureStatus.UNKNOWN)
+        }
+        if (!accepted) return GestureStatus.NOT_DISPATCHED
+        return try {
+            completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            cancelEntry(entry)
+            completion.getNow(GestureStatus.UNKNOWN)
+        } catch (interrupted: InterruptedException) {
+            cancelEntry(entry)
+            throw interrupted
+        }
+    }
+
     override fun submit(
         request: GestureIntentRequest,
         guard: GestureRequestGuard,
         listener: GestureListener
-    ): Boolean =
-        synchronized(lock) {
-            if (closed ||
-                request.id.isBlank() ||
-                active?.request?.id == request.id ||
-                pending.any { it.request.id == request.id } ||
-                pending.size >= 32
-            ) return false
-            pending.addLast(Entry(request, guard, listener))
+    ): Boolean = enqueue(Entry(request, guard, listener))
+
+    private fun enqueue(entry: Entry): Boolean = synchronized(lock) {
+        val id = entry.request.id
+        if (closed || id.isBlank() || active?.request?.id == id ||
+            pending.any { it.request.id == id } || pending.size >= 32
+        ) return false
+        pending.addLast(entry)
+        try {
             worker.execute(::pump)
-            true
+        } catch (failure: RuntimeException) {
+            pending.remove(entry)
+            throw failure
         }
+        true
+    }
 
     private fun pump() {
         val entry = synchronized(lock) {
@@ -277,6 +338,7 @@ internal class GestureEngine(
             notify(entry, status, actualReason, faultConfirmed = confirmed)
         }
         drained(entry)
+        if (!notify) runCatching { observeResult?.invoke(GestureResult(entry.request.id, status, actualReason), true) }
         pump()
     }
 
@@ -291,32 +353,36 @@ internal class GestureEngine(
         faultConfirmed: Boolean = false
     ) {
         val command = entry.command
-        runCatching {
-            entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed,
-                generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd))
-        }
+        val result = GestureResult(entry.request.id, status, reason, faultConfirmed,
+            generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd)
+        runCatching { entry.listener.onResult(result) }
+        if (faultConfirmed) runCatching { observeResult?.invoke(result, false) }
     }
 
-    override fun cancel(id: String): Boolean =
-        synchronized(lock) {
-            if (closed) return false
-            val queued = pending.firstOrNull { it.request.id == id }
-            if (queued != null) {
-                pending.remove(queued)
-                worker.execute {
-                    notify(queued, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch");
-                    drained(queued)
-                }
-                return true
-            }
-            val entry = active?.takeIf { it.request.id == id && !it.settled } ?: return false
-            entry.cancelled = true
+    override fun cancel(id: String): Boolean = synchronized(lock) {
+        val entry = pending.firstOrNull { it.request.id == id }
+            ?: active?.takeIf { it.request.id == id }
+            ?: return false
+        cancelEntry(entry)
+    }
+
+    private fun cancelEntry(entry: Entry): Boolean = synchronized(lock) {
+        if (closed) return false
+        if (pending.remove(entry)) {
             worker.execute {
-                if (!synchronized(lock) { entry.attempted })
-                    finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
+                notify(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
+                drained(entry)
             }
-            true
+            return true
         }
+        if (active !== entry || entry.settled) return false
+        entry.cancelled = true
+        worker.execute {
+            if (!synchronized(lock) { entry.attempted })
+                finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
+        }
+        true
+    }
 
     override fun close() {
         val discarded = synchronized(lock) {

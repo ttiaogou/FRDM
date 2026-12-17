@@ -8,22 +8,16 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationScope
-import com.freedom.conversation.api.ConversationDataException
-import com.freedom.conversation.api.PrivateReplyFollowUps
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.*
 import com.freedom.message.api.*
 import com.freedom.transactions.message.*
-import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.page.*
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.text.Normalizer
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
  * recognition. The fresh locator supplies the selected row, its owned avatar and entry region
@@ -38,7 +32,7 @@ class ConversationEntry(
     /** The caller persists the verified peer binding before message work. */
     val onCapturedIdentity: (String) -> Unit,
     val matchedContactId: String? = null,
-    val browsePersonalDynamics: Boolean = false
+    val dynamicCountThreshold: Int? = null
 ) {
     /** The parent's selected-row facts for this invocation only; not a write grant. */
     /** The locator transfers native row/avatar references to the caller of Selection. */
@@ -51,26 +45,12 @@ class ConversationEntry(
         }
     }
 
-    /** Provided only by the admitted private-chat factory. Both thresholds belong
-     * to its business intent; the child transactions never read configuration. */
-    class FollowUps(
-        val data: PrivateReplyFollowUps,
-        val imageThreshold: Int,
-        val interceptionThreshold: Int,
-        val imageResourceCount: Int
-    ) {
-        init {
-            require(imageThreshold >= 0 && interceptionThreshold >= 0 && imageResourceCount >= 0)
-            require(imageThreshold == 0 || interceptionThreshold == 0 || imageThreshold <= interceptionThreshold)
-        }
-    }
-
     init {
         require(peerName.isNotBlank() && peerName.length <= 256)
         require(expectedContactId == null || expectedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
         require(matchedContactId == null || matchedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
         require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
-        require(matchedContactId == null || captureListAvatar && !browsePersonalDynamics)
+        require(matchedContactId == null || captureListAvatar && dynamicCountThreshold == null)
     }
     /** Validate the selected node's actual native ancestry; no search of other list rows. */
     @Suppress("DEPRECATION")
@@ -204,83 +184,38 @@ class ConversationResult(
 /** Public conversation-detail child, created once per selected row. The caller owns the worker
  * and retries this same instance on fresh page evidence; no main-business admission here. */
 interface ConversationTransaction {
-    data class Fact(val transactionId: String, val reason: String, val nature: String)
-    fun execute(entryFact: AccessibilityNodeInfo?, live: () -> Boolean): ConversationResult
+    /** Target on successful entry, existing result on incomplete/failed entry; both null on stop between steps. */
+    fun enter(live: () -> Boolean): Pair<MessageTarget?, ConversationResult?>
+    /** null: awaiting physical drain or valid page facts; false: return could not complete; true: confirmed list. */
+    fun returnToList(live: () -> Boolean): Boolean?
+    fun cancel(reason: String): ConversationResult
 }
 
 fun createConversationTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
     selected: ConversationEntry,
-    request: MessageRequest,
-    createMessage: (MessageTarget) -> MessageTransaction,
-    followUps: ConversationEntry.FollowUps? = null,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
     observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null,
-    observe: ((ConversationTransaction.Fact) -> Unit)? = null,
-    observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, request, createMessage, createDetail, followUps, observation, observationOrigin, observe, observeProfile, observeAction)
-
-internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }
-
-/** Result of one private follow-up visit, not a cross-business or physical authority. */
-internal data class PrivateFollowUpResult(
-    val status: Status,
-    val returnedToParent: Boolean,
-    val reason: String,
-    val finished: Boolean = true
-) {
-    enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
-}
-
-internal interface PrivateFollowUpTransaction {
-    fun executeWorker(live: () -> Boolean): PrivateFollowUpResult
-}
-
-/** Pending image owns the earlier slot; a possible historical dispatch is read-only even if disabled. */
-internal fun nextPrivateFollowUp(progress: PrivateReplyFollowUps.Progress, imageThreshold: Int,
-                                 interceptionThreshold: Int): PrivateFollowUpAction? = when {
-    progress.image == PrivateReplyFollowUps.Status.PENDING ->
-        PrivateFollowUpAction.IMAGE.takeIf { imageThreshold > 0 || progress.imageAttempt != null }
-    progress.interception == PrivateReplyFollowUps.Status.PENDING && interceptionThreshold > 0 ->
-        PrivateFollowUpAction.INTERCEPTION
-    else -> null
-}
+    observationOrigin: RoundOrigin? = null
+): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, createDetail, observation, observationOrigin)
 
 internal class ConversationTransactionImpl(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val selected: ConversationEntry,
-    private val request: MessageRequest,
-    private val createMessage: (MessageTarget) -> MessageTransaction,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
-    private val followUps: ConversationEntry.FollowUps? = null,
     private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
-    private val observe: ((ConversationTransaction.Fact) -> Unit)? = null,
-    private val observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
+    private val observationOrigin: RoundOrigin? = null
 ) : ConversationTransaction {
     private val id = "conversation-" + UUID.randomUUID()
 
-
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
-
-    @Suppress("DEPRECATION")
-    private fun nativeActive(page: AccessibilityNodeInfo): Boolean {
-        if (page.packageName?.toString() != MOMO) return false
-        val window = page.window ?: return false
-        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
-    }
 
     @Suppress("DEPRECATION")
     private fun readRoot(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
@@ -294,28 +229,32 @@ internal class ConversationTransactionImpl(
         } finally { if (!retained) root.recycle() }
     }
 
+    private fun settledTransition(current: () -> Boolean,
+                                  source: (AccessibilityNodeInfo) -> Boolean,
+                                  destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val page = readRoot(current) ?: return null
+        if (source(page) == destination(page)) {
+            roots.remove(page)
+            page.recycle()
+            return null
+        }
+        return page
+    }
+
     private fun report(reason: String, nature: String) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
                 reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
-        observe?.let { sink -> runCatching { sink(ConversationTransaction.Fact(id, reason, nature)) } }
     }
 
-    private val busy = AtomicBoolean(false)
     private val entry = ActionStep()
     private val back = ActionStep()
     @Volatile private var originalAnchors: Set<String>? = null
     @Volatile private var chatWindow: Int? = null
     private var profile: ProfileTransaction? = null
     private var contactId: String? = selected.matchedContactId
-    private var message: MessageTransaction? = null
-    private var messageResult: MessageResult? = null
-    private var messageRequest = request
-    private var followUpChild: PrivateFollowUpTransaction? = null
-    private var followUpReceipt: PrivateFollowUpResult? = null
-    private var final: ConversationResult? = null
-    private var completed: ConversationResult? = null
+    private var entryFailure: ConversationResult? = null
 
     private fun sameChat(page: AccessibilityNodeInfo): ChatSurface? {
         val surface = chatSurface(page) ?: return null
@@ -329,335 +268,238 @@ internal class ConversationTransactionImpl(
         source: (AccessibilityNodeInfo) -> Boolean,
         avatar: (AccessibilityNodeInfo) -> Rect?
     ): ConversationResult? {
-        if (final == null && (contactId == null || profile != null)) {
-            if (profile == null) {
-                val child = ProfileTransaction(
-                    service, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observation = observation, observationOrigin = observationOrigin, observe = observeProfile, observeAction = observeAction
-                )
-                profile = child
-            }
-            val child = checkNotNull(profile)
+        if (entryFailure == null && (contactId == null || profile != null)) {
+            val child = profile ?: ProfileTransaction(
+                    service, gestureTool, source, avatar, selected.expectedContactId, selected.dynamicCountThreshold, createDetail, observation = observation, observationOrigin = observationOrigin
+                ).also { profile = it }
             val result = child.execute { active(live) }
             if (!active(live)) return cancel("STOPPED")
             if (!result.returnedToParent) {
                 if (!result.finished) return retry("PROFILE_" + result.outcome.name)
                 return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_RETURN_UNCONFIRMED",
                     finished = true, returnReason = result.dynamicResult?.reason ?: "PROFILE_RETURN_UNCONFIRMED")
-                    .also { completed = it }
+                    .also { entryFailure = it }
             }
             contactId = result.takeIf { it.outcome == ProfileOutcome.CAPTURED }?.contactId
             profile = null
             val captured = contactId
             if (captured == null) {
-                final = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
+                entryFailure = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
             } else {
                 try {
                     selected.onCapturedIdentity(captured)
                 } catch (_: RuntimeException) {
-                    final = retry("IDENTITY_BINDING_UNCONFIRMED")
+                    entryFailure = retry("IDENTITY_BINDING_UNCONFIRMED")
                 }
             }
         }
         return null
     }
 
-    /** The direct parent consumes the formal child result, separately from parent-page proof.
-     * A non-returned terminal result stops this visit; it never authorizes a sibling. */
-    private fun advanceFollowUps(live: () -> Boolean, scope: ConversationScope,
-                                 config: ConversationEntry.FollowUps): ConversationResult? {
-        repeat(2) {
-            if (followUpChild == null) {
-                val saved = config.data.privateReplyProgress(scope)
-                val withdrawImage = config.imageThreshold == 0 &&
-                    saved.image == PrivateReplyFollowUps.Status.PENDING && saved.imageAttempt == null
-                val withdrawInterception = config.interceptionThreshold == 0 &&
-                    saved.interception == PrivateReplyFollowUps.Status.PENDING
-                var progress = if (withdrawImage || withdrawInterception)
-                    config.data.withdrawPrivateFollowUps(scope, withdrawImage, withdrawInterception)
-                else saved
-                // The durable reply count already belongs to this contact. Reconcile
-                // eligibility here even after a restart between confirm and arm.
-                val imageDue = config.imageThreshold > 0 && progress.count >= config.imageThreshold &&
-                    progress.image == PrivateReplyFollowUps.Status.NOT_DUE &&
-                    progress.interception != PrivateReplyFollowUps.Status.COMPLETED
-                val interceptionDue = config.interceptionThreshold > 0 &&
-                    progress.count >= config.interceptionThreshold &&
-                    progress.interception == PrivateReplyFollowUps.Status.NOT_DUE &&
-                    progress.image != PrivateReplyFollowUps.Status.PENDING
-                if (imageDue || interceptionDue)
-                    progress = config.data.armPrivateFollowUps(scope, imageDue, interceptionDue)
-                val action = nextPrivateFollowUp(progress, config.imageThreshold, config.interceptionThreshold)
-                    ?: return null
-                if (action == PrivateFollowUpAction.IMAGE && progress.imageAttempt == null &&
-                    config.imageResourceCount != 1)
-                    return ConversationResult(ConversationOutcome.FAILED, "IMAGE_RESOURCE_COUNT_UNAVAILABLE")
-                val parentPage: (AccessibilityNodeInfo) -> Boolean = { sameChat(it) != null }
-                if (readRoot(live, parentPage) == null)
-                    return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_SOURCE_UNCONFIRMED")
-                followUpChild = when (action) {
-                    PrivateFollowUpAction.IMAGE -> ImageSendTransaction(service, gestureTool,
-                        progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
-                        { config.data.releasePrivateImage(scope, it) }, parentPage, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
-                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(service, gestureTool, parentPage, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
-                }
-            }
-            val child = checkNotNull(followUpChild)
-            val receipt = child.executeWorker(live)
-            if (!receipt.finished || !live()) return retry("FOLLOW_UP_IN_PROGRESS")
-            followUpReceipt = receipt
-            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
-                followUpChild = null
-                // Keep a false terminal receipt until this parent finishes its own handoff.
-                if (receipt.returnedToParent) followUpReceipt = null
-                val cancelInterception = child is ImageSendTransaction && config.interceptionThreshold > 0 &&
-                    (receipt.status == PrivateFollowUpResult.Status.UNKNOWN || child.checkpoint != null)
-                val cancelled = if (cancelInterception) try {
-                    config.data.withdrawPrivateFollowUps(scope, image = false, interception = true)
-                    true
-                } catch (_: ConversationDataException) {
-                    false
-                } else true
-                val outcome = when (receipt.status) {
-                    PrivateFollowUpResult.Status.UNKNOWN -> ConversationOutcome.SEND_UNKNOWN
-                    PrivateFollowUpResult.Status.CANCELLED -> ConversationOutcome.CANCELLED
-                    else -> ConversationOutcome.FAILED
-                }
-                return ConversationResult(outcome, if (!cancelled) "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED"
-                    else receipt.reason)
-            }
-            val image = child is ImageSendTransaction
-            val checkpoint = (child as? ImageSendTransaction)?.checkpoint
-            val recorded = try {
-                config.data.completePrivateFollowUp(scope, image, checkpoint)
-            } catch (_: ConversationDataException) {
-                false // The data owner already reports storage/capacity failure; no success is fabricated.
-            }
-            followUpChild = null
-            followUpReceipt = null
-            if (!recorded) return ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_RECORD_UNCONFIRMED")
-            // The next iteration reads the newly committed progress and reconciles
-            // interception eligibility only after a confirmed image result.
-        }
-        return null
-    }
-
-    private fun cancel(reason: String): ConversationResult {
+    override fun cancel(reason: String): ConversationResult {
         profile?.execute { false }
-        message?.execute({ false }, messageRequest, null)
-        followUpChild?.executeWorker { false }
-        actionConsumer.retire(entry)
-        actionConsumer.retire(back)
-        // Keep any already determined business outcome; stop is not proof of return.
-        val outcome = final
+        gestureTool.retire(entry)
+        gestureTool.retire(back)
+        // Preserve an entry failure; stop is not proof of return.
+        val failure = entryFailure
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
                 reason, false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
         } }
-        return ConversationResult(outcome?.outcome ?: ConversationOutcome.CANCELLED,
-            outcome?.reason ?: reason, finished = true, returnReason = reason).also { completed = it }
+        return ConversationResult(failure?.outcome ?: ConversationOutcome.CANCELLED,
+            failure?.reason ?: reason, finished = true, returnReason = reason).also { entryFailure = it }
     }
 
-    override fun execute(entryFact: AccessibilityNodeInfo?, live: () -> Boolean): ConversationResult {
-        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true))
-            return retry("WORKER_OR_INVOCATION_BUSY")
+    /** Enter the selected conversation and bind its identity; caller owns the visit outcome. */
+    private fun enterConversation(live: () -> Boolean): ConversationResult? {
+        if (selected.captureListAvatar) {
+            captureIdentity(live, selected.sourceMatches, selected::avatarBounds)?.let { return it }
+        }
+        if (entryFailure == null && chatWindow == null) {
+            if (!entry.submitted) {
+                val page = readRoot({ active(live) }, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
+                val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
+                if (region == null) {
+                    report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
+                    entryFailure = retry("SELECTED_ROW_NOT_ACTIONABLE")
+                } else {
+                    val status = gestureTool.tap(service, { active(live) }, page, region, entry) { fresh ->
+                        if (selected.sourceMatches(fresh))
+                            PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
+                        else null
+                    }
+                    if (status == GestureStatus.NOT_DISPATCHED) entryFailure = retry("ENTRY_NOT_DISPATCHED")
+                }
+            }
+            if (entryFailure == null) {
+                // Receipt status is not the destination. A verified unchanged source
+                // hands back a deferred visit instead of reserving a child forever.
+                var sourceConfirmed = false
+                var arrivedSurface: ChatSurface? = null
+                val page = settledTransition({ active(live) }, { root ->
+                    selected.sourceMatches(root).also { sourceConfirmed = it }
+                }) { root ->
+                    sameChat(root).also { arrivedSurface = it } != null
+                }.owned()
+                    ?: run {
+                        if (active(live)) report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
+                        return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                    }
+                gestureTool.retire(entry)
+                if (sourceConfirmed) {
+                    report("ENTRY_NO_PROGRESS",
+                        if (entry.status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
+                    entryFailure = retry("ENTRY_NO_PROGRESS")
+                } else {
+                    val surface = checkNotNull(arrivedSurface)
+                    chatWindow = page.windowId
+                    originalAnchors = surface.anchors
+                }
+            }
+        }
+        if (!selected.captureListAvatar) {
+            captureIdentity(live, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
+        }
+        return null
+    }
+
+    override fun enter(live: () -> Boolean): Pair<MessageTarget?, ConversationResult?> {
+        entryResult {
+            entryFailure?.let { return@entryResult if (it.finished) it else finishEntryFailure(live, it) }
+            if (!active(live)) return@entryResult cancel("STOPPED")
+            enterConversation(live) ?: entryFailure?.let { finishEntryFailure(live, it) }
+        }?.let { return null to it }
+        if (!live()) return null to null
+        val target = messageTarget(live)
+        if (!live()) return null to null
+        if (target != null) return target to null
+        return null to entryResult { finishEntryFailure(live, checkNotNull(entryFailure)) }
+    }
+
+    private fun entryResult(step: () -> ConversationResult?): ConversationResult? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return retry("WORKER_REQUIRED")
         try {
-            completed?.let { return it }
-            if (!active(live)) return cancel("STOPPED")
-            if (selected.captureListAvatar) {
-                captureIdentity(live, selected.sourceMatches, selected::avatarBounds)?.let { return it }
-            }
-            if (final == null && chatWindow == null) {
-                if (!entry.submitted) {
-                    val page = readRoot({ active(live) }, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
-                    val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
-                    if (region == null) {
-                        report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
-                        final = retry("SELECTED_ROW_NOT_ACTIONABLE")
-                    } else {
-                        val status = actionConsumer.tap({ active(live) }, page, region, entry) { fresh ->
-                            if (selected.sourceMatches(fresh))
-                                PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
-                            else null
-                        }
-                        if (status == GestureStatus.NOT_DISPATCHED) final = retry("ENTRY_NOT_DISPATCHED")
-                    }
-                }
-                    if (final == null) {
-                    // Receipt status is not the destination. A verified unchanged source
-                    // hands back a deferred visit instead of reserving a child forever.
-                    val page = nav.settledTransition({ active(live) }, selected.sourceMatches) { sameChat(it) != null }.owned()
-                        ?: run {
-                            if (active(live)) report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
-                            return retry("CHAT_ARRIVAL_UNCONFIRMED")
-                        }
-                    actionConsumer.retire(entry)
-                    if (selected.sourceMatches(page)) {
-                        report("ENTRY_NO_PROGRESS",
-                            if (entry.status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
-                        final = retry("ENTRY_NO_PROGRESS")
-                    } else {
-                        val surface = checkNotNull(sameChat(page))
-                        chatWindow = page.windowId
-                        originalAnchors = surface.anchors
-                    }
-                }
-            }
-            if (!selected.captureListAvatar) {
-                captureIdentity(live, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
-            }
-            if (final == null && followUps != null && messageResult == null && message == null) {
-                val scope = ConversationScope(MOMO, checkNotNull(contactId))
-                val result = advanceFollowUps({ active(live) }, scope, followUps)
-                if (result?.outcome == ConversationOutcome.RETRYABLE) return result
-                final = result
-                // An image-only recovery cannot complete an unrelated new unread visit.
-                // Continue the existing message contract: its durable reply task, not
-                // contact-level media completion, decides whether this visit already sent.
-                if (final == null) {
-                    val progress = followUps.data.privateReplyProgress(scope)
-                    when (progress.interception) {
-                        PrivateReplyFollowUps.Status.COMPLETED -> {
-                            if (request.taskId in progress.unresolvedTextTaskIds)
-                                messageRequest = MessageRequest(request.taskId, request.mode,
-                                    resumeOnly = true, readOnlyRecovery = true)
-                            else final = ConversationResult(ConversationOutcome.NO_REPLY, "PRIVATE_INTERCEPTION_ALREADY_ENABLED")
-                        }
-                        PrivateReplyFollowUps.Status.PENDING ->
-                            if (followUps.interceptionThreshold > 0) final = retry("PRIVATE_INTERCEPTION_PENDING")
-                        PrivateReplyFollowUps.Status.NOT_DUE -> Unit
-                    }
-                }
-            }
-            if (final == null && (messageResult == null || message != null)) {
-                if (message == null) {
-                    val page = nav.confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
-                    if (page == null) {
-                        report("LATEST_POSITION_UNCONFIRMED", "FAULT")
-                        final = retry("LATEST_POSITION_UNCONFIRMED")
-                    } else {
-                        val window = page.windowId
-                        val contact = checkNotNull(contactId)
-                        val conversationScope = ConversationScope(MOMO, contact)
-                        val target = object : MessageTarget {
-                            override val scope = conversationScope
-
-                            private fun current(page: AccessibilityNodeInfo) = chatSurface(page)?.takeIf {
-                                it.matchesMessageTarget(selected.peerName, window)
-                            }
-
-                            override fun parentMatches(page: AccessibilityNodeInfo) = sameChat(page) != null
-
-                            override fun matches(page: AccessibilityNodeInfo) = current(page) != null
-
-                            override fun prove(page: AccessibilityNodeInfo) =
-                                current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
-                        }
-                        message = createMessage(target)
-                    }
-                }
-                if (final == null) {
-                    val child = checkNotNull(message)
-                    // Consume the direct result only after the actual same-page return is proved.
-                    val result = child.execute({ active(live) }, messageRequest, entryFact)
-                    if (!active(live)) return cancel("STOPPED")
-                    if (!result.returnedToParent) {
-                        if (!result.finished) return retry("MESSAGE_RETURN_PENDING")
-                        val outcome = when (result.outcome) {
-                            MessageOutcome.SEND_UNKNOWN -> ConversationOutcome.SEND_UNKNOWN
-                            MessageOutcome.SENT -> ConversationOutcome.SENT
-                            MessageOutcome.ALREADY_COMPLETED -> ConversationOutcome.ALREADY_COMPLETED
-                            MessageOutcome.NO_REPLY -> ConversationOutcome.NO_REPLY
-                            MessageOutcome.CANCELLED -> ConversationOutcome.CANCELLED
-                            else -> ConversationOutcome.FAILED
-                        }
-                        return ConversationResult(outcome, result.reason, finished = true,
-                            returnReason = "MESSAGE_RETURN_UNCONFIRMED").also { completed = it }
-                    }
-                    messageResult = result
-                    message = null
-                }
-            }
-            if (final == null) {
-                val result = checkNotNull(messageResult)
-                if (followUps != null && result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
-                    val scope = ConversationScope(MOMO, checkNotNull(contactId))
-                    val deferred = advanceFollowUps({ active(live) }, scope, followUps)
-                    if (deferred?.outcome == ConversationOutcome.RETRYABLE) return deferred
-                    if (deferred != null) final = deferred
-                    else if (followUps.interceptionThreshold > 0 &&
-                        followUps.data.privateReplyProgress(scope).interception == PrivateReplyFollowUps.Status.PENDING)
-                        final = retry("PRIVATE_INTERCEPTION_PENDING")
-                }
-                val outcome = when (result.outcome) {
-                    MessageOutcome.SENT -> ConversationOutcome.SENT
-                    MessageOutcome.ALREADY_COMPLETED -> ConversationOutcome.ALREADY_COMPLETED
-                    MessageOutcome.NO_REPLY -> ConversationOutcome.NO_REPLY
-                    MessageOutcome.SEND_UNKNOWN -> ConversationOutcome.SEND_UNKNOWN
-                    MessageOutcome.CANCELLED -> ConversationOutcome.CANCELLED
-                    MessageOutcome.IDENTITY_UNAVAILABLE -> ConversationOutcome.IDENTITY_UNAVAILABLE
-                    MessageOutcome.FAILED -> ConversationOutcome.FAILED
-                    else -> ConversationOutcome.RETRYABLE
-                }
-                if (final == null) final = ConversationResult(outcome, result.reason)
-            }
-            return finishReturn(live, checkNotNull(final))
+            return step()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return cancel("INTERRUPTED")
-        } catch (e: ConversationDataException) {
-            if (followUps != null && active(live)) {
-                val failed = ConversationResult(ConversationOutcome.FAILED, "FOLLOW_UP_DATA_" + e.code.name)
-                final = failed
-                followUpChild = null
-                followUpReceipt = null
-                report(failed.reason, "FAULT")
-                return finishReturn(live, failed)
-            }
-            return retry("TRANSACTION_EXECUTION_UNCONFIRMED")
         } catch (_: RuntimeException) {
-            runCatching { report("TRANSACTION_EXECUTION_UNCONFIRMED", "FAULT") }
+            report("TRANSACTION_EXECUTION_UNCONFIRMED", "FAULT")
             return retry("TRANSACTION_EXECUTION_UNCONFIRMED")
         } finally {
             roots.forEach { it.recycle() }
             roots.clear()
-            busy.set(false)
         }
     }
 
-    private fun finishReturn(live: () -> Boolean, outcome: ConversationResult): ConversationResult {
-        if (!active(live)) return cancel("STOPPED")
-        // A local action receipt alone cannot finish navigation. A private
-        // follow-up may finish with an unknown return, without inventing arrival.
-        if (followUpReceipt?.returnedToParent == false &&
-            nav.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
-            if (!active(live)) return cancel("STOPPED")
-            report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
-            return ConversationResult(outcome.outcome, outcome.reason,
-                finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
+    private fun messageTarget(live: () -> Boolean): MessageTarget? {
+        if (entryFailure != null) return null
+        val contact = contactId
+        if (contact == null || chatWindow == null) {
+            entryFailure = retry("CONVERSATION_TARGET_UNCONFIRMED")
+            report("CONVERSATION_TARGET_UNCONFIRMED", "FAULT")
+            return null
         }
-        val returned = nav.returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
-            control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
-            ?: run {
-                if (!active(live)) return cancel("STOPPED")
-                // Retain the private deferred exit and greeting's independent return policy.
-                if (followUps != null) {
-                    report("CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
-                    return ConversationResult(outcome.outcome, outcome.reason,
-                        finished = true, returnReason = "CONVERSATION_RETURN_UNCONFIRMED").also { completed = it }
-                }
-                return outcome
+        try {
+            val page = readRoot(live) { sameChat(it) != null }
+            if (page == null) {
+                entryFailure = retry("CONVERSATION_TARGET_UNCONFIRMED")
+                report("CONVERSATION_TARGET_UNCONFIRMED", "FAULT")
+                return null
             }
-        if (!active(live)) return cancel("STOPPED")
-        if (!nativeActive(returned)) return outcome
-        // Arrival is a distinct normal fact, even when the message outcome was not successful.
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
-                "CONVERSATION_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
-                .copy(attributes = mapOf("business_outcome" to outcome.outcome.name)),
-                occurredAtNanos = System.nanoTime())
-        } }
-        return ConversationResult(outcome.outcome, outcome.reason, returnedToParent = true)
-            .also { completed = it }
+            val window = page.windowId
+            val conversationScope = ConversationScope(MOMO, contact)
+            return object : MessageTarget {
+                override val scope = conversationScope
+                private fun current(page: AccessibilityNodeInfo) = chatSurface(page)?.takeIf {
+                    it.matchesMessageTarget(selected.peerName, window)
+                }
+                override fun parentMatches(page: AccessibilityNodeInfo) = sameChat(page) != null
+                override fun matches(page: AccessibilityNodeInfo) = current(page) != null
+                override fun prove(page: AccessibilityNodeInfo) =
+                    current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
+            }
+        } finally {
+            roots.forEach { it.recycle() }
+            roots.clear()
+        }
     }
 
+    override fun returnToList(live: () -> Boolean): Boolean? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        try {
+            if (!active(live)) return null
+            val returned = returnToParent(live)
+            if (!active(live)) return null
+            if (returned == true) report("CONVERSATION_RETURN_CONFIRMED", "NORMAL")
+            return returned
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            cancel("INTERRUPTED")
+            return false
+        } catch (_: RuntimeException) {
+            report("TRANSACTION_EXECUTION_UNCONFIRMED", "FAULT")
+            return false
+        } finally {
+            roots.forEach { it.recycle() }
+            roots.clear()
+        }
+    }
+
+    private fun returnToParent(live: () -> Boolean): Boolean? {
+        fun awaitingDrain() = back.submitted &&
+            (back.status == null || back.resultNotBeforeMillis < 0L)
+        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+            val page = readRoot({ active(live) }) ?: return null
+            val from = sameChat(page) != null
+            val to = selected.sourceMatches(page)
+            if (from == to) {
+                roots.remove(page)
+                page.recycle()
+                return null
+            }
+            return page to to
+        }
+        if (!active(live) || awaitingDrain()) return null
+        var observed = readSide() ?: return null
+        if (!observed.second && !back.submitted && back.status != GestureStatus.NOT_DISPATCHED) {
+            val page = observed.first
+            val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
+                report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
+                return false
+            }
+            val status = gestureTool.tap(service, { active(live) }, page, control, back) { fresh ->
+                val from = sameChat(fresh) != null
+                val to = selected.sourceMatches(fresh)
+                if (from && !to) PageTree.read(fresh)?.use(::chatBackControl) else null
+            }
+            if (status == GestureStatus.NOT_DISPATCHED) {
+                if (!active(live)) return null
+                report("RETURN_NOT_DISPATCHED", "FAULT")
+                return false
+            }
+            if (!active(live) || awaitingDrain()) return null
+            observed = readSide() ?: return null
+        }
+        if (!active(live) || !nativeActive(observed.first)) return null
+        if (observed.second) {
+            gestureTool.clearActionStep(back)
+            return true
+        }
+        // A drained or rejected request with the original chat still visible cannot
+        // authorize a second tap or claim arrival at the caller's list.
+        report(if (back.status == GestureStatus.NOT_DISPATCHED) "RETURN_NOT_DISPATCHED"
+            else "RETURN_NO_PROGRESS", "FAULT")
+        return false
+    }
+
+    private fun finishEntryFailure(live: () -> Boolean, failure: ConversationResult): ConversationResult {
+        if (!active(live)) return cancel("STOPPED")
+        val returned = returnToList(live)
+        if (!active(live)) return cancel("STOPPED")
+        if (returned == null) return failure
+        return ConversationResult(failure.outcome, failure.reason, returnedToParent = returned,
+            finished = true, returnReason = if (returned) failure.returnReason else "CONVERSATION_RETURN_UNCONFIRMED")
+            .also { entryFailure = it }
+    }
 }

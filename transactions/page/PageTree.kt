@@ -3,18 +3,51 @@ package com.freedom.transactions.page
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
-internal const val MOMO = "com.immomo.momo"
+const val MOMO = "com.immomo.momo"
 
-internal fun Rect.valid() = left < right && top < bottom
+@Suppress("DEPRECATION")
+fun nativeActive(page: AccessibilityNodeInfo): Boolean {
+    if (page.packageName?.toString() != MOMO) return false
+    val window = page.window ?: return false
+    return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
+}
 
-internal val AccessibilityNodeInfo.bounds: Rect
+@Suppress("DEPRECATION")
+fun activeBounds(page: AccessibilityNodeInfo): Rect? {
+    if (page.packageName?.toString() != MOMO) return null
+    val window = page.window ?: return null
+    return try {
+        if (window.id != page.windowId || !window.isActive) null
+        else Rect().also { window.getBoundsInScreen(it) }.takeUnless { it.isEmpty }
+    } finally { window.recycle() }
+}
+
+fun Rect.valid() = left < right && top < bottom
+
+val AccessibilityNodeInfo.bounds: Rect
     get() = Rect().also { getBoundsInScreen(it) }
 
-internal fun AccessibilityNodeInfo.protectedText() =
+// Non-mutating geometry.
+fun Rect.intersection(b: Rect): Rect? =
+    Rect(maxOf(left, b.left), maxOf(top, b.top), minOf(right, b.right), minOf(bottom, b.bottom))
+        .takeIf { it.valid() }
+
+fun Rect.subtract(b: Rect): List<Rect> {
+    val i = intersection(b) ?: return listOf(this)
+    return listOf(Rect(left, top, right, i.top), Rect(left, i.bottom, right, bottom),
+        Rect(left, i.top, i.left, i.bottom), Rect(i.right, i.top, right, i.bottom)).filter { it.valid() }
+}
+
+fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
+fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
+fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
+fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "$MOMO:id/$name"
+
+fun AccessibilityNodeInfo.protectedText() =
     isPassword || isEditable || className?.toString() == "android.widget.EditText" ||
         actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
 
-internal class Entry(
+class Entry(
     val node: AccessibilityNodeInfo,
     val parents: List<AccessibilityNodeInfo>
 ) {
@@ -36,7 +69,7 @@ internal class Entry(
 
 /** Synchronous structural reads of a caller-owned root; no page-wide node collection. */
 @Suppress("DEPRECATION")
-internal class PageTree private constructor(
+class PageTree private constructor(
     val root: AccessibilityNodeInfo,
     val window: Rect
 ) : AutoCloseable {
@@ -49,7 +82,7 @@ internal class PageTree private constructor(
     private fun sameWindow(node: AccessibilityNodeInfo) =
         node.packageName?.toString() == MOMO && node.windowId == root.windowId
 
-    private fun ancestry(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo>? {
+    fun ancestry(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo>? {
         if (!sameWindow(node)) return null
         if (node == root) return emptyList()
         val parents = ArrayList<AccessibilityNodeInfo>()
@@ -77,48 +110,35 @@ internal class PageTree private constructor(
         return entries
     }
 
-    /** Only the explicitly selected container is traversed. A missing required child is unknown. */
-    fun descendants(scope: Entry): List<Entry>? {
-        val entries = ArrayList<Entry>()
-        val stack = ArrayDeque<Pair<Entry, Iterator<Int>>>()
-        fun enter(entry: Entry): Boolean {
-            val node = entry.node
-            if (!sameWindow(node) || entry.parents.any { it == node }) return false
-            if (node.isPassword) return true
-            entries += entry
-            if (!node.protectedText())
-                stack.addLast(entry to (0 until node.childCount).iterator())
-            return true
+    /** Consume only the selected subtree, retaining the caller's unknown-result contract. */
+    fun descendants(scope: Entry): List<Entry>? = try {
+        walk(scope).filterNot { it.node.isPassword }.toList()
+    } catch (_: NodeUnavailable) { null }
+
+    fun walk(scope: Entry): Sequence<Entry> = walkNodes(scope,
+        identity = { it.node },
+        descend = { !it.node.protectedText() && !it.node.isPassword },
+        childCount = { it.node.childCount },
+        child = { parent, index ->
+            val node = parent.node.getChild(index) ?: throw NodeUnavailable()
+            own(node)
+            if (!sameWindow(node) || parent.parents.any { it == node }) throw NodeUnavailable()
+            Entry(node, parent.parents + parent.node)
+        }).map {
+            if (!sameWindow(it.node) || it.parents.any { parent -> parent == it.node }) throw NodeUnavailable()
+            it
         }
-        if (!enter(scope)) return null
-        while (stack.isNotEmpty()) {
-            val (parent, children) = stack.last()
-            if (!children.hasNext()) {
-                stack.removeLast()
-                continue
-            }
-            val child = parent.node.getChild(children.next()) ?: return null
-            own(child)
-            if (!enter(Entry(child, parent.parents + parent.node))) return null
-        }
-        return entries
-    }
 
     fun usable(e: Entry) =
-        e.node.isVisibleToUser && e.node.isEnabled && e.node.bounds.valid() &&
-            window.contains(e.node.bounds) &&
+        e.node.isVisibleToUser && e.node.isEnabled &&
+            e.node.bounds.let { it.valid() && window.contains(it) } &&
             e.parents.none { it.protectedText() } && !e.node.protectedText()
 
     override fun close() { owned.asReversed().forEach { it.recycle() } }
 
     companion object {
         fun read(root: AccessibilityNodeInfo): PageTree? {
-            if (root.packageName?.toString() != MOMO) return null
-            val window = root.window ?: return null
-            val bounds = try {
-                if (!window.isActive || window.id != root.windowId) return null
-                Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() } ?: return null
-            } finally { window.recycle() }
+            val bounds = activeBounds(root) ?: return null
             return PageTree(root, bounds)
         }
     }
@@ -133,6 +153,45 @@ fun selectedMainTab(root: AccessibilityNodeInfo): String? =
         tree.descendants(container)?.singleOrNull {
             it.below(container) && it.id.startsWith("maintab_layout_") &&
                 it.kind == "FrameLayout" && it.node.isSelected && it.node.isVisibleToUser &&
-                it.node.bounds.valid() && tree.window.contains(it.node.bounds)
+                it.node.bounds.let { b -> b.valid() && tree.window.contains(b) }
         }?.id
     }
+
+/** One lazy, non-recursive depth-first traversal. Child references are acquired one at a time. */
+internal class NodeUnavailable : RuntimeException()
+
+fun <T> walkNodes(
+    scope: T,
+    identity: (T) -> AccessibilityNodeInfo,
+    descend: (T) -> Boolean,
+    childCount: (T) -> Int,
+    release: (T) -> Unit = {},
+    proceed: () -> Boolean = { true },
+    failure: () -> RuntimeException = { NodeUnavailable() },
+    child: (T, Int) -> T
+): Sequence<T> = sequence {
+    val stack = ArrayDeque<Pair<T, Iterator<Int>>>()
+    var current = scope
+    var retained = true
+    try {
+        while (proceed()) {
+            if (stack.any { identity(it.first) == identity(current) }) throw failure()
+            yield(current)
+            if (descend(current)) {
+                stack.addLast(current to (0 until childCount(current)).iterator())
+                retained = false
+            } else {
+                retained = false
+                release(current)
+            }
+            while (stack.isNotEmpty() && !stack.last().second.hasNext()) release(stack.removeLast().first)
+            if (stack.isEmpty() || !proceed()) break
+            val (parent, indices) = stack.last()
+            current = child(parent, indices.next())
+            retained = true
+        }
+    } finally {
+        if (retained) release(current)
+        while (stack.isNotEmpty()) release(stack.removeLast().first)
+    }
+}

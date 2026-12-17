@@ -1,43 +1,21 @@
 package com.freedom
 
-import com.freedom.observation.event.RoundOrigin
-import com.freedom.observation.event.parseRoundScope
-
 import android.app.Activity
 import android.app.Application
-import android.graphics.Rect
-import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationResult
-import java.util.concurrent.atomic.AtomicLong
+import com.freedom.observation.event.ObservationRecord
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
-import com.freedom.conversation.api.ConversationData
-import com.freedom.input.api.TextInput
-import com.freedom.input.api.InputStatus
-import com.freedom.transactions.message.MessageTarget
-import com.freedom.transactions.message.MessageTransaction
-import com.freedom.transactions.message.createMessageTransaction
-import com.freedom.transactions.message.MessageRequest
-import com.freedom.transactions.conversation.ConversationEntry
-import com.freedom.transactions.conversation.ConversationTransaction
-import com.freedom.transactions.conversation.createConversationTransaction
-import com.freedom.transactions.dynamic.createDynamicDetailTransaction
-import com.freedom.transactions.dynamic.DynamicDetailTransaction
-import com.freedom.transactions.action.TransactionAction
-import com.freedom.gesture.api.GestureStatus
 import com.freedom.observation.api.Observation
-import com.freedom.observation.event.ObservationCorrelation
-import com.freedom.ui.floating.FloatingWindowService
-import com.freedom.ui.floating.FloatingRunFeedback
-import com.freedom.ui.floating.FloatingFactScope
-import com.freedom.ui.floating.SourceEventNature
-import com.freedom.observation.event.ObservationRecord
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
 import com.freedom.gesture.api.AndroidGestureSystem
 import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationFailureClass
 import java.io.File
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
@@ -51,88 +29,28 @@ class FreedomApplication : Application() {
         }
     }
 
-    internal fun reportFloating(
-        event: String,
-        success: Boolean,
-        reason: String
-    ) {
-        runCatching {
-            observationOwner?.submit(
-                ObservationRecord.fromFloating(event, success, reason)
-            )
-        }
-    }
-
     @Volatile private var gestureHost: GestureApi? = null
 
-    private var nativeService: FreedomAccessibilityService? = null
-    private val sessionGeneration = AtomicLong()
     @Volatile private var running = false
-    private fun reportLifecycle(event: String, generation: Long? = null) {
-        runCatching {
-            observationOwner?.submit(ObservationRecord(
-                ObservationLevel.INFO, "app.lifecycle", event, ObservationResult.SUCCESS,
-                correlation = ObservationCorrelation(runId = generation?.let { "run-$it" }, generation = generation),
-                nonSensitiveContentConfirmed = true
-            ), occurredAtNanos = System.nanoTime())
-        }
+    private fun reportLifecycle(event: String) = runCatching {
+        observationOwner?.submit(ObservationRecord(
+            ObservationLevel.INFO, "app.lifecycle", event, ObservationResult.SUCCESS,
+            nonSensitiveContentConfirmed = true
+        ), occurredAtNanos = System.nanoTime())
     }
 
     internal fun isRunning(): Boolean = running
 
     internal fun start() {
         if (running) return
-        val generation = sessionGeneration.incrementAndGet()
         running = true
-        reportLifecycle("RUN_STARTED", generation)
-        if (floatingFeedback.start(generation)) FloatingWindowService.feedbackChanged()
+        reportLifecycle("RUN_STARTED")
     }
 
     internal fun stop() {
         if (!running) return
         running = false
-        reportLifecycle("RUN_STOPPED", sessionGeneration.get())
-        if (floatingFeedback.stop(sessionGeneration.get())) FloatingWindowService.feedbackChanged()
-    }
-
-    private val floatingFeedback = FloatingRunFeedback()
-
-    internal fun floatingPresentation() =
-        floatingFeedback.presentation(FreedomAccessibilityService.connected != null)
-
-    private fun publishFloating(
-        scope: FloatingFactScope?,
-        component: String,
-        eventType: String,
-        reason: String?,
-        nature: SourceEventNature,
-        normalEvidence: Boolean = false,
-        series: String? = null,
-        boundary: String? = null
-    ) {
-        if (scope != null && floatingFeedback.consume(scope, component, eventType, reason, nature,
-                normalEvidence, series, boundary)) FloatingWindowService.feedbackChanged()
-    }
-
-    internal fun isRunningFromFloating(): Boolean = isRunning()
-
-    private fun transactionUi(
-        generation: Long, component: String, reason: String, nature: String,
-        round: String? = null, transaction: String? = null, action: String? = null
-    ) {
-        publishFloating(FloatingFactScope(generation, round, transaction, action),
-            component, if (nature == "FAULT") "PAGE_ISSUE" else "COMPONENT_FACT",
-            reason, nature.toSourceEventNature())
-    }
-
-    // A single foreground Activity callback consumes the existing platform lifecycle facts.
-    @Volatile internal var onAccessibilityConnectionChanged: (() -> Unit)? = null
-
-    /** The floating user control may stop, but cannot start or acquire business authority. */
-    internal fun stopFromFloating(): Boolean {
-        if (!isRunning()) return false
-        stop()
-        return true
+        reportLifecycle("RUN_STOPPED")
     }
 
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
@@ -143,13 +61,6 @@ class FreedomApplication : Application() {
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         OcrManager.shared(
             this,
-            uiSink = { event ->
-                val scope = parseRoundScope(event.diagnosticScope)?.scope
-                publishFloating(scope?.copy(requestId = event.requestId), "ocr.host", event.code,
-                    event.failureKind?.name, event.nature.toSourceEventNature(),
-                    normalEvidence = event.result in setOf("SUCCESS", "EMPTY", "EMPTY_RESULT") &&
-                        event.code.startsWith("OCR_CLIENT_REQUEST_"))
-            },
             observation = observationOwner
         )
     }
@@ -160,94 +71,8 @@ class FreedomApplication : Application() {
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AiModelSystem.forProcess(
             this,
-            uiSink = { fact ->
-                val origin = parseRoundScope(fact.diagnosticScope)
-                publishFloating(origin?.scope?.copy(actionId = fact.requestDigest),
-                    "ai.generation", if (fact.transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
-                    fact.code, fact.nature.toSourceEventNature(),
-                    normalEvidence = fact.normalProgressEvidence)
-            },
             observation = observationOwner
         )
-    }
-
-    /** Process-owned conversation storage. Observation consumes facts only. */
-    private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        ConversationData.forProcess(this, observationOwner)
-    }
-
-    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        TextInput(
-            onSegmentConfirmed = { scope, requestId, _, _, _ ->
-                val origin = parseRoundScope(scope)
-                runCatching {
-                    publishFloating(origin?.scope?.copy(requestId = requestId),
-                        "input.execution", "INPUT_SEGMENT_CONFIRMED", null, SourceEventNature.NORMAL, normalEvidence = true)
-                }
-            },
-            onResult = { scope, requestId, _, result ->
-                val origin = parseRoundScope(scope)
-                runCatching {
-                    publishFloating(origin?.scope?.copy(requestId = requestId),
-                        "input.execution", "INPUT_RESULT", result.status.name,
-                        result.nature.toSourceEventNature(),
-                        normalEvidence = result.status == InputStatus.COMPLETE)
-                }
-            }, observation = observationOwner)
-    }
-
-    /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
-    private fun messageTransaction(service: FreedomAccessibilityService, generation: Long, gesture: GestureApi, target: MessageTarget,
-                                   business: String, round: String): MessageTransaction =
-        createMessageTransaction(
-            generation, service, gesture, textInput, aiOwner, conversationData, ocrOwner, target,
-            uiSink = { fact ->
-                val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
-                val scope = origin?.scope
-                    ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)
-                publishFloating(scope, "message.transaction", fact.outcome?.name ?: "FRAME_EVIDENCE",
-                    fact.reason, SourceEventNature.NORMAL, normalEvidence = true)
-            },
-            observation = observationOwner,
-            observeAction = { fact -> actionUi(generation, round, fact) },
-            diagnosticRoundScope = "direct/$business/$generation/$round"
-        )
-
-    private fun actionUi(generation: Long, round: String?, fact: TransactionAction.Fact) {
-        publishFloating(FloatingFactScope(generation, round ?: fact.origin, fact.origin, fact.actionId),
-            "transactions.action", fact.eventType, fact.reason,
-            if (fact.faultConfirmed) SourceEventNature.FAULT else SourceEventNature.NORMAL,
-            normalEvidence = fact.eventType == "ACTION_RESULT" && fact.status == GestureStatus.COMPLETED,
-            boundary = "ACTION_ENDED".takeIf { fact.eventType == "ACTION_CHANNEL_RELEASED" })
-    }
-
-    private fun detailTransaction(service: FreedomAccessibilityService, generation: Long, gesture: GestureApi, business: String, round: String,
-        source: (AccessibilityNodeInfo) -> Boolean, locate: (AccessibilityNodeInfo) -> List<Rect>?): DynamicDetailTransaction =
-        createDynamicDetailTransaction(service, gesture, ocrOwner, source, locate,
-            observation = observationOwner, observationOrigin = RoundOrigin(business, generation, round, null),
-            observe = { fact -> transactionUi(generation, "transactions.dynamic", fact.reason, fact.nature,
-                round, fact.transactionId, fact.actionId) },
-            observeAction = { fact -> actionUi(generation, round, fact) },
-            diagnosticRoundScope = "direct/$business/$generation/$round")
-
-    /** Factories bind concrete tools and this actual user session, never a business controller. */
-    private fun conversationTransaction(
-        service: FreedomAccessibilityService, generation: Long, gesture: GestureApi, business: String, round: String,
-        entry: ConversationEntry, request: MessageRequest, privateReply: Boolean = false
-    ): ConversationTransaction {
-        val followUps = if (!privateReply) null else {
-            val config = PrivateReplyConfiguration(this).read() ?: error("PRIVATE_REPLY_CONFIGURATION_UNAVAILABLE")
-            ConversationEntry.FollowUps(conversationData, config.image, config.interception, config.resources.size)
-        }
-        return createConversationTransaction(service, gesture, entry, request,
-            { target -> messageTransaction(service, generation, gesture, target, business, round) }, followUps,
-            createDetail = { source, locate -> detailTransaction(service, generation, gesture, business, round, source, locate) },
-            observation = observationOwner, observationOrigin = RoundOrigin(business, generation, round, null),
-            observe = { fact -> transactionUi(generation, "transactions.conversation", fact.reason,
-                fact.nature, round, fact.transactionId) },
-            observeProfile = { fact -> transactionUi(generation, "transactions.profile", fact.reason,
-                fact.nature, round, fact.transactionId) },
-            observeAction = { fact -> actionUi(generation, round, fact) })
     }
 
     override fun onCreate() {
@@ -257,25 +82,29 @@ class FreedomApplication : Application() {
     }
 
     private fun serviceChanged(service: FreedomAccessibilityService?) {
-        if (nativeService === service) return
         val old = gestureHost
         gestureHost = null
         observationOwner?.bindNativeService(null)
         old?.close()
-        nativeService = service
         observationOwner?.bindNativeService(service)
-        reportLifecycle(if (service == null) "SERVICE_DISCONNECTED" else "SERVICE_CONNECTED",
-            sessionGeneration.get().takeIf { running })
         if (service != null) {
-            val engine = AndroidGestureSystem.create(service)
+            val engine = AndroidGestureSystem.create(service) { result, late ->
+                observationOwner?.submit(ObservationRecord(
+                    if (result.faultConfirmed) ObservationLevel.WARN else ObservationLevel.INFO,
+                    "gesture.execution", if (late) "ACTION_LATE_RESULT" else "ACTION_RESULT",
+                    when (result.status) {
+                        GestureStatus.COMPLETED -> ObservationResult.SUCCESS
+                        GestureStatus.CANCELLED -> ObservationResult.CANCELLED
+                        GestureStatus.UNKNOWN -> ObservationResult.UNKNOWN
+                        else -> ObservationResult.FAILURE
+                    },
+                    reason = result.reason,
+                    correlation = ObservationCorrelation(actionId = result.id),
+                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { result.faultConfirmed },
+                    nonSensitiveContentConfirmed = true
+                ), sourceService = service)
+            }
             gestureHost = engine
         }
-        onAccessibilityConnectionChanged?.invoke()
-        FloatingWindowService.feedbackChanged()
     }
 }
-
-private fun String.toSourceEventNature(): SourceEventNature =
-    if (this == "FAULT") SourceEventNature.FAULT else SourceEventNature.NORMAL
-
-private val RoundOrigin.scope get() = FloatingFactScope(generation, taskId, transactionId)

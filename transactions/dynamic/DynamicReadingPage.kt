@@ -1,6 +1,14 @@
 package com.freedom.transactions.dynamic
 
 import android.graphics.Rect
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.intersection
+import com.freedom.transactions.page.subtract
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.visibleRegion
+import com.freedom.transactions.page.usable
+import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 
@@ -26,7 +34,9 @@ internal data class ReadingSurface(
 )
 
 private fun AccessibilityNodeInfo.control() = usable() && !isEditable && !isPassword
-private fun AccessibilityNodeInfo.safe(w: Rect) = bounds.intersection(w)?.takeIf { it == bounds && control() }
+private fun AccessibilityNodeInfo.safe(w: Rect) = bounds.let { b ->
+    b.takeIf { it.valid() && w.contains(it) && isVisibleToUser && isEnabled && !isEditable && !isPassword }
+}
 private fun area(b: Rect) = (b.right - b.left).toLong() * (b.bottom - b.top)
 private fun safeViewport(bounds: Rect?, exclusions: List<Rect>): Rect? =
     bounds?.let { initial ->

@@ -35,7 +35,7 @@ object AndroidGestureSystem {
 
     /** No autonomous operation; only submit() can initiate a gesture. */
     @Synchronized
-    fun create(service: AccessibilityService): GestureApi {
+    fun create(service: AccessibilityService, observeResult: ((GestureResult, Boolean) -> Unit)? = null): GestureApi {
         check(!bound.containsKey(service)) { "one gesture engine per service lifetime" }
         val settings = GestureDynamicsSettings()
         val curveSettings = CurvedSwipePolicySettings(
@@ -54,7 +54,8 @@ object AndroidGestureSystem {
             },
             platform = AndroidGestureDispatcher(service),
             visualizer = AndroidGestureVisualizer(service),
-            settings = provider
+            settings = provider,
+            observeResult = observeResult
         )
         bound[service] = true
         return object : GestureApi by engine {

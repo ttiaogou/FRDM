@@ -10,17 +10,15 @@ import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.*
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
+import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
-import com.freedom.transactions.navigation.createComponentReturn
 import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ListReadingPlan
 import com.freedom.reading.ReadingPolicy
@@ -44,44 +42,80 @@ internal class DynamicBrowsingBusiness(
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val generation: Long,
     private val observation: Observation?,
-    private val uiSink: ((String, String, String?) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) },
-    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
+        { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) }
 ) {
     @Volatile private var roundIdentity: String? = null
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
-        observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", generation, null, null))
 
     private fun report(reason: String, nature: String = "NORMAL",
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", generation, round,
+            archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", round,
                 reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
-        uiSink?.let { sink -> runCatching { sink(reason, nature, round) } }
     }
 
     private var plan: ListReadingPlan? = null
     private var started = 0L
     private var index = 0
     @Volatile private var ending = false
-    private var exitNavigation: com.freedom.transactions.navigation.ComponentReturn? = null
-    private var selection: ListStep.Selected? = null
-
-    private class Flight(val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
-        var result: DynamicDetailTransaction.Result? = null
-    }
-    private var flight: Flight? = null
+    private val exitStep = ActionStep()
 
     private var pending: ActionStep? = null
 
     fun admissionRejection(page: AccessibilityNodeInfo): String? =
         if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
+
+    /** Dynamic browsing owns feed evidence and decides whether its round has returned. */
+    @Suppress("DEPRECATION")
+    private fun returnToFeed(live: () -> Boolean): AccessibilityNodeInfo? {
+        if (!live()) return null
+        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+            val page = service.rootInActiveWindow ?: return null
+            var retained = false
+            try {
+                if (!nativeActive(page) || !live()) return null
+                val source = DynamicFeed.matches(page)
+                val destination = DynamicFeed.nearbySelected(page)
+                if (source == destination) return null
+                retained = true
+                return page to destination
+            } finally {
+                if (!retained) page.recycle()
+            }
+        }
+        val observation = readSide() ?: return null
+        var next: AccessibilityNodeInfo? = null
+        var returned: AccessibilityNodeInfo? = null
+        try {
+            if (exitStep.submitted || observation.second) {
+                if (observation.second) {
+                    gesture.clearActionStep(exitStep)
+                    returned = observation.first
+                    return returned
+                }
+                if (exitStep.status == null) return null
+                gesture.clearActionStep(exitStep)
+            }
+            val current = observation.first
+            val target = DynamicFeed.nearbyControl(current) ?: return null
+            val status = gesture.tap(service, live, current, target, exitStep) { fresh ->
+                if (!DynamicFeed.nearbySelected(fresh)) DynamicFeed.nearbyControl(fresh) else null
+            }
+            if (status == GestureStatus.NOT_DISPATCHED) return null
+            val arrived = readSide() ?: return null
+            next = arrived.first
+            if (!arrived.second || !live()) return null
+            gesture.clearActionStep(exitStep)
+            returned = next
+            return returned
+        } finally {
+            if (observation.first !== returned) observation.first.recycle()
+            if (next != null && next !== returned && next !== observation.first) next.recycle()
+        }
+    }
 
     private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (plan != null) report(reason, nature, phase = when (reason) {
@@ -90,14 +124,10 @@ internal class DynamicBrowsingBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        flight?.child?.execute { false }
-        flight = null
-        pending?.let(actionConsumer::retire)
+        pending?.let(gesture::retire)
         pending = null
-        exitNavigation?.returnTo({ false }, { false }, { false }) { null }
-        exitNavigation = null
+        gesture.clearActionStep(exitStep)
         plan = null
-        selection = null
         ending = false
     }
 
@@ -122,7 +152,6 @@ internal class DynamicBrowsingBusiness(
                 if (status != GestureStatus.NOT_DISPATCHED) index++
                 pending = null
             }
-            selection = null
             val elapsed = (clock() - started).coerceAtLeast(0L)
             // The root budget includes detail visits. No new reading action starts at expiry.
             if (elapsed >= current.totalMs) {
@@ -145,7 +174,7 @@ internal class DynamicBrowsingBusiness(
                 if (feed.loading) return ListStep.Waiting
                 if (feed.cards.isNotEmpty()) {
                     val card = feed.cards.random(random)
-                    return ListStep.Selected(card, feed.shape).also { selection = it }
+                    return ListStep.Selected(card, feed.shape)
                 }
                 region = feed.scrollRegion?.takeIf { remaining >= LIST_SWIPE_MS }
             } else if (region == null && remaining >= LIST_SWIPE_MS && action.action == ListReadingAction.CLICK) {
@@ -162,7 +191,7 @@ internal class DynamicBrowsingBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = actionConsumer.submit(live, page, request, checkpoint) { fresh ->
+            val result = gesture.submitDirect(service, live, page, request, checkpoint) { fresh ->
                 DynamicFeed.scrollRegion(fresh)
             }
             if (result == GestureStatus.NOT_DISPATCHED) {
@@ -173,21 +202,8 @@ internal class DynamicBrowsingBusiness(
         }
     }
 
-    /** A verified returned visit occupies its scheduled slot, not a successful-read count. */
-    internal fun acceptReturned(live: () -> Boolean, chosen: ListStep.Selected,
-                                result: DynamicDetailTransaction.Result, page: AccessibilityNodeInfo): Boolean {
-        if (selection !== chosen || !live() || !result.returnedToParent ||
-            !DynamicFeed.matches(page)) return false
-        index++
-        selection = null
-        return true
-    }
-
     private fun finish(live: () -> Boolean) {
-        val navigation = exitNavigation ?: createComponentReturn(service, gesture, { roundIdentity }, observeAction,
-            observation, RoundOrigin("dynamic-browsing", generation, null, null)).also { exitNavigation = it }
-        val arrived = navigation.returnTo(live, DynamicFeed::matches,
-            DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
+        val arrived = returnToFeed(live)
         try {
             if (arrived != null && live()) {
                 finishTask("ROUND_COMPLETE")
@@ -203,12 +219,6 @@ internal class DynamicBrowsingBusiness(
             DynamicFeed.otherCategorySelected(page)
     }
 
-    @Suppress("DEPRECATION")
-    private fun nativeActive(page: AccessibilityNodeInfo): Boolean {
-        if (page.packageName?.toString() != "com.immomo.momo") return false
-        val window = page.window ?: return false
-        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
-    }
 
     @Suppress("DEPRECATION")
     private fun execute(live: () -> Boolean) {
@@ -221,23 +231,6 @@ internal class DynamicBrowsingBusiness(
                 if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
                     if (plan != null) finishTask("ROUND_DEFERRED")
                     return
-                }
-                val visiting = flight
-                if (visiting != null) {
-                    if (!nativeActive(entry)) return
-                    val result = visiting.result
-                    if (result == null) {
-                        visiting.result = visiting.child.execute(live) ?: return
-                        // Read the parent from a fresh native root after the child result.
-                        continue
-                    }
-                    if (!result.returnedToParent) {
-                        finishTask("ROUND_DEFERRED")
-                        return
-                    }
-                    if (!acceptReturned(live, visiting.chosen, result, entry)) return
-                    flight = null
-                    continue
                 }
                 if (ending) return finish(live)
                 return when (val next = advance(live, entry)) {
@@ -257,7 +250,25 @@ internal class DynamicBrowsingBusiness(
                         val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
-                        flight = Flight(next, child)
+                        val result = child.execute(live) ?: run {
+                            finishTask("ROUND_DEFERRED")
+                            return
+                        }
+                        if (!result.returnedToParent) {
+                            finishTask("ROUND_DEFERRED")
+                            return
+                        }
+                        val returned = service.rootInActiveWindow ?: run {
+                            finishTask("ROUND_DEFERRED")
+                            return
+                        }
+                        try {
+                            if (!live() || !DynamicFeed.matches(returned)) {
+                                finishTask("ROUND_DEFERRED")
+                                return
+                            }
+                            index++
+                        } finally { returned.recycle() }
                         continue
                     }
                 }

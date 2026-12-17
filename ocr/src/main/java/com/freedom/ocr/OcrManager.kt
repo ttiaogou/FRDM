@@ -1783,14 +1783,13 @@ private fun ocrMessageOrigin(event: OcrDiagnosticEvent): ObservationCorrelation?
     val page = parts[3].toLongOrNull()?.takeIf { it > 0 } ?: return null
     val row = parts[4].toIntOrNull()?.takeIf { it >= 0 } ?: return null
     val origin = parseRoundScope(event.diagnosticScope)
-    return ObservationCorrelation(runId = origin?.correlation?.runId, generation = origin?.generation,
-        taskId = origin?.taskId, transactionId = origin?.transactionId, pageIdentity = "page-$page",
+    return ObservationCorrelation(taskId = origin?.taskId, transactionId = origin?.transactionId, pageIdentity = "page-$page",
         traceId = "message-$connection-$configuration-$page-$row")
 }
 
 private fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> {
     val messageOrigin = ocrMessageOrigin(event)
-    val roundOrigin = parseRoundScope(event.diagnosticScope, messageOrigin?.generation)
+    val roundOrigin = parseRoundScope(event.diagnosticScope)
     return ocrObservationRecords(event, roundOrigin, messageOrigin)
 }
 
