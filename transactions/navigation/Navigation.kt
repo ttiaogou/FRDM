@@ -15,7 +15,7 @@ import com.freedom.transactions.action.TransactionAction
 /** Owns only actual page transitions and return results.
  * The caller supplies its own local page rules. No generic page supply or version gate. */
 @Suppress("DEPRECATION")
-internal class Navigation(
+class Navigation(
     private val service: AccessibilityService,
     private val actionConsumer: TransactionAction,
     private val observation: Observation? = null,
@@ -81,7 +81,7 @@ internal class Navigation(
 
     /** Return only a confirmed actual destination. The borrowed existing root is
      * never retained; a newly acquired successful return root belongs to the caller. */
-    internal fun returnToComponent(
+    fun returnToComponent(
         current: () -> Boolean,
         step: ActionStep,
         side: (AccessibilityNodeInfo) -> Boolean?,
@@ -127,50 +127,5 @@ internal class Navigation(
             returned = arrived
             return arrived
         } finally { owned.forEach { if (it !== returned) it.recycle() } }
-    }
-}
-
-/** Public component-based return. The actual caller owns its target and lifetime. */
-interface ComponentReturn {
-    fun returnTo(
-        current: () -> Boolean,
-        sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-        destination: (AccessibilityNodeInfo) -> Boolean,
-        existing: AccessibilityNodeInfo? = null,
-        control: (AccessibilityNodeInfo) -> Rect?
-    ): AccessibilityNodeInfo?
-}
-
-fun createComponentReturn(service: AccessibilityService, gesture: GestureApi,
-                          origin: () -> String? = { null },
-                          observation: Observation? = null,
-                          observationOrigin: RoundOrigin? = null): ComponentReturn =
-    ComponentReturnImpl(service, gesture, origin, observation, observationOrigin)
-
-internal class ComponentReturnImpl(service: AccessibilityService, gesture: GestureApi,
-                                   origin: () -> String? = { null },
-                                   observation: Observation? = null,
-                                   observationOrigin: RoundOrigin? = null) : ComponentReturn {
-    private val actionConsumer = TransactionAction(service, gesture, origin = origin,
-        observation = observation, observationOrigin = observationOrigin)
-    private val navigation = Navigation(service, actionConsumer, observation = observation, observationOrigin = {
-        val id = origin()
-        observationOrigin?.copy(taskId = observationOrigin.taskId ?: id, transactionId = id)
-    })
-    private val step = ActionStep()
-
-    @Suppress("DEPRECATION")
-    override fun returnTo(
-        current: () -> Boolean,
-        sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-        destination: (AccessibilityNodeInfo) -> Boolean,
-        existing: AccessibilityNodeInfo?,
-        control: (AccessibilityNodeInfo) -> Rect?
-    ): AccessibilityNodeInfo? {
-        if (!current() || Thread.currentThread().isInterrupted) {
-            actionConsumer.retire(step)
-            return null
-        }
-        return navigation.returnToComponent(current, step, sourceMatches, destination, existing, control)
     }
 }

@@ -21,7 +21,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
-import com.freedom.transactions.navigation.createComponentReturn
+import com.freedom.transactions.navigation.Navigation
 import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ListReadingPlan
 import com.freedom.reading.ReadingPolicy
@@ -67,7 +67,9 @@ internal class DynamicBrowsingBusiness(
     private var started = 0L
     private var index = 0
     @Volatile private var ending = false
-    private var exitNavigation: com.freedom.transactions.navigation.ComponentReturn? = null
+    private var exitNavigation: Navigation = Navigation(service, actionConsumer, observation,
+        { RoundOrigin("dynamic-browsing", roundIdentity, null) })
+    private val exitStep = ActionStep()
     private var selection: ListStep.Selected? = null
 
     private class Flight(val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
@@ -91,8 +93,7 @@ internal class DynamicBrowsingBusiness(
         flight = null
         pending?.let(actionConsumer::retire)
         pending = null
-        exitNavigation?.returnTo({ false }, { false }, { false }) { null }
-        exitNavigation = null
+        actionConsumer.clearReturnCheckpoint(exitStep)
         plan = null
         selection = null
         ending = false
@@ -181,9 +182,7 @@ internal class DynamicBrowsingBusiness(
     }
 
     private fun finish(live: () -> Boolean) {
-        val navigation = exitNavigation ?: createComponentReturn(service, gesture, { roundIdentity },
-            observation, RoundOrigin("dynamic-browsing", null, null)).also { exitNavigation = it }
-        val arrived = navigation.returnTo(live, DynamicFeed::matches,
+        val arrived = exitNavigation.returnToComponent(live, exitStep, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {
             if (arrived != null && live()) {
