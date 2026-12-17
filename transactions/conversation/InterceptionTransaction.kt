@@ -6,10 +6,8 @@ import com.freedom.observation.event.*
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.*
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.*
 
 /** One chat's interception setting; its direct caller selects the target. */
@@ -21,7 +19,6 @@ internal class InterceptionTransaction(
     private val observationOrigin: RoundOrigin? = null
 ) : PrivateFollowUpTransaction {
     private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observation = observation, observationOrigin = observationOrigin)
     @Volatile private var step = ActionStep()
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
@@ -49,7 +46,7 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    /** Interception owns its page evidence and return decision; TransactionAction only dispatches. */
+    /** Interception owns its page evidence and return decision; GestureApi only dispatches. */
     private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
         readRoot(current, accept)
 
@@ -97,24 +94,24 @@ internal class InterceptionTransaction(
             if (prepared != null) observation = readSide() ?: return null
             if (observation.second) {
                 if (!active(current)) return null
-                actionConsumer.clearReturnCheckpoint(step)
+                gestureTool.clearActionStep(step)
                 return observation.first
             }
             if (step.submitted && step.status == null) return null
-            actionConsumer.clearReturnCheckpoint(step)
+            gestureTool.clearActionStep(step)
         }
         val page = observation.first
         val target = control(page) ?: return null
-        if (actionConsumer.tap(current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
+        if (gestureTool.tap(service, current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
         val arrived = confirmed(current) { side(it) == true } ?: return null
         if (!active(current)) return null
-        actionConsumer.clearReturnCheckpoint(step)
+        gestureTool.clearActionStep(step)
         return arrived
     }
 
     private fun nextAction() {
-        actionConsumer.retire(step)
+        gestureTool.retire(step)
         step = ActionStep()
         releaseRoots()
     }
@@ -128,7 +125,7 @@ internal class InterceptionTransaction(
         val page = readRoot({ active(live) }) ?: return null
         if (arrived(page)) return null
         val target = locate(page) ?: return null
-        if (actionConsumer.tap({ active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
+        if (gestureTool.tap(service, { active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
         return settledTransition({ active(live) }, source, arrived).owned()
     }
@@ -151,7 +148,7 @@ internal class InterceptionTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
-        actionConsumer.retire(step)
+        gestureTool.retire(step)
         reportTerminal(actual)
         return actual
     }
@@ -175,7 +172,13 @@ internal class InterceptionTransaction(
     private fun finishUnavailable(live: () -> Boolean, reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
         val page = confirmed({ active(live) }, accept = parentMatches).owned()
-        return handBack(live, page, PrivateFollowUpResult(status, page != null, reason))
+        // A completed physical return with no confirmed parent is a concrete local
+        // failure, not merely an unavailable sample. Preserve the terminal fault
+        // record while leaving transient reads as UNKNOWN.
+        val terminalStatus = if (status == PrivateFollowUpResult.Status.UNKNOWN &&
+            step.status == GestureStatus.COMPLETED && reason.contains("UNCONFIRMED"))
+            PrivateFollowUpResult.Status.FAILED else status
+        return handBack(live, page, PrivateFollowUpResult(terminalStatus, page != null, reason))
     }
 
     override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
@@ -225,7 +228,7 @@ internal class InterceptionTransaction(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             val result = PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-            actionConsumer.retire(step)
+            gestureTool.retire(step)
             reportTerminal(result)
             return result
         } finally {

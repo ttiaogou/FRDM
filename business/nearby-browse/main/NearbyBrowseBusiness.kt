@@ -5,9 +5,8 @@ import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.RoundOrigin
 import com.freedom.observation.event.ObservationCyclePhase
 
-import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.*
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
@@ -35,8 +34,6 @@ internal class NearbyBrowseBusiness(
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     @Volatile private var roundIdentity: String? = null
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, factClock = factClock,
-        observation = observation, observationOrigin = RoundOrigin("nearby-browse", null, null))
 
     private fun active(live: () -> Boolean) =
         live() && roundIdentity != null
@@ -84,7 +81,7 @@ internal class NearbyBrowseBusiness(
         roundIdentity = null
         visit?.child?.execute { false }
         visit = null
-        listOfNotNull(endingAction, closing, swipe).forEach { actionConsumer.retire(it.action) }
+        listOfNotNull(endingAction, closing, swipe).forEach { gesture.retire(it.action) }
         endingAction = null
         closing = null
         swipe = null
@@ -232,7 +229,7 @@ internal class NearbyBrowseBusiness(
                 closing = checkpoint
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                     GestureExecutionContext(coordinates), "nearby-ad-close")
-                actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
+                gesture.submitDirect(service, { active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
                 return
             }
 
@@ -261,7 +258,7 @@ internal class NearbyBrowseBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "nearby-list-scroll"
             )
-            val submitted = actionConsumer.submit({ active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.scrollRegion(fresh) }
+            val submitted = gesture.submitDirect(service, { active(live) }, page, request, checkpoint.action) { fresh -> NearbyPage.scrollRegion(fresh) }
             if (submitted == GestureStatus.NOT_DISPATCHED) {
                 preferProfile = true
                 swipe = null
@@ -306,7 +303,7 @@ internal class NearbyBrowseBusiness(
         endingAction = checkpoint
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        val status = actionConsumer.submit({ active(live) }, page, request, checkpoint.action, locateTarget = NearbyPage::dynamicControl)
+        val status = gesture.submitDirect(service, { active(live) }, page, request, checkpoint.action, locateTarget = NearbyPage::dynamicControl)
         if (status == GestureStatus.NOT_DISPATCHED) endingAction = null
         return
     }

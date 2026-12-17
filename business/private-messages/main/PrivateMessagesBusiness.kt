@@ -20,10 +20,8 @@ import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.*
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.conversation.ConversationResult
@@ -261,8 +259,6 @@ internal class PrivateMessagesBusiness(
     private val observation: Observation?
 ) {
     private val id = "private-messages"
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity },
-        observation = observation, observationOrigin = RoundOrigin("private-messages", null, null))
     @Volatile private var roundIdentity: String? = null
     @Volatile private var completed: CompletedInbox? = null
 
@@ -402,7 +398,7 @@ internal class PrivateMessagesBusiness(
         roundIdentity = null
         flight?.child?.execute { false }
         flight = null
-        pending?.let { actionConsumer.retire(it.action) }
+        pending?.let { gesture.retire(it.action) }
         pending = null
         traversal = Traversal()
     }
@@ -430,7 +426,7 @@ internal class PrivateMessagesBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), next.direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
-        val status = actionConsumer.submit({ active(live) }, page, request, p.action) { fresh ->
+        val status = gesture.submitDirect(service, { active(live) }, page, request, p.action) { fresh ->
             list(fresh)?.let { scrollDecision(it, next.direction) as? Decision.Scroll }?.bounds
         }
         if (status == GestureStatus.NOT_DISPATCHED) pending = null

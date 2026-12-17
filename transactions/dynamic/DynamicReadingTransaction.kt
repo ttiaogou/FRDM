@@ -27,17 +27,15 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.HorizontalPagingDirection
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.*
 import com.freedom.reading.ContentRichness
 import com.freedom.reading.ImageDirection
 import com.freedom.reading.Richness
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import com.freedom.reading.TimedSwipe
-import com.freedom.transactions.action.ActionStep
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.screenshot.captureNative
-import com.freedom.transactions.action.TransactionAction
 import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.CancellationException
@@ -92,7 +90,6 @@ internal class DynamicReadingTransaction(
         val action = ActionStep()
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     @Volatile private var entered: ReadingKind? = null
@@ -117,7 +114,7 @@ internal class DynamicReadingTransaction(
     private fun retirePending() {
         val previous = pending ?: return
         pending = null
-        actionConsumer.retire(previous.action)
+        gestureTool.retire(previous.action)
     }
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
@@ -170,19 +167,25 @@ internal class DynamicReadingTransaction(
             if (prepared != null) observation = readSide() ?: return null
             if (observation.second) {
                 if (!active(live)) return null
-                actionConsumer.clearReturnCheckpoint(step)
+                gestureTool.clearActionStep(step)
                 return observation.first
             }
             if (step.submitted && step.status == null) return null
-            actionConsumer.clearReturnCheckpoint(step)
+            gestureTool.clearActionStep(step)
         }
         val page = observation.first
         val target = control(page) ?: return null
-        if (actionConsumer.tap(live, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
-            GestureStatus.NOT_DISPATCHED) return null
-        val arrived = confirmed(live) { side(it) == true } ?: return null
+        val status = gestureTool.tap(service, live, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null }
+        if (status == GestureStatus.NOT_DISPATCHED) {
+            report("DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
+            return null
+        }
+        val arrived = confirmed(live) { side(it) == true } ?: run {
+            if (status == GestureStatus.COMPLETED) report("DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
+            return null
+        }
         if (!active(live)) return null
-        actionConsumer.clearReturnCheckpoint(step)
+        gestureTool.clearActionStep(step)
         return arrived
     }
 
@@ -204,7 +207,7 @@ internal class DynamicReadingTransaction(
             completed = null
             if (!active(live)) {
                 retirePending()
-                actionConsumer.retire(back)
+                gestureTool.retire(back)
                 retireAuxiliary()
                 observation?.let { archive -> runCatching {
                     archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
@@ -230,7 +233,7 @@ internal class DynamicReadingTransaction(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             retirePending()
-            actionConsumer.retire(back)
+            gestureTool.retire(back)
             retireAuxiliary()
             observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
@@ -240,7 +243,7 @@ internal class DynamicReadingTransaction(
                 .also { completed = it }
         } finally {
             retirePending()
-            actionConsumer.retire(back)
+            gestureTool.retire(back)
             retireAuxiliary()
             roots.forEach { it.recycle() }
             roots.clear()
@@ -641,7 +644,7 @@ internal class DynamicReadingTransaction(
         val entryRegion = (intent as? GestureIntent.Tap)?.targetBounds?.let {
             Rect(it.left, it.top, it.right, it.bottom)
         }
-        val submitted = actionConsumer.submit({ active(live) }, page, request, step.action) { fresh ->
+        val submitted = gestureTool.submitDirect(service, { active(live) }, page, request, step.action) { fresh ->
             if (kind == Kind.ENTRY) {
                 if (sourceMatches(fresh)) locateRegions(fresh)?.singleOrNull { it == entryRegion } else null
             } else {

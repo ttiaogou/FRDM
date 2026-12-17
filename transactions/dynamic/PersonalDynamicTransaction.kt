@@ -17,14 +17,12 @@ import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.*
 import com.freedom.reading.ListReadingAction
 import com.freedom.reading.ListReadingPlan
 import com.freedom.reading.ReadingPolicy
 import com.freedom.transactions.profile.ProfileVisitTransaction
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.ProfileSurface
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
@@ -134,7 +132,6 @@ internal class PersonalDynamicTransaction(
 ) {
     private val id = "personal-dynamic-" + UUID.randomUUID()
     private var completed: ProfileVisitTransaction.VisitResult? = null
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
     private val entry = ActionStep()
     private val back = ActionStep()
     private val time = ListActiveTime()
@@ -197,18 +194,24 @@ internal class PersonalDynamicTransaction(
         }
         if (step.submitted || state) {
             if (state) {
-                actionConsumer.clearReturnCheckpoint(step)
+                gestureTool.clearActionStep(step)
                 return page
             }
             if (step.submitted && step.status == null) return null
-            actionConsumer.clearReturnCheckpoint(step)
+            gestureTool.clearActionStep(step)
         }
         val target = control(page) ?: return null
-        if (actionConsumer.tap(live, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
-            GestureStatus.NOT_DISPATCHED) return null
-        val arrived = confirmed(live) { side(it) == true } ?: return null
+        val status = gestureTool.tap(service, live, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null }
+        if (status == GestureStatus.NOT_DISPATCHED) {
+            report("PERSONAL_DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
+            return null
+        }
+        val arrived = confirmed(live) { side(it) == true } ?: run {
+            if (status == GestureStatus.COMPLETED) report("PERSONAL_DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
+            return null
+        }
         if (!active(live)) return null
-        actionConsumer.clearReturnCheckpoint(step)
+        gestureTool.clearActionStep(step)
         return arrived
     }
 
@@ -263,18 +266,18 @@ internal class PersonalDynamicTransaction(
             Thread.currentThread().interrupt()
             return cancel()
         } finally {
-            actionConsumer.retire(entry)
-            actionConsumer.retire(back)
-            scroll?.let(actionConsumer::retire)
+            gestureTool.retire(entry)
+            gestureTool.retire(back)
+            scroll?.let(gestureTool::retire)
             roots.forEach { it.recycle() }
             roots.clear()
         }
     }
 
     private fun cancel(): ProfileVisitTransaction.VisitResult {
-        actionConsumer.retire(entry)
-        actionConsumer.retire(back)
-        scroll?.let(actionConsumer::retire)
+        gestureTool.retire(entry)
+        gestureTool.retire(back)
+        scroll?.let(gestureTool::retire)
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                 "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
@@ -305,14 +308,14 @@ internal class PersonalDynamicTransaction(
                     finish(live, confirmedParent)
                     return null
                 }
-                val status = actionConsumer.tap({ active(live) }, page, tab.bounds, entry) { fresh ->
+                val status = gestureTool.tap(service, { active(live) }, page, tab.bounds, entry) { fresh ->
                     parentSurface(fresh)?.use(::personalDynamicTab)
                         ?.takeUnless { it.selected }?.bounds
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return null
             }
             val arrived = settledTransition({ active(live) }, ::parentMatches, ::sourceMatches).owned() ?: return null
-            actionConsumer.retire(entry)
+            gestureTool.retire(entry)
             if (parentMatches(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
@@ -359,7 +362,7 @@ internal class PersonalDynamicTransaction(
                 // A fresh current page is required after the already reserved physical action.
                 if (it.status == null && it.submitted) return null
                 if (it.status != GestureStatus.NOT_DISPATCHED) index++
-                actionConsumer.retire(it)
+                gestureTool.retire(it)
                 scroll = null
             }
             val current = checkNotNull(plan)
@@ -406,14 +409,14 @@ internal class PersonalDynamicTransaction(
                 return null
             }
             val step = ActionStep()
-            val status = actionConsumer.swipeUp({ active(live) }, page, region, step, "personal-dynamic-list-scroll") { fresh ->
+            val status = gestureTool.swipeUp(service, { active(live) }, page, region, step, "personal-dynamic-list-scroll") { fresh ->
                 feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
             }
             if (status != GestureStatus.NOT_DISPATCHED) {
                 scroll = step
                 return if (step.status != null) 0L else null
             }
-            actionConsumer.retire(step)
+            gestureTool.retire(step)
         } finally { surface?.close() }
         return null
     }

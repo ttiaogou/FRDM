@@ -15,17 +15,14 @@ import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.*
 import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
 import com.freedom.message.api.*
 import com.freedom.ocr.OcrRecognition
 import java.security.MessageDigest
 import java.util.UUID
-import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.screenshot.captureNative
-import com.freedom.transactions.action.TransactionAction
 import kotlin.random.Random
 
 /** The authorized target supplies conversation-level arrival evidence only.
@@ -368,9 +365,6 @@ internal class MessageTransactionImpl(
     private val scope = target.scope
 
 
-
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { messageHash(id) },
-        observation = observation, observationOrigin = parseRoundScope(diagnosticScope))
 
     // Keep the computed outcome while the caller supplies valid parent-page evidence; never send again.
     @Volatile private var completed: MessageResult? = null
@@ -1004,7 +998,7 @@ internal class MessageTransactionImpl(
                     }
                     val step = ActionStep()
                     val gesture = try {
-                        actionConsumer.submit({ active(live) }, ready.page, intent, step,
+                        gestureTool.submitDirect(service, { active(live) }, ready.page, intent, step,
                             verifyDraft = { fresh -> MomoComposer.resolve(fresh)?.use {
                                 input.matches(it.editor, text) { !targetCurrent(live, fresh.windowId) }
                             } == true }
@@ -1022,7 +1016,7 @@ internal class MessageTransactionImpl(
                         }
                     } finally {
                         // The durable ticket and independent readback own subsequent send recovery.
-                        actionConsumer.retire(step)
+                        gestureTool.retire(step)
                     }
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
                         data.confirmNotDispatched(ticket)

@@ -7,11 +7,9 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import android.os.Looper
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.*
 import com.freedom.transactions.page.*
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
@@ -328,7 +326,6 @@ internal class ProfileTransaction(
     private var completed: ProfileResult? = null
 
 
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
@@ -391,11 +388,11 @@ internal class ProfileTransaction(
         if (step.submitted || observation.second) {
             if (observation.second) {
                 if (!active(current)) return null
-                actionConsumer.clearReturnCheckpoint(step)
+                gestureTool.clearActionStep(step)
                 return observation.first
             }
             if (step.submitted && step.status == null) return null
-            if (actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED)
+            if (gestureTool.clearActionStep(step) == GestureStatus.COMPLETED)
                 report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
         }
         val page = observation.first
@@ -403,11 +400,11 @@ internal class ProfileTransaction(
             report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return null
         }
-        if (actionConsumer.tap(current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
+        if (gestureTool.tap(service, current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
         val arrived = confirmed(current) { side(it) == true } ?: return null
         if (!active(current)) return null
-        actionConsumer.clearReturnCheckpoint(step)
+        gestureTool.clearActionStep(step)
         return arrived
     }
 
@@ -429,9 +426,9 @@ internal class ProfileTransaction(
 
     private fun cancel(): ProfileResult {
         dynamic?.execute { false }
-        actionConsumer.retire(entry)
-        actionConsumer.retire(scroll)
-        actionConsumer.retire(back)
+        gestureTool.retire(entry)
+        gestureTool.retire(scroll)
+        gestureTool.retire(back)
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                 "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
@@ -453,7 +450,7 @@ internal class ProfileTransaction(
                         report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
-                        val status = actionConsumer.tap({ active(live) }, source, target, entry) { fresh ->
+                        val status = gestureTool.tap(service, { active(live) }, source, target, entry) { fresh ->
                             if (origin(fresh)) avatar(fresh) else null
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
@@ -465,7 +462,7 @@ internal class ProfileTransaction(
                     val current = settledTransition({ active(live) }, origin) {
                         (profileWindow == null || it.windowId == profileWindow) && profileSurface(it)?.use { true } == true
                     }.owned() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    actionConsumer.retire(entry)
+                    gestureTool.retire(entry)
                     if (origin(current)) {
                         if (entry.status == GestureStatus.COMPLETED)
                             report("PROFILE_ENTRY_NO_PROGRESS", "FAULT")
@@ -486,7 +483,7 @@ internal class ProfileTransaction(
                             if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "FAULT")
                             else {
                                 val currentWindow = current.windowId
-                                val status = actionConsumer.swipeUp({ active(live) }, current, viewport, scroll) { fresh ->
+                                val status = gestureTool.swipeUp(service, { active(live) }, current, viewport, scroll) { fresh ->
                                     if (fresh.windowId != currentWindow || origin(fresh)) null
                                     else profileSurface(fresh)?.use {
                                         val identity = profileId(it) ?: return@use null
@@ -501,7 +498,7 @@ internal class ProfileTransaction(
                                     ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                             }
                         }
-                        actionConsumer.retire(scroll)
+                        gestureTool.retire(scroll)
                         readout = when {
                             found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
                                 ProfileResult(ProfileOutcome.CONFLICT)

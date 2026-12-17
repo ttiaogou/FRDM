@@ -9,13 +9,11 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationDataException
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.*
 import com.freedom.message.api.MessageParser
 import com.freedom.transactions.message.ImageSendEvidence
-import com.freedom.transactions.action.ActionStep
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.screenshot.captureNative
-import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.*
 import java.util.UUID
 
@@ -31,7 +29,6 @@ internal class ImageSendTransaction(
     private val observationOrigin: RoundOrigin? = null
 ) : PrivateFollowUpTransaction {
     private val id = UUID.randomUUID().toString()
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { "image-send-$id" }, observation = observation, observationOrigin = observationOrigin)
     @Volatile private var step = ActionStep()
     private var sendAttempt: ActionStep? = null
     private var baseline: ImageSendEvidence.Baseline? = restoredCheckpoint?.let(ImageSendEvidence::restore)
@@ -67,7 +64,7 @@ internal class ImageSendTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    /** Image sending owns page confirmation and return semantics; actionConsumer only dispatches. */
+    /** Image sending owns page confirmation and return semantics; GestureApi only dispatches. */
     private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
         readRoot(current, accept)
 
@@ -90,7 +87,7 @@ internal class ImageSendTransaction(
         (originalWindow == null || page.windowId == originalWindow) && parentMatches(page)
 
     private fun nextAction() {
-        if (step !== sendAttempt) actionConsumer.retire(step)
+        if (step !== sendAttempt) gestureTool.retire(step)
         step = ActionStep()
         releaseRoots()
     }
@@ -147,8 +144,8 @@ internal class ImageSendTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
-        actionConsumer.retire(step)
-        sendAttempt?.let(actionConsumer::retire)
+        gestureTool.retire(step)
+        sendAttempt?.let(gestureTool::retire)
         reportTerminal(actual)
         return actual
     }
@@ -188,7 +185,7 @@ internal class ImageSendTransaction(
         val page = readRoot({ active(live) }) ?: return null
         if (arrived(page)) return null
         val target = locate(page) ?: return null
-        if (actionConsumer.tap({ active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
+        if (gestureTool.tap(service, { active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
         return settledTransition({ active(live) }, source, arrived).owned()
     }
@@ -263,7 +260,7 @@ internal class ImageSendTransaction(
                         val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
                             .also { checkpoint = it }
                         if (!reserveImage(saved)) return finishUnavailable(live, "IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
-                        if (actionConsumer.tap({ active(live) }, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) {
+                        if (gestureTool.tap(service, { active(live) }, page, target, step, locate) == GestureStatus.NOT_DISPATCHED) {
                             if (!releaseKnownNonDispatch()) return finishUnavailable(live, "IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
                             return finishUnavailable(live, "SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
                         }
@@ -284,7 +281,7 @@ internal class ImageSendTransaction(
                 if (restoredCheckpoint == null && attempt == null) return finishUnavailable(live, "SEND_DISPATCH_UNCONFIRMED")
                 if (attempt != null && !attempt.submitted && attempt.status == GestureStatus.NOT_DISPATCHED) {
                     if (!releaseKnownNonDispatch()) return finishUnavailable(live, "IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
-                    actionConsumer.retire(attempt)
+                    gestureTool.retire(attempt)
                     sendAttempt = null
                     nextAction()
                     return finishUnavailable(live, "SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
@@ -322,7 +319,7 @@ internal class ImageSendTransaction(
                 if (proof(retryPage)?.status == ImageSendEvidence.Status.SUCCESS) break
                 val target = locate(retryPage) ?: return handBackUnknown(live, retryPage,
                     if (ImageSendEvidence.offline(retryPage)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
-                if (actionConsumer.tap({ active(live) }, retryPage, target, step, locate) == GestureStatus.NOT_DISPATCHED)
+                if (gestureTool.tap(service, { active(live) }, retryPage, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                     return finishUnavailable(live, "RETRY_NOT_DISPATCHED")
                 val settled = settledTransition({ active(live) }, ::original) {
                     ImageSendEvidence.retryConfirm(it) != null
@@ -339,7 +336,7 @@ internal class ImageSendTransaction(
                     if (!step.submitted) {
                         val page = readRoot({ active(live) }) { locate(it) != null } ?: return finishUnavailable(live, "RETRY_CONFIRM_UNCONFIRMED")
                         val target = locate(page) ?: return finishUnavailable(live, "RETRY_CONFIRM_UNCONFIRMED")
-                        if (actionConsumer.tap({ active(live) }, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
+                        if (gestureTool.tap(service, { active(live) }, page, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                             return finishUnavailable(live, "RETRY_CONFIRM_NOT_DISPATCHED")
                     }
                     // An unchanged modal is not permission to repeat confirmation.

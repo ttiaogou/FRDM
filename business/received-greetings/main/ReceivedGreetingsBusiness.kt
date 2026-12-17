@@ -14,13 +14,11 @@ import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
-import com.freedom.gesture.api.GestureStatus
+import com.freedom.gesture.api.*
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
-import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.conversation.ConversationResult
@@ -154,8 +152,6 @@ internal class ReceivedGreetingsBusiness(
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val id = "received-greetings"
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, factClock = factClock,
-        observation = observation, observationOrigin = RoundOrigin("received-greetings", null, null))
     @Volatile private var roundIdentity: String? = null
     private var round: GreetingRound? = null
     private val returnStep = ActionStep()
@@ -229,10 +225,10 @@ internal class ReceivedGreetingsBusiness(
         roundIdentity = null
         flight?.child?.execute { false }
         flight = null
-        scroll?.let { actionConsumer.retire(it.action) }
+        scroll?.let { gesture.retire(it.action) }
         scroll = null
         // Cancel only this navigation's local request. Durable checkpoint is retained.
-        actionConsumer.clearReturnCheckpoint(returnStep)
+        gesture.clearActionStep(returnStep)
         round = null
         ending = null
     }
@@ -276,20 +272,20 @@ internal class ReceivedGreetingsBusiness(
         var observation = readSide() ?: return null
         if (returnStep.submitted || observation.second) {
             if (observation.second) {
-                actionConsumer.clearReturnCheckpoint(returnStep)
+                gesture.clearActionStep(returnStep)
                 return observation.first
             }
             if (returnStep.status == null) return null
-            actionConsumer.clearReturnCheckpoint(returnStep)
+            gesture.clearActionStep(returnStep)
         }
         val target = GreetingList.backControl(observation.first) ?: return null
-        if (actionConsumer.tap(live, observation.first, target, returnStep) { fresh ->
+        if (gesture.tap(service, live, observation.first, target, returnStep) { fresh ->
                 val destination = messageInboxWorkspace(fresh, requireRows = false) { _, _ -> true } == true && GreetingList.excludes(fresh)
                 if (!destination) GreetingList.backControl(fresh) else null
             } == GestureStatus.NOT_DISPATCHED) return null
         val arrived = readSide() ?: return null
         if (!arrived.second || !active(live)) { arrived.first.recycle(); return null }
-        actionConsumer.clearReturnCheckpoint(returnStep)
+        gesture.clearActionStep(returnStep)
         return arrived.first
     }
 
@@ -350,7 +346,7 @@ internal class ReceivedGreetingsBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        val status = actionConsumer.submit({ active(live) }, page, request, pending.action) { fresh ->
+        val status = gesture.submitDirect(service, { active(live) }, page, request, pending.action) { fresh ->
             GreetingList.read(fresh)?.let(::scrollTarget)
         }
         if (status == GestureStatus.NOT_DISPATCHED) scroll = null

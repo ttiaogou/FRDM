@@ -10,10 +10,8 @@ import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.*
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
@@ -50,8 +48,6 @@ internal class DynamicBrowsingBusiness(
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     @Volatile private var roundIdentity: String? = null
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, factClock = factClock,
-        observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", null, null))
 
     private fun report(reason: String, nature: String = "NORMAL",
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
@@ -93,19 +89,19 @@ internal class DynamicBrowsingBusiness(
         var observation = readSide() ?: return null
         if (exitStep.submitted || observation.second) {
             if (observation.second) {
-                actionConsumer.clearReturnCheckpoint(exitStep)
+                gesture.clearActionStep(exitStep)
                 return observation.first
             }
             if (exitStep.status == null) return null
-            actionConsumer.clearReturnCheckpoint(exitStep)
+            gesture.clearActionStep(exitStep)
         }
         val target = DynamicFeed.nearbyControl(observation.first) ?: return null
-        if (actionConsumer.tap(live, observation.first, target, exitStep) { fresh ->
+        if (gesture.tap(service, live, observation.first, target, exitStep) { fresh ->
                 if (!DynamicFeed.nearbySelected(fresh)) DynamicFeed.nearbyControl(fresh) else null
             } == GestureStatus.NOT_DISPATCHED) return null
         val arrived = readSide() ?: return null
         if (!arrived.second || !live()) { arrived.first.recycle(); return null }
-        actionConsumer.clearReturnCheckpoint(exitStep)
+        gesture.clearActionStep(exitStep)
         return arrived.first
     }
 
@@ -118,9 +114,9 @@ internal class DynamicBrowsingBusiness(
         roundIdentity = null
         flight?.child?.execute { false }
         flight = null
-        pending?.let(actionConsumer::retire)
+        pending?.let(gesture::retire)
         pending = null
-        actionConsumer.clearReturnCheckpoint(exitStep)
+        gesture.clearActionStep(exitStep)
         plan = null
         selection = null
         ending = false
@@ -187,7 +183,7 @@ internal class DynamicBrowsingBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = actionConsumer.submit(live, page, request, checkpoint) { fresh ->
+            val result = gesture.submitDirect(service, live, page, request, checkpoint) { fresh ->
                 DynamicFeed.scrollRegion(fresh)
             }
             if (result == GestureStatus.NOT_DISPATCHED) {

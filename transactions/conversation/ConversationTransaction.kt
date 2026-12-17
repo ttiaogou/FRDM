@@ -10,13 +10,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationScope
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.PrivateReplyFollowUps
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.*
 import com.freedom.message.api.*
 import com.freedom.transactions.message.*
 import com.freedom.transactions.page.*
-import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.TransactionAction
+import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
@@ -258,8 +256,6 @@ internal class ConversationTransactionImpl(
     private val id = "conversation-" + UUID.randomUUID()
 
 
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
-
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
@@ -326,11 +322,11 @@ internal class ConversationTransactionImpl(
             if (prepared != null) observation = readSide() ?: return null
             if (observation.second) {
                 if (!active(current)) return null
-                actionConsumer.clearReturnCheckpoint(step)
+                gestureTool.clearActionStep(step)
                 return observation.first
             }
             if (step.submitted && step.status == null) return null
-            if (actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED)
+            if (gestureTool.clearActionStep(step) == GestureStatus.COMPLETED)
                 report("RETURN_NO_PROGRESS", "FAULT")
         }
         val page = observation.first
@@ -338,11 +334,11 @@ internal class ConversationTransactionImpl(
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return null
         }
-        if (actionConsumer.tap(current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
+        if (gestureTool.tap(service, current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
         val arrived = confirmed(current) { side(it) == true } ?: return null
         if (!active(current)) return null
-        actionConsumer.clearReturnCheckpoint(step)
+        gestureTool.clearActionStep(step)
         return arrived
     }
 
@@ -495,8 +491,8 @@ internal class ConversationTransactionImpl(
         profile?.execute { false }
         message?.execute({ false }, messageRequest)
         followUpChild?.executeWorker { false }
-        actionConsumer.retire(entry)
-        actionConsumer.retire(back)
+        gestureTool.retire(entry)
+        gestureTool.retire(back)
         // Keep any already determined business outcome; stop is not proof of return.
         val outcome = final
         observation?.let { archive -> runCatching {
@@ -524,7 +520,7 @@ internal class ConversationTransactionImpl(
                         report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else {
-                        val status = actionConsumer.tap({ active(live) }, page, region, entry) { fresh ->
+                        val status = gestureTool.tap(service, { active(live) }, page, region, entry) { fresh ->
                             if (selected.sourceMatches(fresh))
                                 PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
                             else null
@@ -546,7 +542,7 @@ internal class ConversationTransactionImpl(
                             if (active(live)) report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
                             return retry("CHAT_ARRIVAL_UNCONFIRMED")
                         }
-                    actionConsumer.retire(entry)
+                    gestureTool.retire(entry)
                     if (sourceConfirmed) {
                         report("ENTRY_NO_PROGRESS",
                             if (entry.status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
