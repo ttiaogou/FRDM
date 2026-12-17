@@ -132,8 +132,19 @@ private fun GestureApi.perform(
 }
 
 fun GestureApi.tap(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
-                   target: Rect, step: ActionStep, locateTarget: (AccessibilityNodeInfo) -> Rect?,
-                   factListener: GestureListener? = null): GestureStatus {
+                   target: Rect, step: ActionStep, locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
+    if (target.isEmpty) return GestureStatus.NOT_DISPATCHED
+    val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
+    val coordinates = coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
+    return perform(service, current, page,
+        GestureIntentRequest(java.util.UUID.randomUUID().toString(), GestureIntent.Tap(rect, rect, 90L),
+            GestureExecutionContext(coordinates), "transaction-tap"), step, locateTarget = locateTarget,
+        factListener = null)
+}
+
+fun GestureApi.tapWithFacts(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
+                            target: Rect, step: ActionStep, factListener: GestureListener,
+                            locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
     if (target.isEmpty) return GestureStatus.NOT_DISPATCHED
     val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
     val coordinates = coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
@@ -145,8 +156,7 @@ fun GestureApi.tap(service: AccessibilityService, current: () -> Boolean, page: 
 
 fun GestureApi.swipeUp(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
                         viewport: Rect, step: ActionStep, description: String = "profile-id-scroll",
-                        locateTarget: (AccessibilityNodeInfo) -> Rect?,
-                        factListener: GestureListener? = null): GestureStatus {
+                        locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
     if (viewport.isEmpty) return GestureStatus.NOT_DISPATCHED
     val rect = ScreenRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
     val coordinates = coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
@@ -154,14 +164,34 @@ fun GestureApi.swipeUp(service: AccessibilityService, current: () -> Boolean, pa
         GestureIntentRequest(java.util.UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), description), step, locateTarget = locateTarget,
-            factListener = factListener)
+            factListener = null)
+}
+
+fun GestureApi.swipeUpWithFacts(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
+                                viewport: Rect, step: ActionStep, description: String,
+                                factListener: GestureListener,
+                                locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
+    if (viewport.isEmpty) return GestureStatus.NOT_DISPATCHED
+    val rect = ScreenRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
+    val coordinates = coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
+    return perform(service, current, page,
+        GestureIntentRequest(java.util.UUID.randomUUID().toString(),
+            GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520L),
+            GestureExecutionContext(coordinates), description), step, locateTarget = locateTarget,
+        factListener = factListener)
 }
 
 fun GestureApi.submitDirect(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
                             request: GestureIntentRequest, step: ActionStep,
                             verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
-                            locateTarget: (AccessibilityNodeInfo) -> Rect?,
-                            factListener: GestureListener? = null): GestureStatus =
+                            locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus =
+    perform(service, current, page, request, step, verifyDraft, locateTarget, null)
+
+fun GestureApi.submitDirectWithFacts(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
+                                     request: GestureIntentRequest, step: ActionStep,
+                                     factListener: GestureListener,
+                                     verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
+                                     locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus =
     perform(service, current, page, request, step, verifyDraft, locateTarget, factListener)
 
 fun GestureApi.retire(step: ActionStep) {
