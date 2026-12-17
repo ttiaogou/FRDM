@@ -6,6 +6,8 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.freedom.observation.api.Observation
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import com.freedom.business.privatemessages.PrivateMessagesBusiness
 import com.freedom.business.receivedgreetings.ReceivedGreetingsBusiness
 import com.freedom.business.receivedgreetings.GreetingConfiguration
@@ -54,6 +56,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
+    private var businessThread: ExecutorService? = null
     private var gesture: GestureApi? = null
     private var observation: Observation? = null
     private var privateMessages: PrivateMessagesBusiness? = null
@@ -129,6 +132,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive,
                     RoundOrigin("dynamic-browsing", round, null))
             })
+        businessThread = Executors.newSingleThreadExecutor()
         Log.i(TAG, "connected target=$targetPackage events=$EVENTS")
     }
 
@@ -144,6 +148,12 @@ class FreedomAccessibilityService : AccessibilityService() {
         try {
             if (root.packageName?.toString() != targetPackage) return
             Log.d(TAG, "event type=${event.eventType}")
+            businessThread?.execute {
+                privateMessages?.execute()
+                receivedGreetings?.execute()
+                nearbyBrowse?.execute()
+                dynamicBrowsing?.execute()
+            }
         } finally {
             @Suppress("DEPRECATION")
             root.recycle()
@@ -161,6 +171,8 @@ class FreedomAccessibilityService : AccessibilityService() {
             observation?.bindNativeService(null)
             Log.i(TAG, "disconnected")
         }
+        businessThread?.shutdownNow()
+        businessThread = null
         privateMessages = null
         receivedGreetings = null
         nearbyBrowse = null
