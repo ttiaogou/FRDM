@@ -8,14 +8,7 @@ import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.hardware.display.DisplayManager
 import android.os.Build
-import android.os.SystemClock
-import android.util.DisplayMetrics
-import android.view.Display
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.activeBounds
 import com.freedom.ai.api.*
@@ -31,6 +24,7 @@ import com.freedom.ocr.OcrRecognition
 import java.security.MessageDigest
 import java.util.UUID
 import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.captureNative
 import com.freedom.transactions.action.TransactionAction
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
@@ -492,53 +486,15 @@ internal class MessageTransactionImpl(
                 previous, onRecognition, reuseIncomingOnly, receiptBoundary, reuseOnly, ::current)
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds, false)
         if (!sameContent()) return null
-        val isolated = Build.VERSION.SDK_INT >= 34
-        val display = if (isolated) null else
-            service.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-                ?.let { DisplayMetrics().also(it::getRealMetrics) }
-        if (!isolated && display == null) return complete(null, windowBounds, false)
-        val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
-        val callback = object : AccessibilityService.TakeScreenshotCallback {
-            override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                if (!future.complete(result)) result.hardwareBuffer.close()
-            }
-            override fun onFailure(errorCode: Int) {
-                future.completeExceptionally(IllegalStateException("SCREENSHOT_" + errorCode))
-            }
+        return captureNative(service, windowId, windowBounds, ::current, ::sameContent,
+            { 2_000L }, { source, isolated -> complete(null, source, isolated) },
+            { null }, { isolated -> if (current()) complete(null, windowBounds, isolated) else null }
+        ) { bitmap, source, isolated ->
+            val pixels = if (bitmap.config == Bitmap.Config.HARDWARE)
+                bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative null else bitmap
+            try { complete(pixels, source, isolated).takeIf { sameContent() } }
+            finally { if (pixels !== bitmap) pixels.recycle() }
         }
-        val requestedAt = SystemClock.uptimeMillis()
-        val shot = try {
-            if (!current()) return null
-            if (isolated) service.takeScreenshotOfWindow(windowId, Executor { it.run() }, callback)
-            else service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() }, callback)
-            future.get(2_000L, TimeUnit.MILLISECONDS)
-        } catch (failure: Exception) {
-            if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
-            if (failure is InterruptedException) { Thread.currentThread().interrupt(); return null }
-            return if (current()) complete(null, windowBounds, isolated) else null
-        }
-        val buffer = shot.hardwareBuffer
-        try {
-            if (!current() || shot.timestamp < requestedAt || shot.timestamp > SystemClock.uptimeMillis() ||
-                buffer.width !in 8..12000 || buffer.height !in 8..12000 ||
-                buffer.width.toLong() * buffer.height > 16_777_216L || !sameContent()) return null
-            val source = if (isolated) windowBounds else {
-                val metrics = display ?: return null
-                if (metrics.widthPixels != buffer.width || metrics.heightPixels != buffer.height) return null
-                Rect(0, 0, buffer.width, buffer.height)
-            }
-            val bitmap = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace)
-                ?: return complete(null, source, isolated)
-            try {
-                // The recognition tool reads actual pixels; a hardware bitmap cannot supply getPixels.
-                val pixels = if (bitmap.config == Bitmap.Config.HARDWARE)
-                    bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null else bitmap
-                try {
-                    val observed = complete(pixels, source, isolated)
-                    return observed.takeIf { sameContent() }
-                } finally { if (pixels !== bitmap) pixels.recycle() }
-            } finally { bitmap.recycle() }
-        } finally { buffer.close() }
     }
 
     private fun pause() {

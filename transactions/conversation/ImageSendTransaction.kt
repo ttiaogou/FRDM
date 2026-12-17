@@ -6,14 +6,7 @@ import com.freedom.observation.event.*
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.graphics.Bitmap
-import android.hardware.display.DisplayManager
 import android.os.Build
-import android.os.SystemClock
-import android.util.DisplayMetrics
-import android.view.Display
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.gesture.api.GestureStatus
@@ -22,6 +15,7 @@ import com.freedom.message.api.MessageParser
 import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.captureNative
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.*
 import java.util.UUID
@@ -125,49 +119,16 @@ internal class ImageSendTransaction(
             finally { fresh.recycle() }
         }
         if (!current()) return unknown
-        val isolated = Build.VERSION.SDK_INT >= 34
-        val display = if (isolated) null else service.getSystemService(DisplayManager::class.java)
-            ?.getDisplay(Display.DEFAULT_DISPLAY)?.let { DisplayMetrics().also(it::getRealMetrics) }
-        if (!isolated && display == null) return unknown
-        val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
-        val callback = object : AccessibilityService.TakeScreenshotCallback {
-            override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                if (!future.complete(result)) result.hardwareBuffer.close()
-            }
-            override fun onFailure(errorCode: Int) {
-                future.completeExceptionally(IllegalStateException("SCREENSHOT_" + errorCode))
-            }
-        }
-        val requestedAt = SystemClock.uptimeMillis()
-        val shot = try {
-            if (isolated) service.takeScreenshotOfWindow(windowId, Executor { it.run() }, callback)
-            else service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() }, callback)
-            future.get(2_000L, TimeUnit.MILLISECONDS)
-        } catch (failure: Exception) {
-            if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
-            if (failure is InterruptedException) Thread.currentThread().interrupt()
-            return unknown
-        }
-        val buffer = shot.hardwareBuffer
-        try {
-            if (shot.timestamp < requestedAt || shot.timestamp > SystemClock.uptimeMillis() ||
-                buffer.width !in 8..12000 || buffer.height !in 8..12000 ||
-                buffer.width.toLong() * buffer.height > 16_777_216L || !current()) return unknown
-            val source = if (isolated) region else {
-                val metrics = display ?: return unknown
-                if (buffer.width != metrics.widthPixels || buffer.height != metrics.heightPixels) return unknown
-                Rect(0, 0, buffer.width, buffer.height)
-            }
-            val bitmap = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) ?: return unknown
+        return captureNative(service, windowId, region, { active(live) }, ::current,
+            { 2_000L }, { _, _ -> unknown }, { unknown }, { unknown }
+        ) { bitmap, source, _ ->
+            val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative unknown
             try {
-                val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return unknown
-                try {
-                    if (!current()) return unknown
-                    return MessageParser.imageStatus(pixels, source, evidence.bounds, evidence.clickable, ::current)
+                if (!current()) unknown else
+                    MessageParser.imageStatus(pixels, source, evidence.bounds, evidence.clickable, ::current)
                         .takeIf { current() } ?: unknown
-                } finally { pixels.recycle() }
-            } finally { bitmap.recycle() }
-        } finally { buffer.close() }
+            } finally { pixels.recycle() }
+        }
     }
 
     private fun releaseKnownNonDispatch(): Boolean {

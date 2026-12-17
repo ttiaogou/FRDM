@@ -4,7 +4,6 @@ import com.freedom.observation.api.Observation
 import com.freedom.observation.event.*
 
 import android.accessibilityservice.AccessibilityService
-import android.graphics.Bitmap
 import android.graphics.Rect
 import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.valid
@@ -15,14 +14,9 @@ import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.visibleRegion
 import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.id
-import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
-import android.util.DisplayMetrics
-import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -42,6 +36,7 @@ import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import com.freedom.reading.TimedSwipe
 import com.freedom.transactions.action.ActionStep
+import com.freedom.transactions.action.captureNative
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.navigation.Navigation
 import java.util.UUID
@@ -543,7 +538,6 @@ internal class DynamicReadingTransaction(
         }
         val windowId = page.windowId
         val windowBounds = activeBounds(page) ?: return null
-        val isolated = Build.VERSION.SDK_INT >= 34
         val correlation = id + "-" + UUID.randomUUID()
         fun current() = active(live) && clock() < originalDeadline
         fun matchesContent(): Boolean {
@@ -561,50 +555,17 @@ internal class DynamicReadingTransaction(
         }
         val task = FutureTask<Pair<Int?, Int?>> {
             if (!matchesContent()) return@FutureTask native
-            val display = if (isolated) null else
-                service.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-                    ?.let { DisplayMetrics().also(it::getRealMetrics) }
-            if (!isolated && display == null) return@FutureTask native
-            val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
-            val callback = object : AccessibilityService.TakeScreenshotCallback {
-                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                    if (!future.complete(result)) result.hardwareBuffer.close()
+            captureNative(service, windowId, windowBounds, ::current, ::matchesContent,
+                { minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(0L)) },
+                { _, _ -> native }, { native }, {
+                    if (current()) reportFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
+                    native
                 }
-                override fun onFailure(errorCode: Int) {
-                    future.completeExceptionally(IllegalStateException("SCREENSHOT_" + errorCode))
-                }
+            ) { bitmap, source, _ ->
+                text.count(bitmap, source, surface.body, surface.comments,
+                    SystemClock.elapsedRealtime() + (originalDeadline - clock()).coerceAtLeast(0L),
+                    native, ::current, correlation, { diagnosticScope }) { if (current()) reportFailure(it) }
             }
-            val requestedAt = SystemClock.uptimeMillis()
-            val shot = try {
-                if (!current()) return@FutureTask native
-                if (isolated) service.takeScreenshotOfWindow(windowId, Executor { it.run() }, callback)
-                else service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() }, callback)
-                future.get(minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(0L)), TimeUnit.MILLISECONDS)
-            } catch (failure: Exception) {
-                if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
-                if (failure is InterruptedException) Thread.currentThread().interrupt()
-                if (current()) reportFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
-                return@FutureTask native
-            }
-            val buffer = shot.hardwareBuffer
-            try {
-                if (!current() || shot.timestamp < requestedAt || shot.timestamp > SystemClock.uptimeMillis() ||
-                    buffer.width !in 8..12000 || buffer.height !in 8..12000 ||
-                    buffer.width.toLong() * buffer.height > 16_777_216L || !matchesContent()) return@FutureTask native
-                val source = if (isolated) windowBounds else {
-                    val metrics = display ?: return@FutureTask native
-                    if (buffer.width != metrics.widthPixels || buffer.height != metrics.heightPixels) return@FutureTask native
-                    Rect(0, 0, buffer.width, buffer.height)
-                }
-                val bitmap = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) ?: return@FutureTask native
-                try {
-                    // On Android 11–13 only display crops are available; their bounds
-                    // remain display-relative and are not represented as isolated pixels.
-                    text.count(bitmap, source, surface.body, surface.comments,
-                        SystemClock.elapsedRealtime() + (originalDeadline - clock()).coerceAtLeast(0L),
-                        native, ::current, correlation, { diagnosticScope }) { if (current()) reportFailure(it) }
-                } finally { bitmap.recycle() }
-            } finally { buffer.close() }
         }
         return try {
             auxiliaryWorker.execute(task)
