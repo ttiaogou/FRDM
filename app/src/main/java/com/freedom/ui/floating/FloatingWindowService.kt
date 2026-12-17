@@ -25,14 +25,13 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
-import com.freedom.FreedomApplication
 import com.freedom.R
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.runButtonBackground
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** User-enabled run presentation and explicit stop; never owns business operation rights. */
+/** User-enabled floating presentation and explicit return to the home screen. */
 class FloatingWindowService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var windows: WindowManager
@@ -179,21 +178,14 @@ class FloatingWindowService : Service() {
     }
 
     private fun onEffectiveClick(now: Long) {
-        val host = application as FreedomApplication
-        if (!host.isRunning()) {
-            clicks.reset()
-            return
-        }
         if (!clicks.click(now)) return
-        host.stop()
-        stateChanged?.invoke()
         // Explicit user action only; do not inject a gesture or use the business navigation path.
         val failure = floatingPlatformFailure {
             startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         if (failure != null) {
-            Toast.makeText(this, "运行已停止，无法返回桌面", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "无法返回桌面", Toast.LENGTH_SHORT).show()
         }
     }
 
