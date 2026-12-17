@@ -5,6 +5,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
+import com.freedom.transactions.page.walkNodes
 
 private const val MOMO = "com.immomo.momo"
 private fun AccessibilityNodeInfo.id(id: String) = viewIdResourceName == "$MOMO:id/$id"
@@ -40,17 +41,14 @@ private class GreetingRead(private val root: AccessibilityNodeInfo) : AutoClosea
         return found.map(::accept)
     }
     fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-        if (node.childCount > 5000) throw Unavailable()
         return (0 until node.childCount).map { accept(node.getChild(it) ?: throw Unavailable()) }
     }
     fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
-        var count = 0
-        fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
-            if (depth >= 64 || ++count > 5000) throw Unavailable()
-            yield(node)
-            if (!node.protected() && descend(node)) for (child in children(node)) yieldAll(visit(child, depth + 1))
-        }
-        return visit(scope, 0)
+        return walkNodes(scope, identity = { it },
+            descend = { !it.protected() && descend(it) },
+            childCount = { it.childCount },
+            child = { parent, index -> accept(parent.getChild(index) ?: throw Unavailable()) },
+            failure = { Unavailable() })
     }
     override fun close() { owned.forEach { it.recycle() } }
 }

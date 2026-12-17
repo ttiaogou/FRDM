@@ -2,6 +2,7 @@ package com.freedom.business.nearbybrowse
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.transactions.page.walkNodes
 
 private const val MOMO = "com.immomo.momo"
 private fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
@@ -35,23 +36,14 @@ internal class NearbyRead(private val root: AccessibilityNodeInfo) : AutoCloseab
         return found.map(::accept)
     }
     fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-        if (node.childCount > 5000) throw Unavailable()
         return (0 until node.childCount).map { accept(node.getChild(it) ?: throw Unavailable()) }
     }
     fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
-        var count = 0
-        fun visit(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
-            if (depth >= 64 || ++count > 5000) throw Unavailable()
-            yield(node)
-            if (!node.protected() && descend(node)) {
-                if (node.childCount > 5000) throw Unavailable()
-                for (i in 0 until node.childCount) {
-                    val child = accept(node.getChild(i) ?: throw Unavailable())
-                    yieldAll(visit(child, depth + 1))
-                }
-            }
-        }
-        return visit(scope, 0)
+        return walkNodes(scope, identity = { it },
+            descend = { !it.protected() && descend(it) },
+            childCount = { it.childCount },
+            child = { parent, index -> accept(parent.getChild(index) ?: throw Unavailable()) },
+            failure = { Unavailable() })
     }
     override fun close() { owned.forEach { it.recycle() } }
 }

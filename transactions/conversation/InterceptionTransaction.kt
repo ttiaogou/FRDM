@@ -177,6 +177,7 @@ internal class InterceptionTransaction(
 /** Existing interception controls, located only when their step needs them. */
 @Suppress("DEPRECATION")
 internal object InterceptionPage {
+    private class BackEvidenceUnavailable : RuntimeException()
     private fun unique(tree: PageTree, id: String, kind: String): Entry? =
         tree.find(id)?.singleOrNull { it.kind == kind && tree.usable(it) }
 
@@ -228,33 +229,39 @@ internal object InterceptionPage {
         if (settings(tree) == null) return@use null
         val root = page.bounds
         var found: Rect? = null
-        var count = 0
-        fun visit(node: AccessibilityNodeInfo, parents: List<AccessibilityNodeInfo>): Boolean {
-            if (parents.size >= 64 || ++count > 5000 || node.packageName?.toString() != MOMO ||
-                node.windowId != page.windowId) return false
-            if (node.protectedText()) return true
-            // Only anonymous ImageButtons can be the return control. Do not read
-            // bounds, parent geometry, enabled or clickability of unrelated nodes.
-            if (node.className?.toString()?.substringAfterLast('.') == "ImageButton" &&
-                node.viewIdResourceName.isNullOrBlank()) {
-                val b = node.bounds
-                if (b.valid() && root.contains(b) &&
-                    b.right <= root.left + (root.right - root.left) / 3 &&
-                    b.bottom <= root.top + (root.bottom - root.top) / 5 &&
-                    node.isClickable && tree.usable(Entry(node, parents))) {
-                    val parent = parents.lastOrNull()
-                    if (parent != null && parent.isVisibleToUser && parent.isEnabled && parent.bounds.contains(b)) {
-                        if (found != null) return false
-                        found = b
+        val owned = ArrayList<AccessibilityNodeInfo>()
+        try {
+            for (entry in walkNodes(Entry(page, emptyList()), identity = { it.node },
+                descend = { !it.node.protectedText() }, childCount = { it.node.childCount },
+                child = { parent, index ->
+                    val child = parent.node.getChild(index) ?: throw BackEvidenceUnavailable()
+                    owned += child
+                    if (child.packageName?.toString() != MOMO || child.windowId != page.windowId)
+                        throw BackEvidenceUnavailable()
+                    Entry(child, parent.parents + parent.node)
+                }, failure = { BackEvidenceUnavailable() })) {
+                val node = entry.node
+                if (node.packageName?.toString() != MOMO || node.windowId != page.windowId) return null
+                if (node.protectedText()) continue
+                // Only anonymous ImageButtons can be the return control. Do not read
+                // bounds, parent geometry, enabled or clickability of unrelated nodes.
+                if (node.className?.toString()?.substringAfterLast('.') == "ImageButton" &&
+                    node.viewIdResourceName.isNullOrBlank()) {
+                    val b = node.bounds
+                    if (b.valid() && root.contains(b) &&
+                        b.right <= root.left + (root.right - root.left) / 3 &&
+                        b.bottom <= root.top + (root.bottom - root.top) / 5 &&
+                        node.isClickable && tree.usable(entry)) {
+                        val parent = entry.parents.lastOrNull()
+                        if (parent != null && parent.isVisibleToUser && parent.isEnabled && parent.bounds.contains(b)) {
+                            if (found != null) return null
+                            found = b
+                        }
                     }
                 }
             }
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: return false
-                try { if (!visit(child, parents + node)) return false } finally { child.recycle() }
-            }
-            return true
-        }
-        if (visit(page, emptyList())) found else null
+            return found
+        } catch (_: BackEvidenceUnavailable) { return null }
+        finally { owned.asReversed().forEach { it.recycle() } }
     }
 }

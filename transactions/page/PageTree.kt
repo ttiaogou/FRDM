@@ -160,21 +160,22 @@ fun selectedMainTab(root: AccessibilityNodeInfo): String? =
 /** One lazy, non-recursive depth-first traversal. Child references are acquired one at a time. */
 internal class NodeUnavailable : RuntimeException()
 
-internal fun <T> walkNodes(
+fun <T> walkNodes(
     scope: T,
     identity: (T) -> AccessibilityNodeInfo,
     descend: (T) -> Boolean,
     childCount: (T) -> Int,
     release: (T) -> Unit = {},
     proceed: () -> Boolean = { true },
-    child: (T, Int) -> T
+    child: (T, Int) -> T,
+    failure: () -> RuntimeException = { NodeUnavailable() }
 ): Sequence<T> = sequence {
     val stack = ArrayDeque<Pair<T, Iterator<Int>>>()
     var current = scope
     var retained = true
     try {
         while (proceed()) {
-            if (stack.any { identity(it.first) == identity(current) }) throw NodeUnavailable()
+            if (stack.any { identity(it.first) == identity(current) }) throw failure()
             yield(current)
             if (descend(current)) {
                 stack.addLast(current to (0 until childCount(current)).iterator())

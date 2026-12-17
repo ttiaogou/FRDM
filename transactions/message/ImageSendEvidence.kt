@@ -200,28 +200,33 @@ internal object ImageSendEvidence {
     /** The existing re-send rule requires no competing visible text or controls.
      * Check that negative evidence only for this dangerous action, stopping on the first conflict. */
     @Suppress("DEPRECATION")
+    private class EvidenceUnavailable : RuntimeException()
+
     private fun noCompetingDialogEvidence(tree: PageTree, panel: Entry): Boolean {
         val labels = setOf("提示", "重发该消息？", "取消", "确认")
-        var count = 0
-        fun visit(node: AccessibilityNodeInfo, parents: List<AccessibilityNodeInfo>): Boolean {
-            if (node == panel.node) return true
-            if (parents.size >= 64 || ++count > 5000 ||
-                node.packageName?.toString() != MOMO || node.windowId != tree.root.windowId) return false
-            if (node.isPassword) return true
-            val entry = Entry(node, parents)
-            if (node.isVisibleToUser && node.bounds.valid()) {
-                if (competingText(entry, labels) || tree.usable(entry) && node.isClickable) return false
-            }
-            if (node.protectedText()) return true
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: return false
-                try {
-                    if (!visit(child, parents + node)) return false
-                } finally { child.recycle() }
+        val owned = ArrayList<AccessibilityNodeInfo>()
+        try {
+            for (entry in walkNodes(Entry(tree.root, emptyList()), identity = { it.node },
+                descend = { it.node != panel.node && !it.node.isPassword && !it.node.protectedText() },
+                childCount = { it.node.childCount },
+                child = { parent, index ->
+                    val node = parent.node.getChild(index) ?: throw EvidenceUnavailable()
+                    owned += node
+                    if (node.packageName?.toString() != MOMO || node.windowId != tree.root.windowId)
+                        throw EvidenceUnavailable()
+                    Entry(node, parent.parents + parent.node)
+                }, failure = { EvidenceUnavailable() })) {
+                if (entry.node == panel.node) return true
+                if (entry.node.packageName?.toString() != MOMO || entry.node.windowId != tree.root.windowId)
+                    return false
+                if (entry.node.isPassword) continue
+                if (entry.node.isVisibleToUser && entry.node.bounds.valid() &&
+                    (competingText(entry, labels) || tree.usable(entry) && entry.node.isClickable))
+                    return false
             }
             return true
-        }
-        return visit(tree.root, emptyList())
+        } catch (_: EvidenceUnavailable) { return false }
+        finally { owned.asReversed().forEach { it.recycle() } }
     }
 
     fun retryConfirm(root: AccessibilityNodeInfo): Rect? {
