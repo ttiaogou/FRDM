@@ -46,10 +46,6 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    /** Interception owns its page evidence and return decision; GestureApi only dispatches. */
-    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        readRoot(current, accept)
-
     private fun settledTransition(current: () -> Boolean,
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
@@ -104,7 +100,7 @@ internal class InterceptionTransaction(
         val target = control(page) ?: return null
         if (gestureTool.tap(service, current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        val arrived = confirmed(current) { side(it) == true } ?: return null
+        val arrived = readRoot(current) { side(it) == true } ?: return null
         if (!active(current)) return null
         gestureTool.clearActionStep(step)
         return arrived
@@ -171,7 +167,7 @@ internal class InterceptionTransaction(
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(live: () -> Boolean, reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        val page = confirmed({ active(live) }, accept = parentMatches).owned()
+        val page = readRoot({ active(live) }, accept = parentMatches).owned()
         // A completed physical return with no confirmed parent is a concrete local
         // failure, not merely an unavailable sample. Preserve the terminal fault
         // record while leaving transient reads as UNKNOWN.
@@ -187,7 +183,7 @@ internal class InterceptionTransaction(
             val chat = readRoot({ active(live) }, accept = parentMatches)
                 ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
             if (InterceptionPage.avatar(chat) == null) {
-                val stable = confirmed({ active(live) }, parentMatches).owned()
+                val stable = readRoot({ active(live) }, parentMatches).owned()
                     ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                 if (InterceptionPage.avatar(stable) == null)
                     return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
