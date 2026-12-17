@@ -75,37 +75,47 @@ internal class DynamicBrowsingBusiness(
         if (!live()) return null
         fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
             val page = service.rootInActiveWindow ?: return null
-            if (!nativeActive(page) || !live()) { page.recycle(); return null }
-            val source = DynamicFeed.matches(page)
-            val destination = DynamicFeed.nearbySelected(page)
-            return if (source == destination) { page.recycle(); null } else page to destination
+            var retained = false
+            try {
+                if (!nativeActive(page) || !live()) return null
+                val source = DynamicFeed.matches(page)
+                val destination = DynamicFeed.nearbySelected(page)
+                if (source == destination) return null
+                retained = true
+                return page to destination
+            } finally {
+                if (!retained) page.recycle()
+            }
         }
-        var observation = readSide() ?: return null
-        if (exitStep.submitted || observation.second) {
-            if (observation.second) {
+        val observation = readSide() ?: return null
+        var next: AccessibilityNodeInfo? = null
+        var returned: AccessibilityNodeInfo? = null
+        try {
+            if (exitStep.submitted || observation.second) {
+                if (observation.second) {
+                    gesture.clearActionStep(exitStep)
+                    returned = observation.first
+                    return returned
+                }
+                if (exitStep.status == null) return null
                 gesture.clearActionStep(exitStep)
-                return observation.first
             }
-            if (exitStep.status == null) {
-                observation.first.recycle()
-                return null
-            }
-            gesture.clearActionStep(exitStep)
-        }
-        val current = observation.first
-        val target = DynamicFeed.nearbyControl(current) ?: run {
-            current.recycle()
-            return null
-        }
-        val status = gesture.tap(service, live, current, target, exitStep) { fresh ->
+            val current = observation.first
+            val target = DynamicFeed.nearbyControl(current) ?: return null
+            val status = gesture.tap(service, live, current, target, exitStep) { fresh ->
                 if (!DynamicFeed.nearbySelected(fresh)) DynamicFeed.nearbyControl(fresh) else null
             }
-        current.recycle()
-        if (status == GestureStatus.NOT_DISPATCHED) return null
-        val arrived = readSide() ?: return null
-        if (!arrived.second || !live()) { arrived.first.recycle(); return null }
-        gesture.clearActionStep(exitStep)
-        return arrived.first
+            if (status == GestureStatus.NOT_DISPATCHED) return null
+            val arrived = readSide() ?: return null
+            next = arrived.first
+            if (!arrived.second || !live()) return null
+            gesture.clearActionStep(exitStep)
+            returned = next
+            return returned
+        } finally {
+            if (observation.first !== returned) observation.first.recycle()
+            if (next != null && next !== returned && next !== observation.first) next.recycle()
+        }
     }
 
     private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
