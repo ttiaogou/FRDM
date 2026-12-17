@@ -12,7 +12,6 @@ fun <T> captureNative(
     service: AccessibilityService,
     windowId: Int,
     windowBounds: Rect,
-    current: () -> Boolean,
     contentMatches: () -> Boolean,
     waitMillis: () -> Long,
     unavailable: (Rect, Boolean) -> T,
@@ -37,7 +36,6 @@ fun <T> captureNative(
     }
     val requestedAt = android.os.SystemClock.uptimeMillis()
     val shot = try {
-        if (!current()) return invalid()
         val executor = java.util.concurrent.Executor { it.run() }
         if (isolated) service.takeScreenshotOfWindow(windowId, executor, callback)
         else service.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, executor, callback)
@@ -52,7 +50,7 @@ fun <T> captureNative(
     }
     val buffer = shot.hardwareBuffer
     try {
-        if (!current() || shot.timestamp < requestedAt || shot.timestamp > android.os.SystemClock.uptimeMillis() ||
+        if (shot.timestamp < requestedAt || shot.timestamp > android.os.SystemClock.uptimeMillis() ||
             buffer.width !in 8..12000 || buffer.height !in 8..12000 ||
             buffer.width.toLong() * buffer.height > 16_777_216L || !contentMatches()) return invalid()
         val source = if (isolated) windowBounds else {

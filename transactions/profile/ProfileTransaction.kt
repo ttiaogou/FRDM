@@ -295,7 +295,7 @@ interface ProfileVisitTransaction {
             )
         }
     }
-    fun execute(live: () -> Boolean): Result
+    fun execute(): Result
 }
 
 fun createProfileVisitTransaction(
@@ -328,27 +328,27 @@ internal class ProfileTransaction(
 
 
 
-    private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
+    private fun interrupted() = Thread.currentThread().isInterrupted
 
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    private fun readRoot(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
-        if (!current()) return null
+    private fun readRoot(accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
+        if (interrupted()) return null
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (!current() || !nativeActive(root) || !accept(root) || !current()) return null
+            if (interrupted() || !nativeActive(root) || !accept(root) || interrupted()) return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun settledTransition(current: () -> Boolean,
+    private fun settledTransition(
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        val page = readRoot(current) ?: return null
+        val page = readRoot() ?: return null
         if (source(page) == destination(page)) {
             roots.remove(page)
             page.recycle()
@@ -377,32 +377,31 @@ internal class ProfileTransaction(
     private var dynamicDone = false
 
     private fun cancel(): ProfileResult {
-        dynamic?.execute { false }
         gestureTool.retire(entry)
         gestureTool.retire(scroll)
         gestureTool.retire(back)
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
+                "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
         } }
         return ProfileResult(ProfileOutcome.CANCELLED).also { completed = it }
     }
 
-    override fun execute(live: () -> Boolean): ProfileResult {
+    override fun execute(): ProfileResult {
         if (Looper.myLooper() == Looper.getMainLooper())
             return ProfileResult(ProfileOutcome.RETRYABLE)
         try {
             completed?.let { return it }
-            if (!active(live)) return cancel()
+            if (interrupted()) return cancel()
             if (readout == null) {
                 if (!entry.submitted) {
-                    val source = readRoot({ active(live) }, accept = origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val source = readRoot(accept = origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val target = avatar(source)
                     if (target == null) {
                         report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
-                        val status = gestureTool.tap(service, { active(live) }, source, target, entry) { fresh ->
+                        val status = gestureTool.tap(service, source, target, entry) { fresh ->
                             if (origin(fresh)) avatar(fresh) else null
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
@@ -412,7 +411,7 @@ internal class ProfileTransaction(
                     if (awaitingDrain(entry) || awaitingDrain(scroll)) return ProfileResult(ProfileOutcome.RETRYABLE)
                     // Only the reserved avatar action plus two fresh exclusive page observations
                     // may establish arrival. An unknown receipt alone neither proves nor denies it.
-                    val current = settledTransition({ active(live) }, origin) {
+                    val current = settledTransition(origin) {
                         (profileWindow == null || it.windowId == profileWindow) && profileSurface(it)?.use { true } == true
                     }.owned() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     gestureTool.retire(entry)
@@ -436,7 +435,7 @@ internal class ProfileTransaction(
                             if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "FAULT")
                             else {
                                 val currentWindow = current.windowId
-                                val status = gestureTool.swipeUp(service, { active(live) }, current, viewport, scroll) { fresh ->
+                                val status = gestureTool.swipeUp(service, current, viewport, scroll) { fresh ->
                                     if (fresh.windowId != currentWindow || origin(fresh)) null
                                     else profileSurface(fresh)?.use {
                                         val identity = profileId(it) ?: return@use null
@@ -445,7 +444,7 @@ internal class ProfileTransaction(
                                 }
                                 if (status == GestureStatus.NOT_DISPATCHED || awaitingDrain(scroll))
                                     return ProfileResult(ProfileOutcome.RETRYABLE)
-                                val fresh = readRoot({ active(live) }) { it.windowId == profileWindow }
+                                val fresh = readRoot() { it.windowId == profileWindow }
                                     ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                                 found = profileSurface(fresh)?.use(::profileId)
                                     ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -472,7 +471,7 @@ internal class ProfileTransaction(
                     return !identity.conflict && (identity.value == null || identity.value == readout?.contactId)
                 }
                 if (dynamic == null) {
-                    val page = readRoot({ active(live) }) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val page = readRoot() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val accepted = profileShell(page)?.use {
                         if (sameProfile(it)) true to personalDynamicTab(it)?.count else null
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -488,15 +487,15 @@ internal class ProfileTransaction(
                 }
                 val child = dynamic
                 if (child != null) {
-                    if (dynamicResult == null) dynamicResult = child.execute { active(live) }
+                    if (dynamicResult == null) dynamicResult = child.execute()
                     val receipt = dynamicResult ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    if (!active(live)) return cancel()
+                    if (interrupted()) return cancel()
                     if (!receipt.returnedToParent) {
                         val captured = checkNotNull(readout)
                         return ProfileResult(captured.outcome, captured.contactId,
                             dynamicResult = receipt, finished = true).also { completed = it }
                     }
-                    if (readRoot({ active(live) }) {
+                    if (readRoot() {
                             profileShell(it)?.use(::sameProfile) == true
                         } == null
                     ) return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -509,8 +508,8 @@ internal class ProfileTransaction(
             if (result.outcome == ProfileOutcome.CONFLICT)
                 runCatching { report("PROFILE_ID_CONFLICT", "FAULT") }
             val returned = run {
-                if (!active(live) || awaitingDrain(back)) return result
-                val page = readRoot({ active(live) }) ?: return result
+                if (interrupted() || awaitingDrain(back)) return result
+                val page = readRoot() ?: return result
                 val from = page.windowId == profileWindow && profileSurface(page)?.use { true } == true
                 val to = origin(page)
                 if (from == to) {
@@ -530,23 +529,23 @@ internal class ProfileTransaction(
                     report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
                     return result
                 }
-                if (gestureTool.tap(service, { active(live) }, page, target, back) { fresh ->
+                if (gestureTool.tap(service, page, target, back) { fresh ->
                         val from = fresh.windowId == profileWindow &&
                             profileSurface(fresh)?.use { true } == true
                         val to = origin(fresh)
                         if (from && !to) PageTree.read(fresh)?.use(::profileBackControl) else null
                     } == GestureStatus.NOT_DISPATCHED) return result
                 if (awaitingDrain(back)) return result
-                val arrived = readRoot({ active(live) }) { fresh ->
+                val arrived = readRoot() { fresh ->
                     origin(fresh) && !(fresh.windowId == profileWindow &&
                         profileSurface(fresh)?.use { true } == true)
                 } ?: return result
-                if (!active(live)) return result
+                if (interrupted()) return result
                 gestureTool.clearActionStep(back)
                 arrived
             }.owned()
                 ?: return result
-            if (!nativeActive(returned) || !active(live)) return result
+            if (!nativeActive(returned) || interrupted()) return result
             observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                     "PROFILE_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)

@@ -34,11 +34,8 @@ class NearbyBrowseBusiness(
 ) {
     @Volatile private var roundIdentity: String? = null
 
-    private fun active(live: () -> Boolean) =
-        live() && roundIdentity != null
-
-    private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
-        active(live) && nativeActive(page)
+    private fun current(page: AccessibilityNodeInfo) =
+        nativeActive(page)
 
     private fun report(reason: String, nature: String = "NORMAL",
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
@@ -68,7 +65,6 @@ class NearbyBrowseBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        visit?.execute { false }
         visit = null
         visitResult = null
         listOfNotNull(endingAction, closing, swipe).forEach(gesture::retire)
@@ -88,13 +84,12 @@ class NearbyBrowseBusiness(
 
 
     @Suppress("DEPRECATION")
-    fun execute(live: () -> Boolean) {
+    fun execute() {
         while (true) {
             var owned: AccessibilityNodeInfo? = null
             try {
                 val root = service.rootInActiveWindow ?: return
                 owned = root
-                if (!live()) { stopRound(); return }
                 if (root.packageName?.toString() != "com.immomo.momo" ||
                     roundIdentity != null && departureConfirmed(root)) {
                     if (roundIdentity != null) stopRound("ROUND_DEFERRED")
@@ -112,8 +107,7 @@ class NearbyBrowseBusiness(
                 val previousEnding = endingAction
                 val previousChild = visit
                 val previousResult = visitResult
-                drive(live, root)
-                if (roundIdentity != null && !active(live)) stopRound()
+                drive(root)
                 if (roundIdentity == null) return
                 if (
                     swipe?.let { it !== previousSwipe && it.status != null && it.status != GestureStatus.NOT_DISPATCHED } == true ||
@@ -135,8 +129,7 @@ class NearbyBrowseBusiness(
         }
     }
 
-    private fun drive(live: () -> Boolean, first: AccessibilityNodeInfo?) {
-        if (!active(live)) return
+    private fun drive(first: AccessibilityNodeInfo?) {
         val active = visit
         if ((active != null || endingAction != null) && first?.let(::departureConfirmed) == true) {
             stopRound("ROUND_DEFERRED")
@@ -144,7 +137,7 @@ class NearbyBrowseBusiness(
         }
         if (active != null) {
             if (visitResult == null) {
-                val result = active.execute { active(live) }
+                val result = active.execute()
                 if (!result.finished) return
                 visitResult = result
                 // Re-read the parent only after the child result, on the next step.
@@ -155,7 +148,7 @@ class NearbyBrowseBusiness(
                 stopRound("ROUND_DEFERRED")
                 return
             }
-            val page = first?.takeIf { current(live, it) }
+            val page = first?.takeIf { current(it) }
             if (page == null) return
             if (!NearbyPage.matches(page)) {
                 if (departureConfirmed(page) || profilePagePresent(page)) { stopRound("ROUND_DEFERRED") }
@@ -168,8 +161,8 @@ class NearbyBrowseBusiness(
             return
         }
 
-        if (endingAction != null) return finish(live, first)
-        val supplied = first?.takeIf { current(live, it) }
+        if (endingAction != null) return finish(first)
+        val supplied = first?.takeIf { current(it) }
         val page = supplied ?: return
         val scope = NearbyPage.listScope(page) ?: run {
             if (departureConfirmed(page)) {
@@ -207,7 +200,7 @@ class NearbyBrowseBusiness(
             // Only an unresolved physical action or an active child delays the original deadline.
             if (clock() >= deadline) {
                 preferProfile = false
-                return finish(live, page)
+                return finish(page)
             }
 
             val close = ad?.close
@@ -220,7 +213,7 @@ class NearbyBrowseBusiness(
                 closing = checkpoint
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                     GestureExecutionContext(coordinates), "nearby-ad-close")
-                gesture.submitDirect(service, { active(live) }, page, request, checkpoint) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
+                gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
                 return
             }
 
@@ -234,7 +227,7 @@ class NearbyBrowseBusiness(
                 }
                 visit = child
                 visitResult = null
-                val result = child.execute { active(live) }
+                val result = child.execute()
                 if (result.finished) visitResult = result
                 return
             }
@@ -249,7 +242,7 @@ class NearbyBrowseBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "nearby-list-scroll"
             )
-            val submitted = gesture.submitDirect(service, { active(live) }, page, request, checkpoint) { fresh -> NearbyPage.scrollRegion(fresh) }
+            val submitted = gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.scrollRegion(fresh) }
             if (submitted == GestureStatus.NOT_DISPATCHED) {
                 preferProfile = true
                 swipe = null
@@ -258,9 +251,8 @@ class NearbyBrowseBusiness(
         }
     }
 
-    private fun finish(live: () -> Boolean, supplied: AccessibilityNodeInfo?) {
-        if (!active(live)) return
-        val current = supplied?.takeIf { current(live, it) }
+    private fun finish(supplied: AccessibilityNodeInfo?) {
+        val current = supplied?.takeIf { current(it) }
         val page = current ?: return
         endingAction?.let { action ->
             val status = action.status ?: return
@@ -294,7 +286,7 @@ class NearbyBrowseBusiness(
         endingAction = checkpoint
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        val status = gesture.submitDirect(service, { active(live) }, page, request, checkpoint, locateTarget = NearbyPage::dynamicControl)
+        val status = gesture.submitDirect(service, page, request, checkpoint, locateTarget = NearbyPage::dynamicControl)
         if (status == GestureStatus.NOT_DISPATCHED) endingAction = null
         return
     }

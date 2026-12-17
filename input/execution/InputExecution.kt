@@ -19,13 +19,6 @@ internal class InputExecution(
 ) {
     private val busy = AtomicBoolean(false)
 
-    private fun cancelled(isCancelled: () -> Boolean): Boolean =
-        Thread.currentThread().isInterrupted || try {
-            isCancelled()
-        } catch (_: RuntimeException) {
-            true
-        }
-
     /** Refresh only the selected native editor. Check real identity and active window;
      * no page snapshot, node search, version, retry, or connection state. */
     @Suppress("DEPRECATION")
@@ -76,10 +69,10 @@ internal class InputExecution(
     private fun actualText(target: AccessibilityNodeInfo): String? =
         if (target.isShowingHintText) "" else target.text?.toString()?.takeIf { it.length <= 2000 }
 
-    fun matches(target: AccessibilityNodeInfo, expected: String, isCancelled: () -> Boolean): Boolean {
-        if (cancelled(isCancelled)) return false
+    fun matches(target: AccessibilityNodeInfo, expected: String): Boolean {
+        if (Thread.currentThread().isInterrupted) return false
         return try {
-            editorStatus(target) == null && actualText(target) == expected && !cancelled(isCancelled)
+            editorStatus(target) == null && actualText(target) == expected && !Thread.currentThread().isInterrupted
         } catch (_: RuntimeException) {
             false
         }
@@ -91,8 +84,7 @@ internal class InputExecution(
         text: String,
         seed: Long? = null,
         onStarted: (() -> Unit)? = null,
-        onSegmentConfirmed: ((Int, Int) -> Unit)? = null,
-        isCancelled: () -> Boolean = { false }
+        onSegmentConfirmed: ((Int, Int) -> Unit)? = null
     ): InputResult {
         if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY, nature = InputFactNature.NORMAL)
         try {
@@ -119,7 +111,7 @@ internal class InputExecution(
             }
 
             fun verify(value: String): InputResult? {
-                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
+                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
                 val observed = try {
                     editorStatus(target)?.let { status ->
                         return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
@@ -129,7 +121,7 @@ internal class InputExecution(
                 } catch (_: RuntimeException) {
                     null
                 }
-                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
+                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
                 if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
                 if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
                 confirmed = value.length
@@ -140,7 +132,7 @@ internal class InputExecution(
             onStarted?.let { runCatching { it() } }
             verify(expected)?.let { return it }
             for (segment in segments) {
-                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
+                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
                 val next = expected + segment
                 val delay = try {
                     dwellMillis()
@@ -151,12 +143,12 @@ internal class InputExecution(
                 if (delay !in 500L..900L)
                     return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
                         explicitFault = true)
-                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
+                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
                 attempted++
                 // User edits and conversation changes can occur after the last readback.
                 // Compare the actual draft immediately before each native write.
                 verify(expected)?.let { return it }
-                if (cancelled(isCancelled)) return result(InputStatus.CANCELLED)
+                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
                 val arguments = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
                 }
@@ -180,7 +172,7 @@ internal class InputExecution(
                 // Report the existing readback; never perform an extra read for observation.
                 onSegmentConfirmed?.let { runCatching { it(confirmed, attempted) } }
             }
-            return result(if (cancelled(isCancelled)) InputStatus.CANCELLED else InputStatus.COMPLETE)
+            return result(if (Thread.currentThread().isInterrupted) InputStatus.CANCELLED else InputStatus.COMPLETE)
         } finally {
             busy.set(false)
         }

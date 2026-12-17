@@ -308,17 +308,12 @@ class PrivateMessagesBusiness(
 
     /** Read at the actual local decision. */
     @Suppress("DEPRECATION")
-    fun execute(live: () -> Boolean) {
+    fun execute() {
         while (true) {
             var page: AccessibilityNodeInfo? = null
             try {
                 val root = service.rootInActiveWindow ?: return
                 page = root
-                if (!live()) {
-                    stopRound()
-                    completed = null
-                    return
-                }
                 if (root.packageName?.toString() != "com.immomo.momo" ||
                     (roundIdentity != null || completed != null) && departureConfirmed(root)) {
                     if (roundIdentity != null) stopRound("ROUND_DEFERRED")
@@ -334,8 +329,7 @@ class PrivateMessagesBusiness(
                     roundIdentity = UUID.randomUUID().toString()
                     report("ROUND_STARTED", phase = ObservationCyclePhase.START)
                 }
-                val progressed = drive(live, root)
-                if (!active(live) && roundIdentity != null) stopRound()
+                val progressed = drive(root)
                 if (roundIdentity == null) return
                 if (progressed) continue
                 return
@@ -345,11 +339,8 @@ class PrivateMessagesBusiness(
         }
     }
 
-    private fun active(live: () -> Boolean) =
-        live() && roundIdentity != null
-
-    private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
-        active(live) && nativeActive(page)
+    private fun current(page: AccessibilityNodeInfo) =
+        nativeActive(page)
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL,
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
@@ -389,11 +380,10 @@ class PrivateMessagesBusiness(
         var target: MessageTarget? = null
     }
 
-    private fun executeFollowUps(visit: Flight, target: MessageTarget, live: () -> Boolean): PrivateFollowUpResult? {
+    private fun executeFollowUps(visit: Flight, target: MessageTarget): PrivateFollowUpResult? {
         val scope = target.scope
         val store = followUps.data
         repeat(2) {
-            if (!active(live)) return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
             val child = visit.followUp ?: run {
                 val progress = reconcileFollowUps(scope)
                 val image = progress.image == PrivateReplyFollowUps.Status.PENDING
@@ -405,7 +395,7 @@ class PrivateMessagesBusiness(
                     followUps.interceptionThreshold == 0) return null
                 val page = service.rootInActiveWindow
                 val confirmed = try {
-                    page != null && active(live) && nativeActive(page) && target.parentMatches(page)
+                    page != null && nativeActive(page) && target.parentMatches(page)
                 } finally { page?.recycle() }
                 if (!confirmed)
                     return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED")
@@ -416,7 +406,7 @@ class PrivateMessagesBusiness(
                 else InterceptionTransaction(service, gesture, target::parentMatches, observation, origin)
                 next.also { visit.followUp = it }
             }
-            val receipt = child.executeWorker { active(live) }
+            val receipt = child.executeWorker()
             if (!receipt.finished) return receipt
             visit.followUp = null
             val image = child is ImageSendTransaction
@@ -441,8 +431,8 @@ class PrivateMessagesBusiness(
         return null
     }
 
-    private fun finishFollowUpFailure(visit: Flight, result: PrivateFollowUpResult, live: () -> Boolean): Boolean? {
-        if (!result.finished || !active(live)) return null
+    private fun finishFollowUpFailure(visit: Flight, result: PrivateFollowUpResult): Boolean? {
+        if (!result.finished) return null
         visit.outcome = when (result.status) {
             PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
             PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
@@ -452,78 +442,65 @@ class PrivateMessagesBusiness(
         if (!result.returnedToParent) {
             val page = service.rootInActiveWindow
             val returned = try {
-                page != null && current(live, page) &&
+                page != null && current(page) &&
                     (visit.target?.parentMatches(page) == true || Inbox.matches(page))
             } finally { page?.recycle() }
-            if (!active(live)) return null
             if (!returned) {
                 report("FOLLOW_UP_RETURN_UNCONFIRMED", FactNature.FAULT)
                 return false
             }
         }
-        return finishMessageVisit(visit, live)
+        return finishMessageVisit(visit)
     }
 
-    private fun finishMessageVisit(visit: Flight, live: () -> Boolean): Boolean? {
-        if (!active(live)) return null
+    private fun finishMessageVisit(visit: Flight): Boolean? {
         val target = visit.target
         if (target != null && visit.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
-            val result = executeFollowUps(visit, target, live)
-            if (!active(live)) return null
-            if (result != null) return finishFollowUpFailure(visit, result, live)
+            val result = executeFollowUps(visit, target)
+            if (result != null) return finishFollowUpFailure(visit, result)
             if (followUps.interceptionThreshold > 0 &&
                 followUps.data.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
                 return null
         }
         // Follow-ups are finished; a pending list return must not re-enter them.
         visit.target = null
-        val returned = visit.child.returnToList { active(live) }
-        if (!active(live)) return null
+        val returned = visit.child.returnToList()
         if (returned == false) report("CONVERSATION_RETURN_UNCONFIRMED", FactNature.FAULT)
         return returned
     }
 
-    private fun advanceVisit(visit: Flight, live: () -> Boolean): Boolean {
-        visit.receipt = visitConversation(visit, live) ?: return false
+    private fun advanceVisit(visit: Flight): Boolean {
+        visit.receipt = visitConversation(visit) ?: return false
         return true
     }
 
-    private fun visitConversation(visit: Flight, live: () -> Boolean): Boolean? = try {
-        executeVisit(visit, live)
+    private fun visitConversation(visit: Flight): Boolean? = try {
+        executeVisit(visit)
     } catch (failure: ConversationDataException) {
-        val child = visit.followUp
+        val image = visit.followUp as? ImageSendTransaction
         visit.followUp = null
-        val stopped = child?.executeWorker { false }
-        visit.outcome = if (stopped?.status == PrivateFollowUpResult.Status.UNKNOWN)
-            MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED
-        report("FOLLOW_UP_DATA_${failure.code}", FactNature.FAULT)
-        if (!active(live)) null
-        else if (stopped != null && !stopped.returnedToParent)
-            finishFollowUpFailure(visit, stopped.copy(status =
-                if (stopped.status == PrivateFollowUpResult.Status.UNKNOWN) stopped.status
-                else PrivateFollowUpResult.Status.FAILED), live)
-        else finishMessageVisit(visit, live)
+        val reason = "FOLLOW_UP_DATA_${failure.code}"
+        val status = if (image?.checkpoint != null)
+            PrivateFollowUpResult.Status.UNKNOWN else PrivateFollowUpResult.Status.FAILED
+        finishFollowUpFailure(visit, PrivateFollowUpResult(status, false, reason))
     }
 
-    private fun executeVisit(visit: Flight, live: () -> Boolean): Boolean? {
+    private fun executeVisit(visit: Flight): Boolean? {
         val child = visit.child
-        if (!active(live)) return null
         if (visit.outcome != null)
-            return finishMessageVisit(visit, live)
+            return finishMessageVisit(visit)
         val message = visit.message ?: run {
             val target = visit.target ?: run {
-                val (target, failure) = child.enter { active(live) }
+                val (target, failure) = child.enter()
                 if (failure != null) {
                     if (!failure.finished) return null
                     visit.outcome = MessageOutcome.valueOf(failure.outcome.name)
                     return failure.returnedToParent
                 }
-                if (!active(live)) return null
                 (target ?: return null).also { visit.target = it }
             }
-            val followUp = executeFollowUps(visit, target, live)
-            if (!active(live)) return null
-            if (followUp != null) return finishFollowUpFailure(visit, followUp, live)
+            val followUp = executeFollowUps(visit, target)
+            if (followUp != null) return finishFollowUpFailure(visit, followUp)
             val progress = followUps.data.privateReplyProgress(target.scope)
             when (progress.interception) {
                 PrivateReplyFollowUps.Status.COMPLETED -> {
@@ -532,23 +509,21 @@ class PrivateMessagesBusiness(
                             resumeOnly = true, readOnlyRecovery = true)
                     else {
                         visit.outcome = MessageOutcome.NO_REPLY
-                        return finishMessageVisit(visit, live)
+                        return finishMessageVisit(visit)
                     }
                 }
                 PrivateReplyFollowUps.Status.PENDING ->
                     if (followUps.interceptionThreshold > 0) return null
                 PrivateReplyFollowUps.Status.NOT_DUE -> Unit
             }
-            if (!active(live)) return null
             createMessage(checkNotNull(roundIdentity), target).also { visit.message = it }
         }
-        val result = message.execute({ active(live) }, visit.request)
+        val result = message.execute(visit.request)
         if (!result.finished) return null
         visit.outcome = result.outcome
         visit.message = null
-        if (!active(live)) return null
         if (!result.returnedToParent) return false
-        return finishMessageVisit(visit, live)
+        return finishMessageVisit(visit)
     }
 
     private var flight: Flight? = null
@@ -584,25 +559,12 @@ class PrivateMessagesBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        val visit = flight
         flight = null
         try {
-            try {
-                visit?.followUp?.executeWorker { false }
-            } finally {
-                try {
-                    visit?.message?.execute({ false }, visit.request)
-                } finally {
-                    visit?.child?.cancel("STOPPED")
-                }
-            }
+            pending?.let { gesture.retire(it.action) }
         } finally {
-            try {
-                pending?.let { gesture.retire(it.action) }
-            } finally {
-                pending = null
-                traversal = null
-            }
+            pending = null
+            traversal = null
         }
     }
 
@@ -618,9 +580,9 @@ class PrivateMessagesBusiness(
         return result
     }
 
-    private fun submitScroll(live: () -> Boolean, inbox: Inbox, next: Decision.Scroll): Boolean {
+    private fun submitScroll(inbox: Inbox, next: Decision.Scroll): Boolean {
         val page = inbox.page
-        if (!current(live, page) || pending != null) return false
+        if (!current(page) || pending != null) return false
         val coordinates = gesture.coordinates() ?: return false
         val b = next.bounds
         val action = UUID.randomUUID().toString()
@@ -629,7 +591,7 @@ class PrivateMessagesBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), next.direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
-        val status = gesture.submitDirect(service, { active(live) }, page, request, p.action) { fresh ->
+        val status = gesture.submitDirect(service, page, request, p.action) { fresh ->
             list(fresh)?.let { scrollDecision(it, next.direction) as? Decision.Scroll }?.bounds
         }
         if (status == GestureStatus.NOT_DISPATCHED) pending = null
@@ -647,11 +609,11 @@ class PrivateMessagesBusiness(
             }
     }
 
-    private fun finishRound(live: () -> Boolean, inbox: Inbox, reason: String? = null,
+    private fun finishRound(inbox: Inbox, reason: String? = null,
                             nature: FactNature = FactNature.NORMAL): Boolean {
         val traversal = checkNotNull(this.traversal)
         if (reason != null) traversal.defer()
-        if (!current(live, inbox.page)) return false
+        if (!current(inbox.page)) return false
         if (reason != null) report(reason, nature)
         val complete = !traversal.deferred && runCatching { visits().isEmpty() }.getOrDefault(false)
         completed = CompletedInbox(inbox)
@@ -664,9 +626,8 @@ class PrivateMessagesBusiness(
     }
 
     /** The inbox owns its traversal, the selected child, and the actual terminal result. */
-    private fun drive(live: () -> Boolean, first: AccessibilityNodeInfo? = null): Boolean {
+    private fun drive(first: AccessibilityNodeInfo? = null): Boolean {
         try {
-            if (!active(live)) return false
             val traversal = checkNotNull(this.traversal)
             val visiting = flight
             if (visiting != null && first?.let(::departureConfirmed) == true) {
@@ -674,12 +635,11 @@ class PrivateMessagesBusiness(
                 return false
             }
             if (visiting != null) {
-                if (visiting.receipt == null) return advanceVisit(visiting, live)
+                if (visiting.receipt == null) return advanceVisit(visiting)
                 val receipt = checkNotNull(visiting.receipt)
-                if (!active(live)) return false
-                val page = first?.takeIf { current(live, it) }
+                val page = first?.takeIf { current(it) }
                 if (page == null && receipt) return false
-                if (page == null || !Inbox.matches(page) || !current(live, page)) {
+                if (page == null || !Inbox.matches(page) || !current(page)) {
                     if (!receipt || page?.let(::departureConfirmed) == true) {
                         // No inbox proof: defer this round and retain the durable visit.
                         stopRound("ROUND_DEFERRED")
@@ -694,7 +654,7 @@ class PrivateMessagesBusiness(
                     actual == null || data.clearVisit(actual, completed = true)
                 }.getOrDefault(false)
                 if (!cleared) traversal.defer()
-                if (!current(live, page) || !traversal.returned(visiting.selection.hint)) return false
+                if (!current(page) || !traversal.returned(visiting.selection.hint)) return false
                 if (visiting.selection.historical) observation?.let { archive -> runCatching {
                     archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
                         "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
@@ -709,7 +669,7 @@ class PrivateMessagesBusiness(
                 return true
             }
 
-            val page = first?.takeIf { current(live, it) } ?: return false
+            val page = first?.takeIf { current(it) } ?: return false
             val inbox = list(page) ?: run {
                 if (departureConfirmed(page)) {
                     stopRound("ROUND_DEFERRED")
@@ -718,20 +678,20 @@ class PrivateMessagesBusiness(
             }
             when (val settled = settleScroll(inbox, traversal)) {
                 is Decision.Wait -> return false
-                is Decision.Deferred -> return finishRound(live, inbox, settled.reason, settled.nature)
+                is Decision.Deferred -> return finishRound(inbox, settled.reason, settled.nature)
                 else -> Unit
             }
             val history = try { visits() } catch (_: RuntimeException) {
-                return finishRound(live, inbox, "VISITS_UNAVAILABLE")
+                return finishRound(inbox, "VISITS_UNAVAILABLE")
             }
             if (traversal.selection == null) {
                 when (val next = traversal.next(inbox, history)) {
                     is Decision.Wait -> return false
-                    is Decision.Deferred -> return finishRound(live, inbox, next.reason, next.nature)
-                    is Decision.Scroll -> return submitScroll(live, inbox, next)
+                    is Decision.Deferred -> return finishRound(inbox, next.reason, next.nature)
+                    is Decision.Scroll -> return submitScroll(inbox, next)
                     is Decision.HistoryExhausted -> {
                         for (visit in next.absent) {
-                            if (!current(live, page)) {
+                            if (!current(page)) {
                                 traversal.defer()
                                 break
                             }
@@ -751,9 +711,9 @@ class PrivateMessagesBusiness(
                                     occurredAtNanos = System.nanoTime())
                             } }
                         }
-                        return finishRound(live, inbox)
+                        return finishRound(inbox)
                     }
-                    Decision.Done -> return finishRound(live, inbox)
+                    Decision.Done -> return finishRound(inbox)
                     Decision.Select -> Unit
                 }
             }
@@ -779,7 +739,7 @@ class PrivateMessagesBusiness(
                 traversal.defer()
                 return true
             }
-            if (!current(live, page)) return false
+            if (!current(page)) return false
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
             val request = MessageRequest(
                 visit.replyTaskId ?: visit.taskId,
@@ -815,7 +775,7 @@ class PrivateMessagesBusiness(
             }
             val started = Flight(selected, child, request)
             flight = started
-            return advanceVisit(started, live)
+            return advanceVisit(started)
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
             return false

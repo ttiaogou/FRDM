@@ -142,7 +142,7 @@ class AiModelSystem internal constructor(
             return result
         }
 
-        fun active() = !Thread.currentThread().isInterrupted && runCatching(request.isCurrent).getOrDefault(false)
+        fun active() = !Thread.currentThread().isInterrupted
         if (!active()) return earlyFailure(AiResult.Failure(AiError.CANCELLED))
         if (request.requestId.isBlank() ||
             request.requestId.length > 256 ||
@@ -197,7 +197,7 @@ class AiModelSystem internal constructor(
         fun validity(): AiError? {
             if (!active()) {
                 if (observation != null) {
-                    cancellationSource = if (Thread.currentThread().isInterrupted) "THREAD_INTERRUPTED" else "CALLER_INVALID"
+                    cancellationSource = "THREAD_INTERRUPTED"
                 }
                 return AiError.CANCELLED
             }

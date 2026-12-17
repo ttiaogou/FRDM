@@ -208,8 +208,7 @@ class AiRequest(
     val taskId: String,
     messages: List<AiMessage>,
     replyTargetIndices: Set<Int>,
-    val diagnosticScope: (() -> String)? = null,
-    val isCurrent: () -> Boolean
+    val diagnosticScope: (() -> String)? = null
 ) {
     val messages = java.util.Collections.unmodifiableList(messages.toList())
     val replyTargetIndices = java.util.Collections.unmodifiableSet(replyTargetIndices.toSet())

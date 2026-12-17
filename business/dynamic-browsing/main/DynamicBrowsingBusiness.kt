@@ -70,13 +70,12 @@ class DynamicBrowsingBusiness(
 
     /** Dynamic browsing owns feed evidence and decides whether its round has returned. */
     @Suppress("DEPRECATION")
-    private fun returnToFeed(live: () -> Boolean): AccessibilityNodeInfo? {
-        if (!live()) return null
+    private fun returnToFeed(): AccessibilityNodeInfo? {
         fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
             val page = service.rootInActiveWindow ?: return null
             var retained = false
             try {
-                if (!nativeActive(page) || !live()) return null
+                if (!nativeActive(page)) return null
                 val source = DynamicFeed.matches(page)
                 val destination = DynamicFeed.nearbySelected(page)
                 if (source == destination) return null
@@ -101,13 +100,13 @@ class DynamicBrowsingBusiness(
             }
             val current = observation.first
             val target = DynamicFeed.nearbyControl(current) ?: return null
-            val status = gesture.tap(service, live, current, target, exitStep) { fresh ->
+            val status = gesture.tap(service, current, target, exitStep) { fresh ->
                 if (!DynamicFeed.nearbySelected(fresh)) DynamicFeed.nearbyControl(fresh) else null
             }
             if (status == GestureStatus.NOT_DISPATCHED) return null
             val arrived = readSide() ?: return null
             next = arrived.first
-            if (!arrived.second || !live()) return null
+            if (!arrived.second) return null
             gesture.clearActionStep(exitStep)
             returned = next
             return returned
@@ -131,8 +130,7 @@ class DynamicBrowsingBusiness(
         ending = false
     }
 
-    internal fun advance(live: () -> Boolean, page: AccessibilityNodeInfo): ListStep {
-        if (!live()) return ListStep.Waiting
+    internal fun advance(page: AccessibilityNodeInfo): ListStep {
         val home = DynamicFeed.homeScope(page) ?: return ListStep.Waiting
         home.use {
             if (plan == null) {
@@ -142,7 +140,6 @@ class DynamicBrowsingBusiness(
                 roundIdentity = UUID.randomUUID().toString()
                 report("ROUND_STARTED", phase = ObservationCyclePhase.START)
             }
-            if (!live()) return ListStep.Waiting
             val current = checkNotNull(plan)
             pending?.let { action ->
                 val status = action.status ?: return ListStep.Waiting
@@ -191,7 +188,7 @@ class DynamicBrowsingBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = gesture.submitDirect(service, live, page, request, checkpoint) { fresh ->
+            val result = gesture.submitDirect(service, page, request, checkpoint) { fresh ->
                 DynamicFeed.scrollRegion(fresh)
             }
             if (result == GestureStatus.NOT_DISPATCHED) {
@@ -202,10 +199,10 @@ class DynamicBrowsingBusiness(
         }
     }
 
-    private fun finish(live: () -> Boolean) {
-        val arrived = returnToFeed(live)
+    private fun finish() {
+        val arrived = returnToFeed()
         try {
-            if (arrived != null && live()) {
+            if (arrived != null) {
                 finishTask("ROUND_COMPLETE")
             }
         } finally { arrived?.recycle() }
@@ -221,24 +218,23 @@ class DynamicBrowsingBusiness(
 
 
     @Suppress("DEPRECATION")
-    fun execute(live: () -> Boolean) {
+    fun execute() {
         while (true) {
             var owned: AccessibilityNodeInfo? = null
             try {
-                if (!live()) { finishTask(); return }
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
                 if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
                     if (plan != null) finishTask("ROUND_DEFERRED")
                     return
                 }
-                if (ending) return finish(live)
-                return when (val next = advance(live, entry)) {
+                if (ending) return finish()
+                return when (val next = advance(entry)) {
                     ListStep.Scrolling -> {
                         if (pending?.status != null) continue
                         Unit
                     }
-                    ListStep.Finishing -> finish(live)
+                    ListStep.Finishing -> finish()
                     ListStep.Waiting -> Unit
                     is ListStep.PlannedWait -> {
                         owned?.recycle()
@@ -250,7 +246,7 @@ class DynamicBrowsingBusiness(
                         val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
-                        val result = child.execute(live) ?: run {
+                        val result = child.execute() ?: run {
                             finishTask("ROUND_DEFERRED")
                             return
                         }
@@ -263,7 +259,7 @@ class DynamicBrowsingBusiness(
                             return
                         }
                         try {
-                            if (!live() || !DynamicFeed.matches(returned)) {
+                            if (!DynamicFeed.matches(returned)) {
                                 finishTask("ROUND_DEFERRED")
                                 return
                             }

@@ -164,11 +164,8 @@ class ReceivedGreetingsBusiness(
     @Volatile private var round: GreetingRound? = null
     private val returnStep = ActionStep()
 
-    private fun active(live: () -> Boolean) =
-        live() && round != null
-
-    private fun current(live: () -> Boolean, page: AccessibilityNodeInfo) =
-        active(live) && nativeActive(page)
+    private fun current(page: AccessibilityNodeInfo) =
+        nativeActive(page)
 
     private fun report(reason: String, nature: String = "NORMAL",
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
@@ -197,32 +194,29 @@ class ReceivedGreetingsBusiness(
         var contact: String? = null
     }
 
-    private fun advanceVisit(visit: Flight, live: () -> Boolean): Boolean {
-        visit.receipt = visitConversation(visit, live) ?: return false
+    private fun advanceVisit(visit: Flight): Boolean {
+        visit.receipt = visitConversation(visit) ?: return false
         return true
     }
 
-    private fun visitConversation(visit: Flight, live: () -> Boolean): Boolean? {
+    private fun visitConversation(visit: Flight): Boolean? {
         val child = visit.child
-        if (!active(live)) return null
         if (visit.outcome != null)
-            return child.returnToList { active(live) }
+            return child.returnToList()
         val message = visit.message ?: run {
-            val (target, failure) = child.enter { active(live) }
+            val (target, failure) = child.enter()
             if (failure != null) {
                 if (!failure.finished) return null
                 return failure.returnedToParent
             }
-            if (!active(live)) return null
             createMessage(checkNotNull(round).checkpoint.roundId, target ?: return null).also { visit.message = it }
         }
-        val result = message.execute({ active(live) }, visit.request)
+        val result = message.execute(visit.request)
         if (!result.finished) return null
         visit.outcome = result.outcome
         visit.message = null
-        if (!active(live)) return null
         if (!result.returnedToParent) return false
-        return child.returnToList { active(live) }
+        return child.returnToList()
     }
 
     private var flight: Flight? = null
@@ -248,10 +242,6 @@ class ReceivedGreetingsBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         round = null
-        flight?.let { visit ->
-            visit.message?.execute({ false }, visit.request)
-            visit.child.cancel("STOPPED")
-        }
         flight = null
         scroll?.let { gesture.retire(it.action) }
         scroll = null
@@ -260,8 +250,8 @@ class ReceivedGreetingsBusiness(
         ending = false
     }
 
-    private fun begin(live: () -> Boolean, first: AccessibilityNodeInfo): Boolean {
-        if (!live() || !nativeActive(first)) return false
+    private fun begin(first: AccessibilityNodeInfo): Boolean {
+        if (!nativeActive(first)) return false
         val work = runCatching {
             val saved = visits.roundCheckpoint(id, "com.immomo.momo")
             if (saved != null) GreetingRound.restore(saved)
@@ -282,13 +272,12 @@ class ReceivedGreetingsBusiness(
 
     /** The greeting business owns inbox evidence and decides when its round has returned. */
     @Suppress("DEPRECATION")
-    private fun returnToInbox(live: () -> Boolean): AccessibilityNodeInfo? {
-        if (!active(live)) return null
+    private fun returnToInbox(): AccessibilityNodeInfo? {
         fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
             val page = service.rootInActiveWindow ?: return null
             var delivered = false
             try {
-                if (!nativeActive(page) || !active(live)) return null
+                if (!nativeActive(page)) return null
                 val source = if (!GreetingList.matches(page)) false else {
                     var rejection: String? = null
                     messageInboxWorkspace(page, requireRows = false, rejected = { rejection = it }) { _, _ -> true }
@@ -308,7 +297,6 @@ class ReceivedGreetingsBusiness(
         fun awaitingDrain() = returnStep.submitted &&
             (returnStep.status == null || returnStep.resultNotBeforeMillis < 0L)
         fun failed(reason: String) {
-            if (!active(live)) return
             report(reason, if (returnStep.status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
             stopRound("ROUND_DEFERRED")
         }
@@ -323,7 +311,7 @@ class ReceivedGreetingsBusiness(
                     failed("GREETINGS_RETURN_CONTROL_UNAVAILABLE")
                     return null
                 }
-                val status = gesture.tap(service, { active(live) }, sourcePage, target, returnStep) { fresh ->
+                val status = gesture.tap(service, sourcePage, target, returnStep) { fresh ->
                     val destination = messageInboxWorkspace(fresh, requireRows = false) { _, _ -> true } == true && GreetingList.excludes(fresh)
                     if (!destination) GreetingList.backControl(fresh) else null
                 }
@@ -331,13 +319,13 @@ class ReceivedGreetingsBusiness(
                     failed("GREETINGS_RETURN_NOT_DISPATCHED")
                     return null
                 }
-                if (!active(live) || awaitingDrain()) return null
+                if (awaitingDrain()) return null
                 page.recycle()
                 page = null
                 observed = readSide() ?: return null
                 page = observed.first
             }
-            if (!active(live) || !nativeActive(observed.first)) return null
+            if (!nativeActive(observed.first)) return null
             if (!observed.second) {
                 failed(if (returnStep.status == GestureStatus.NOT_DISPATCHED) "GREETINGS_RETURN_NOT_DISPATCHED"
                     else "GREETINGS_RETURN_UNCONFIRMED")
@@ -352,8 +340,7 @@ class ReceivedGreetingsBusiness(
         }
     }
 
-    private fun finish(live: () -> Boolean, work: GreetingRound) {
-        if (!active(live)) return
+    private fun finish(work: GreetingRound) {
         if (!ending) {
             if (work.closing == null) {
                 val outstanding = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull() ?: return
@@ -365,9 +352,9 @@ class ReceivedGreetingsBusiness(
             }
             ending = true
         }
-        val arrived = returnToInbox(live)
+        val arrived = returnToInbox()
         try {
-            if (arrived != null && current(live, arrived)) {
+            if (arrived != null && current(arrived)) {
                 val closingRound = checkNotNull(round)
                 val outcome = checkNotNull(closingRound.closing)
                 if (runCatching { visits.commitRound(closingRound.checkpoint, null) }.getOrDefault(false)) {
@@ -399,11 +386,11 @@ class ReceivedGreetingsBusiness(
         return false
     }
 
-    private fun submitScroll(live: () -> Boolean, page: AccessibilityNodeInfo, list: GreetingList): Boolean {
+    private fun submitScroll(page: AccessibilityNodeInfo, list: GreetingList): Boolean {
         fun scrollTarget(candidate: GreetingList) =
             candidate.scrollRegion?.takeIf { candidate.forward == true && !candidate.loading }
         val region = scrollTarget(list) ?: return false
-        if (!current(live, page) || scroll != null) return false
+        if (!current(page) || scroll != null) return false
         val coordinates = gesture.coordinates() ?: return false
         val action = UUID.randomUUID().toString()
         val pending = Scroll(list.position)
@@ -411,7 +398,7 @@ class ReceivedGreetingsBusiness(
         val request = GestureIntentRequest(action,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        val status = gesture.submitDirect(service, { active(live) }, page, request, pending.action) { fresh ->
+        val status = gesture.submitDirect(service, page, request, pending.action) { fresh ->
             GreetingList.read(fresh)?.let(::scrollTarget)
         }
         if (status == GestureStatus.NOT_DISPATCHED) scroll = null
@@ -429,25 +416,20 @@ class ReceivedGreetingsBusiness(
 
 
     @Suppress("DEPRECATION")
-    fun execute(live: () -> Boolean) {
+    fun execute() {
         while (true) {
             var page: AccessibilityNodeInfo? = null
             try {
                 val root = service.rootInActiveWindow ?: return
                 page = root
-                if (!live()) {
-                    stopRound()
-                    return
-                }
                 if (root.packageName?.toString() != "com.immomo.momo" ||
                     round != null && departureConfirmed(root)) {
                     if (round != null) stopRound("ROUND_DEFERRED")
                     return
                 }
                 if (!nativeActive(root)) return
-                if (round == null && (admissionRejection(root) != null || !begin(live, root))) return
-                val progressed = drive(live, root)
-                if (round != null && !active(live)) stopRound()
+                if (round == null && (admissionRejection(root) != null || !begin(root))) return
+                val progressed = drive(root)
                 if (round == null) return
                 if (progressed) continue
                 return
@@ -457,8 +439,7 @@ class ReceivedGreetingsBusiness(
         }
     }
 
-    private fun drive(live: () -> Boolean, first: AccessibilityNodeInfo? = null): Boolean {
-        if (!active(live)) return false
+    private fun drive(first: AccessibilityNodeInfo? = null): Boolean {
         val work = checkNotNull(round)
         if ((flight != null || work.closing != null || work.reachedLimit) &&
             first?.let(::departureConfirmed) == true) {
@@ -467,15 +448,14 @@ class ReceivedGreetingsBusiness(
         }
         val active = flight
         if (active != null) {
-            if (active.receipt == null) return advanceVisit(active, live)
+            if (active.receipt == null) return advanceVisit(active)
             val receipt = checkNotNull(active.receipt)
-            if (!active(live)) return false
             if (!receipt) {
                 // Keep the durable visit. No return proof means no counting or sibling action.
                 stopRound("ROUND_DEFERRED")
                 return false
             }
-            val page = first?.takeIf { current(live, it) }
+            val page = first?.takeIf { current(it) }
             if (page == null) return false
             if (!GreetingList.matches(page)) {
                 if (departureConfirmed(page)) {
@@ -518,13 +498,11 @@ class ReceivedGreetingsBusiness(
             flight = null
             return true
         }
-
-        if (!active(live)) return false
         if (work.closing != null || work.reachedLimit) {
-            finish(live, work)
+            finish(work)
             return false
         }
-        val page = first?.takeIf { current(live, it) } ?: return false
+        val page = first?.takeIf { current(it) } ?: return false
         val list = GreetingList.read(page) ?: run {
             if (departureConfirmed(page)) {
                 stopRound("ROUND_DEFERRED")
@@ -543,10 +521,10 @@ class ReceivedGreetingsBusiness(
         if (selected == null) {
             if (list.forward == false) {
                 if (list.unresolvedRows || pending.isNotEmpty()) work.defer()
-                finish(live, work)
+                finish(work)
                 return false
             }
-            return submitScroll(live, page, list)
+            return submitScroll(page, list)
         }
         val row = selected.row
         val existing = selected.visit
@@ -572,13 +550,13 @@ class ReceivedGreetingsBusiness(
             MessageMode.Generated(includeHistory = false),
             resumeOnly = changed)
         val child = createConversation(checkNotNull(round).checkpoint.roundId, entry)
-        if (!current(live, page)) {
+        if (!current(page)) {
             // No child has been invoked; preserve the original never-opened intent rule.
             if (existing == null) runCatching { visits.clearVisit(visit) }
             return false
         }
         val started = Flight(row, visit, child, request, binding)
         flight = started
-        return advanceVisit(started, live)
+        return advanceVisit(started)
     }
 }

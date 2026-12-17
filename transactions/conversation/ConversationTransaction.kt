@@ -185,9 +185,9 @@ class ConversationResult(
  * and retries this same instance on fresh page evidence; no main-business admission here. */
 interface ConversationTransaction {
     /** Target on successful entry, existing result on incomplete/failed entry; both null on stop between steps. */
-    fun enter(live: () -> Boolean): Pair<MessageTarget?, ConversationResult?>
+    fun enter(): Pair<MessageTarget?, ConversationResult?>
     /** null: awaiting physical drain or valid page facts; false: return could not complete; true: confirmed list. */
-    fun returnToList(live: () -> Boolean): Boolean?
+    fun returnToList(): Boolean?
     fun cancel(reason: String): ConversationResult
 }
 
@@ -212,27 +212,27 @@ internal class ConversationTransactionImpl(
     private val id = "conversation-" + UUID.randomUUID()
 
 
-    private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
+    private fun interrupted() = Thread.currentThread().isInterrupted
 
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    private fun readRoot(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
-        if (!active(current)) return null
+    private fun readRoot(accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
+        if (interrupted()) return null
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (!nativeActive(root) || !active(current) || !accept(root)) return null
+            if (!nativeActive(root) || interrupted() || !accept(root)) return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun settledTransition(current: () -> Boolean,
+    private fun settledTransition(
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        val page = readRoot(current) ?: return null
+        val page = readRoot() ?: return null
         if (source(page) == destination(page)) {
             roots.remove(page)
             page.recycle()
@@ -264,7 +264,6 @@ internal class ConversationTransactionImpl(
     private fun retry(reason: String) = ConversationResult(ConversationOutcome.RETRYABLE, reason)
 
     private fun captureIdentity(
-        live: () -> Boolean,
         source: (AccessibilityNodeInfo) -> Boolean,
         avatar: (AccessibilityNodeInfo) -> Rect?
     ): ConversationResult? {
@@ -272,8 +271,8 @@ internal class ConversationTransactionImpl(
             val child = profile ?: ProfileTransaction(
                     service, gestureTool, source, avatar, selected.expectedContactId, selected.dynamicCountThreshold, createDetail, observation = observation, observationOrigin = observationOrigin
                 ).also { profile = it }
-            val result = child.execute { active(live) }
-            if (!active(live)) return cancel("STOPPED")
+            val result = child.execute()
+            if (interrupted()) return cancel("INTERRUPTED")
             if (!result.returnedToParent) {
                 if (!result.finished) return retry("PROFILE_" + result.outcome.name)
                 return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_RETURN_UNCONFIRMED",
@@ -297,7 +296,6 @@ internal class ConversationTransactionImpl(
     }
 
     override fun cancel(reason: String): ConversationResult {
-        profile?.execute { false }
         gestureTool.retire(entry)
         gestureTool.retire(back)
         // Preserve an entry failure; stop is not proof of return.
@@ -311,19 +309,19 @@ internal class ConversationTransactionImpl(
     }
 
     /** Enter the selected conversation and bind its identity; caller owns the visit outcome. */
-    private fun enterConversation(live: () -> Boolean): ConversationResult? {
+    private fun enterConversation(): ConversationResult? {
         if (selected.captureListAvatar) {
-            captureIdentity(live, selected.sourceMatches, selected::avatarBounds)?.let { return it }
+            captureIdentity(selected.sourceMatches, selected::avatarBounds)?.let { return it }
         }
         if (entryFailure == null && chatWindow == null) {
             if (!entry.submitted) {
-                val page = readRoot({ active(live) }, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
+                val page = readRoot(selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
                 val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
                 if (region == null) {
                     report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
                     entryFailure = retry("SELECTED_ROW_NOT_ACTIONABLE")
                 } else {
-                    val status = gestureTool.tap(service, { active(live) }, page, region, entry) { fresh ->
+                    val status = gestureTool.tap(service, page, region, entry) { fresh ->
                         if (selected.sourceMatches(fresh))
                             PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
                         else null
@@ -336,13 +334,13 @@ internal class ConversationTransactionImpl(
                 // hands back a deferred visit instead of reserving a child forever.
                 var sourceConfirmed = false
                 var arrivedSurface: ChatSurface? = null
-                val page = settledTransition({ active(live) }, { root ->
+                val page = settledTransition({ root ->
                     selected.sourceMatches(root).also { sourceConfirmed = it }
                 }) { root ->
                     sameChat(root).also { arrivedSurface = it } != null
                 }.owned()
                     ?: run {
-                        if (active(live)) report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
+                        if (!interrupted()) report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
                         return retry("CHAT_ARRIVAL_UNCONFIRMED")
                     }
                 gestureTool.retire(entry)
@@ -358,22 +356,22 @@ internal class ConversationTransactionImpl(
             }
         }
         if (!selected.captureListAvatar) {
-            captureIdentity(live, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
+            captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
         }
         return null
     }
 
-    override fun enter(live: () -> Boolean): Pair<MessageTarget?, ConversationResult?> {
+    override fun enter(): Pair<MessageTarget?, ConversationResult?> {
         entryResult {
-            entryFailure?.let { return@entryResult if (it.finished) it else finishEntryFailure(live, it) }
-            if (!active(live)) return@entryResult cancel("STOPPED")
-            enterConversation(live) ?: entryFailure?.let { finishEntryFailure(live, it) }
+            entryFailure?.let { return@entryResult if (it.finished) it else finishEntryFailure(it) }
+            if (interrupted()) return@entryResult cancel("INTERRUPTED")
+            enterConversation() ?: entryFailure?.let { finishEntryFailure(it) }
         }?.let { return null to it }
-        if (!live()) return null to null
-        val target = messageTarget(live)
-        if (!live()) return null to null
+        if (Thread.currentThread().isInterrupted) return null to null
+        val target = messageTarget()
+        if (Thread.currentThread().isInterrupted) return null to null
         if (target != null) return target to null
-        return null to entryResult { finishEntryFailure(live, checkNotNull(entryFailure)) }
+        return null to entryResult { finishEntryFailure(checkNotNull(entryFailure)) }
     }
 
     private fun entryResult(step: () -> ConversationResult?): ConversationResult? {
@@ -392,7 +390,7 @@ internal class ConversationTransactionImpl(
         }
     }
 
-    private fun messageTarget(live: () -> Boolean): MessageTarget? {
+    private fun messageTarget(): MessageTarget? {
         if (entryFailure != null) return null
         val contact = contactId
         if (contact == null || chatWindow == null) {
@@ -401,7 +399,7 @@ internal class ConversationTransactionImpl(
             return null
         }
         try {
-            val page = readRoot(live) { sameChat(it) != null }
+            val page = readRoot() { sameChat(it) != null }
             if (page == null) {
                 entryFailure = retry("CONVERSATION_TARGET_UNCONFIRMED")
                 report("CONVERSATION_TARGET_UNCONFIRMED", "FAULT")
@@ -425,12 +423,12 @@ internal class ConversationTransactionImpl(
         }
     }
 
-    override fun returnToList(live: () -> Boolean): Boolean? {
+    override fun returnToList(): Boolean? {
         if (Looper.myLooper() == Looper.getMainLooper()) return false
         try {
-            if (!active(live)) return null
-            val returned = returnToParent(live)
-            if (!active(live)) return null
+            if (interrupted()) return null
+            val returned = returnToParent()
+            if (interrupted()) return null
             if (returned == true) report("CONVERSATION_RETURN_CONFIRMED", "NORMAL")
             return returned
         } catch (_: InterruptedException) {
@@ -446,11 +444,11 @@ internal class ConversationTransactionImpl(
         }
     }
 
-    private fun returnToParent(live: () -> Boolean): Boolean? {
+    private fun returnToParent(): Boolean? {
         fun awaitingDrain() = back.submitted &&
             (back.status == null || back.resultNotBeforeMillis < 0L)
         fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
-            val page = readRoot({ active(live) }) ?: return null
+            val page = readRoot() ?: return null
             val from = sameChat(page) != null
             val to = selected.sourceMatches(page)
             if (from == to) {
@@ -460,7 +458,7 @@ internal class ConversationTransactionImpl(
             }
             return page to to
         }
-        if (!active(live) || awaitingDrain()) return null
+        if (interrupted() || awaitingDrain()) return null
         var observed = readSide() ?: return null
         if (!observed.second && !back.submitted && back.status != GestureStatus.NOT_DISPATCHED) {
             val page = observed.first
@@ -468,20 +466,20 @@ internal class ConversationTransactionImpl(
                 report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
                 return false
             }
-            val status = gestureTool.tap(service, { active(live) }, page, control, back) { fresh ->
+            val status = gestureTool.tap(service, page, control, back) { fresh ->
                 val from = sameChat(fresh) != null
                 val to = selected.sourceMatches(fresh)
                 if (from && !to) PageTree.read(fresh)?.use(::chatBackControl) else null
             }
             if (status == GestureStatus.NOT_DISPATCHED) {
-                if (!active(live)) return null
+                if (interrupted()) return null
                 report("RETURN_NOT_DISPATCHED", "FAULT")
                 return false
             }
-            if (!active(live) || awaitingDrain()) return null
+            if (interrupted() || awaitingDrain()) return null
             observed = readSide() ?: return null
         }
-        if (!active(live) || !nativeActive(observed.first)) return null
+        if (interrupted() || !nativeActive(observed.first)) return null
         if (observed.second) {
             gestureTool.clearActionStep(back)
             return true
@@ -493,10 +491,10 @@ internal class ConversationTransactionImpl(
         return false
     }
 
-    private fun finishEntryFailure(live: () -> Boolean, failure: ConversationResult): ConversationResult {
-        if (!active(live)) return cancel("STOPPED")
-        val returned = returnToList(live)
-        if (!active(live)) return cancel("STOPPED")
+    private fun finishEntryFailure(failure: ConversationResult): ConversationResult {
+        if (interrupted()) return cancel("INTERRUPTED")
+        val returned = returnToList()
+        if (interrupted()) return cancel("INTERRUPTED")
         if (returned == null) return failure
         return ConversationResult(failure.outcome, failure.reason, returnedToParent = returned,
             finished = true, returnReason = if (returned) failure.returnReason else "CONVERSATION_RETURN_UNCONFIRMED")

@@ -36,8 +36,7 @@ data class InputResult(
 )
 
 /** Independent input tool. The task selects the actual editor in its own conversation.
- * The caller owns the node for the entire synchronous invocation and must cancel
- * when its conversation or user run is no longer valid. No page acquisition or sending. */
+ * The caller owns the node for the entire synchronous invocation and selects the editor before invoking the tool. No page acquisition or sending. */
 class TextInput(
     private val onSegmentConfirmed: ((String, String, Int, Int, Int) -> Unit)? = null,
     private val onResult: ((String, String, Int, InputResult) -> Unit)? = null,
@@ -51,11 +50,10 @@ class TextInput(
         text: String,
         expectedPrefix: String = "",
         seed: Long? = null,
-        diagnosticScope: String,
-        isCancelled: () -> Boolean
+        diagnosticScope: String
     ): InputResult {
         if (onSegmentConfirmed == null && onResult == null && observation == null) {
-            return execution.enter(target, expectedPrefix, text, seed, isCancelled = isCancelled)
+            return execution.enter(target, expectedPrefix, text, seed)
         }
         val scope = diagnosticScope
         val requestId = UUID.randomUUID().toString()
@@ -72,8 +70,7 @@ class TextInput(
             onSegmentConfirmed = if (observation == null && onSegmentConfirmed == null) null else { confirmed, attempted ->
                 if (observation != null) record(ObservationRecord.fromInput(requestId, text.length, confirmed, attempted, false))
                 onSegmentConfirmed?.let { sink -> runCatching { sink(scope, requestId, text.length, confirmed, attempted) } }
-            },
-            isCancelled = isCancelled
+            }
         ).also { result ->
             if (observation != null) record(ObservationRecord.fromInput(requestId, text.length,
                 result.confirmedUtf16Length, result.attemptedSegments, result.lastWriteUnverified, result.status.name,
@@ -85,7 +82,6 @@ class TextInput(
     /** Compare actual editor contents; no write or page lookup. */
     fun matches(
         target: AccessibilityNodeInfo,
-        expected: String,
-        isCancelled: () -> Boolean
-    ): Boolean = execution.matches(target, expected, isCancelled)
+        expected: String
+    ): Boolean = execution.matches(target, expected)
 }

@@ -141,26 +141,26 @@ internal class PersonalDynamicTransaction(
     private var ending = false
     private var failureReason: String? = null
 
-    private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
+    private fun interrupted() = Thread.currentThread().isInterrupted
 
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    private fun readRoot(live: () -> Boolean): AccessibilityNodeInfo? {
-        if (!active(live)) return null
+    private fun readRoot(): AccessibilityNodeInfo? {
+        if (interrupted()) return null
         val root = service.rootInActiveWindow ?: return null
         var kept = false
         try {
-            if (!active(live) || !nativeActive(root)) return null
+            if (interrupted() || !nativeActive(root)) return null
             kept = true
             return root.owned()
         } finally { if (!kept) root.recycle() }
     }
 
     /** This profile child owns its page samples and return confirmation. */
-    private fun confirmed(live: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        val page = readRoot(live) ?: return null
+    private fun confirmed(accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val page = readRoot() ?: return null
         if (!accept(page)) {
             roots.remove(page)
             page.recycle()
@@ -169,10 +169,10 @@ internal class PersonalDynamicTransaction(
         return page
     }
 
-    private fun settledTransition(live: () -> Boolean,
+    private fun settledTransition(
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        val page = readRoot(live) ?: return null
+        val page = readRoot() ?: return null
         if (source(page) == destination(page)) {
             roots.remove(page)
             page.recycle()
@@ -211,13 +211,13 @@ internal class PersonalDynamicTransaction(
     private fun feed(page: AccessibilityNodeInfo): PersonalFeed? =
         if (page.windowId == windowId) PersonalFeed.read(page) else null
 
-    fun execute(live: () -> Boolean): ProfileVisitTransaction.VisitResult? {
+    fun execute(): ProfileVisitTransaction.VisitResult? {
         try {
             completed = null
-            if (!active(live)) return cancel()
+            if (interrupted()) return cancel()
             while (true) {
-                val wait = advance(live)
-                if (!active(live)) return cancel()
+                val wait = advance()
+                if (interrupted()) return cancel()
                 if (completed != null) return completed
                 if (wait == null) {
                     val reason = failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
@@ -243,24 +243,24 @@ internal class PersonalDynamicTransaction(
     private fun cancel(): ProfileVisitTransaction.VisitResult {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
+                "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
         } }
-        return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "STOPPED")
+        return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "INTERRUPTED")
             .also { completed = it }
     }
 
-    private fun advance(live: () -> Boolean): Long? {
-        if (!active(live)) return null
-        if (ending) { finish(live); return null }
+    private fun advance(): Long? {
+        if (interrupted()) return null
+        if (ending) { finish(); return null }
         var confirmedEntry: AccessibilityNodeInfo? = null
         if (plan == null) {
             if (!entry.submitted) {
-                var page = readRoot(live) ?: return null
+                var page = readRoot() ?: return null
                 var confirmedParent: AccessibilityNodeInfo? = null
                 var tab = parentSurface(page)?.use(::personalDynamicTab)
                 if (tab == null || tab.bounds == null || tab.selected) {
                     // Recheck the actual parent using the existing navigation confirmation.
-                    page = confirmed({ active(live) }, ::parentMatches).owned() ?: return null
+                    page = confirmed(::parentMatches).owned() ?: return null
                     confirmedParent = page
                     tab = parentSurface(page)?.use(::personalDynamicTab)
                 }
@@ -268,16 +268,16 @@ internal class PersonalDynamicTransaction(
                     report("PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE", "FAULT")
                     failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
                     ending = true
-                    finish(live, confirmedParent)
+                    finish(confirmedParent)
                     return null
                 }
-                val status = gestureTool.tap(service, { active(live) }, page, tab.bounds, entry) { fresh ->
+                val status = gestureTool.tap(service, page, tab.bounds, entry) { fresh ->
                     parentSurface(fresh)?.use(::personalDynamicTab)
                         ?.takeUnless { it.selected }?.bounds
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return null
             }
-            val arrived = settledTransition({ active(live) }, ::parentMatches, ::sourceMatches).owned() ?: return null
+            val arrived = settledTransition(::parentMatches, ::sourceMatches).owned() ?: return null
             gestureTool.retire(entry)
             if (parentMatches(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
@@ -285,7 +285,7 @@ internal class PersonalDynamicTransaction(
                 report("PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS",
                     if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                 ending = true
-                finish(live, arrived)
+                finish(arrived)
                 return null
             }
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
@@ -293,7 +293,7 @@ internal class PersonalDynamicTransaction(
         }
         // A confirmed child return can supply the same current parent evidence.
         // Post-scroll and other independent observations retain their original contract.
-        val page = confirmedEntry?.takeIf { active(live) && nativeActive(it) } ?: readRoot(live)
+        val page = confirmedEntry?.takeIf { !interrupted() && nativeActive(it) } ?: readRoot()
         val surface = page?.let(::scopedSurface)
         try {
             val selectedTab = surface?.let(::profileTabSelection)
@@ -302,8 +302,8 @@ internal class PersonalDynamicTransaction(
                 if (page != null && surface != null && selectedTab == false && origin(surface)) {
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
-                    val returned = confirmed({ active(live) }, ::parentMatches).owned() ?: return null
-                    if (nativeActive(returned) && active(live)) {
+                    val returned = confirmed(::parentMatches).owned() ?: return null
+                    if (nativeActive(returned) && !interrupted()) {
                         observation?.let { archive -> runCatching {
                             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                                 "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
@@ -334,7 +334,7 @@ internal class PersonalDynamicTransaction(
             if (elapsed >= current.totalMs || list?.end == true) {
                 time.pause(clock())
                 ending = true
-                finish(live)
+                finish()
                 return null
             }
             if (list == null || list.loading) return current.totalMs - elapsed
@@ -353,7 +353,7 @@ internal class PersonalDynamicTransaction(
                 // Missing geometry is temporary unavailability, never a changed fixed target.
                 val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
-                val returned = detail.execute { active(live) } ?: return null
+                val returned = detail.execute() ?: return null
                 if (!returned.returnedToParent) {
                     completed = ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
@@ -361,7 +361,7 @@ internal class PersonalDynamicTransaction(
                         false, returned.reason)
                     return null
                 }
-                val fresh = readRoot(live) ?: return null
+                val fresh = readRoot() ?: return null
                 if (!sourceMatches(fresh)) return null
                 index++
                 return 0L
@@ -372,7 +372,7 @@ internal class PersonalDynamicTransaction(
                 return null
             }
             val step = ActionStep()
-            val status = gestureTool.swipeUp(service, { active(live) }, page, region, step, "personal-dynamic-list-scroll") { fresh ->
+            val status = gestureTool.swipeUp(service, page, region, step, "personal-dynamic-list-scroll") { fresh ->
                 feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
             }
             if (status != GestureStatus.NOT_DISPATCHED) {
@@ -384,14 +384,14 @@ internal class PersonalDynamicTransaction(
         return null
     }
 
-    private fun finish(live: () -> Boolean, confirmedParent: AccessibilityNodeInfo? = null) {
+    private fun finish(confirmedParent: AccessibilityNodeInfo? = null) {
         // A parent already independently confirmed in this invocation needs no second pair.
         // If it is no longer current, the existing ending path re-observes on the next step.
         val page = if (confirmedParent != null) {
-            confirmedParent.takeIf { active(live) && nativeActive(it) }
+            confirmedParent.takeIf { !interrupted() && nativeActive(it) }
         } else run {
-            if (!active(live)) return
-            val current = readRoot(live) ?: return
+            if (interrupted()) return
+            val current = readRoot() ?: return
             val source = sourceMatches(current)
             val parent = parentMatches(current)
             if (!source && !parent) {
@@ -409,18 +409,18 @@ internal class PersonalDynamicTransaction(
                     report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
                     return
                 }
-                val status = gestureTool.tap(service, live, current, target, back) { fresh ->
+                val status = gestureTool.tap(service, current, target, back) { fresh ->
                     if (sourceMatches(fresh)) profileShell(fresh)?.use(::profileAboutTab) else null
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) {
                     report("PERSONAL_DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
                     return
                 }
-                val arrived = confirmed(live) { fresh -> parentMatches(fresh) } ?: run {
+                val arrived = confirmed() { fresh -> parentMatches(fresh) } ?: run {
                     if (status == GestureStatus.COMPLETED) report("PERSONAL_DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
                     return
                 }
-                if (!active(live)) return
+                if (interrupted()) return
                 gestureTool.clearActionStep(back)
                 arrived
             }
@@ -428,7 +428,7 @@ internal class PersonalDynamicTransaction(
         if (page == null) return
         val reason = failureReason
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
-        if (nativeActive(page) && active(live)) {
+        if (nativeActive(page) && !interrupted()) {
             observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                     "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
