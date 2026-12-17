@@ -62,7 +62,6 @@ internal class DynamicBrowsingBusiness(
     private var index = 0
     @Volatile private var ending = false
     private val exitStep = ActionStep()
-    private var selection: ListStep.Selected? = null
 
     private var pending: ActionStep? = null
 
@@ -129,7 +128,6 @@ internal class DynamicBrowsingBusiness(
         pending = null
         gesture.clearActionStep(exitStep)
         plan = null
-        selection = null
         ending = false
     }
 
@@ -154,7 +152,6 @@ internal class DynamicBrowsingBusiness(
                 if (status != GestureStatus.NOT_DISPATCHED) index++
                 pending = null
             }
-            selection = null
             val elapsed = (clock() - started).coerceAtLeast(0L)
             // The root budget includes detail visits. No new reading action starts at expiry.
             if (elapsed >= current.totalMs) {
@@ -177,7 +174,7 @@ internal class DynamicBrowsingBusiness(
                 if (feed.loading) return ListStep.Waiting
                 if (feed.cards.isNotEmpty()) {
                     val card = feed.cards.random(random)
-                    return ListStep.Selected(card, feed.shape).also { selection = it }
+                    return ListStep.Selected(card, feed.shape)
                 }
                 region = feed.scrollRegion?.takeIf { remaining >= LIST_SWIPE_MS }
             } else if (region == null && remaining >= LIST_SWIPE_MS && action.action == ListReadingAction.CLICK) {
@@ -203,16 +200,6 @@ internal class DynamicBrowsingBusiness(
             }
             return ListStep.Scrolling
         }
-    }
-
-    /** A verified returned visit occupies its scheduled slot, not a successful-read count. */
-    internal fun acceptReturned(live: () -> Boolean, chosen: ListStep.Selected,
-                                result: DynamicDetailTransaction.Result, page: AccessibilityNodeInfo): Boolean {
-        if (selection !== chosen || !live() || !result.returnedToParent ||
-            !DynamicFeed.matches(page)) return false
-        index++
-        selection = null
-        return true
     }
 
     private fun finish(live: () -> Boolean) {
@@ -276,10 +263,11 @@ internal class DynamicBrowsingBusiness(
                             return
                         }
                         try {
-                            if (!acceptReturned(live, next, result, returned)) {
+                            if (!live() || !DynamicFeed.matches(returned)) {
                                 finishTask("ROUND_DEFERRED")
                                 return
                             }
+                            index++
                         } finally { returned.recycle() }
                         continue
                     }
