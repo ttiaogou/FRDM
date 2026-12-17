@@ -71,6 +71,22 @@ interface GestureApi : AutoCloseable {
         listener: GestureListener
     ): Boolean
 
+    /**
+     * Consume one physical request serially on a background caller thread.
+     * The caller supplies the overall wait budget (including queue and preparation).
+     * The engine retains ownership of its platform timeout and physical slot.
+     * UNKNOWN is not evidence of non-dispatch or physical release.
+     * The listener continues to receive actual evidence after this call returns.
+     * Never call from the Android main thread or a gesture callback.
+     */
+    @Throws(InterruptedException::class)
+    fun submitAndAwait(
+        request: GestureIntentRequest,
+        guard: GestureRequestGuard,
+        listener: GestureListener,
+        waitLimitMs: Long
+    ): GestureStatus
+
     fun cancel(id: String): Boolean
 
     override fun close()
