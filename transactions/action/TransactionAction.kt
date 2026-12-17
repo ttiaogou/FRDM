@@ -273,7 +273,7 @@ class TransactionAction(
         description: String,
         locateTarget: (AccessibilityNodeInfo) -> Rect?
     ): GestureStatus {
-        if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
+        if (step.submitted) return step.status.takeIf { step.resultNotBeforeMillis >= 0L } ?: GestureStatus.UNKNOWN
         if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
         val coordinate = gesture.coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
         return submit(current, page,
@@ -291,7 +291,7 @@ class TransactionAction(
         verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
         locateTarget: (AccessibilityNodeInfo) -> Rect?
     ): GestureStatus {
-        if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
+        if (step.submitted) return step.status.takeIf { step.resultNotBeforeMillis >= 0L } ?: GestureStatus.UNKNOWN
         if (!active(current) || page.packageName?.toString() != "com.immomo.momo")
             return step.reject(ActionStep.Reason.STALE_PAGE)
         val windowId = page.windowId
@@ -307,7 +307,7 @@ class TransactionAction(
         } finally { window.recycle() }
         // Only the detached physical target identity crosses the gesture queue.
         val p = synchronized(this) {
-            if (step.submitted) return step.status ?: GestureStatus.UNKNOWN
+            if (step.submitted) return step.status.takeIf { step.resultNotBeforeMillis >= 0L } ?: GestureStatus.UNKNOWN
             if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
             Pending(request.id, step).also { step.reserve(request.id) }
         }
@@ -415,7 +415,8 @@ class TransactionAction(
                 val known = synchronized(this) { p.receipt?.status }
                 endReason = if (known == null) "ACTION_RECEIPT_TIMEOUT" else "ACTION_DRAIN_PENDING"
                 fault = active(current)
-                known ?: GestureStatus.UNKNOWN
+                // A receipt without physical release is not a completed synchronous action.
+                p.result.getNow(GestureStatus.UNKNOWN)
             } catch (interrupted: InterruptedException) {
                 endReason = "INTERRUPTED"
                 gesture.cancel(request.id)
