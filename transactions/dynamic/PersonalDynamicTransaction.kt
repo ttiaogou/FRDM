@@ -405,7 +405,10 @@ internal class PersonalDynamicTransaction(
             } else {
                 if (back.submitted && back.status == null) return
                 gestureTool.clearActionStep(back)
-                val target = profileShell(current)?.use(::profileAboutTab) ?: return
+                val target = profileShell(current)?.use(::profileAboutTab) ?: run {
+                    report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+                    return
+                }
                 val status = gestureTool.tap(service, live, current, target, back) { fresh ->
                     if (sourceMatches(fresh)) profileShell(fresh)?.use(::profileAboutTab) else null
                 }
