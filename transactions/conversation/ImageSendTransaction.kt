@@ -46,7 +46,6 @@ internal class ImageSendTransaction(
         private set
     @Volatile private var albumWindow: Int? = null
     @Volatile private var originalWindow: Int? = null
-    private var selectionRetried = false
     @Volatile private var retryWindow: Int? = null
     private var retryUsed = false
     private var returned: PrivateFollowUpResult? = null
@@ -217,42 +216,6 @@ internal class ImageSendTransaction(
             if (step.status == GestureStatus.COMPLETED) PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN,
             original(page), "IMAGE_" + stage.name + "_NO_PROGRESS"))
 
-    /** Before the irreversible send, a positively restored original chat may reopen
-     * the album. A possible send is never replayed from a returned chat. */
-    private fun recoverBeforeSend(live: () -> Boolean) {
-        if (stage !in setOf(Stage.DIRECTORY, Stage.FREEDOM, Stage.SELECT, Stage.SEND) ||
-            stage == Stage.SEND && (step.submitted || checkpoint != null)) return
-        val page = readRoot({ active(live) }) ?: return
-        val originalStage = stage
-        val reason = if (original(page) && nav.confirmed({ active(live) }, ::original).owned() != null) {
-            albumWindow = null
-            baseline = null // No send was reserved; the next attempt uses the actual new tail.
-            selectionRetried = false
-            next(Stage.OPEN)
-            "ORIGINAL_CHAT_CONFIRMED"
-        } else if (stage == Stage.FREEDOM && page.windowId == albumWindow &&
-            !ImageAlbumPage.freedom(page) && ImageAlbumPage.selector(page) != null &&
-            nav.confirmed({ active(live) }) { it.windowId == albumWindow &&
-                !ImageAlbumPage.freedom(it) && ImageAlbumPage.selector(it) != null }.owned() != null) {
-            next(Stage.DIRECTORY)
-            "ALBUM_SELECTOR_CONFIRMED"
-        } else if (stage == Stage.SEND && page.windowId == albumWindow &&
-            ImageAlbumPage.select(page, true) != null &&
-            nav.confirmed({ active(live) }) { it.windowId == albumWindow && ImageAlbumPage.select(it, true) != null }.owned() != null) {
-            selectionRetried = true
-            next(Stage.SELECT)
-            "SELECTION_CONFIRMED"
-        } else return
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.image", observationOrigin,
-                "image-send-$id", reason, false, result = ObservationResult.SUCCESS).copy(
-                eventType = "RECOVERY_RESULT", cycle = null, stage = originalStage.name,
-                attributes = mapOf("original_stage" to originalStage.name, "recovery_target" to stage.name,
-                    "checkpoint_state" to if (checkpoint == null) "NO_RESERVATION" else "RESERVATION_PRESENT",
-                    "recovery_outcome" to "STAGE_RESUMED")), occurredAtNanos = System.nanoTime())
-        } }
-    }
-
     /** Called directly from the conversation worker with its actual stop condition. */
     override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
         if (!busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
@@ -269,7 +232,6 @@ internal class ImageSendTransaction(
             // dispatch if this exact step is not submitted. Finish that data operation first.
             if (stage == Stage.SEND && !step.submitted && checkpoint != null &&
                 !releaseKnownNonDispatch()) return finishUnavailable(live, "IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
-            recoverBeforeSend(live)
             while (active(live)) {
                 val previousStage = stage
                 val previouslySubmitted = step.submitted
@@ -314,7 +276,7 @@ internal class ImageSendTransaction(
                     Stage.SELECT -> {
                         val arrived = move(live, { p ->
                             if (p.windowId != albumWindow) null
-                            else ImageAlbumPage.select(p, selectionRetried)
+                            else ImageAlbumPage.select(p, false)
                         }, { p -> p.windowId == albumWindow && ImageAlbumPage.send(p) != null })
                             ?: return finishUnavailable(live, "SELECTION_UNCONFIRMED")
                         if (arrived.windowId != albumWindow || ImageAlbumPage.send(arrived) == null)
