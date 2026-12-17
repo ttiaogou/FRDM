@@ -258,38 +258,28 @@ class PrivateMessagesBusiness(
     private val createConversation: (String, ConversationEntry) -> ConversationTransaction,
     private val createMessage: (String, MessageTarget) -> MessageTransaction,
     private val observation: Observation?,
-    private val followUps: FollowUps
+    private val followUps: PrivateReplyFollowUps
 ) {
-    class FollowUps(
-        val data: PrivateReplyFollowUps,
-        val imageThreshold: Int,
-        val interceptionThreshold: Int,
-        val imageResourceCount: Int
-    ) {
-        init {
-            require(imageThreshold >= 0 && interceptionThreshold >= 0 && imageResourceCount >= 0)
-            require(imageThreshold == 0 || interceptionThreshold == 0 || imageThreshold <= interceptionThreshold)
-        }
-    }
+    private val configuration = PrivateReplyConfiguration(service)
 
-    private fun reconcileFollowUps(scope: ConversationScope): PrivateReplyFollowUps.Progress {
-        val saved = followUps.data.privateReplyProgress(scope)
-        val withdrawImage = followUps.imageThreshold == 0 &&
+    private fun reconcileFollowUps(scope: ConversationScope, settings: PrivateReplyConfiguration.Settings): PrivateReplyFollowUps.Progress {
+        val saved = followUps.privateReplyProgress(scope)
+        val withdrawImage = settings.image == 0 &&
             saved.image == PrivateReplyFollowUps.Status.PENDING && saved.imageAttempt == null
-        val withdrawInterception = followUps.interceptionThreshold == 0 &&
+        val withdrawInterception = settings.interception == 0 &&
             saved.interception == PrivateReplyFollowUps.Status.PENDING
         val progress = if (withdrawImage || withdrawInterception)
-            followUps.data.withdrawPrivateFollowUps(scope, withdrawImage, withdrawInterception)
+            followUps.withdrawPrivateFollowUps(scope, withdrawImage, withdrawInterception)
         else saved
-        val imageDue = followUps.imageThreshold > 0 && progress.count >= followUps.imageThreshold &&
+        val imageDue = settings.image > 0 && progress.count >= settings.image &&
             progress.image == PrivateReplyFollowUps.Status.NOT_DUE &&
             progress.interception != PrivateReplyFollowUps.Status.COMPLETED
-        val interceptionDue = followUps.interceptionThreshold > 0 &&
-            progress.count >= followUps.interceptionThreshold &&
+        val interceptionDue = settings.interception > 0 &&
+            progress.count >= settings.interception &&
             progress.interception == PrivateReplyFollowUps.Status.NOT_DUE &&
             progress.image != PrivateReplyFollowUps.Status.PENDING
         return if (imageDue || interceptionDue)
-            followUps.data.armPrivateFollowUps(scope, imageDue, interceptionDue)
+            followUps.armPrivateFollowUps(scope, imageDue, interceptionDue)
         else progress
     }
     private val id = "private-messages"
@@ -380,19 +370,20 @@ class PrivateMessagesBusiness(
         var target: MessageTarget? = null
     }
 
-    private fun executeFollowUps(visit: Flight, target: MessageTarget): PrivateFollowUpResult? {
+    private fun executeFollowUps(visit: Flight, target: MessageTarget, settings: PrivateReplyConfiguration.Settings?): PrivateFollowUpResult? {
         val scope = target.scope
-        val store = followUps.data
+        val store = followUps
         repeat(2) {
             val child = visit.followUp ?: run {
-                val progress = reconcileFollowUps(scope)
+                if (settings == null) return null
+                val progress = reconcileFollowUps(scope, settings)
                 val image = progress.image == PrivateReplyFollowUps.Status.PENDING
                 if (image) {
-                    if (followUps.imageThreshold == 0 && progress.imageAttempt == null) return null
-                    if (progress.imageAttempt == null && followUps.imageResourceCount != 1)
+                    if (settings.image == 0 && progress.imageAttempt == null) return null
+                    if (progress.imageAttempt == null && settings.resources.size != 1)
                         return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "IMAGE_RESOURCE_COUNT_UNAVAILABLE")
                 } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
-                    followUps.interceptionThreshold == 0) return null
+                    settings.interception == 0) return null
                 val page = service.rootInActiveWindow
                 val confirmed = try {
                     page != null && nativeActive(page) && target.parentMatches(page)
@@ -412,7 +403,7 @@ class PrivateMessagesBusiness(
             val image = child is ImageSendTransaction
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
-                if (image && followUps.interceptionThreshold > 0 &&
+                if (image && (settings == null || settings.interception > 0) &&
                     (receipt.status == PrivateFollowUpResult.Status.UNKNOWN || checkpoint != null)) {
                     try {
                         store.withdrawPrivateFollowUps(scope, image = false, interception = true)
@@ -456,10 +447,12 @@ class PrivateMessagesBusiness(
     private fun finishMessageVisit(visit: Flight): Boolean? {
         val target = visit.target
         if (target != null && visit.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
-            val result = executeFollowUps(visit, target)
+            val settings = configuration.read()
+            if (settings == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
+            val result = executeFollowUps(visit, target, settings)
             if (result != null) return finishFollowUpFailure(visit, result)
-            if (followUps.interceptionThreshold > 0 &&
-                followUps.data.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
+            if (settings != null && settings.interception > 0 &&
+                followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
                 return null
         }
         // Follow-ups are finished; a pending list return must not re-enter them.
@@ -499,9 +492,10 @@ class PrivateMessagesBusiness(
                 }
                 (target ?: return null).also { visit.target = it }
             }
-            val followUp = executeFollowUps(visit, target)
+            val settings = configuration.read()
+            val followUp = executeFollowUps(visit, target, settings)
             if (followUp != null) return finishFollowUpFailure(visit, followUp)
-            val progress = followUps.data.privateReplyProgress(target.scope)
+            val progress = followUps.privateReplyProgress(target.scope)
             when (progress.interception) {
                 PrivateReplyFollowUps.Status.COMPLETED -> {
                     if (visit.request.taskId in progress.unresolvedTextTaskIds)
@@ -513,7 +507,7 @@ class PrivateMessagesBusiness(
                     }
                 }
                 PrivateReplyFollowUps.Status.PENDING ->
-                    if (followUps.interceptionThreshold > 0) return null
+                    if (settings != null && settings.interception > 0) return null
                 PrivateReplyFollowUps.Status.NOT_DUE -> Unit
             }
             createMessage(checkNotNull(roundIdentity), target).also { visit.message = it }
