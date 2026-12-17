@@ -25,12 +25,7 @@ internal class InterceptionTransaction(
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation,
         observationOrigin = { observationOrigin?.copy(transactionId = actionOrigin) })
-    private enum class Stage { OPEN, CONTROL, ENABLE, DISMISS, BACK, DONE }
-    @Volatile private var stage = Stage.OPEN
     @Volatile private var step = ActionStep()
-    private var returned: PrivateFollowUpResult? = null
-    private var terminal: PrivateFollowUpResult? = null
-    private var returnFailure: PrivateFollowUpResult? = null
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
@@ -58,13 +53,11 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    private fun next(value: Stage) {
+    private fun nextAction() {
         actionConsumer.retire(step)
-        stage = value
         step = ActionStep()
+        releaseRoots()
     }
-
-    private fun pending(reason: String) = PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, reason, finished = false)
 
     /** Preserve the independently settled side; an unchanged source is a no-progress result.
      * The actual physical request must drain before returning a terminal result. */
@@ -80,30 +73,27 @@ internal class InterceptionTransaction(
         return nav.settledTransition({ active(live) }, source, arrived).owned()
     }
 
-    private fun noProgress(live: () -> Boolean, page: AccessibilityNodeInfo): PrivateFollowUpResult {
+    private fun noProgress(live: () -> Boolean, page: AccessibilityNodeInfo, phase: String): PrivateFollowUpResult {
         val result = PrivateFollowUpResult(
             if (step.status == GestureStatus.COMPLETED) PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN,
-            parentMatches(page), "INTERCEPTION_" + stage.name + "_NO_PROGRESS")
+            parentMatches(page), "INTERCEPTION_" + phase + "_NO_PROGRESS")
         if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(live, page, result)
-        // Reuse the already verified settings return route. Preserve the original failure
-        // while returning, rather than reopening CONTROL or reporting success.
-        returnFailure = result
-        next(Stage.BACK)
-        return pending("FAILURE_RETURN_PENDING")
+        nextAction()
+        val parent = nav.returnToComponent({ active(live) }, step,
+            { InterceptionPage.settings(it) != null }, parentMatches, control = InterceptionPage::back).owned()
+        return handBack(live, parent, result.copy(returnedToParent = parent != null))
     }
 
     private fun handBack(live: () -> Boolean, page: AccessibilityNodeInfo?,
-                         result: PrivateFollowUpResult = returnFailure?.copy(returnedToParent = true)
-                             ?: PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
-        terminal = result
-        if (!active(live)) return pending("RETURN_PENDING")
-        if (result.returnedToParent && (page == null || !parentMatches(page) || !nativeActive(page)))
-            return pending("RETURN_PENDING")
-        terminal = null
+                         result: PrivateFollowUpResult = PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
+        val actual = if (!active(live)) PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
+            else if (result.returnedToParent && (page == null || !parentMatches(page) || !nativeActive(page)))
+                result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
+                    returnedToParent = false)
+            else result
         actionConsumer.retire(step)
-        reportTerminal(result)
-        returned = result
-        return result
+        reportTerminal(actual)
+        return actual
     }
 
     private fun reportTerminal(result: PrivateFollowUpResult) {
@@ -125,125 +115,64 @@ internal class InterceptionTransaction(
     private fun finishUnavailable(live: () -> Boolean, reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
         val page = nav.confirmed({ active(live) }, accept = parentMatches).owned()
-        return handBack(live, page, returnFailure?.copy(returnedToParent = page != null)
-            ?: PrivateFollowUpResult(status, page != null, reason))
+        return handBack(live, page, PrivateFollowUpResult(status, page != null, reason))
     }
 
-    private fun resumeReturn(live: () -> Boolean, result: PrivateFollowUpResult): PrivateFollowUpResult {
-        val page = if (result.returnedToParent) nav.confirmed({ active(live) }, accept = parentMatches).owned() else null
-        val actual = if (result.returnedToParent && page == null)
-            PrivateFollowUpResult(if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
-                false, result.reason) else result
-        val resumed = handBack(live, page, actual)
-        if (returned === resumed) observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.interception", observationOrigin,
-                actionOrigin, "DEFERRED_RETURN_RECHECK", false,
-                result = if (resumed.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN).copy(
-                eventType = "RECOVERY_RESULT", cycle = null, stage = "RETURN_PENDING",
-                attributes = mapOf("original_stage" to "RETURN_PENDING", "recovery_target" to "PARENT_RETURN",
-                    "checkpoint_state" to if (result.returnedToParent) "RETURN_PREVIOUSLY_OBSERVED" else "RETURN_UNCONFIRMED",
-                    "recovery_outcome" to if (resumed.returnedToParent) "RETURN_CONFIRMED" else "RETURN_UNCONFIRMED",
-                    "business_outcome" to resumed.status.name)), occurredAtNanos = System.nanoTime())
-        } }
-        return resumed
-    }
-
-    /** Direct worker entry; the terminal result is consumed only after actual drain. */
     override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
         try {
-            returned?.let { return it }
-            if (!active(live)) {
-                actionConsumer.retire(step)
-                return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
-                    .also { reportTerminal(it); returned = it }
+            if (!active(live)) return handBack(live, null)
+            val chat = readRoot({ active(live) }, accept = parentMatches)
+                ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
+            if (InterceptionPage.avatar(chat) == null) {
+                val stable = nav.confirmed({ active(live) }, parentMatches).owned()
+                    ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
+                if (InterceptionPage.avatar(stable) == null)
+                    return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
             }
-            terminal?.let { return resumeReturn(live, it) }
-            while (active(live)) {
-                val previousStage = stage
-                releaseRoots()
-                when (stage) {
-                    Stage.OPEN -> {
-                        if (!step.submitted) {
-                            val page = readRoot({ active(live) }, accept = parentMatches) ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
-                            if (InterceptionPage.avatar(page) == null) {
-                                val stable = nav.confirmed({ active(live) }, parentMatches).owned() ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
-                                if (InterceptionPage.avatar(stable) == null)
-                                    return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
-                            }
-                        }
-                        val arrived = move(live, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
-                            { InterceptionPage.settings(it) != null }) ?: return finishUnavailable(live, "INTERCEPTION_SETTINGS_UNCONFIRMED")
-                        if (InterceptionPage.settings(arrived) == null) return noProgress(live, arrived)
-                        next(Stage.CONTROL)
-                    }
-                    Stage.CONTROL -> {
-                        val page = readRoot({ active(live) }) { InterceptionPage.settings(it) != null ||
-                            (step.submitted && InterceptionPage.checked(it) != null) }
-                            ?: return finishUnavailable(live, "INTERCEPTION_CONTROL_UNCONFIRMED")
-                        if (InterceptionPage.settings(page) != null && InterceptionPage.settingsOn(page) == true) next(Stage.BACK)
-                        else {
-                            val arrived = move(live, { p ->
-                                if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
-                            }, { InterceptionPage.checked(it) != null }) ?: return finishUnavailable(live, "INTERCEPTION_CONTROL_UNCONFIRMED")
-                            if (InterceptionPage.checked(arrived) == null) return noProgress(live, arrived)
-                            next(Stage.ENABLE)
-                        }
-                    }
-                    Stage.ENABLE -> {
-                        val page = readRoot({ active(live) }) { InterceptionPage.checked(it) != null ||
-                            InterceptionPage.settings(it) != null } ?: return finishUnavailable(live, "INTERCEPTION_SWITCH_UNCONFIRMED")
-                        if (InterceptionPage.settings(page) != null) {
-                            next(Stage.CONTROL)
-                            return pending("CONTROL_REOBSERVE")
-                        }
-                        if (InterceptionPage.checked(page) == true) next(Stage.DISMISS)
-                        else {
-                            val arrived = move(live, InterceptionPage::offSwitch, { InterceptionPage.checked(it) == true })
-                                ?: return finishUnavailable(live, "INTERCEPTION_SWITCH_UNCONFIRMED")
-                            if (InterceptionPage.checked(arrived) != true) return noProgress(live, arrived)
-                            next(Stage.DISMISS)
-                        }
-                    }
-                    Stage.DISMISS -> {
-                        val page = nav.returnToComponent({ active(live) }, step,
-                            { InterceptionPage.checked(it) == true },
-                            { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss).owned()
-                            ?: return finishUnavailable(live, "INTERCEPTION_DISMISS_UNCONFIRMED")
-                        next(when {
-                            parentMatches(page) -> Stage.DONE
-                            InterceptionPage.settingsOn(page) == false -> Stage.CONTROL
-                            else -> Stage.BACK
-                        })
-                    }
-                    Stage.BACK -> {
-                        val page = nav.returnToComponent({ active(live) }, step,
-                            { InterceptionPage.settings(it) != null &&
-                                (returnFailure != null || InterceptionPage.settingsOn(it) != false) },
-                            parentMatches, control = InterceptionPage::back).owned()
-                            ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
-                        next(Stage.DONE)
-                        return handBack(live, page)
-                    }
-                    Stage.DONE -> {
-                        val page = readRoot({ active(live) }, parentMatches) ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
-                        return handBack(live, page)
-                    }
+            val settings = move(live, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
+                { InterceptionPage.settings(it) != null })
+                ?: return finishUnavailable(live, "INTERCEPTION_SETTINGS_UNCONFIRMED")
+            if (InterceptionPage.settings(settings) == null) return noProgress(live, settings, "OPEN")
+            val alreadyOn = InterceptionPage.settingsOn(settings) == true
+            nextAction()
+            if (!alreadyOn) {
+                val control = move(live, { p ->
+                    if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
+                }, { InterceptionPage.checked(it) != null })
+                    ?: return finishUnavailable(live, "INTERCEPTION_CONTROL_UNCONFIRMED")
+                val checked = InterceptionPage.checked(control)
+                    ?: return noProgress(live, control, "CONTROL")
+                nextAction()
+                if (!checked) {
+                    val enabled = move(live, InterceptionPage::offSwitch, { InterceptionPage.checked(it) == true })
+                        ?: return finishUnavailable(live, "INTERCEPTION_SWITCH_UNCONFIRMED")
+                    if (InterceptionPage.checked(enabled) != true) return noProgress(live, enabled, "ENABLE")
+                    nextAction()
                 }
-                // A backward transition requires new page evidence, not another immediate action.
-                if (stage.ordinal <= previousStage.ordinal) return pending("INTERCEPTION_PROGRESS")
+                val dismissed = nav.returnToComponent({ active(live) }, step,
+                    { InterceptionPage.checked(it) == true },
+                    { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss).owned()
+                    ?: return finishUnavailable(live, "INTERCEPTION_DISMISS_UNCONFIRMED")
+                if (parentMatches(dismissed)) return handBack(live, dismissed)
+                if (InterceptionPage.settingsOn(dismissed) == false) return noProgress(live, dismissed, "DISMISS")
+                nextAction()
             }
-            actionConsumer.retire(step)
-            return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
-                .also { reportTerminal(it); returned = it }
+            val parent = nav.returnToComponent({ active(live) }, step,
+                { InterceptionPage.settings(it) != null && InterceptionPage.settingsOn(it) != false },
+                parentMatches, control = InterceptionPage::back).owned()
+                ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
+            return handBack(live, parent)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+            val result = PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
             actionConsumer.retire(step)
-            return PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-                .also { reportTerminal(it); returned = it }
+            reportTerminal(result)
+            return result
         } finally {
             releaseRoots()
         }
     }
+
 }
 
 /** Existing interception controls, located only when their step needs them. */
