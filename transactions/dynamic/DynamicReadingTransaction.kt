@@ -672,9 +672,12 @@ internal class DynamicReadingTransaction(
             if (sourceMatches(current)) {
                 current
             } else {
-                val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: return null
+                val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: run {
+                    report("DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+                    return null
+                }
                 val status = gestureTool.tap(service, live, current, target, back) { fresh ->
-                    if (sourceMatches(fresh)) DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close else null
+                    if (!sourceMatches(fresh)) DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close else null
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) {
                     report("DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
