@@ -66,6 +66,16 @@ internal class InterceptionTransaction(
     }
 
     private fun returnToComponent(current: () -> Boolean, step: ActionStep,
+                                  sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+                                  destination: (AccessibilityNodeInfo) -> Boolean,
+                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
+        returnToComponent(current, step, { page ->
+            val from = sourceMatches(page)
+            val to = destination(page)
+            if (from == to) null else to
+        }, control)
+
+    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
                                   side: (AccessibilityNodeInfo) -> Boolean?,
                                   control: (AccessibilityNodeInfo) -> Rect?,
                                   existing: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
