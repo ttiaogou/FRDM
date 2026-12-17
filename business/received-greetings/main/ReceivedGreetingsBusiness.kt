@@ -29,7 +29,6 @@ import com.freedom.transactions.conversation.ConversationOutcome
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
-import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.page.messageInboxWorkspace
 import java.util.UUID
 
@@ -159,8 +158,6 @@ internal class ReceivedGreetingsBusiness(
         observation = observation, observationOrigin = RoundOrigin("received-greetings", null, null))
     @Volatile private var roundIdentity: String? = null
     private var round: GreetingRound? = null
-    private var returnNavigation = Navigation(service, actionConsumer, observation,
-            { RoundOrigin("received-greetings", roundIdentity, null) })
     private val returnStep = ActionStep()
 
     private fun active(live: () -> Boolean) =
@@ -255,8 +252,6 @@ internal class ReceivedGreetingsBusiness(
         round = work
         roundIdentity = work.checkpoint.roundId
         report("ROUND_STARTED", phase = ObservationCyclePhase.START)
-        returnNavigation = Navigation(service, actionConsumer, observation,
-            { RoundOrigin("received-greetings", roundIdentity, null) })
         ending = null
         flight = null
         scroll = null
@@ -275,7 +270,7 @@ internal class ReceivedGreetingsBusiness(
             round = work.adopt(checkpoint)
             ending = Ending(checkpoint, outcome)
         }
-        val arrived = returnNavigation.returnToComponent({ active(live) }, returnStep,
+        val arrived = actionConsumer.returnToComponent({ active(live) }, returnStep,
             { page ->
                 if (!GreetingList.matches(page)) false else {
                     var rejection: String? = null

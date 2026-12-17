@@ -8,7 +8,6 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.*
@@ -23,8 +22,6 @@ internal class InterceptionTransaction(
 ) : PrivateFollowUpTransaction {
     private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, observation = observation,
-        observationOrigin = { observationOrigin?.copy(transactionId = actionOrigin) })
     @Volatile private var step = ActionStep()
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
@@ -63,13 +60,13 @@ internal class InterceptionTransaction(
     private fun move(live: () -> Boolean, locate: (AccessibilityNodeInfo) -> Rect?,
                      arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         val source: (AccessibilityNodeInfo) -> Boolean = { locate(it) != null && !arrived(it) }
-        if (step.submitted) return nav.settledTransition({ active(live) }, source, arrived).owned()
+        if (step.submitted) return actionConsumer.settledTransition({ active(live) }, source, arrived).owned()
         val page = readRoot({ active(live) }) ?: return null
         if (arrived(page)) return null
         val target = locate(page) ?: return null
         if (actionConsumer.tap({ active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        return nav.settledTransition({ active(live) }, source, arrived).owned()
+        return actionConsumer.settledTransition({ active(live) }, source, arrived).owned()
     }
 
     private fun noProgress(live: () -> Boolean, page: AccessibilityNodeInfo, phase: String): PrivateFollowUpResult {
@@ -78,7 +75,7 @@ internal class InterceptionTransaction(
             parentMatches(page), "INTERCEPTION_" + phase + "_NO_PROGRESS")
         if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(live, page, result)
         nextAction()
-        val parent = nav.returnToComponent({ active(live) }, step,
+        val parent = actionConsumer.returnToComponent({ active(live) }, step,
             { InterceptionPage.settings(it) != null }, parentMatches, control = InterceptionPage::back).owned()
         return handBack(live, parent, result.copy(returnedToParent = parent != null))
     }
@@ -113,7 +110,7 @@ internal class InterceptionTransaction(
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(live: () -> Boolean, reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        val page = nav.confirmed({ active(live) }, accept = parentMatches).owned()
+        val page = actionConsumer.confirmed({ active(live) }, accept = parentMatches).owned()
         return handBack(live, page, PrivateFollowUpResult(status, page != null, reason))
     }
 
@@ -123,7 +120,7 @@ internal class InterceptionTransaction(
             val chat = readRoot({ active(live) }, accept = parentMatches)
                 ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
             if (InterceptionPage.avatar(chat) == null) {
-                val stable = nav.confirmed({ active(live) }, parentMatches).owned()
+                val stable = actionConsumer.confirmed({ active(live) }, parentMatches).owned()
                     ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                 if (InterceptionPage.avatar(stable) == null)
                     return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
@@ -148,7 +145,7 @@ internal class InterceptionTransaction(
                     if (InterceptionPage.checked(enabled) != true) return noProgress(live, enabled, "ENABLE")
                     nextAction()
                 }
-                val dismissed = nav.returnToComponent({ active(live) }, step,
+                val dismissed = actionConsumer.returnToComponent({ active(live) }, step,
                     { InterceptionPage.checked(it) == true },
                     { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss).owned()
                     ?: return finishUnavailable(live, "INTERCEPTION_DISMISS_UNCONFIRMED")
@@ -156,7 +153,7 @@ internal class InterceptionTransaction(
                 if (InterceptionPage.settingsOn(dismissed) == false) return noProgress(live, dismissed, "DISMISS")
                 nextAction()
             }
-            val parent = nav.returnToComponent({ active(live) }, step,
+            val parent = actionConsumer.returnToComponent({ active(live) }, step,
                 { InterceptionPage.settings(it) != null && InterceptionPage.settingsOn(it) != false },
                 parentMatches, control = InterceptionPage::back).owned()
                 ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")

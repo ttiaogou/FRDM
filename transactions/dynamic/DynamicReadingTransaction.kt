@@ -38,7 +38,6 @@ import com.freedom.reading.TimedSwipe
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.screenshot.captureNative
 import com.freedom.transactions.action.TransactionAction
-import com.freedom.transactions.navigation.Navigation
 import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.CancellationException
@@ -94,7 +93,6 @@ internal class DynamicReadingTransaction(
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     @Volatile private var entered: ReadingKind? = null
@@ -340,7 +338,7 @@ internal class DynamicReadingTransaction(
             if (regions?.isEmpty() == true) {
                 // Re-observe the confirmed parent before treating a temporarily
                 // unavailable local target as an unperformed visit.
-                source = nav.confirmed({ active(live) }, sourceMatches).owned() ?: return null
+                source = actionConsumer.confirmed({ active(live) }, sourceMatches).owned() ?: return null
                 confirmedParent = source
                 regions = locateRegions(source)
             }
@@ -629,7 +627,7 @@ internal class DynamicReadingTransaction(
         if (!active(live)) return null
         // The navigation owner may release a root between its two observations.
         // Never retain that native object as a key for later return decisions.
-        val page = confirmedParent ?: nav.returnToComponent({ active(live) }, back,
+        val page = confirmedParent ?: actionConsumer.returnToComponent({ active(live) }, back,
             side = { fresh ->
                 if (sourceMatches(fresh)) true
                 else if (DynamicReadingPage.read(fresh)?.let(::owns) == true) false

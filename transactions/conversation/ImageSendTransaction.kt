@@ -13,7 +13,6 @@ import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureApi
 import com.freedom.message.api.MessageParser
 import com.freedom.transactions.message.ImageSendEvidence
-import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.screenshot.captureNative
 import com.freedom.transactions.action.TransactionAction
@@ -33,8 +32,6 @@ internal class ImageSendTransaction(
 ) : PrivateFollowUpTransaction {
     private val id = UUID.randomUUID().toString()
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { "image-send-$id" }, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, observation = observation,
-        observationOrigin = { observationOrigin?.copy(transactionId = "image-send-$id") })
     @Volatile private var step = ActionStep()
     private var sendAttempt: ActionStep? = null
     private var baseline: ImageSendEvidence.Baseline? = restoredCheckpoint?.let(ImageSendEvidence::restore)
@@ -158,7 +155,7 @@ internal class ImageSendTransaction(
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(live: () -> Boolean, reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        val page = nav.confirmed({ active(live) }, accept = ::original).owned()
+        val page = actionConsumer.confirmed({ active(live) }, accept = ::original).owned()
         return handBack(live, page, PrivateFollowUpResult(status, page != null, reason))
     }
 
@@ -171,13 +168,13 @@ internal class ImageSendTransaction(
     private fun move(live: () -> Boolean, locate: (AccessibilityNodeInfo) -> Rect?,
                      arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         val source: (AccessibilityNodeInfo) -> Boolean = { locate(it) != null && !arrived(it) }
-        if (step.submitted) return nav.settledTransition({ active(live) }, source, arrived).owned()
+        if (step.submitted) return actionConsumer.settledTransition({ active(live) }, source, arrived).owned()
         val page = readRoot({ active(live) }) ?: return null
         if (arrived(page)) return null
         val target = locate(page) ?: return null
         if (actionConsumer.tap({ active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        return nav.settledTransition({ active(live) }, source, arrived).owned()
+        return actionConsumer.settledTransition({ active(live) }, source, arrived).owned()
     }
 
     /** Stable unchanged source is not permission to replay the same forward action.
@@ -197,7 +194,7 @@ internal class ImageSendTransaction(
                         val page = readRoot({ active(live) }, accept = ::original) ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
                         baseline = ImageSendEvidence.baseline(page)
                         if (baseline == null || ImageAlbumPage.entry(page) == null) {
-                            val fresh = nav.confirmed({ active(live) }, ::original).owned() ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
+                            val fresh = actionConsumer.confirmed({ active(live) }, ::original).owned() ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
                             baseline = ImageSendEvidence.baseline(fresh)
                             val reason = when {
                                 baseline == null -> "IMAGE_BASELINE_UNAVAILABLE"
@@ -311,7 +308,7 @@ internal class ImageSendTransaction(
                     if (ImageSendEvidence.offline(retryPage)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
                 if (actionConsumer.tap({ active(live) }, retryPage, target, step, locate) == GestureStatus.NOT_DISPATCHED)
                     return finishUnavailable(live, "RETRY_NOT_DISPATCHED")
-                val settled = nav.settledTransition({ active(live) }, ::original) {
+                val settled = actionConsumer.settledTransition({ active(live) }, ::original) {
                     ImageSendEvidence.retryConfirm(it) != null
                 }.owned() ?: return finishUnavailable(live, "RETRY_DIALOG_UNCONFIRMED")
                 if (original(settled)) return handBackUnknown(live, settled, "IMAGE_RETRY_NO_PROGRESS")
@@ -330,7 +327,7 @@ internal class ImageSendTransaction(
                             return finishUnavailable(live, "RETRY_CONFIRM_NOT_DISPATCHED")
                     }
                     // An unchanged modal is not permission to repeat confirmation.
-                    val settled = nav.settledTransition({ active(live) }, { locate(it) != null }, ::original).owned()
+                    val settled = actionConsumer.settledTransition({ active(live) }, { locate(it) != null }, ::original).owned()
                         ?: return finishUnavailable(live, "RETRY_RESULT_UNCONFIRMED")
                     if (original(settled)) {
                         retryWindow = null

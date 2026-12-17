@@ -9,7 +9,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.os.Looper
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureApi
-import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.page.*
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
@@ -330,7 +329,6 @@ internal class ProfileTransaction(
 
 
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
@@ -400,7 +398,7 @@ internal class ProfileTransaction(
                     if (readout == null) {
                     // Only the reserved avatar action plus two fresh exclusive page observations
                     // may establish arrival. An unknown receipt alone neither proves nor denies it.
-                    val current = nav.settledTransition({ active(live) }, origin) {
+                    val current = actionConsumer.settledTransition({ active(live) }, origin) {
                         (profileWindow == null || it.windowId == profileWindow) && profileSurface(it)?.use { true } == true
                     }.owned() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     actionConsumer.retire(entry)
@@ -496,7 +494,7 @@ internal class ProfileTransaction(
             val result = ProfileResult(captured.outcome, captured.contactId, dynamicResult = dynamicResult)
             if (result.outcome == ProfileOutcome.CONFLICT)
                 runCatching { report("PROFILE_ID_CONFLICT", "FAULT") }
-            val returned = nav.returnToComponent(
+            val returned = actionConsumer.returnToComponent(
                 { active(live) }, back,
                 { it.windowId == profileWindow && profileSurface(it)?.use { true } == true }, origin,
                 control = { fresh -> PageTree.read(fresh)?.use(::profileBackControl) }

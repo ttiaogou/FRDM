@@ -25,7 +25,6 @@ import com.freedom.reading.ReadingPolicy
 import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
-import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.profile.ProfileSurface
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
@@ -136,7 +135,6 @@ internal class PersonalDynamicTransaction(
     private val id = "personal-dynamic-" + UUID.randomUUID()
     private var completed: ProfileVisitTransaction.VisitResult? = null
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
     private val entry = ActionStep()
     private val back = ActionStep()
     private val time = ListActiveTime()
@@ -245,7 +243,7 @@ internal class PersonalDynamicTransaction(
                 var tab = parentSurface(page)?.use(::personalDynamicTab)
                 if (tab == null || tab.bounds == null || tab.selected) {
                     // Recheck the actual parent using the existing navigation confirmation.
-                    page = nav.confirmed({ active(live) }, ::parentMatches).owned() ?: return null
+                    page = actionConsumer.confirmed({ active(live) }, ::parentMatches).owned() ?: return null
                     confirmedParent = page
                     tab = parentSurface(page)?.use(::personalDynamicTab)
                 }
@@ -262,7 +260,7 @@ internal class PersonalDynamicTransaction(
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return null
             }
-            val arrived = nav.settledTransition({ active(live) }, ::parentMatches, ::sourceMatches).owned() ?: return null
+            val arrived = actionConsumer.settledTransition({ active(live) }, ::parentMatches, ::sourceMatches).owned() ?: return null
             actionConsumer.retire(entry)
             if (parentMatches(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
@@ -287,7 +285,7 @@ internal class PersonalDynamicTransaction(
                 if (page != null && surface != null && selectedTab == false && origin(surface)) {
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
-                    val returned = nav.confirmed({ active(live) }, ::parentMatches).owned() ?: return null
+                    val returned = actionConsumer.confirmed({ active(live) }, ::parentMatches).owned() ?: return null
                     if (nativeActive(returned) && active(live)) {
                         observation?.let { archive -> runCatching {
                             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
@@ -374,7 +372,7 @@ internal class PersonalDynamicTransaction(
         // If it is no longer current, the existing ending path re-observes on the next step.
         val page = if (confirmedParent != null) {
             confirmedParent.takeIf { active(live) && nativeActive(it) }
-        } else nav.returnToComponent(
+        } else actionConsumer.returnToComponent(
             { active(live) }, back, ::sourceMatches, ::parentMatches,
             control = { fresh -> profileShell(fresh)?.use(::profileAboutTab) }
         ).owned()

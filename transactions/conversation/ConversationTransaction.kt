@@ -14,7 +14,6 @@ import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureApi
 import com.freedom.message.api.*
 import com.freedom.transactions.message.*
-import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.page.*
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
@@ -260,7 +259,6 @@ internal class ConversationTransactionImpl(
 
 
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
-    private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
 
@@ -470,7 +468,7 @@ internal class ConversationTransactionImpl(
                     // hands back a deferred visit instead of reserving a child forever.
                     var sourceConfirmed = false
                     var arrivedSurface: ChatSurface? = null
-                    val page = nav.settledTransition({ active(live) }, { root ->
+                    val page = actionConsumer.settledTransition({ active(live) }, { root ->
                         selected.sourceMatches(root).also { sourceConfirmed = it }
                     }) { root ->
                         sameChat(root).also { arrivedSurface = it } != null
@@ -519,7 +517,7 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && (messageResult == null || message != null)) {
                 if (message == null) {
-                    val page = nav.confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
+                    val page = actionConsumer.confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
                     if (page == null) {
                         report("LATEST_POSITION_UNCONFIRMED", "FAULT")
                         final = retry("LATEST_POSITION_UNCONFIRMED")
@@ -617,13 +615,13 @@ internal class ConversationTransactionImpl(
         // A local action receipt alone cannot finish navigation. A private
         // follow-up may finish with an unknown return, without inventing arrival.
         if (followUpReceipt?.returnedToParent == false &&
-            nav.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
+            actionConsumer.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
             if (!active(live)) return cancel("STOPPED")
             report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
             return ConversationResult(outcome.outcome, outcome.reason,
                 finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
         }
-        val returned = nav.returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
+        val returned = actionConsumer.returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
             control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
             ?: run {
                 if (!active(live)) return cancel("STOPPED")
