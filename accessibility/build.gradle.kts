@@ -20,5 +20,14 @@ android {
 dependencies {
     implementation(project(":gesture"))
     implementation(project(":observation"))
+    implementation(project(":private-messages"))
+    implementation(project(":received-greetings"))
+    implementation(project(":nearby-browse"))
+    implementation(project(":dynamic-browsing"))
+    implementation(project(":conversation"))
+    implementation(project(":transactions"))
+    implementation(project(":input"))
+    implementation(project(":ai"))
+    implementation(project(":ocr"))
     testImplementation("junit:junit:4.13.2")
 }
