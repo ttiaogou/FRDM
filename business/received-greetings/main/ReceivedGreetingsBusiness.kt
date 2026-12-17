@@ -149,7 +149,6 @@ internal class ReceivedGreetingsBusiness(
     private val configuration: () -> GreetingSettings?,
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
     private val observation: Observation?,
-    private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val id = "received-greetings"
     @Volatile private var roundIdentity: String? = null
@@ -174,9 +173,7 @@ internal class ReceivedGreetingsBusiness(
     private class Ending(
         val checkpoint: VisitRoundCheckpoint,
         val outcome: GreetingRoundOutcome
-    ) {
-        @Volatile var confirmed = false
-    }
+    )
     @Volatile private var ending: Ending? = null
 
     private class Flight(
@@ -210,10 +207,7 @@ internal class ReceivedGreetingsBusiness(
     }
 
     private fun close(end: Ending): Boolean {
-        if (end.confirmed) return true
-        val committed = runCatching { visits.commitRound(end.checkpoint, null) }.getOrDefault(false)
-        if (committed) end.confirmed = true
-        return committed
+        return runCatching { visits.commitRound(end.checkpoint, null) }.getOrDefault(false)
     }
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
