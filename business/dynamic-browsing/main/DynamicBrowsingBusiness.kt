@@ -46,14 +46,12 @@ internal class DynamicBrowsingBusiness(
     private val random: Random = Random.Default,
     private val generation: Long,
     private val observation: Observation?,
-    private val uiSink: ((String, String, String?) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) },
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     @Volatile private var roundIdentity: String? = null
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
+    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, factClock = factClock,
         observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", generation, null, null))
 
     private fun report(reason: String, nature: String = "NORMAL",
@@ -63,7 +61,6 @@ internal class DynamicBrowsingBusiness(
             archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", generation, round,
                 reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
-        uiSink?.let { sink -> runCatching { sink(reason, nature, round) } }
     }
 
     private var plan: ListReadingPlan? = null
@@ -184,7 +181,7 @@ internal class DynamicBrowsingBusiness(
     }
 
     private fun finish(live: () -> Boolean) {
-        val navigation = exitNavigation ?: createComponentReturn(service, gesture, { roundIdentity }, observeAction,
+        val navigation = exitNavigation ?: createComponentReturn(service, gesture, { roundIdentity },
             observation, RoundOrigin("dynamic-browsing", generation, null, null)).also { exitNavigation = it }
         val arrived = navigation.returnTo(live, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)

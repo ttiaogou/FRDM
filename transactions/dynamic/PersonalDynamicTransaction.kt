@@ -123,13 +123,11 @@ internal class PersonalDynamicTransaction(
     private val random: Random = Random.Default,
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
     private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
-    private val observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
+    private val observationOrigin: RoundOrigin? = null
 ) {
     private val id = "personal-dynamic-" + UUID.randomUUID()
     private var completed: ProfileVisitTransaction.VisitResult? = null
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
     private val entry = ActionStep()
     private val back = ActionStep()
@@ -171,7 +169,6 @@ internal class PersonalDynamicTransaction(
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                 reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
-        observe?.let { sink -> runCatching { sink(ProfileVisitTransaction.Fact(id, reason, nature)) } }
     }
 
     private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? =

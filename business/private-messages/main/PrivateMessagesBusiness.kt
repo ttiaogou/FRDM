@@ -261,12 +261,10 @@ internal class PrivateMessagesBusiness(
     private val data: ConversationVisits,
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
     private val generation: Long,
-    private val observation: Observation?,
-    private val uiSink: ((String, String, String?) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
+    private val observation: Observation?
 ) {
     private val id = "private-messages"
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction,
+    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity },
         observation = observation, observationOrigin = RoundOrigin("private-messages", generation, null, null))
     @Volatile private var roundIdentity: String? = null
     @Volatile private var completed: CompletedInbox? = null
@@ -350,7 +348,6 @@ internal class PrivateMessagesBusiness(
             archive.submit(ObservationRecord.fromBusiness("private-messages", generation, round,
                 reason, phase, nature == FactNature.FAULT), occurredAtNanos = System.nanoTime())
         } }
-        uiSink?.let { sink -> runCatching { sink(reason, nature.name, round) } }
     }
 
     fun admissionRejection(page: AccessibilityNodeInfo): String? {

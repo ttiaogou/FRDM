@@ -354,11 +354,9 @@ fun createMessageTransaction(
     data: ConversationReplies,
     ocr: OcrRecognition,
     target: MessageTarget,
-    uiSink: ((MessageFact) -> Unit)? = null,
     observation: Observation? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     diagnosticRoundScope: String? = null
-): MessageTransaction = MessageTransactionImpl(sessionGeneration, service, gestureTool, input, ai, data, ocr, target, uiSink, observation = observation, observeAction = observeAction, diagnosticRoundScope = diagnosticRoundScope)
+): MessageTransaction = MessageTransactionImpl(sessionGeneration, service, gestureTool, input, ai, data, ocr, target, observation = observation, diagnosticRoundScope = diagnosticRoundScope)
 
 internal class MessageTransactionImpl(
     private val sessionGeneration: Long,
@@ -369,10 +367,8 @@ internal class MessageTransactionImpl(
     private val data: ConversationReplies,
     private val ocr: OcrRecognition,
     private val target: MessageTarget,
-    private val uiSink: ((MessageFact) -> Unit)? = null,
     private val samplingPause: (Long) -> Unit = { Thread.sleep(it) },
     private val observation: Observation? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     diagnosticRoundScope: String? = null
 ) : MessageTransaction {
     val id = "message-" + UUID.randomUUID()
@@ -383,7 +379,7 @@ internal class MessageTransactionImpl(
 
     private val running = AtomicBoolean(false)
 
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { messageHash(id) }, observeAction = observeAction,
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { messageHash(id) },
         observation = observation, observationOrigin = parseRoundScope(diagnosticScope))
 
     // Keep the computed outcome while the caller supplies valid parent-page evidence; never send again.
@@ -574,11 +570,8 @@ internal class MessageTransactionImpl(
     )
 
     private fun publishFact(outcome: MessageOutcome?, reason: String, create: () -> MessageFact) {
-        val visual = uiSink.takeIf { messageProgressEvidence(outcome, reason) }
-        if (visual == null && observation == null) return
-        val fact = create()
-        visual?.let { runCatching { it(fact) } }
-        recordFact(fact)
+        if (observation == null) return
+        recordFact(create())
     }
 
     private fun recordFact(fact: MessageFact) {
@@ -628,7 +621,7 @@ internal class MessageTransactionImpl(
         receiptSample: Int? = null,
         receiptBoundary: MessageObservation? = null
     ): Frame? {
-        val fact = if (uiSink != null || observation != null) {
+        val fact = if (observation != null) {
             val taskDigest = messageHash(taskId)
             val transactionId = messageHash(id)
             fun report(reason: String, attempt: Int, page: AccessibilityNodeInfo?, rowIndex: Int?) {

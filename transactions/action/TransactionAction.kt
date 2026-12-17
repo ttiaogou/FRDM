@@ -89,9 +89,7 @@ class ActionStep {
 class TransactionAction(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val observeWait: ((WaitFact) -> Unit)? = null,
     private val origin: () -> String? = { null },
-    private val observeAction: ((Fact) -> Unit)? = null,
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val observation: Observation? = null,
     private val observationOrigin: RoundOrigin? = null
@@ -173,15 +171,6 @@ class TransactionAction(
             archive.submit(record, occurredAtNanos = fact.occurredAtNanos)
         }
     }
-
-    data class WaitFact(
-        val actionId: String,
-        val started: Boolean,
-        val limitMs: Long,
-        val reason: String,
-        val status: GestureStatus?,
-        val faultConfirmed: Boolean = false
-    )
 
     private class Pending(val id: String, val step: ActionStep) {
         val result = CompletableFuture<GestureStatus>()
@@ -323,14 +312,13 @@ class TransactionAction(
             if (!active(current)) return step.reject(ActionStep.Reason.STALE_PAGE)
             Pending(request.id, step).also { step.reserve(request.id) }
         }
-        val sourceOrigin = if (observeAction != null || observation != null) runCatching { origin() }.getOrNull() else null
+        val sourceOrigin = if (observation != null) runCatching { origin() }.getOrNull() else null
         fun emit(type: String, status: GestureStatus? = null, reason: String? = null,
                  fault: Boolean = false, limit: Long? = null, segment: GestureSegmentFact? = null) {
-            if (observation == null && observeAction == null) return
+            if (observation == null) return
             val fact = Fact(sourceOrigin, request.id, type, windowId,
                 request.description, status, reason, fault, limit, segment)
             recordFact(fact)
-            observeAction?.let { sink -> runCatching { sink(fact) } }
         }
         emit("ACTION_REQUESTED")
         val caller = Thread.currentThread()
@@ -376,7 +364,7 @@ class TransactionAction(
                         if (id == p.id) emit("ACTION_RECEIPT_WAIT_STARTED", limit = limitMs)
                     }
                     override val onSegmentFact: ((String, GestureSegmentFact) -> Unit)? =
-                        if (observation == null && observeAction == null) null else { id, segment ->
+                        if (observation == null) null else { id, segment ->
                             if (id == p.id) emit("ACTION_SEGMENT", status = segment.status, segment = segment)
                         }
                     override fun onDrained(id: String) {
@@ -416,9 +404,6 @@ class TransactionAction(
             if (p.result.isDone) return p.result.getNow(GestureStatus.UNKNOWN)
             val limitMs = TimeUnit.SECONDS.toMillis(8)
             fun fact(started: Boolean, reason: String, status: GestureStatus?, fault: Boolean = false) {
-                observeWait?.let { sink ->
-                    runCatching { sink(WaitFact(request.id, started, limitMs, reason, status, fault)) }
-                }
                 emit(if (started) "WAIT_STARTED" else "WAIT_ENDED", status, reason, fault, limitMs)
             }
             fact(true, "AWAIT_ACTION_RECEIPT", null)

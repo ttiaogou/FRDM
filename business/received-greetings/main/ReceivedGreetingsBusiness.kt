@@ -152,16 +152,14 @@ internal class ReceivedGreetingsBusiness(
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
     private val generation: Long,
     private val observation: Observation?,
-    private val uiSink: ((String, String, String?) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val id = "received-greetings"
-    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, observeAction = observeAction, factClock = factClock,
+    private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, factClock = factClock,
         observation = observation, observationOrigin = RoundOrigin("received-greetings", generation, null, null))
     @Volatile private var roundIdentity: String? = null
     private var round: GreetingRound? = null
-    private var returnNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
+    private var returnNavigation = createComponentReturn(service, gesture, { roundIdentity },
             observation, RoundOrigin("received-greetings", generation, null, null))
 
     private fun active(live: () -> Boolean) =
@@ -177,7 +175,6 @@ internal class ReceivedGreetingsBusiness(
             archive.submit(ObservationRecord.fromBusiness("received-greetings", generation, round,
                 reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
-        uiSink?.let { sink -> runCatching { sink(reason, nature, round) } }
     }
 
     private class Ending(
@@ -257,7 +254,7 @@ internal class ReceivedGreetingsBusiness(
         round = work
         roundIdentity = work.checkpoint.roundId
         report("ROUND_STARTED", phase = ObservationCyclePhase.START)
-        returnNavigation = createComponentReturn(service, gesture, { roundIdentity }, observeAction,
+        returnNavigation = createComponentReturn(service, gesture, { roundIdentity },
             observation, RoundOrigin("received-greetings", generation, null, null))
         ending = null
         flight = null

@@ -46,7 +46,6 @@ interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    data class Fact(val transactionId: String, val reason: String, val nature: String, val actionId: String? = null)
     fun execute(live: () -> Boolean): Result?
 }
 
@@ -59,10 +58,8 @@ fun createDynamicDetailTransaction(
     locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
     observation: Observation? = null,
     observationOrigin: RoundOrigin? = null,
-    observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     diagnosticRoundScope: String? = null
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, observation = observation, observationOrigin = observationOrigin, observe = observe, observeAction = observeAction, diagnosticRoundScope = diagnosticRoundScope)
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, observation = observation, observationOrigin = observationOrigin, diagnosticRoundScope = diagnosticRoundScope)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
@@ -76,8 +73,6 @@ internal class DynamicReadingTransaction(
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
     private val observation: Observation? = null,
     private val observationOrigin: RoundOrigin? = null,
-    private val observe: ((DynamicDetailTransaction.Fact) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     diagnosticRoundScope: String? = null
 ) : DynamicDetailTransaction {
     private val id = "dynamic-detail-" + UUID.randomUUID()
@@ -94,7 +89,7 @@ internal class DynamicReadingTransaction(
         val action = ActionStep()
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
     private val back = ActionStep()
     @Volatile private var pending: Pending? = null
@@ -155,7 +150,6 @@ internal class DynamicReadingTransaction(
             archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
                 reason, nature == "FAULT", actionId), occurredAtNanos = System.nanoTime())
         } }
-        observe?.let { sink -> runCatching { sink(DynamicDetailTransaction.Fact(id, reason, nature, actionId)) } }
     }
 
     private fun owns(surface: ReadingSurface?) =

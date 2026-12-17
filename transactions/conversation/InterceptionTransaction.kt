@@ -19,12 +19,11 @@ internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val observation: Observation? = null,
     private val observationOrigin: RoundOrigin? = null
 ) : PrivateFollowUpTransaction {
     private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation,
         observationOrigin = { observationOrigin?.copy(transactionId = actionOrigin) })
     private val busy = AtomicBoolean()

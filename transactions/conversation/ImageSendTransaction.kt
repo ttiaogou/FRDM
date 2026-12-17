@@ -35,12 +35,11 @@ internal class ImageSendTransaction(
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null,
     private val observation: Observation? = null,
     private val observationOrigin: RoundOrigin? = null
 ) : PrivateFollowUpTransaction {
     private val id = UUID.randomUUID().toString()
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { "image-send-$id" }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { "image-send-$id" }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation,
         observationOrigin = { observationOrigin?.copy(transactionId = "image-send-$id") })
     private val busy = AtomicBoolean()

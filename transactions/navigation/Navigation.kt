@@ -147,17 +147,15 @@ interface ComponentReturn {
 
 fun createComponentReturn(service: AccessibilityService, gesture: GestureApi,
                           origin: () -> String? = { null },
-                          observeAction: ((TransactionAction.Fact) -> Unit)? = null,
                           observation: Observation? = null,
                           observationOrigin: RoundOrigin? = null): ComponentReturn =
-    ComponentReturnImpl(service, gesture, origin, observeAction, observation, observationOrigin)
+    ComponentReturnImpl(service, gesture, origin, observation, observationOrigin)
 
 internal class ComponentReturnImpl(service: AccessibilityService, gesture: GestureApi,
                                    origin: () -> String? = { null },
-                                   observeAction: ((TransactionAction.Fact) -> Unit)? = null,
                                    observation: Observation? = null,
                                    observationOrigin: RoundOrigin? = null) : ComponentReturn {
-    private val actionConsumer = TransactionAction(service, gesture, origin = origin, observeAction = observeAction,
+    private val actionConsumer = TransactionAction(service, gesture, origin = origin,
         observation = observation, observationOrigin = observationOrigin)
     private val navigation = Navigation(service, actionConsumer, observation = observation, observationOrigin = {
         val id = origin()

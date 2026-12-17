@@ -204,7 +204,6 @@ class ConversationResult(
 /** Public conversation-detail child, created once per selected row. The caller owns the worker
  * and retries this same instance on fresh page evidence; no main-business admission here. */
 interface ConversationTransaction {
-    data class Fact(val transactionId: String, val reason: String, val nature: String)
     fun execute(live: () -> Boolean): ConversationResult
 }
 
@@ -218,11 +217,8 @@ fun createConversationTransaction(
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
     observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null,
-    observe: ((ConversationTransaction.Fact) -> Unit)? = null,
-    observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, request, createMessage, createDetail, followUps, observation, observationOrigin, observe, observeProfile, observeAction)
+    observationOrigin: RoundOrigin? = null
+): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, request, createMessage, createDetail, followUps, observation, observationOrigin)
 
 internal enum class PrivateFollowUpAction { IMAGE, INTERCEPTION }
 
@@ -259,15 +255,12 @@ internal class ConversationTransactionImpl(
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val followUps: ConversationEntry.FollowUps? = null,
     private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
-    private val observe: ((ConversationTransaction.Fact) -> Unit)? = null,
-    private val observeProfile: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
+    private val observationOrigin: RoundOrigin? = null
 ) : ConversationTransaction {
     private val id = "conversation-" + UUID.randomUUID()
 
 
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
@@ -299,7 +292,6 @@ internal class ConversationTransactionImpl(
             archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
                 reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
-        observe?.let { sink -> runCatching { sink(ConversationTransaction.Fact(id, reason, nature)) } }
     }
 
     private val busy = AtomicBoolean(false)
@@ -332,7 +324,7 @@ internal class ConversationTransactionImpl(
         if (final == null && (contactId == null || profile != null)) {
             if (profile == null) {
                 val child = ProfileTransaction(
-                    service, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observation = observation, observationOrigin = observationOrigin, observe = observeProfile, observeAction = observeAction
+                    service, gestureTool, source, avatar, selected.expectedContactId, selected.browsePersonalDynamics, createDetail, observation = observation, observationOrigin = observationOrigin
                 )
                 profile = child
             }
@@ -397,8 +389,8 @@ internal class ConversationTransactionImpl(
                 followUpChild = when (action) {
                     PrivateFollowUpAction.IMAGE -> ImageSendTransaction(service, gestureTool,
                         progress.imageAttempt, { config.data.reservePrivateImage(scope, it) },
-                        { config.data.releasePrivateImage(scope, it) }, parentPage, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
-                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(service, gestureTool, parentPage, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+                        { config.data.releasePrivateImage(scope, it) }, parentPage, observation = observation, observationOrigin = observationOrigin)
+                    PrivateFollowUpAction.INTERCEPTION -> InterceptionTransaction(service, gestureTool, parentPage, observation = observation, observationOrigin = observationOrigin)
                 }
             }
             val child = checkNotNull(followUpChild)

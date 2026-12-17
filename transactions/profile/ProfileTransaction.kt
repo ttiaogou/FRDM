@@ -296,7 +296,6 @@ interface ProfileVisitTransaction {
     enum class Outcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
     enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     data class VisitResult(val status: Status, val returnedToParent: Boolean, val reason: String? = null)
-    data class Fact(val transactionId: String, val reason: String, val nature: String)
     data class Result(
         val outcome: Outcome,
         val contactId: String? = null,
@@ -326,10 +325,8 @@ fun createProfileVisitTransaction(
     locate: (AccessibilityNodeInfo) -> Rect?,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null,
-    observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
-    observeAction: ((TransactionAction.Fact) -> Unit)? = null
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, browseDynamics = true, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin, observe = observe, observeAction = observeAction)
+    observationOrigin: RoundOrigin? = null
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, browseDynamics = true, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
@@ -343,15 +340,13 @@ internal class ProfileTransaction(
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
     private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
-    private val observe: ((ProfileVisitTransaction.Fact) -> Unit)? = null,
-    private val observeAction: ((TransactionAction.Fact) -> Unit)? = null
+    private val observationOrigin: RoundOrigin? = null
 ) : ProfileVisitTransaction {
     private val id = "profile-" + UUID.randomUUID()
     private var completed: ProfileResult? = null
 
 
-    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observeAction = observeAction, observation = observation, observationOrigin = observationOrigin)
+    private val actionConsumer = TransactionAction(service, gestureTool, origin = { id }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation, observationOrigin = { observationOrigin?.copy(transactionId = id) })
 
     private fun active(live: () -> Boolean) = !Thread.currentThread().isInterrupted && live()
@@ -383,7 +378,6 @@ internal class ProfileTransaction(
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                 reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
-        observe?.let { sink -> runCatching { sink(ProfileVisitTransaction.Fact(id, reason, nature)) } }
     }
 
     private val busy = AtomicBoolean(false)
@@ -500,7 +494,7 @@ internal class ProfileTransaction(
                         dynamicDone = true
                     } else {
                         val child = PersonalDynamicTransaction(
-                            service, gestureTool, count, profileWindow!!, ::sameProfile, createDetail, observation = observation, observationOrigin = observationOrigin, observe = observe, observeAction = observeAction
+                            service, gestureTool, count, profileWindow!!, ::sameProfile, createDetail, observation = observation, observationOrigin = observationOrigin
                         )
                         dynamic = child
                     }
