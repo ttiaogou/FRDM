@@ -79,7 +79,14 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        Log.d(TAG, "event type=${event.eventType}")
+        val root = rootInActiveWindow ?: return
+        try {
+            if (root.packageName?.toString() != targetPackage) return
+            Log.d(TAG, "event type=${event.eventType}")
+        } finally {
+            @Suppress("DEPRECATION")
+            root.recycle()
+        }
     }
 
     override fun onInterrupt() {
