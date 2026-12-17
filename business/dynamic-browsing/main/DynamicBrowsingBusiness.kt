@@ -79,6 +79,36 @@ internal class DynamicBrowsingBusiness(
     fun admissionRejection(page: AccessibilityNodeInfo): String? =
         if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
 
+    /** Dynamic browsing owns feed evidence and decides whether its round has returned. */
+    @Suppress("DEPRECATION")
+    private fun returnToFeed(live: () -> Boolean): AccessibilityNodeInfo? {
+        if (!live()) return null
+        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+            val page = service.rootInActiveWindow ?: return null
+            if (!nativeActive(page) || !live()) { page.recycle(); return null }
+            val source = DynamicFeed.matches(page)
+            val destination = DynamicFeed.nearbySelected(page)
+            return if (source == destination) { page.recycle(); null } else page to destination
+        }
+        var observation = readSide() ?: return null
+        if (exitStep.submitted || observation.second) {
+            if (observation.second) {
+                actionConsumer.clearReturnCheckpoint(exitStep)
+                return observation.first
+            }
+            if (exitStep.status == null) return null
+            actionConsumer.clearReturnCheckpoint(exitStep)
+        }
+        val target = DynamicFeed.nearbyControl(observation.first) ?: return null
+        if (actionConsumer.tap(live, observation.first, target, exitStep) { fresh ->
+                if (!DynamicFeed.nearbySelected(fresh)) DynamicFeed.nearbyControl(fresh) else null
+            } == GestureStatus.NOT_DISPATCHED) return null
+        val arrived = readSide() ?: return null
+        if (!arrived.second || !live()) { arrived.first.recycle(); return null }
+        actionConsumer.clearReturnCheckpoint(exitStep)
+        return arrived.first
+    }
+
     private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (plan != null) report(reason, nature, phase = when (reason) {
             "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
@@ -179,8 +209,7 @@ internal class DynamicBrowsingBusiness(
     }
 
     private fun finish(live: () -> Boolean) {
-        val arrived = actionConsumer.returnToComponent(live, exitStep, DynamicFeed::matches,
-            DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
+        val arrived = returnToFeed(live)
         try {
             if (arrived != null && live()) {
                 finishTask("ROUND_COMPLETE")

@@ -161,6 +161,57 @@ internal class PersonalDynamicTransaction(
         } finally { if (!kept) root.recycle() }
     }
 
+    /** This profile child owns its page samples and return confirmation. */
+    private fun confirmed(live: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val page = readRoot(live) ?: return null
+        if (!accept(page)) {
+            roots.remove(page)
+            page.recycle()
+            return null
+        }
+        return page
+    }
+
+    private fun settledTransition(live: () -> Boolean,
+                                  source: (AccessibilityNodeInfo) -> Boolean,
+                                  destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val page = readRoot(live) ?: return null
+        if (source(page) == destination(page)) {
+            roots.remove(page)
+            page.recycle()
+            return null
+        }
+        return page
+    }
+
+    private fun returnToComponent(live: () -> Boolean, step: ActionStep,
+                                  side: (AccessibilityNodeInfo) -> Boolean?,
+                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? {
+        if (!active(live)) return null
+        val page = readRoot(live) ?: return null
+        val state = side(page)
+        if (state == null) {
+            roots.remove(page)
+            page.recycle()
+            return null
+        }
+        if (step.submitted || state) {
+            if (state) {
+                actionConsumer.clearReturnCheckpoint(step)
+                return page
+            }
+            if (step.submitted && step.status == null) return null
+            actionConsumer.clearReturnCheckpoint(step)
+        }
+        val target = control(page) ?: return null
+        if (actionConsumer.tap(live, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
+            GestureStatus.NOT_DISPATCHED) return null
+        val arrived = confirmed(live) { side(it) == true } ?: return null
+        if (!active(live)) return null
+        actionConsumer.clearReturnCheckpoint(step)
+        return arrived
+    }
+
     private fun report(reason: String, nature: String) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
@@ -243,7 +294,7 @@ internal class PersonalDynamicTransaction(
                 var tab = parentSurface(page)?.use(::personalDynamicTab)
                 if (tab == null || tab.bounds == null || tab.selected) {
                     // Recheck the actual parent using the existing navigation confirmation.
-                    page = actionConsumer.confirmed({ active(live) }, ::parentMatches).owned() ?: return null
+                    page = confirmed({ active(live) }, ::parentMatches).owned() ?: return null
                     confirmedParent = page
                     tab = parentSurface(page)?.use(::personalDynamicTab)
                 }
@@ -260,7 +311,7 @@ internal class PersonalDynamicTransaction(
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) return null
             }
-            val arrived = actionConsumer.settledTransition({ active(live) }, ::parentMatches, ::sourceMatches).owned() ?: return null
+            val arrived = settledTransition({ active(live) }, ::parentMatches, ::sourceMatches).owned() ?: return null
             actionConsumer.retire(entry)
             if (parentMatches(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
@@ -285,7 +336,7 @@ internal class PersonalDynamicTransaction(
                 if (page != null && surface != null && selectedTab == false && origin(surface)) {
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
-                    val returned = actionConsumer.confirmed({ active(live) }, ::parentMatches).owned() ?: return null
+                    val returned = confirmed({ active(live) }, ::parentMatches).owned() ?: return null
                     if (nativeActive(returned) && active(live)) {
                         observation?.let { archive -> runCatching {
                             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
@@ -372,9 +423,12 @@ internal class PersonalDynamicTransaction(
         // If it is no longer current, the existing ending path re-observes on the next step.
         val page = if (confirmedParent != null) {
             confirmedParent.takeIf { active(live) && nativeActive(it) }
-        } else actionConsumer.returnToComponent(
-            { active(live) }, back, ::sourceMatches, ::parentMatches,
-            control = { fresh -> profileShell(fresh)?.use(::profileAboutTab) }
+        } else returnToComponent(
+            live, back, { fresh ->
+                if (sourceMatches(fresh)) true
+                else if (parentMatches(fresh)) false
+                else null
+            }, control = { fresh -> profileShell(fresh)?.use(::profileAboutTab) }
         ).owned()
         if (page == null) return
         val reason = failureReason

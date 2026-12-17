@@ -14,7 +14,6 @@ import com.freedom.gesture.api.GestureSegmentFact
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.*
-import com.freedom.transactions.page.nativeActive
 
 /** Caller-owned action checkpoint. Physical queue, receipt and drain belong to GestureApi. */
 class ActionStep {
@@ -137,71 +136,4 @@ class TransactionAction(
         catch (_: RuntimeException) { synchronized(step) { if (step.requestId == request.id && step.status == null) step.settle(GestureStatus.UNKNOWN) }; GestureStatus.UNKNOWN }
     }
 
-    private fun readSide(current: () -> Boolean, side: (AccessibilityNodeInfo) -> Boolean?): Pair<AccessibilityNodeInfo, Boolean>? {
-        if (!active(current)) return null
-        val page = service.rootInActiveWindow ?: return null
-        var retained = false
-        try {
-            if (!nativeActive(page) || !active(current)) return null
-            val value = side(page) ?: return null
-            if (!active(current) || !nativeActive(page)) return null
-            retained = true
-            return page to value
-        } finally { if (!retained) page.recycle() }
-    }
-
-    fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        readSide(current) { if (accept(it)) true else null }?.first
-
-    private fun transitionSide(page: AccessibilityNodeInfo, source: (AccessibilityNodeInfo) -> Boolean,
-                               destination: (AccessibilityNodeInfo) -> Boolean): Boolean? {
-        val from = source(page)
-        val to = destination(page)
-        return if (from == to) null else to
-    }
-
-    fun settledTransition(current: () -> Boolean, source: (AccessibilityNodeInfo) -> Boolean,
-                          destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        readSide(current) { transitionSide(it, source, destination) }?.first
-
-    fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                          sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-                          destination: (AccessibilityNodeInfo) -> Boolean,
-                          existing: AccessibilityNodeInfo? = null,
-                          control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
-        returnToComponent(current, step, { transitionSide(it, sourceMatches, destination) }, existing, control)
-
-    fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                          side: (AccessibilityNodeInfo) -> Boolean?,
-                          existing: AccessibilityNodeInfo? = null,
-                          control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? {
-        if (!active(current)) return null
-        val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-        var returned: AccessibilityNodeInfo? = null
-        fun report(reason: String) { this@TransactionAction.observation?.let { archive -> runCatching {
-            val scope = observationOrigin
-            archive.submit(ObservationRecord.fromTransaction("transactions.action", scope,
-                scope?.transactionId, reason, fault = true), occurredAtNanos = System.nanoTime())
-        } } }
-        try {
-            val prepared = if (!step.submitted && existing != null && nativeActive(existing)) side(existing)?.let { existing to it } else null
-            var observation = prepared ?: readSide(current, side)?.also { owned.add(it.first) } ?: return null
-            if (step.submitted || observation.second) {
-                if (prepared != null) observation = readSide(current, side)?.also { owned.add(it.first) } ?: return null
-                if (observation.second) {
-                    if (!active(current)) return null
-                    clearReturnCheckpoint(step); returned = observation.first; return returned
-                }
-                if (step.submitted && step.status == null) return null
-                if (clearReturnCheckpoint(step) == GestureStatus.COMPLETED) report("RETURN_NO_PROGRESS")
-            }
-            val page = observation.first
-            val target = control(page) ?: run { report("RETURN_CONTROL_UNAVAILABLE"); return null }
-            val status = tap(current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null }
-            if (status == GestureStatus.NOT_DISPATCHED) return null
-            val arrived = confirmed(current) { side(it) == true }?.also { owned.add(it) } ?: return null
-            if (!active(current)) return null
-            clearReturnCheckpoint(step); returned = arrived; return arrived
-        } finally { owned.forEach { if (it !== returned) it.recycle() } }
-    }
 }

@@ -49,6 +49,60 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
+    /** Interception owns its page evidence and return decision; TransactionAction only dispatches. */
+    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        readRoot(current, accept)
+
+    private fun settledTransition(current: () -> Boolean,
+                                  source: (AccessibilityNodeInfo) -> Boolean,
+                                  destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val page = readRoot(current) ?: return null
+        if (source(page) == destination(page)) {
+            roots.remove(page)
+            page.recycle()
+            return null
+        }
+        return page
+    }
+
+    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
+                                  side: (AccessibilityNodeInfo) -> Boolean?,
+                                  control: (AccessibilityNodeInfo) -> Rect?,
+                                  existing: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
+        if (!active(current)) return null
+        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+            val page = readRoot(current) ?: return null
+            val value = side(page)
+            if (value == null) {
+                roots.remove(page)
+                page.recycle()
+                return null
+            }
+            return page to value
+        }
+        val prepared = if (!step.submitted && existing != null && nativeActive(existing))
+            side(existing)?.let { existing to it } else null
+        var observation = prepared ?: readSide() ?: return null
+        if (step.submitted || observation.second) {
+            if (prepared != null) observation = readSide() ?: return null
+            if (observation.second) {
+                if (!active(current)) return null
+                actionConsumer.clearReturnCheckpoint(step)
+                return observation.first
+            }
+            if (step.submitted && step.status == null) return null
+            actionConsumer.clearReturnCheckpoint(step)
+        }
+        val page = observation.first
+        val target = control(page) ?: return null
+        if (actionConsumer.tap(current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
+            GestureStatus.NOT_DISPATCHED) return null
+        val arrived = confirmed(current) { side(it) == true } ?: return null
+        if (!active(current)) return null
+        actionConsumer.clearReturnCheckpoint(step)
+        return arrived
+    }
+
     private fun nextAction() {
         actionConsumer.retire(step)
         step = ActionStep()
@@ -60,13 +114,13 @@ internal class InterceptionTransaction(
     private fun move(live: () -> Boolean, locate: (AccessibilityNodeInfo) -> Rect?,
                      arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         val source: (AccessibilityNodeInfo) -> Boolean = { locate(it) != null && !arrived(it) }
-        if (step.submitted) return actionConsumer.settledTransition({ active(live) }, source, arrived).owned()
+        if (step.submitted) return settledTransition({ active(live) }, source, arrived).owned()
         val page = readRoot({ active(live) }) ?: return null
         if (arrived(page)) return null
         val target = locate(page) ?: return null
         if (actionConsumer.tap({ active(live) }, page, target, step) { p -> if (source(p)) locate(p) else null } ==
             GestureStatus.NOT_DISPATCHED) return null
-        return actionConsumer.settledTransition({ active(live) }, source, arrived).owned()
+        return settledTransition({ active(live) }, source, arrived).owned()
     }
 
     private fun noProgress(live: () -> Boolean, page: AccessibilityNodeInfo, phase: String): PrivateFollowUpResult {
@@ -75,7 +129,7 @@ internal class InterceptionTransaction(
             parentMatches(page), "INTERCEPTION_" + phase + "_NO_PROGRESS")
         if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(live, page, result)
         nextAction()
-        val parent = actionConsumer.returnToComponent({ active(live) }, step,
+        val parent = returnToComponent({ active(live) }, step,
             { InterceptionPage.settings(it) != null }, parentMatches, control = InterceptionPage::back).owned()
         return handBack(live, parent, result.copy(returnedToParent = parent != null))
     }
@@ -110,7 +164,7 @@ internal class InterceptionTransaction(
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(live: () -> Boolean, reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        val page = actionConsumer.confirmed({ active(live) }, accept = parentMatches).owned()
+        val page = confirmed({ active(live) }, accept = parentMatches).owned()
         return handBack(live, page, PrivateFollowUpResult(status, page != null, reason))
     }
 
@@ -120,7 +174,7 @@ internal class InterceptionTransaction(
             val chat = readRoot({ active(live) }, accept = parentMatches)
                 ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
             if (InterceptionPage.avatar(chat) == null) {
-                val stable = actionConsumer.confirmed({ active(live) }, parentMatches).owned()
+                val stable = confirmed({ active(live) }, parentMatches).owned()
                     ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                 if (InterceptionPage.avatar(stable) == null)
                     return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
@@ -145,7 +199,7 @@ internal class InterceptionTransaction(
                     if (InterceptionPage.checked(enabled) != true) return noProgress(live, enabled, "ENABLE")
                     nextAction()
                 }
-                val dismissed = actionConsumer.returnToComponent({ active(live) }, step,
+                val dismissed = returnToComponent({ active(live) }, step,
                     { InterceptionPage.checked(it) == true },
                     { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss).owned()
                     ?: return finishUnavailable(live, "INTERCEPTION_DISMISS_UNCONFIRMED")
@@ -153,7 +207,7 @@ internal class InterceptionTransaction(
                 if (InterceptionPage.settingsOn(dismissed) == false) return noProgress(live, dismissed, "DISMISS")
                 nextAction()
             }
-            val parent = actionConsumer.returnToComponent({ active(live) }, step,
+            val parent = returnToComponent({ active(live) }, step,
                 { InterceptionPage.settings(it) != null && InterceptionPage.settingsOn(it) != false },
                 parentMatches, control = InterceptionPage::back).owned()
                 ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")

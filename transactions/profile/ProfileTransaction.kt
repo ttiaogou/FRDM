@@ -347,6 +347,70 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
+    /** Profile owns source/destination evidence and the return decision. */
+    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        readRoot(current, accept)
+
+    private fun settledTransition(current: () -> Boolean,
+                                  source: (AccessibilityNodeInfo) -> Boolean,
+                                  destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val page = readRoot(current) ?: return null
+        if (source(page) == destination(page)) {
+            roots.remove(page)
+            page.recycle()
+            return null
+        }
+        return page
+    }
+
+    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
+                                  sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+                                  destination: (AccessibilityNodeInfo) -> Boolean,
+                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
+        returnToComponent(current, step, { page ->
+            val from = sourceMatches(page)
+            val to = destination(page)
+            if (from == to) null else to
+        }, control)
+
+    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
+                                  side: (AccessibilityNodeInfo) -> Boolean?,
+                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? {
+        if (!active(current)) return null
+        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+            val page = readRoot(current) ?: return null
+            val value = side(page)
+            if (value == null) {
+                roots.remove(page)
+                page.recycle()
+                return null
+            }
+            return page to value
+        }
+        var observation = readSide() ?: return null
+        if (step.submitted || observation.second) {
+            if (observation.second) {
+                if (!active(current)) return null
+                actionConsumer.clearReturnCheckpoint(step)
+                return observation.first
+            }
+            if (step.submitted && step.status == null) return null
+            if (actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED)
+                report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
+        }
+        val page = observation.first
+        val target = control(page) ?: run {
+            report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+            return null
+        }
+        if (actionConsumer.tap(current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
+            GestureStatus.NOT_DISPATCHED) return null
+        val arrived = confirmed(current) { side(it) == true } ?: return null
+        if (!active(current)) return null
+        actionConsumer.clearReturnCheckpoint(step)
+        return arrived
+    }
+
     private fun report(reason: String, nature: String) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
@@ -398,7 +462,7 @@ internal class ProfileTransaction(
                     if (readout == null) {
                     // Only the reserved avatar action plus two fresh exclusive page observations
                     // may establish arrival. An unknown receipt alone neither proves nor denies it.
-                    val current = actionConsumer.settledTransition({ active(live) }, origin) {
+                    val current = settledTransition({ active(live) }, origin) {
                         (profileWindow == null || it.windowId == profileWindow) && profileSurface(it)?.use { true } == true
                     }.owned() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     actionConsumer.retire(entry)
@@ -494,7 +558,7 @@ internal class ProfileTransaction(
             val result = ProfileResult(captured.outcome, captured.contactId, dynamicResult = dynamicResult)
             if (result.outcome == ProfileOutcome.CONFLICT)
                 runCatching { report("PROFILE_ID_CONFLICT", "FAULT") }
-            val returned = actionConsumer.returnToComponent(
+            val returned = returnToComponent(
                 { active(live) }, back,
                 { it.windowId == profileWindow && profileSurface(it)?.use { true } == true }, origin,
                 control = { fresh -> PageTree.read(fresh)?.use(::profileBackControl) }

@@ -137,6 +137,55 @@ internal class DynamicReadingTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
+    /** Detail reading owns page recognition and the return decision for its parent. */
+    private fun confirmed(live: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val page = readRoot(live) ?: return null
+        if (!accept(page)) {
+            roots.remove(page)
+            page.recycle()
+            return null
+        }
+        return page
+    }
+
+    private fun returnToComponent(live: () -> Boolean, step: ActionStep,
+                                  side: (AccessibilityNodeInfo) -> Boolean?,
+                                  control: (AccessibilityNodeInfo) -> Rect?,
+                                  existing: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
+        if (!active(live)) return null
+        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+            val page = readRoot(live) ?: return null
+            val value = side(page)
+            if (value == null) {
+                roots.remove(page)
+                page.recycle()
+                return null
+            }
+            return page to value
+        }
+        val prepared = if (!step.submitted && existing != null && activeBounds(existing) != null)
+            side(existing)?.let { existing to it } else null
+        var observation = prepared ?: readSide() ?: return null
+        if (step.submitted || observation.second) {
+            if (prepared != null) observation = readSide() ?: return null
+            if (observation.second) {
+                if (!active(live)) return null
+                actionConsumer.clearReturnCheckpoint(step)
+                return observation.first
+            }
+            if (step.submitted && step.status == null) return null
+            actionConsumer.clearReturnCheckpoint(step)
+        }
+        val page = observation.first
+        val target = control(page) ?: return null
+        if (actionConsumer.tap(live, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
+            GestureStatus.NOT_DISPATCHED) return null
+        val arrived = confirmed(live) { side(it) == true } ?: return null
+        if (!active(live)) return null
+        actionConsumer.clearReturnCheckpoint(step)
+        return arrived
+    }
+
     private fun report(reason: String, nature: String, actionId: String? = null) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
@@ -338,7 +387,7 @@ internal class DynamicReadingTransaction(
             if (regions?.isEmpty() == true) {
                 // Re-observe the confirmed parent before treating a temporarily
                 // unavailable local target as an unperformed visit.
-                source = actionConsumer.confirmed({ active(live) }, sourceMatches).owned() ?: return null
+                source = confirmed({ active(live) }, sourceMatches).owned() ?: return null
                 confirmedParent = source
                 regions = locateRegions(source)
             }
@@ -627,7 +676,7 @@ internal class DynamicReadingTransaction(
         if (!active(live)) return null
         // The navigation owner may release a root between its two observations.
         // Never retain that native object as a key for later return decisions.
-        val page = confirmedParent ?: actionConsumer.returnToComponent({ active(live) }, back,
+        val page = confirmedParent ?: returnToComponent({ active(live) }, back,
             side = { fresh ->
                 if (sourceMatches(fresh)) true
                 else if (DynamicReadingPage.read(fresh)?.let(::owns) == true) false

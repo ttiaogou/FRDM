@@ -277,6 +277,75 @@ internal class ConversationTransactionImpl(
         } finally { if (!retained) root.recycle() }
     }
 
+    /** The conversation owns page evidence and decides whether a transition actually arrived. */
+    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        readRoot(current, accept)
+
+    private fun settledTransition(current: () -> Boolean,
+                                  source: (AccessibilityNodeInfo) -> Boolean,
+                                  destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val page = readRoot(current) ?: return null
+        if (source(page) == destination(page)) {
+            roots.remove(page)
+            page.recycle()
+            return null
+        }
+        return page
+    }
+
+    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
+                                  sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+                                  destination: (AccessibilityNodeInfo) -> Boolean,
+                                  existing: AccessibilityNodeInfo? = null,
+                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
+        returnToComponent(current, step, { page ->
+            val from = sourceMatches(page)
+            val to = destination(page)
+            if (from == to) null else to
+        }, existing, control)
+
+    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
+                                  side: (AccessibilityNodeInfo) -> Boolean?,
+                                  existing: AccessibilityNodeInfo? = null,
+                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? {
+        if (!active(current)) return null
+        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+            val page = readRoot(current) ?: return null
+            val value = side(page)
+            if (value == null) {
+                roots.remove(page)
+                page.recycle()
+                return null
+            }
+            return page to value
+        }
+        val prepared = if (!step.submitted && existing != null && nativeActive(existing))
+            side(existing)?.let { existing to it } else null
+        var observation = prepared ?: readSide() ?: return null
+        if (step.submitted || observation.second) {
+            if (prepared != null) observation = readSide() ?: return null
+            if (observation.second) {
+                if (!active(current)) return null
+                actionConsumer.clearReturnCheckpoint(step)
+                return observation.first
+            }
+            if (step.submitted && step.status == null) return null
+            if (actionConsumer.clearReturnCheckpoint(step) == GestureStatus.COMPLETED)
+                report("RETURN_NO_PROGRESS", "FAULT")
+        }
+        val page = observation.first
+        val target = control(page) ?: run {
+            report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
+            return null
+        }
+        if (actionConsumer.tap(current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
+            GestureStatus.NOT_DISPATCHED) return null
+        val arrived = confirmed(current) { side(it) == true } ?: return null
+        if (!active(current)) return null
+        actionConsumer.clearReturnCheckpoint(step)
+        return arrived
+    }
+
     private fun report(reason: String, nature: String) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
@@ -468,7 +537,7 @@ internal class ConversationTransactionImpl(
                     // hands back a deferred visit instead of reserving a child forever.
                     var sourceConfirmed = false
                     var arrivedSurface: ChatSurface? = null
-                    val page = actionConsumer.settledTransition({ active(live) }, { root ->
+                    val page = settledTransition({ active(live) }, { root ->
                         selected.sourceMatches(root).also { sourceConfirmed = it }
                     }) { root ->
                         sameChat(root).also { arrivedSurface = it } != null
@@ -517,7 +586,7 @@ internal class ConversationTransactionImpl(
             }
             if (final == null && (messageResult == null || message != null)) {
                 if (message == null) {
-                    val page = actionConsumer.confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
+                    val page = confirmed({ active(live) }) { sameChat(it)?.atLatest == true }.owned()
                     if (page == null) {
                         report("LATEST_POSITION_UNCONFIRMED", "FAULT")
                         final = retry("LATEST_POSITION_UNCONFIRMED")
@@ -615,13 +684,13 @@ internal class ConversationTransactionImpl(
         // A local action receipt alone cannot finish navigation. A private
         // follow-up may finish with an unknown return, without inventing arrival.
         if (followUpReceipt?.returnedToParent == false &&
-            actionConsumer.confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
+            confirmed({ active(live) }) { sameChat(it) != null || selected.sourceMatches(it) }.owned() == null) {
             if (!active(live)) return cancel("STOPPED")
             report("FOLLOW_UP_RETURN_UNCONFIRMED", "FAULT")
             return ConversationResult(outcome.outcome, outcome.reason,
                 finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
         }
-        val returned = actionConsumer.returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
+        val returned = returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
             control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
             ?: run {
                 if (!active(live)) return cancel("STOPPED")
