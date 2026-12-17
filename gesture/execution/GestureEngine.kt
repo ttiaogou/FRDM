@@ -15,7 +15,8 @@ internal class GestureEngine(
     private val platform: GestureExecutionPort,
     private val visualizer: GestureVisualizationPort,
     settings: GesturePolicySettingsProvider,
-    random: Random = Random.Default
+    random: Random = Random.Default,
+    private val observeResult: ((GestureResult, Boolean) -> Unit)? = null
 ) : GestureApi {
     private class Entry(
         val request: GestureIntentRequest,
@@ -336,6 +337,7 @@ internal class GestureEngine(
             }
             notify(entry, status, actualReason, faultConfirmed = confirmed)
         }
+        if (!notify) runCatching { observeResult?.invoke(GestureResult(entry.request.id, status, actualReason), true) }
         drained(entry)
         pump()
     }
@@ -351,10 +353,10 @@ internal class GestureEngine(
         faultConfirmed: Boolean = false
     ) {
         val command = entry.command
-        runCatching {
-            entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed,
-                generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd))
-        }
+        val result = GestureResult(entry.request.id, status, reason, faultConfirmed,
+            generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd)
+        if (faultConfirmed) runCatching { observeResult?.invoke(result, false) }
+        runCatching { entry.listener.onResult(result) }
     }
 
     override fun cancel(id: String): Boolean = synchronized(lock) {

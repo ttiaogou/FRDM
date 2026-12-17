@@ -13,6 +13,9 @@ import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
 import com.freedom.gesture.api.AndroidGestureSystem
 import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationFailureClass
 import java.io.File
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
@@ -85,7 +88,22 @@ class FreedomApplication : Application() {
         old?.close()
         observationOwner?.bindNativeService(service)
         if (service != null) {
-            val engine = AndroidGestureSystem.create(service)
+            val engine = AndroidGestureSystem.create(service) { result, late ->
+                observationOwner?.submit(ObservationRecord(
+                    if (result.faultConfirmed) ObservationLevel.WARN else ObservationLevel.INFO,
+                    "gesture.execution", if (late) "ACTION_LATE_RESULT" else "ACTION_RESULT",
+                    when (result.status) {
+                        GestureStatus.COMPLETED -> ObservationResult.SUCCESS
+                        GestureStatus.CANCELLED -> ObservationResult.CANCELLED
+                        GestureStatus.UNKNOWN -> ObservationResult.UNKNOWN
+                        else -> ObservationResult.FAILURE
+                    },
+                    reason = result.reason,
+                    correlation = ObservationCorrelation(actionId = result.id),
+                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { result.faultConfirmed },
+                    nonSensitiveContentConfirmed = true
+                ))
+            }
             gestureHost = engine
         }
     }
