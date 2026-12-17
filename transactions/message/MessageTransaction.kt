@@ -684,6 +684,10 @@ internal class MessageTransactionImpl(
         }
         try {
             result = run execution@{
+                val initialProof = readRoot(live)?.let { target.prove(it) }
+                if (initialProof == null || initialProof.scope != scope ||
+                    !initialProof.directChat || !initialProof.atLatest)
+                    return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_POSITION_UNCONFIRMED")
                 var existing = data.task(scope, taskId)
                 if (request.readOnlyRecovery) {
                     if (existing?.state != TaskState.SEND_UNKNOWN)
@@ -1043,9 +1047,6 @@ internal class MessageTransactionImpl(
                     confirmedCount++;
                     dispatched = false
                     expected = verified.first
-                    // Only this send's actual release permits editing the next segment.
-                    if (segment.index != segments.last().index && step.resultNotBeforeMillis < 0L)
-                        return@execution failKnown("ACTION_DRAIN_PENDING")
                 }
                 claim = null
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)

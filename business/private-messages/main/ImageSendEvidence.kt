@@ -1,4 +1,4 @@
-package com.freedom.transactions.message
+package com.freedom.business.privatemessages
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo

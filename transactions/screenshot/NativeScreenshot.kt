@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 /** One native capture. The caller owns content validation and consumes the bitmap
  * synchronously; this tool owns the callback, buffer and bitmap lifetime. */
 @Suppress("DEPRECATION")
-internal fun <T> captureNative(
+fun <T> captureNative(
     service: AccessibilityService,
     windowId: Int,
     windowBounds: Rect,

@@ -1,4 +1,4 @@
-package com.freedom.transactions.conversation
+package com.freedom.business.privatemessages
 
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.*
@@ -11,11 +11,24 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.gesture.api.*
 import com.freedom.message.api.MessageParser
-import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.screenshot.captureNative
 import com.freedom.transactions.page.*
 import java.util.UUID
+
+/** Result of one private follow-up visit, not a cross-business or physical authority. */
+internal data class PrivateFollowUpResult(
+    val status: Status,
+    val returnedToParent: Boolean,
+    val reason: String,
+    val finished: Boolean = true
+) {
+    enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
+}
+
+internal interface PrivateFollowUpTransaction {
+    fun executeWorker(live: () -> Boolean): PrivateFollowUpResult
+}
 
 /** A single configured Freedom image, selected by the direct conversation caller. */
 internal class ImageSendTransaction(
@@ -135,7 +148,14 @@ internal class ImageSendTransaction(
     }
 
     private fun handBack(live: () -> Boolean, page: AccessibilityNodeInfo?, result: PrivateFollowUpResult): PrivateFollowUpResult {
-        val actual = if (!active(live)) PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED")
+        val actual = if (!active(live)) {
+            if (result.status == PrivateFollowUpResult.Status.COMPLETED ||
+                result.status == PrivateFollowUpResult.Status.UNKNOWN)
+                result.copy(returnedToParent = false)
+            else if (checkpoint != null || sendAttempt != null)
+                PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, "IMAGE_STOPPED_SEND_UNCONFIRMED")
+            else result.copy(returnedToParent = false)
+        }
             else if (result.returnedToParent && (page == null || !original(page) || !nativeActive(page)))
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
@@ -277,7 +297,6 @@ internal class ImageSendTransaction(
                     if (!releaseKnownNonDispatch()) return finishUnavailable(live, "IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
                     gestureTool.retire(attempt)
                     sendAttempt = null
-                    nextAction()
                     return finishUnavailable(live, "SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
                 }
                 val page = readRoot({ active(live) }, ::original) ?: return finishUnavailable(live, "IMAGE_RETURN_UNCONFIRMED")
@@ -293,7 +312,7 @@ internal class ImageSendTransaction(
                             return handBackUnknown(live, page, "IMAGE_RETRY_SEND_UNCONFIRMED")
                         if (retryUsed) return handBackUnknown(live, page, "IMAGE_RETRY_EXHAUSTED")
                         retryUsed = true
-                        nextAction()
+                        releaseRoots()
                     }
                     ImageSendEvidence.Status.UNKNOWN -> {
                         // The historical crop classifier only promotes positive success here.
@@ -346,6 +365,8 @@ internal class ImageSendTransaction(
 
                 }
             }
+            if (!active(live))
+                return handBack(live, null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "STOPPED"))
             val page = readRoot({ active(live) }, ::original) ?: return finishUnavailable(live, "IMAGE_RETURN_UNCONFIRMED")
             return handBack(live, page, PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "IMAGE_SENT_RETURNED"))
 

@@ -11,11 +11,11 @@
 | app | 装配、用户全局启停、配置/UI、悬浮窗、应用资源及接线 | 业务判定、节点代理、调度、跨业务控制 |
 | accessibility | 原生服务连接、授权/配置、目标包名、事件范围与最小变化通知 | 公共节点事实生产、缓存、同步、供应、传输、业务判定、公共异常隔离 |
 | gesture | 实际手势算法、物理队列/互斥、目标窗口安全、原生派发、同源可视化、回执及排空；提供调用者动作检查点与事实回调 | 业务动作选择、页面识别、准入、推进及观测归档决策 |
-| business/private-messages | 入口、未读遍历、历史访问补查、目标、直接会话调用、结果及退出 | 公共会话实现、其他业务控制 |
+| business/private-messages | 入口、未读遍历、历史访问补查、目标、直接会话调用、专属图片发送及证据、拦截、结果及退出 | 公共会话实现、其他业务控制 |
 | business/received-greetings | 入口、未读筛选、轮次、目标、计数、会话结果及退出 | 重复会话实现、其他业务控制 |
 | business/dynamic-browsing | 入口、阅读预算、滑动点击规则、详情调用、结果及退出 | OCR/手势引擎、其他业务控制 |
 | business/nearby-browse | 入口、轮次、广告关闭、滑动/资料选择、子结果与导航退出 | 资料/动态实现、启动其他主业务 |
-| transactions/conversation | 会话身份、进入、调用资料/消息/图片/拦截、返回及结果 | 主业务遍历、中央授权 |
+| transactions/conversation | 会话身份、进入、调用资料/消息、返回及结果 | 主业务遍历、中央授权 |
 | transactions/profile | 资料识别、按主业务提供的访问阈值调用个人动态、返回及结果 | 主业务入口、访问阈值制定、数据所有权 |
 | transactions/dynamic | 个人动态/详情阅读、局部规则、子调用、返回 | OCR 引擎、全局控制 |
 | transactions/message | 会话内解析、数据、AI、输入、发送及真实回读 | 根准入、独立数据/AI、物理派发 |
@@ -63,7 +63,7 @@ flowchart TD
 | 模块 | 直接项目依赖 |
 |---|---|
 | :app | :accessibility, :observation, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr |
-| :private-messages | :observation, :gesture, :transactions, :conversation |
+| :private-messages | :observation, :gesture, :transactions, :conversation, :message |
 | :received-greetings | :observation, :conversation, :gesture, :transactions |
 | :dynamic-browsing | :observation, :gesture, :transactions, :ocr, :reading |
 | :nearby-browse | :observation, :transactions, :gesture |
@@ -80,7 +80,7 @@ flowchart TD
 | :reading | 无项目依赖 |
 | :ocr-plugin-api | 无项目依赖 |
 
-四个业务模块位于 business/。共17个模块、44条直接项目依赖边；observation 无反向项目依赖。
+四个业务模块位于 business/。共17个模块、45条直接项目依赖边（含本专项私聊新增直接消息依赖）；observation 无反向项目依赖。
 
 
 ## 4. 权威状态归属

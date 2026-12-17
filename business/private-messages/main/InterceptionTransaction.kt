@@ -1,4 +1,4 @@
-package com.freedom.transactions.conversation
+package com.freedom.business.privatemessages
 
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.*
@@ -83,8 +83,7 @@ internal class InterceptionTransaction(
                 gestureTool.clearActionStep(step)
                 return observation.first
             }
-            if (step.submitted && step.status == null) return null
-            gestureTool.clearActionStep(step)
+            if (step.submitted) return null
         }
         val page = observation.first
         val target = control(page) ?: return null

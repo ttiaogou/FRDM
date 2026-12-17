@@ -3,7 +3,7 @@ package com.freedom.transactions.page
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
-internal const val MOMO = "com.immomo.momo"
+const val MOMO = "com.immomo.momo"
 
 @Suppress("DEPRECATION")
 fun nativeActive(page: AccessibilityNodeInfo): Boolean {
@@ -43,11 +43,11 @@ fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
 fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
 fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "$MOMO:id/$name"
 
-internal fun AccessibilityNodeInfo.protectedText() =
+fun AccessibilityNodeInfo.protectedText() =
     isPassword || isEditable || className?.toString() == "android.widget.EditText" ||
         actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
 
-internal class Entry(
+class Entry(
     val node: AccessibilityNodeInfo,
     val parents: List<AccessibilityNodeInfo>
 ) {
@@ -69,7 +69,7 @@ internal class Entry(
 
 /** Synchronous structural reads of a caller-owned root; no page-wide node collection. */
 @Suppress("DEPRECATION")
-internal class PageTree private constructor(
+class PageTree private constructor(
     val root: AccessibilityNodeInfo,
     val window: Rect
 ) : AutoCloseable {

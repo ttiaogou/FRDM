@@ -364,6 +364,9 @@ internal class ProfileTransaction(
         } }
     }
 
+    private fun awaitingDrain(step: ActionStep) =
+        step.submitted && (step.status == null || step.resultNotBeforeMillis < 0L)
+
     private val entry = ActionStep()
     private val scroll = ActionStep()
     private val back = ActionStep()
@@ -405,7 +408,8 @@ internal class ProfileTransaction(
                         if (status == GestureStatus.NOT_DISPATCHED) readout = ProfileResult(ProfileOutcome.MISSING)
                     }
                 }
-                    if (readout == null) {
+                if (readout == null) {
+                    if (awaitingDrain(entry) || awaitingDrain(scroll)) return ProfileResult(ProfileOutcome.RETRYABLE)
                     // Only the reserved avatar action plus two fresh exclusive page observations
                     // may establish arrival. An unknown receipt alone neither proves nor denies it.
                     val current = settledTransition({ active(live) }, origin) {
@@ -439,7 +443,7 @@ internal class ProfileTransaction(
                                         if (identity.value == null && !identity.conflict) profileViewport(it) else null
                                     }
                                 }
-                                if (status == GestureStatus.NOT_DISPATCHED)
+                                if (status == GestureStatus.NOT_DISPATCHED || awaitingDrain(scroll))
                                     return ProfileResult(ProfileOutcome.RETRYABLE)
                                 val fresh = readRoot({ active(live) }) { it.windowId == profileWindow }
                                     ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -505,7 +509,7 @@ internal class ProfileTransaction(
             if (result.outcome == ProfileOutcome.CONFLICT)
                 runCatching { report("PROFILE_ID_CONFLICT", "FAULT") }
             val returned = run {
-                if (!active(live)) return result
+                if (!active(live) || awaitingDrain(back)) return result
                 val page = readRoot({ active(live) }) ?: return result
                 val from = page.windowId == profileWindow && profileSurface(page)?.use { true } == true
                 val to = origin(page)
@@ -514,12 +518,11 @@ internal class ProfileTransaction(
                     page.recycle()
                     return result
                 }
-                if (back.submitted || to) {
-                    if (to) {
-                        gestureTool.clearActionStep(back)
-                        return@run page
-                    }
-                    if (back.submitted && back.status == null) return result
+                if (to) {
+                    gestureTool.clearActionStep(back)
+                    return@run page
+                }
+                if (back.submitted) {
                     if (gestureTool.clearActionStep(back) == GestureStatus.COMPLETED)
                         report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
                 }
@@ -533,6 +536,7 @@ internal class ProfileTransaction(
                         val to = origin(fresh)
                         if (from && !to) PageTree.read(fresh)?.use(::profileBackControl) else null
                     } == GestureStatus.NOT_DISPATCHED) return result
+                if (awaitingDrain(back)) return result
                 val arrived = readRoot({ active(live) }) { fresh ->
                     origin(fresh) && !(fresh.windowId == profileWindow &&
                         profileSurface(fresh)?.use { true } == true)
