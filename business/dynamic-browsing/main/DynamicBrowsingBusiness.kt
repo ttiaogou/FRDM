@@ -44,7 +44,6 @@ internal class DynamicBrowsingBusiness(
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val generation: Long,
     private val observation: Observation?,
     private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) },
@@ -52,13 +51,13 @@ internal class DynamicBrowsingBusiness(
 ) {
     @Volatile private var roundIdentity: String? = null
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, factClock = factClock,
-        observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", generation, null, null))
+        observation = observation, observationOrigin = RoundOrigin("dynamic-browsing", null, null))
 
     private fun report(reason: String, nature: String = "NORMAL",
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", generation, round,
+            archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", round,
                 reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
     }
@@ -182,7 +181,7 @@ internal class DynamicBrowsingBusiness(
 
     private fun finish(live: () -> Boolean) {
         val navigation = exitNavigation ?: createComponentReturn(service, gesture, { roundIdentity },
-            observation, RoundOrigin("dynamic-browsing", generation, null, null)).also { exitNavigation = it }
+            observation, RoundOrigin("dynamic-browsing", null, null)).also { exitNavigation = it }
         val arrived = navigation.returnTo(live, DynamicFeed::matches,
             DynamicFeed::nearbySelected, control = DynamicFeed::nearbyControl)
         try {

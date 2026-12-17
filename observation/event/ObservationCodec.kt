@@ -187,9 +187,8 @@ internal object ObservationCodec {
         ) return ObservationRejectReason.INVALID_INPUT
         textRejectReason(record.message, 2048)?.let { return it }
         val c = record.correlation
-        if (listOf(c.runId, c.taskId, c.transactionId, c.actionId, c.pageIdentity, c.windowIdentity, c.traceId, c.requestId, c.parentEventId)
-                .any { it != null && !isCode(it) } ||
-            (c.generation != null && c.generation < 0)
+        if (listOf(c.taskId, c.transactionId, c.actionId, c.pageIdentity, c.windowIdentity, c.traceId, c.requestId, c.parentEventId)
+                .any { it != null && !isCode(it) }
         ) {
             return ObservationRejectReason.INVALID_INPUT
         }
@@ -317,8 +316,8 @@ internal object ObservationCodec {
             root.string("component"), root.string("eventType"), ObservationResult.valueOf(root.string("result")),
             root.optionalString("reason"), root.string("message"),
             ObservationCorrelation(
-                c.optionalString("runId"), c.optionalString("taskId"), c.optionalString("transactionId"), c.optionalString("actionId"),
-                c.optionalString("pageIdentity"), c.optionalString("windowIdentity"), c.optionalLong("generation"),
+                c.optionalString("taskId"), c.optionalString("transactionId"), c.optionalString("actionId"),
+                c.optionalString("pageIdentity"), c.optionalString("windowIdentity"),
                 c.optionalString("traceId"), c.optionalString("requestId"), c.optionalString("parentEventId")
             ),
             root.optionalString("stage"), attributes, exception, metric, attachments, repeat,
@@ -336,8 +335,8 @@ internal object ObservationCodec {
 
     private fun encodeCorrelation(c: ObservationCorrelation) =
         linkedMapOf(
-            "runId" to c.runId, "taskId" to c.taskId, "transactionId" to c.transactionId, "actionId" to c.actionId,
-            "pageIdentity" to c.pageIdentity, "windowIdentity" to c.windowIdentity, "generation" to c.generation,
+            "taskId" to c.taskId, "transactionId" to c.transactionId, "actionId" to c.actionId,
+            "pageIdentity" to c.pageIdentity, "windowIdentity" to c.windowIdentity,
             "traceId" to c.traceId, "requestId" to c.requestId, "parentEventId" to c.parentEventId
         )
 

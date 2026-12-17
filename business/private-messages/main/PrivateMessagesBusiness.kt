@@ -260,12 +260,11 @@ internal class PrivateMessagesBusiness(
     private val gesture: GestureApi,
     private val data: ConversationVisits,
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
-    private val generation: Long,
     private val observation: Observation?
 ) {
     private val id = "private-messages"
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity },
-        observation = observation, observationOrigin = RoundOrigin("private-messages", generation, null, null))
+        observation = observation, observationOrigin = RoundOrigin("private-messages", null, null))
     @Volatile private var roundIdentity: String? = null
     @Volatile private var completed: CompletedInbox? = null
 
@@ -345,7 +344,7 @@ internal class PrivateMessagesBusiness(
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("private-messages", generation, round,
+            archive.submit(ObservationRecord.fromBusiness("private-messages", round,
                 reason, phase, nature == FactNature.FAULT), occurredAtNanos = System.nanoTime())
         } }
     }
@@ -514,11 +513,10 @@ internal class PrivateMessagesBusiness(
                 }
                 if (!current(live, page) || !traversal.returned(visiting.selection.hint)) return false
                 if (visiting.selection.historical) observation?.let { archive -> runCatching {
-                    archive.submit(ObservationRecord.fromBusiness(id, generation, roundIdentity,
+                    archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
                         "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
                         eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_VISIT",
-                        correlation = ObservationCorrelation(runId = "run-$generation", generation = generation,
-                            taskId = roundIdentity, traceId = visiting.visit.taskId),
+                        correlation = ObservationCorrelation(taskId = roundIdentity, traceId = visiting.visit.taskId),
                         result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
                         attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
                             "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",
@@ -561,11 +559,10 @@ internal class PrivateMessagesBusiness(
                             val cleared = runCatching { data.clearVisit(visit) }.getOrDefault(false)
                             if (!cleared) traversal.defer()
                             observation?.let { archive -> runCatching {
-                                archive.submit(ObservationRecord.fromBusiness(id, generation, roundIdentity,
+                                archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
                                     "HISTORICAL_VISIT_ABSENT", ObservationCyclePhase.STEP, false).copy(
                                     eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_DOWN",
-                                    correlation = ObservationCorrelation(runId = "run-$generation", generation = generation,
-                                        taskId = roundIdentity, traceId = visit.taskId),
+                                    correlation = ObservationCorrelation(taskId = roundIdentity, traceId = visit.taskId),
                                     result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
                                     attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
                                         "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",

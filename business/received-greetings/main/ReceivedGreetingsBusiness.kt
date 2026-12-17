@@ -150,17 +150,16 @@ internal class ReceivedGreetingsBusiness(
     private val visits: VisitRounds,
     private val configuration: () -> GreetingSettings?,
     private val createConversation: (String, ConversationEntry, MessageRequest) -> ConversationTransaction,
-    private val generation: Long,
     private val observation: Observation?,
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val id = "received-greetings"
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, factClock = factClock,
-        observation = observation, observationOrigin = RoundOrigin("received-greetings", generation, null, null))
+        observation = observation, observationOrigin = RoundOrigin("received-greetings", null, null))
     @Volatile private var roundIdentity: String? = null
     private var round: GreetingRound? = null
     private var returnNavigation = createComponentReturn(service, gesture, { roundIdentity },
-            observation, RoundOrigin("received-greetings", generation, null, null))
+            observation, RoundOrigin("received-greetings", null, null))
 
     private fun active(live: () -> Boolean) =
         live() && roundIdentity != null
@@ -172,7 +171,7 @@ internal class ReceivedGreetingsBusiness(
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("received-greetings", generation, round,
+            archive.submit(ObservationRecord.fromBusiness("received-greetings", round,
                 reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
     }
@@ -255,7 +254,7 @@ internal class ReceivedGreetingsBusiness(
         roundIdentity = work.checkpoint.roundId
         report("ROUND_STARTED", phase = ObservationCyclePhase.START)
         returnNavigation = createComponentReturn(service, gesture, { roundIdentity },
-            observation, RoundOrigin("received-greetings", generation, null, null))
+            observation, RoundOrigin("received-greetings", null, null))
         ending = null
         flight = null
         scroll = null

@@ -159,8 +159,7 @@ class TransactionAction(
                     GestureStatus.FAILED -> ObservationResult.FAILURE
                     else -> ObservationResult.UNKNOWN
                 },
-                reason = fact.reason, correlation = ObservationCorrelation(runId = observationOrigin?.correlation?.runId,
-                    generation = observationOrigin?.generation, taskId = task, transactionId = transaction,
+                reason = fact.reason, correlation = ObservationCorrelation(taskId = task, transactionId = transaction,
                     actionId = fact.actionId, requestId = if (type.startsWith("WAIT_")) "wait-${fact.actionId}" else null,
                     windowIdentity = "window-${fact.windowId}"),
                 attributes = attributes, nonSensitiveContentConfirmed = true,

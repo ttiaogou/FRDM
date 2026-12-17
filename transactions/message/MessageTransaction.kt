@@ -104,7 +104,6 @@ class MessageFact(
     val outcome: MessageOutcome?,
     val reason: String,
     val taskDigest: String,
-    val generation: Long,
     val transactionId: String,
     val diagnosticScope: String,
     val framePhase: String? = null,
@@ -346,7 +345,6 @@ interface MessageTransaction {
 }
 
 fun createMessageTransaction(
-    sessionGeneration: Long,
     service: AccessibilityService,
     gestureTool: GestureApi,
     input: TextInput,
@@ -356,10 +354,9 @@ fun createMessageTransaction(
     target: MessageTarget,
     observation: Observation? = null,
     diagnosticRoundScope: String? = null
-): MessageTransaction = MessageTransactionImpl(sessionGeneration, service, gestureTool, input, ai, data, ocr, target, observation = observation, diagnosticRoundScope = diagnosticRoundScope)
+): MessageTransaction = MessageTransactionImpl(service, gestureTool, input, ai, data, ocr, target, observation = observation, diagnosticRoundScope = diagnosticRoundScope)
 
 internal class MessageTransactionImpl(
-    private val sessionGeneration: Long,
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val input: TextInput,
@@ -373,7 +370,7 @@ internal class MessageTransactionImpl(
 ) : MessageTransaction {
     val id = "message-" + UUID.randomUUID()
     private val diagnosticScope = diagnosticRoundScope?.let { "$it/${messageHash(id)}" }
-        ?: "transaction/$sessionGeneration/${messageHash(id)}"
+        ?: "transaction/${messageHash(id)}"
     private val scope = target.scope
 
 
@@ -569,19 +566,19 @@ internal class MessageTransactionImpl(
         isCurrent = { active(live) }
     )
 
-    private fun publishFact(outcome: MessageOutcome?, reason: String, create: () -> MessageFact) {
+    private fun publishFact(create: () -> MessageFact) {
         if (observation == null) return
         recordFact(create())
     }
 
     private fun recordFact(fact: MessageFact) {
         observation?.let { archive -> runCatching {
-            val origin = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)
+            val origin = parseRoundScope(fact.diagnosticScope, fact.transactionId)
             archive.submit(
                 ObservationRecord.fromMessage(
                     outcome = fact.outcome?.name, reason = fact.reason,
                     correlation = ObservationCorrelation(
-                        runId = "run-" + fact.generation, generation = fact.generation, taskId = fact.taskDigest,
+                        taskId = fact.taskDigest,
                         transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-" + it },
                         windowIdentity = fact.windowId?.let { "window-" + it }
                     ),
@@ -606,7 +603,7 @@ internal class MessageTransactionImpl(
     /** Read-only facts emitted by this transaction; the optional observer cannot decide execution. */
     private fun reportFact(taskId: String, reason: String, nature: String? = null,
                            waitId: String? = null, waitStarted: Boolean? = null, waitOutcome: String? = null) {
-        if (observation != null) recordFact(MessageFact(null, reason, messageHash(taskId), sessionGeneration,
+        if (observation != null) recordFact(MessageFact(null, reason, messageHash(taskId),
             messageHash(id), diagnosticScope, nature = nature, waitId = waitId, waitStarted = waitStarted,
             waitOutcome = waitOutcome))
     }
@@ -626,8 +623,8 @@ internal class MessageTransactionImpl(
             val transactionId = messageHash(id)
             fun report(reason: String, attempt: Int, page: AccessibilityNodeInfo?, rowIndex: Int?) {
                 runCatching {
-                    publishFact(null, reason) {
-                        MessageFact(null, reason, taskDigest, sessionGeneration,
+                    publishFact {
+                        MessageFact(null, reason, taskDigest,
                             transactionId, diagnosticScope,
                             framePhase = phase.takeIf { observation != null },
                             frameAttempt = attempt.takeIf { observation != null },
@@ -722,9 +719,9 @@ internal class MessageTransactionImpl(
         }
         if (!active(live)) {
             runCatching {
-                publishFact(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD") {
+                publishFact {
                     MessageFact(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD", messageHash(request.taskId),
-                        sessionGeneration, messageHash(id), diagnosticScope)
+                         messageHash(id), diagnosticScope)
                 }
             }
             running.set(false)
@@ -884,13 +881,12 @@ internal class MessageTransactionImpl(
                             archive.submit(ObservationRecord(
                                 ObservationLevel.INFO, "message.transaction", "RECOVERY_RESULT", result,
                                 reason = reason, stage = "DRAFT_RECOVERY",
-                                correlation = ObservationCorrelation(runId = "run-$sessionGeneration",
-                                    generation = sessionGeneration, taskId = messageHash(taskId), transactionId = transaction),
+                                correlation = ObservationCorrelation(taskId = messageHash(taskId), transactionId = transaction),
                                 attributes = mapOf("original_stage" to "DRAFT_PREPARED", "recovery_target" to "REMAINING_SEGMENTS",
                                     "checkpoint_state" to checkpointState, "recovery_outcome" to outcome,
                                     "confirmed_segments" to confirmedCount.toString()),
                                 nonSensitiveContentConfirmed = true
-                            ).withRoundOrigin(parseRoundScope(diagnosticScope, sessionGeneration, transaction)).copy(cycle = null),
+                            ).withRoundOrigin(parseRoundScope(diagnosticScope, transaction)).copy(cycle = null),
                                 occurredAtNanos = System.nanoTime())
                         } }
                     }
@@ -1161,9 +1157,9 @@ internal class MessageTransactionImpl(
             }
             // Report the actual result before the parent consumes it; handoff is a separate fact.
             runCatching {
-                publishFact(result.outcome, result.reason) {
+                publishFact {
                     MessageFact(result.outcome, result.reason, messageHash(taskId),
-                        sessionGeneration, messageHash(id), diagnosticScope)
+                         messageHash(id), diagnosticScope)
                 }
             }
             completed = result
@@ -1231,14 +1227,13 @@ internal class MessageTransactionImpl(
                     component = "message.transaction", eventType = "RECOVERY_RESULT",
                     result = if (result.outcome == MessageOutcome.SENT) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
                     reason = result.reason, stage = "UNKNOWN_SEND_RECOVERY",
-                    correlation = ObservationCorrelation(runId = "run-$sessionGeneration",
-                        generation = sessionGeneration, taskId = messageHash(taskId),
+                    correlation = ObservationCorrelation(taskId = messageHash(taskId),
                         transactionId = transaction, actionId = dispatchId?.let(::messageHash)),
                     attributes = mapOf("original_stage" to "SEND_CONFIRMATION", "recovery_target" to "SEND_RECEIPT",
                         "checkpoint_state" to checkpoint, "recovery_outcome" to result.outcome.name,
                         "confirmed_segments" to result.confirmedSegments.toString()),
                     nonSensitiveContentConfirmed = true
-                ).withRoundOrigin(parseRoundScope(diagnosticScope, sessionGeneration, transaction)).copy(cycle = null),
+                ).withRoundOrigin(parseRoundScope(diagnosticScope, transaction)).copy(cycle = null),
                     occurredAtNanos = System.nanoTime())
             } }
             return result
@@ -1285,14 +1280,14 @@ internal class MessageTransactionImpl(
         if (page == null || !target.parentMatches(page)) {
             if (active(live)) observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromTransaction("transactions.message",
-                    parseRoundScope(diagnosticScope, sessionGeneration, messageHash(id)), messageHash(id),
+                    parseRoundScope(diagnosticScope, messageHash(id)), messageHash(id),
                     "MESSAGE_RETURN_UNCONFIRMED", true), occurredAtNanos = System.nanoTime())
             } }
             return result
         }
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.message",
-                parseRoundScope(diagnosticScope, sessionGeneration, messageHash(id)), messageHash(id),
+                parseRoundScope(diagnosticScope, messageHash(id)), messageHash(id),
                 "MESSAGE_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
                 .copy(attributes = mapOf("message_outcome" to result.outcome.name)),
                 occurredAtNanos = System.nanoTime())

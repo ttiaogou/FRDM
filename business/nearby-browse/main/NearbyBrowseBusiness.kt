@@ -30,13 +30,12 @@ internal class NearbyBrowseBusiness(
     private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val generation: Long,
     private val observation: Observation?,
     private val factClock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     @Volatile private var roundIdentity: String? = null
     private val actionConsumer = TransactionAction(service, gesture, origin = { roundIdentity }, factClock = factClock,
-        observation = observation, observationOrigin = RoundOrigin("nearby-browse", generation, null, null))
+        observation = observation, observationOrigin = RoundOrigin("nearby-browse", null, null))
 
     private fun active(live: () -> Boolean) =
         live() && roundIdentity != null
@@ -48,7 +47,7 @@ internal class NearbyBrowseBusiness(
                        phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("nearby-browse", generation, round,
+            archive.submit(ObservationRecord.fromBusiness("nearby-browse", round,
                 reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
     }
