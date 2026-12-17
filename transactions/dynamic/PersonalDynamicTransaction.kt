@@ -226,7 +226,7 @@ internal class PersonalDynamicTransaction(
                 }
                 roots.forEach { it.recycle() }
                 roots.clear()
-                if (wait != null) navigationPause(wait)
+                navigationPause(wait)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
