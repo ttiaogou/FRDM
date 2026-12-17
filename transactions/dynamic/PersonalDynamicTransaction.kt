@@ -143,8 +143,6 @@ internal class PersonalDynamicTransaction(
     private var plan: ListReadingPlan? = null
     private var index = 0
     private var scroll: ActionStep? = null
-    private var child: DynamicDetailTransaction? = null
-    private var childResult: DynamicDetailTransaction.Result? = null
     private var ending = false
     private var failureReason: String? = null
 
@@ -198,17 +196,17 @@ internal class PersonalDynamicTransaction(
 
     fun execute(live: () -> Boolean): ProfileVisitTransaction.VisitResult? {
         try {
-            completed?.let { return it }
+            completed = null
             if (!active(live)) return cancel()
             while (true) {
-                val previousChild = child
-                val previousScroll = scroll
                 val wait = advance(live)
                 if (!active(live)) return cancel()
                 if (completed != null) return completed
-                val progressed = (child !== previousChild && childResult != null) ||
-                    (scroll != null && scroll !== previousScroll && scroll?.status != null)
-                if (wait == null && !progressed) return null
+                if (wait == null) {
+                    val reason = failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
+                    report(reason, "FAULT")
+                    return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false, reason)
+                }
                 roots.forEach { it.recycle() }
                 roots.clear()
                 if (wait != null) navigationPause(wait)
@@ -217,13 +215,15 @@ internal class PersonalDynamicTransaction(
             Thread.currentThread().interrupt()
             return cancel()
         } finally {
+            actionConsumer.retire(entry)
+            actionConsumer.retire(back)
+            scroll?.let(actionConsumer::retire)
             roots.forEach { it.recycle() }
             roots.clear()
         }
     }
 
     private fun cancel(): ProfileVisitTransaction.VisitResult {
-        child?.execute { false }
         actionConsumer.retire(entry)
         actionConsumer.retire(back)
         scroll?.let(actionConsumer::retire)
@@ -236,22 +236,6 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun advance(live: () -> Boolean): Long? {
-        val detail = child
-        if (detail != null) {
-            if (childResult == null) {
-                childResult = detail.execute { active(live) }
-            }
-            val returned = childResult ?: return null
-            if (!active(live)) return null
-            if (!returned.returnedToParent) {
-                completed = ProfileVisitTransaction.VisitResult(
-                    if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
-                        ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
-                    false, returned.reason)
-                return null
-            }
-            // Consume the returned visit only after the live parent list is confirmed below.
-        }
         if (!active(live)) return null
         if (ending) { finish(live); return null }
         var confirmedEntry: AccessibilityNodeInfo? = null
@@ -319,12 +303,6 @@ internal class PersonalDynamicTransaction(
                 }
                 return null
             }
-            if (detail != null) {
-                // A real returned visit occupies one scheduled slot, not a successful-read count.
-                index++
-                child = null
-                childResult = null
-            }
             // The confirmed personal-list page owns this active time, not its local
             // scroll/card geometry. Temporary absence of that geometry cannot stop
             // the clock or veto the independently due return.
@@ -345,7 +323,7 @@ internal class PersonalDynamicTransaction(
                 finish(live)
                 return null
             }
-            if (list == null || list.loading) return null
+            if (list == null || list.loading) return current.totalMs - elapsed
             // Superseded slots expire; never catch up missed actions beyond their time.
             while (index + 1 < current.actions.size &&
                 elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
@@ -361,9 +339,18 @@ internal class PersonalDynamicTransaction(
                 // Missing geometry is temporary unavailability, never a changed fixed target.
                 val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
-                child = detail
-                childResult = detail.execute { active(live) }
-                return null
+                val returned = detail.execute { active(live) } ?: return null
+                if (!returned.returnedToParent) {
+                    completed = ProfileVisitTransaction.VisitResult(
+                        if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
+                            ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
+                        false, returned.reason)
+                    return null
+                }
+                val fresh = readRoot(live) ?: return null
+                if (!sourceMatches(fresh)) return null
+                index++
+                return 0L
             }
             val region = scrollRegion ?: run {
                 if (remaining >= LIST_SWIPE_MS && list.scroll == null && list.regions.isEmpty())
@@ -376,7 +363,9 @@ internal class PersonalDynamicTransaction(
             }
             if (status != GestureStatus.NOT_DISPATCHED) {
                 scroll = step
+                return if (step.status != null) 0L else null
             }
+            actionConsumer.retire(step)
         } finally { surface?.close() }
         return null
     }

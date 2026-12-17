@@ -155,7 +155,7 @@ internal class DynamicReadingTransaction(
 
     override fun execute(live: () -> Boolean): DynamicDetailTransaction.Result? {
         try {
-            completed?.let { return it }
+            completed = null
             if (!active(live)) {
                 retirePending()
                 actionConsumer.retire(back)
@@ -168,18 +168,18 @@ internal class DynamicReadingTransaction(
                     .also { completed = it }
             }
             while (true) {
-                val previousPending = pending
                 val delay = try { advance(live) } finally {
                     roots.forEach { it.recycle() }
                     roots.clear()
                 }
                 completed?.let { return it }
-                if (pending?.let { it !== previousPending && it.action.status != null &&
-                        it.action.status != GestureStatus.NOT_DISPATCHED } == true) continue
-                if (delay == null) return null
-                if (!active(live)) return null
+                if (!active(live)) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "STOPPED")
+                if (delay == null) {
+                    val reason = failureReason ?: unconfirmedReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
+                    report(reason, "FAULT")
+                    return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
+                }
                 if (delay > 0L) navigationPause(delay)
-                if (!active(live)) return null
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -193,6 +193,9 @@ internal class DynamicReadingTransaction(
             return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                 .also { completed = it }
         } finally {
+            retirePending()
+            actionConsumer.retire(back)
+            retireAuxiliary()
             roots.forEach { it.recycle() }
             roots.clear()
         }
@@ -200,7 +203,7 @@ internal class DynamicReadingTransaction(
 
     private fun advance(live: () -> Boolean): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        // Resume a pending action on its actual result.
+        // Consume the actual action result within this invocation.
         if (pending?.action?.let { it.status == null } == true) return null
         val page = readRoot(live) ?: return null
         val atSource = sourceMatches(page)
@@ -255,7 +258,6 @@ internal class DynamicReadingTransaction(
                         }
                         if (status == GestureStatus.NOT_DISPATCHED) {
                             // No physical action consumed this scheduled opportunity.
-                            // The direct caller will revisit this same step on actual facts.
                             retirePending()
                             return null
                         }
@@ -613,9 +615,13 @@ internal class DynamicReadingTransaction(
         // A receipt (including NOT_DISPATCHED) follows the existing result-page path.
         if (submitted == GestureStatus.NOT_DISPATCHED && step.action.receipt == null) {
             retirePending()
-            if (kind == Kind.COMMENTS) returnRequested = true
+            if (kind == Kind.COMMENTS) {
+                returnRequested = true
+                return 0L
+            }
+            return pageUnconfirmed("DYNAMIC_" + kind.name + "_NOT_DISPATCHED")
         }
-        return null
+        return if (step.action.status != null) 0L else null
     }
 
     private fun finish(live: () -> Boolean, confirmedParent: AccessibilityNodeInfo? = null,
@@ -652,6 +658,7 @@ internal class DynamicReadingTransaction(
     }
 
     private fun pageUnconfirmed(code: String): Long? {
+        failureReason = code
         report(code, "FAULT")
         return null
     }
