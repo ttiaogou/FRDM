@@ -6,6 +6,7 @@ on:
     branches:
       - audit/runtime-direct-decoupling-20261214
       - audit/host-native-retirement-20261216
+      - audit/host-native-retirement-integration-20261217
   workflow_dispatch:
 
 permissions:
@@ -14,7 +15,7 @@ permissions:
 jobs:
   build-paired-apks:
     if: github.ref == 'refs/heads/audit/runtime-direct-decoupling-20261214' ||
-      github.ref == 'refs/heads/audit/host-native-retirement-20261216'
+      github.ref == 'refs/heads/audit/host-native-retirement-20261216' || github.ref == 'refs/heads/audit/host-native-retirement-integration-20261217'
     name: Build device-test APKs (not acceptance)
     runs-on: ubuntu-latest
     steps:
