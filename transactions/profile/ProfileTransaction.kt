@@ -344,10 +344,6 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    /** Profile owns source/destination evidence and the return decision. */
-    private fun confirmed(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        readRoot(current, accept)
-
     private fun settledTransition(current: () -> Boolean,
                                   source: (AccessibilityNodeInfo) -> Boolean,
                                   destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
@@ -358,54 +354,6 @@ internal class ProfileTransaction(
             return null
         }
         return page
-    }
-
-    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                                  sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-                                  destination: (AccessibilityNodeInfo) -> Boolean,
-                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
-        returnToComponent(current, step, { page ->
-            val from = sourceMatches(page)
-            val to = destination(page)
-            if (from == to) null else to
-        }, control)
-
-    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                                  side: (AccessibilityNodeInfo) -> Boolean?,
-                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? {
-        if (!active(current)) return null
-        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
-            val page = readRoot(current) ?: return null
-            val value = side(page)
-            if (value == null) {
-                roots.remove(page)
-                page.recycle()
-                return null
-            }
-            return page to value
-        }
-        var observation = readSide() ?: return null
-        if (step.submitted || observation.second) {
-            if (observation.second) {
-                if (!active(current)) return null
-                gestureTool.clearActionStep(step)
-                return observation.first
-            }
-            if (step.submitted && step.status == null) return null
-            if (gestureTool.clearActionStep(step) == GestureStatus.COMPLETED)
-                report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
-        }
-        val page = observation.first
-        val target = control(page) ?: run {
-            report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
-            return null
-        }
-        if (gestureTool.tap(service, current, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null } ==
-            GestureStatus.NOT_DISPATCHED) return null
-        val arrived = confirmed(current) { side(it) == true } ?: return null
-        if (!active(current)) return null
-        gestureTool.clearActionStep(step)
-        return arrived
     }
 
     private fun report(reason: String, nature: String) {
@@ -555,11 +503,37 @@ internal class ProfileTransaction(
             val result = ProfileResult(captured.outcome, captured.contactId, dynamicResult = dynamicResult)
             if (result.outcome == ProfileOutcome.CONFLICT)
                 runCatching { report("PROFILE_ID_CONFLICT", "FAULT") }
-            val returned = returnToComponent(
-                { active(live) }, back,
-                { it.windowId == profileWindow && profileSurface(it)?.use { true } == true }, origin,
-                control = { fresh -> PageTree.read(fresh)?.use(::profileBackControl) }
-            ).owned()
+            val returned = run {
+                if (!active(live)) return result
+                val page = readRoot({ active(live) }) ?: return result
+                val from = page.windowId == profileWindow && profileSurface(page)?.use { true } == true
+                val to = origin(page)
+                if (from == to) {
+                    roots.remove(page)
+                    page.recycle()
+                    return result
+                }
+                if (back.submitted || to) {
+                    if (to) {
+                        gestureTool.clearActionStep(back)
+                        return@run page
+                    }
+                    if (back.submitted && back.status == null) return result
+                    if (gestureTool.clearActionStep(back) == GestureStatus.COMPLETED)
+                        report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
+                }
+                val target = PageTree.read(page)?.use(::profileBackControl) ?: run {
+                    report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+                    return result
+                }
+                if (gestureTool.tap(service, { active(live) }, page, target, back) { fresh ->
+                        if (!origin(fresh)) PageTree.read(fresh)?.use(::profileBackControl) else null
+                    } == GestureStatus.NOT_DISPATCHED) return result
+                val arrived = readRoot({ active(live) }) { origin(it) } ?: return result
+                if (!active(live)) return result
+                gestureTool.clearActionStep(back)
+                arrived
+            }.owned()
                 ?: return result
             if (!nativeActive(returned) || !active(live)) return result
             observation?.let { archive -> runCatching {
