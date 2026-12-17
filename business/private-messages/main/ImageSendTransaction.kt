@@ -127,13 +127,13 @@ internal class ImageSendTransaction(
             return try { bounds(fresh) == region && proof(fresh) == evidence }
             finally { fresh.recycle() }
         }
-        if (!active()) return unknown
+        if (!current()) return unknown
         return captureNative(service, windowId, region, ::current,
             { 2_000L }, { _, _ -> unknown }, { unknown }, { unknown }
         ) { bitmap, source, _ ->
             val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative unknown
             try {
-                if (!active()) unknown else
+                if (!current()) unknown else
                     MessageParser.imageStatus(pixels, source, evidence.bounds, evidence.clickable, ::current)
                         .takeIf { current() } ?: unknown
             } finally { pixels.recycle() }

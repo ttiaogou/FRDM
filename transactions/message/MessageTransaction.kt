@@ -456,7 +456,7 @@ internal class MessageTransactionImpl(
         val windowId = page.windowId
         fun current() = active() && activeBounds(page) == windowBounds
         fun sameContent(): Boolean {
-            if (!active()) return false
+            if (!current()) return false
             val fresh = service.rootInActiveWindow ?: return false
             return try {
                 val proof = target.prove(fresh)
