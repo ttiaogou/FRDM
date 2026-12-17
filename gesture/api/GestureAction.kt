@@ -34,14 +34,15 @@ class ActionStep {
 private fun active(current: () -> Boolean) = !Thread.currentThread().isInterrupted && current()
 
 @Suppress("DEPRECATION")
-private fun permitsWindow(service: AccessibilityService, windowId: Int, type: Int, expectedBounds: Rect, area: Rect): Boolean {
+private fun permitsWindow(service: AccessibilityService, windowId: Int, type: Int, expectedBounds: Rect, area: Rect,
+                          expectedPackage: String): Boolean {
     if (area.isEmpty || !expectedBounds.contains(area)) return false
     val windows = service.windows
     try {
         val target = windows.singleOrNull { it.id == windowId && it.isActive } ?: return false
         if (target.type != type || Rect().also { target.getBoundsInScreen(it) } != expectedBounds) return false
         val root = target.root ?: return false
-        try { if (root.packageName?.toString() != "com.immomo.momo" || root.windowId != windowId) return false } finally { root.recycle() }
+        try { if (root.packageName?.toString() != expectedPackage || root.windowId != windowId) return false } finally { root.recycle() }
         for (other in windows) {
             if (other.layer <= target.layer || !Rect.intersects(Rect().also { other.getBoundsInScreen(it) }, area)) continue
             if (other.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || other.isActive || other.isFocused) return false
@@ -63,10 +64,12 @@ private fun GestureApi.perform(
     request: GestureIntentRequest,
     step: ActionStep,
     verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
-    locateTarget: (AccessibilityNodeInfo) -> Rect?
+    locateTarget: (AccessibilityNodeInfo) -> Rect?,
+    factListener: GestureListener? = null
 ): GestureStatus {
     if (step.submitted) return step.status.takeIf { step.resultNotBeforeMillis >= 0L } ?: GestureStatus.UNKNOWN
-    if (!active(current) || page.packageName?.toString() != "com.immomo.momo") return step.reject(ActionStep.Reason.STALE_PAGE)
+    val expectedPackage = page.packageName?.toString()
+    if (!active(current) || expectedPackage.isNullOrBlank()) return step.reject(ActionStep.Reason.STALE_PAGE)
     val windowId = page.windowId
     val window = page.window ?: return step.reject(ActionStep.Reason.WINDOW_REJECTED)
     val type: Int; val bounds: Rect
@@ -88,12 +91,12 @@ private fun GestureApi.perform(
         if (segment == 0) {
             val fresh = service.rootInActiveWindow ?: return@GestureRequestGuard false
             try {
-                if (fresh.windowId != windowId || fresh.packageName?.toString() != "com.immomo.momo") return@GestureRequestGuard false
+                if (fresh.windowId != windowId || fresh.packageName?.toString() != expectedPackage) return@GestureRequestGuard false
                 val target = locateTarget(fresh) ?: return@GestureRequestGuard false
                 if (area.isEmpty || !target.contains(area) || (verifyDraft != null && !verifyDraft(fresh))) return@GestureRequestGuard false
             } finally { fresh.recycle() }
         }
-        if (!permitsWindow(service, windowId, type, bounds, area) || !live()) return@GestureRequestGuard false
+        if (!permitsWindow(service, windowId, type, bounds, area, expectedPackage) || !live()) return@GestureRequestGuard false
         dispatch { }
     }
     return try {
@@ -101,9 +104,17 @@ private fun GestureApi.perform(
             override fun onResult(result: GestureResult) {
                 if (result.id != request.id) return
                 synchronized(step) { if (step.requestId == request.id) step.settleResult(result) }
+                factListener?.onResult(result)
+            }
+            override fun onReceiptWaitStarted(id: String, limitMs: Long) {
+                if (id == request.id) factListener?.onReceiptWaitStarted(id, limitMs)
+            }
+            override val onSegmentFact: ((String, GestureSegmentFact) -> Unit)? = { id, fact ->
+                if (id == request.id) factListener?.onSegmentFact?.invoke(id, fact)
             }
             override fun onDrained(id: String) {
                 if (id == request.id) synchronized(step) { if (step.requestId == request.id) step.markDrained(System.nanoTime() / 1_000_000L) }
+                if (id == request.id) factListener?.onDrained(id)
             }
         }, 8_000L)
         synchronized(step) {
@@ -121,32 +132,37 @@ private fun GestureApi.perform(
 }
 
 fun GestureApi.tap(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
-                   target: Rect, step: ActionStep, locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
+                   target: Rect, step: ActionStep, locateTarget: (AccessibilityNodeInfo) -> Rect?,
+                   factListener: GestureListener? = null): GestureStatus {
     if (target.isEmpty) return GestureStatus.NOT_DISPATCHED
     val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
     val coordinates = coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
     return perform(service, current, page,
         GestureIntentRequest(java.util.UUID.randomUUID().toString(), GestureIntent.Tap(rect, rect, 90L),
-            GestureExecutionContext(coordinates), "transaction-tap"), step, locateTarget = locateTarget)
+            GestureExecutionContext(coordinates), "transaction-tap"), step, locateTarget = locateTarget,
+        factListener = factListener)
 }
 
 fun GestureApi.swipeUp(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
                         viewport: Rect, step: ActionStep, description: String = "profile-id-scroll",
-                        locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
+                        locateTarget: (AccessibilityNodeInfo) -> Rect?,
+                        factListener: GestureListener? = null): GestureStatus {
     if (viewport.isEmpty) return GestureStatus.NOT_DISPATCHED
     val rect = ScreenRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
     val coordinates = coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
     return perform(service, current, page,
         GestureIntentRequest(java.util.UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520L),
-            GestureExecutionContext(coordinates), description), step, locateTarget = locateTarget)
+            GestureExecutionContext(coordinates), description), step, locateTarget = locateTarget,
+            factListener = factListener)
 }
 
 fun GestureApi.submitDirect(service: AccessibilityService, current: () -> Boolean, page: AccessibilityNodeInfo,
                             request: GestureIntentRequest, step: ActionStep,
                             verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
-                            locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus =
-    perform(service, current, page, request, step, verifyDraft, locateTarget)
+                            locateTarget: (AccessibilityNodeInfo) -> Rect?,
+                            factListener: GestureListener? = null): GestureStatus =
+    perform(service, current, page, request, step, verifyDraft, locateTarget, factListener)
 
 fun GestureApi.retire(step: ActionStep) {
     val id = synchronized(step) { step.requestId?.takeIf { step.requestLive }.also { step.requestLive = false } }
