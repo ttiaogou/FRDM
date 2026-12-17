@@ -15,7 +15,7 @@ import com.freedom.message.api.MessageParser
 import com.freedom.transactions.message.ImageSendEvidence
 import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.captureNative
+import com.freedom.transactions.screenshot.captureNative
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.*
 import java.util.UUID

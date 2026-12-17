@@ -36,7 +36,7 @@ import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import com.freedom.reading.TimedSwipe
 import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.captureNative
+import com.freedom.transactions.screenshot.captureNative
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.navigation.Navigation
 import java.util.UUID

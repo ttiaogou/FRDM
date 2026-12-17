@@ -24,7 +24,7 @@ import com.freedom.ocr.OcrRecognition
 import java.security.MessageDigest
 import java.util.UUID
 import com.freedom.transactions.action.ActionStep
-import com.freedom.transactions.action.captureNative
+import com.freedom.transactions.screenshot.captureNative
 import com.freedom.transactions.action.TransactionAction
 import kotlin.random.Random
 
