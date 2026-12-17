@@ -140,8 +140,6 @@ internal class ImageSendTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
-        gestureTool.retire(step)
-        sendAttempt?.let(gestureTool::retire)
         reportTerminal(actual)
         return actual
     }
@@ -359,7 +357,12 @@ internal class ImageSendTransaction(
             Thread.currentThread().interrupt()
             return handBack(live, null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
         } finally {
-            releaseRoots()
+            try {
+                gestureTool.retire(step)
+                sendAttempt?.takeIf { it !== step }?.let(gestureTool::retire)
+            } finally {
+                releaseRoots()
+            }
         }
     }
 

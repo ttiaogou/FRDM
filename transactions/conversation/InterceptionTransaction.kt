@@ -138,7 +138,6 @@ internal class InterceptionTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
-        gestureTool.retire(step)
         reportTerminal(actual)
         return actual
     }
@@ -203,26 +202,35 @@ internal class InterceptionTransaction(
                     nextAction()
                 }
                 val dismissed = returnToComponent({ active(live) }, step,
-                    { InterceptionPage.checked(it) == true },
-                    { InterceptionPage.settings(it) != null || parentMatches(it) }, control = InterceptionPage::dismiss).owned()
+                    { page ->
+                        val from = InterceptionPage.checked(page) == true
+                        val to = InterceptionPage.settings(page) != null || parentMatches(page)
+                        if (from == to) null else to
+                    }, control = InterceptionPage::dismiss).owned()
                     ?: return finishUnavailable(live, "INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(dismissed)) return handBack(live, dismissed)
                 if (InterceptionPage.settingsOn(dismissed) == false) return noProgress(live, dismissed, "DISMISS")
                 nextAction()
             }
             val parent = returnToComponent({ active(live) }, step,
-                { InterceptionPage.settings(it) != null && InterceptionPage.settingsOn(it) != false },
-                parentMatches, control = InterceptionPage::back).owned()
+                { page ->
+                    val from = InterceptionPage.settings(page) != null && InterceptionPage.settingsOn(page) != false
+                    val to = parentMatches(page)
+                    if (from == to) null else to
+                }, control = InterceptionPage::back).owned()
                 ?: return finishUnavailable(live, "INTERCEPTION_RETURN_UNCONFIRMED")
             return handBack(live, parent)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             val result = PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-            gestureTool.retire(step)
             reportTerminal(result)
             return result
         } finally {
-            releaseRoots()
+            try {
+                gestureTool.retire(step)
+            } finally {
+                releaseRoots()
+            }
         }
     }
 
