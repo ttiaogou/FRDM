@@ -252,46 +252,73 @@ internal class ReceivedGreetingsBusiness(
     @Suppress("DEPRECATION")
     private fun returnToInbox(live: () -> Boolean): AccessibilityNodeInfo? {
         if (!active(live)) return null
-        val roots = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>()
-        )
-        var delivered: AccessibilityNodeInfo? = null
         fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
             val page = service.rootInActiveWindow ?: return null
-            if (!nativeActive(page) || !active(live)) { page.recycle(); return null }
-            val source = if (!GreetingList.matches(page)) false else {
-                var rejection: String? = null
-                messageInboxWorkspace(page, requireRows = false, rejected = { rejection = it }) { _, _ -> true }
-                rejection == "INBOX_LIST_EXCLUDED" || rejection == "INBOX_OTHER_TAB_CONFIRMED"
+            var delivered = false
+            try {
+                if (!nativeActive(page) || !active(live)) return null
+                val source = if (!GreetingList.matches(page)) false else {
+                    var rejection: String? = null
+                    messageInboxWorkspace(page, requireRows = false, rejected = { rejection = it }) { _, _ -> true }
+                    rejection == "INBOX_LIST_EXCLUDED" || rejection == "INBOX_OTHER_TAB_CONFIRMED"
+                }
+                val destination = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true &&
+                    GreetingList.excludes(page)
+                if (source == destination) return null
+                delivered = true
+                return page to destination
+            } catch (_: RuntimeException) {
+                return null
+            } finally {
+                if (!delivered) page.recycle()
             }
-            val destination = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true && GreetingList.excludes(page)
-            return if (source == destination) { page.recycle(); null } else page to destination
         }
+        var page: AccessibilityNodeInfo? = null
         try {
-            var observation = readSide() ?: return null
-            roots += observation.first
+            val observation = readSide() ?: return null
+            val sourcePage = observation.first
+            page = sourcePage
             if (returnStep.submitted || observation.second) {
                 if (observation.second) {
                     gesture.clearActionStep(returnStep)
-                    delivered = observation.first
-                    return delivered
+                    val result = page
+                    page = null
+                    return result
                 }
                 if (returnStep.status == null) return null
                 gesture.clearActionStep(returnStep)
             }
-            val target = GreetingList.backControl(observation.first) ?: return null
-            if (gesture.tap(service, live, observation.first, target, returnStep) { fresh ->
+            val target = GreetingList.backControl(sourcePage) ?: run {
+                if (active(live)) report("GREETINGS_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+                return null
+            }
+            val status = gesture.tap(service, live, sourcePage, target, returnStep) { fresh ->
                     val destination = messageInboxWorkspace(fresh, requireRows = false) { _, _ -> true } == true && GreetingList.excludes(fresh)
                     if (!destination) GreetingList.backControl(fresh) else null
-                } == GestureStatus.NOT_DISPATCHED) return null
-            val arrived = readSide() ?: return null
-            roots += arrived.first
-            if (!arrived.second || !active(live)) return null
+                }
+            if (status == GestureStatus.NOT_DISPATCHED) {
+                if (active(live)) report("GREETINGS_RETURN_NOT_DISPATCHED", "FAULT")
+                return null
+            }
+            page.recycle()
+            page = null
+            val arrived = readSide() ?: run {
+                if (active(live) && status != GestureStatus.CANCELLED)
+                    report("GREETINGS_RETURN_UNCONFIRMED", "FAULT")
+                return null
+            }
+            page = arrived.first
+            if (!arrived.second || !active(live)) {
+                if (active(live) && status != GestureStatus.CANCELLED)
+                    report("GREETINGS_RETURN_UNCONFIRMED", "FAULT")
+                return null
+            }
             gesture.clearActionStep(returnStep)
-            delivered = arrived.first
-            return delivered
+            val result = page
+            page = null
+            return result
         } finally {
-            roots.forEach { page -> if (page !== delivered) page.recycle() }
+            page?.recycle()
         }
     }
 
