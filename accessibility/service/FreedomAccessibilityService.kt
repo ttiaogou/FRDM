@@ -47,11 +47,13 @@ class FreedomAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         applyTarget(targetPackage)
         if (nativeService === this) return
+        nativeService?.disconnect()
         nativeService = this
-        observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
-        observation?.bindNativeService(this)
+        val archive = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
+        observation = archive
+        archive?.bindNativeService(this)
         gesture = AndroidGestureSystem.create(this) { result, late ->
-            observation?.submit(ObservationRecord(
+            archive?.submit(ObservationRecord(
                 if (result.faultConfirmed) ObservationLevel.WARN else ObservationLevel.INFO,
                 "gesture.execution", if (late) "ACTION_LATE_RESULT" else "ACTION_RESULT",
                 when (result.status) {
