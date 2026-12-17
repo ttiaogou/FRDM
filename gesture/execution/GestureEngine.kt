@@ -337,8 +337,8 @@ internal class GestureEngine(
             }
             notify(entry, status, actualReason, faultConfirmed = confirmed)
         }
-        if (!notify) runCatching { observeResult?.invoke(GestureResult(entry.request.id, status, actualReason), true) }
         drained(entry)
+        if (!notify) runCatching { observeResult?.invoke(GestureResult(entry.request.id, status, actualReason), true) }
         pump()
     }
 
@@ -355,8 +355,8 @@ internal class GestureEngine(
         val command = entry.command
         val result = GestureResult(entry.request.id, status, reason, faultConfirmed,
             generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd)
-        if (faultConfirmed) runCatching { observeResult?.invoke(result, false) }
         runCatching { entry.listener.onResult(result) }
+        if (faultConfirmed) runCatching { observeResult?.invoke(result, false) }
     }
 
     override fun cancel(id: String): Boolean = synchronized(lock) {

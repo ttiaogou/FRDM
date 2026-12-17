@@ -102,7 +102,7 @@ class FreedomApplication : Application() {
                     correlation = ObservationCorrelation(actionId = result.id),
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { result.faultConfirmed },
                     nonSensitiveContentConfirmed = true
-                ))
+                ), sourceService = service)
             }
             gestureHost = engine
         }

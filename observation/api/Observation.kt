@@ -191,14 +191,15 @@ class Observation internal constructor(
         ArrayBlockingQueue(3), { task -> Thread(task, "Freedom-Fault-Evidence").apply { isDaemon = true } })
 
     /** Same entry for every source; only an explicit fault starts native reads. */
-    fun submit(record: ObservationRecord, occurredAtNanos: Long = System.nanoTime()): ObservationSubmission {
+    fun submit(record: ObservationRecord, occurredAtNanos: Long = System.nanoTime(),
+               sourceService: AccessibilityService? = nativeService): ObservationSubmission {
         if (record.faultClass == ObservationFailureClass.NONE ||
             record.eventType in setOf("PAGE_SNAPSHOT", "PAGE_PREPRESERVED_SCENE", "PAGE_FAULT_SCENE"))
             return pipeline.rejectInvalid(record)
         if (record.nature != ObservationNature.FAULT)
             return pipeline.submit(record, occurredAtNanos = occurredAtNanos)
         val parent = CompletableFuture<ObservationSubmission>()
-        val captureState = captureScene(record, occurredAtNanos, nativeService, parent)
+        val captureState = captureScene(record, occurredAtNanos, sourceService, parent)
         var result: ObservationSubmission = ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         try {
             result = pipeline.submit(record, captureState = captureState, occurredAtNanos = occurredAtNanos)
