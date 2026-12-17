@@ -110,7 +110,10 @@ private fun GestureApi.perform(
         }, 8_000L)
         synchronized(step) {
             if (step.requestId == request.id && step.status == null) {
-                if (status == GestureStatus.NOT_DISPATCHED) step.reject(ActionStep.Reason.SUBMISSION_REJECTED) else step.settle(status)
+                if (status == GestureStatus.NOT_DISPATCHED) {
+                    step.requestLive = false
+                    step.reject(ActionStep.Reason.SUBMISSION_REJECTED)
+                } else step.settle(status)
             }
         }
         status
