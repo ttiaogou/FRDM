@@ -268,7 +268,6 @@ internal class ConversationTransactionImpl(
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    @Suppress("DEPRECATION")
     private fun readRoot(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
         if (!active(current)) return null
         val root = service.rootInActiveWindow ?: return null
@@ -427,7 +426,7 @@ internal class ConversationTransactionImpl(
 
     private fun cancel(reason: String): ConversationResult {
         profile?.execute { false }
-        message?.execute({ false }, messageRequest, null)
+        message?.execute({ false }, messageRequest)
         followUpChild?.executeWorker { false }
         actionConsumer.retire(entry)
         actionConsumer.retire(back)

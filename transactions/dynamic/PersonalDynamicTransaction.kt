@@ -152,7 +152,6 @@ internal class PersonalDynamicTransaction(
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    @Suppress("DEPRECATION")
     private fun readRoot(live: () -> Boolean): AccessibilityNodeInfo? {
         if (!active(live)) return null
         val root = service.rootInActiveWindow ?: return null

@@ -59,7 +59,6 @@ internal class ImageSendTransaction(
     }
 
     @Suppress("DEPRECATION")
-    @Suppress("DEPRECATION")
     private fun readRoot(current: () -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
         if (!current()) return null
         val page = service.rootInActiveWindow ?: return null
