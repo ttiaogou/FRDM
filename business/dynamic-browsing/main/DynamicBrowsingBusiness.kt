@@ -253,7 +253,10 @@ internal class DynamicBrowsingBusiness(
                         val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
-                        val result = child.execute(live) ?: return
+                        val result = child.execute(live) ?: run {
+                            finishTask("ROUND_DEFERRED")
+                            return
+                        }
                         if (!result.returnedToParent) {
                             finishTask("ROUND_DEFERRED")
                             return
