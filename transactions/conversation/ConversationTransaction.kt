@@ -286,17 +286,6 @@ internal class ConversationTransactionImpl(
     }
 
     private fun returnToComponent(current: () -> Boolean, step: ActionStep,
-                                  sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-                                  destination: (AccessibilityNodeInfo) -> Boolean,
-                                  existing: AccessibilityNodeInfo? = null,
-                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? =
-        returnToComponent(current, step, { page ->
-            val from = sourceMatches(page)
-            val to = destination(page)
-            if (from == to) null else to
-        }, existing, control)
-
-    private fun returnToComponent(current: () -> Boolean, step: ActionStep,
                                   side: (AccessibilityNodeInfo) -> Boolean?,
                                   existing: AccessibilityNodeInfo? = null,
                                   control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? {
@@ -682,8 +671,12 @@ internal class ConversationTransactionImpl(
             return ConversationResult(outcome.outcome, outcome.reason,
                 finished = true, returnReason = "FOLLOW_UP_RETURN_UNCONFIRMED").also { completed = it }
         }
-        val returned = returnToComponent({ active(live) }, back, { sameChat(it) != null }, selected.sourceMatches,
-            control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
+        val returned = returnToComponent({ active(live) }, back,
+            { page ->
+                val from = sameChat(page) != null
+                val to = selected.sourceMatches(page)
+                if (from == to) null else to
+            }, control = { fresh -> PageTree.read(fresh)?.use(::chatBackControl) }).owned()
             ?: run {
                 if (!active(live)) return cancel("STOPPED")
                 // Retain the private deferred exit and greeting's independent return policy.
