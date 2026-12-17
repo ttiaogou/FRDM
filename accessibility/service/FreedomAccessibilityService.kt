@@ -4,6 +4,16 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import com.freedom.observation.api.Observation
+import java.io.File
+import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationResult
+import com.freedom.observation.event.ObservationRecord
+import com.freedom.gesture.api.AndroidGestureSystem
+import com.freedom.gesture.api.GestureApi
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationFailureClass
 
 /** Native service connection and event configuration. */
 class FreedomAccessibilityService : AccessibilityService() {
@@ -15,29 +25,48 @@ class FreedomAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
 
         @Volatile
-        var connected: FreedomAccessibilityService? = null
-            private set
+        private var nativeService: FreedomAccessibilityService? = null
+
+        val isConnected: Boolean get() = nativeService != null
 
         @Volatile
         var targetPackage: String = DEFAULT_TARGET
             private set
 
-        var connectionChanged: ((FreedomAccessibilityService?) -> Unit)? = null
-
         fun setTargetPackage(packageName: String) {
             if (packageName == targetPackage) return
-            connected?.applyTarget(packageName)
+            nativeService?.applyTarget(packageName)
             targetPackage = packageName
         }
     }
 
+    private var gesture: GestureApi? = null
+    private var observation: Observation? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         applyTarget(targetPackage)
-        if (connected === this) return
-        connected = this
+        if (nativeService === this) return
+        nativeService = this
+        observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
+        observation?.bindNativeService(this)
+        gesture = AndroidGestureSystem.create(this) { result, late ->
+            observation?.submit(ObservationRecord(
+                if (result.faultConfirmed) ObservationLevel.WARN else ObservationLevel.INFO,
+                "gesture.execution", if (late) "ACTION_LATE_RESULT" else "ACTION_RESULT",
+                when (result.status) {
+                    GestureStatus.COMPLETED -> ObservationResult.SUCCESS
+                    GestureStatus.CANCELLED -> ObservationResult.CANCELLED
+                    GestureStatus.UNKNOWN -> ObservationResult.UNKNOWN
+                    else -> ObservationResult.FAILURE
+                },
+                reason = result.reason,
+                correlation = ObservationCorrelation(actionId = result.id),
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { result.faultConfirmed },
+                nonSensitiveContentConfirmed = true
+            ), sourceService = this)
+        }
         Log.i(TAG, "connected target=$targetPackage events=$EVENTS")
-        connectionChanged?.invoke(this)
     }
 
     private fun applyTarget(packageName: String) {
@@ -48,7 +77,6 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (connected !== this) return
         Log.d(TAG, "event type=${event.eventType}")
     }
 
@@ -58,11 +86,14 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private fun disconnect() {
-        if (connected === this) {
-            connected = null
+        if (nativeService === this) {
+            nativeService = null
+            observation?.bindNativeService(null)
             Log.i(TAG, "disconnected")
-            connectionChanged?.invoke(null)
         }
+        gesture?.close()
+        gesture = null
+        observation = null
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

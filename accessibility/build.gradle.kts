@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.freedom.accessibility"
     compileSdk = 35
-    defaultConfig { minSdk = 23 }
+    defaultConfig { minSdk = 26 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -17,4 +17,8 @@ android {
 }
 
 
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    implementation(project(":gesture"))
+    implementation(project(":observation"))
+    testImplementation("junit:junit:4.13.2")
+}

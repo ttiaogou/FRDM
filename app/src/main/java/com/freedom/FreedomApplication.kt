@@ -2,20 +2,11 @@ package com.freedom
 
 import android.app.Activity
 import android.app.Application
-import com.freedom.accessibility.service.FreedomAccessibilityService
-import com.freedom.observation.event.ObservationLevel
-import com.freedom.observation.event.ObservationResult
-import com.freedom.observation.event.ObservationRecord
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
 import com.freedom.observation.api.Observation
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
-import com.freedom.gesture.api.AndroidGestureSystem
-import com.freedom.gesture.api.GestureApi
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.observation.event.ObservationCorrelation
-import com.freedom.observation.event.ObservationFailureClass
 import java.io.File
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
@@ -28,8 +19,6 @@ class FreedomApplication : Application() {
             null
         }
     }
-
-    @Volatile private var gestureHost: GestureApi? = null
 
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
     internal val ocrManager: OcrManagement get() = ocrOwner
@@ -53,36 +42,4 @@ class FreedomApplication : Application() {
         )
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        FreedomAccessibilityService.connectionChanged = ::serviceChanged
-        FreedomAccessibilityService.connected?.let(::serviceChanged)
-    }
-
-    private fun serviceChanged(service: FreedomAccessibilityService?) {
-        val old = gestureHost
-        gestureHost = null
-        observationOwner?.bindNativeService(null)
-        old?.close()
-        observationOwner?.bindNativeService(service)
-        if (service != null) {
-            val engine = AndroidGestureSystem.create(service) { result, late ->
-                observationOwner?.submit(ObservationRecord(
-                    if (result.faultConfirmed) ObservationLevel.WARN else ObservationLevel.INFO,
-                    "gesture.execution", if (late) "ACTION_LATE_RESULT" else "ACTION_RESULT",
-                    when (result.status) {
-                        GestureStatus.COMPLETED -> ObservationResult.SUCCESS
-                        GestureStatus.CANCELLED -> ObservationResult.CANCELLED
-                        GestureStatus.UNKNOWN -> ObservationResult.UNKNOWN
-                        else -> ObservationResult.FAILURE
-                    },
-                    reason = result.reason,
-                    correlation = ObservationCorrelation(actionId = result.id),
-                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { result.faultConfirmed },
-                    nonSensitiveContentConfirmed = true
-                ), sourceService = service)
-            }
-            gestureHost = engine
-        }
-    }
 }
