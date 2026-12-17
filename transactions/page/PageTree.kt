@@ -22,10 +22,26 @@ internal fun activeBounds(page: AccessibilityNodeInfo): Rect? {
     } finally { window.recycle() }
 }
 
-internal fun Rect.valid() = left < right && top < bottom
+fun Rect.valid() = left < right && top < bottom
 
-internal val AccessibilityNodeInfo.bounds: Rect
+val AccessibilityNodeInfo.bounds: Rect
     get() = Rect().also { getBoundsInScreen(it) }
+
+// Non-mutating geometry.
+fun Rect.intersection(b: Rect): Rect? =
+    Rect(maxOf(left, b.left), maxOf(top, b.top), minOf(right, b.right), minOf(bottom, b.bottom))
+        .takeIf { it.valid() }
+
+fun Rect.subtract(b: Rect): List<Rect> {
+    val i = intersection(b) ?: return listOf(this)
+    return listOf(Rect(left, top, right, i.top), Rect(left, i.bottom, right, bottom),
+        Rect(left, i.top, i.left, i.bottom), Rect(i.right, i.top, right, i.bottom)).filter { it.valid() }
+}
+
+fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
+fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
+fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
+fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "$MOMO:id/$name"
 
 internal fun AccessibilityNodeInfo.protectedText() =
     isPassword || isEditable || className?.toString() == "android.widget.EditText" ||

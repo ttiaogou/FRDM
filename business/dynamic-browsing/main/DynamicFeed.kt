@@ -4,14 +4,14 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.dynamic.dynamicContentRegions
 import com.freedom.transactions.dynamic.dynamicObstacles
-import com.freedom.transactions.dynamic.valid
-import com.freedom.transactions.dynamic.kind
-import com.freedom.transactions.dynamic.id
-import com.freedom.transactions.dynamic.bounds
-import com.freedom.transactions.dynamic.visibleRegion
-import com.freedom.transactions.dynamic.usable
-import com.freedom.transactions.dynamic.intersection
-import com.freedom.transactions.dynamic.subtract
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.id
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.visibleRegion
+import com.freedom.transactions.page.usable
+import com.freedom.transactions.page.intersection
+import com.freedom.transactions.page.subtract
 
 private const val MOMO = "com.immomo.momo"
 private fun AccessibilityNodeInfo.protected() = isPassword || isEditable ||

@@ -6,6 +6,15 @@ import com.freedom.observation.event.*
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Rect
+import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.intersection
+import com.freedom.transactions.page.subtract
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.visibleRegion
+import com.freedom.transactions.page.usable
+import com.freedom.transactions.page.id
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
@@ -124,15 +133,6 @@ internal class DynamicReadingTransaction(
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    private fun activeBounds(page: AccessibilityNodeInfo): Rect? {
-        if (page.packageName?.toString() != "com.immomo.momo") return null
-        val window = page.window ?: return null
-        return try {
-            if (!window.isActive || window.id != page.windowId) null
-            else Rect().also { window.getBoundsInScreen(it) }.takeIf { !it.isEmpty }
-        } finally { window.recycle() }
-    }
-
     @Suppress("DEPRECATION")
     private fun readRoot(live: () -> Boolean): AccessibilityNodeInfo? {
         if (!active(live)) return null

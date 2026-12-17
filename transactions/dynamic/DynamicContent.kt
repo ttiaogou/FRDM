@@ -3,27 +3,17 @@ package com.freedom.transactions.dynamic
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.IdentityHashMap
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.intersection
+import com.freedom.transactions.page.subtract
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.visibleRegion
+import com.freedom.transactions.page.usable
+import com.freedom.transactions.page.id
 import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.NodeUnavailable
 
-fun Rect.valid() = left < right && top < bottom
-
-// Non-mutating geometry: Rect.intersect would modify the original evidence.
-fun Rect.intersection(b: Rect): Rect? =
-    Rect(maxOf(left, b.left), maxOf(top, b.top), minOf(right, b.right), minOf(bottom, b.bottom))
-        .takeIf { it.valid() }
-
-fun Rect.subtract(b: Rect): List<Rect> {
-    val i = intersection(b) ?: return listOf(this)
-    return listOf(Rect(left, top, right, i.top), Rect(left, i.bottom, right, bottom),
-        Rect(left, i.top, i.left, i.bottom), Rect(i.right, i.top, right, i.bottom)).filter { it.valid() }
-}
-
-fun AccessibilityNodeInfo.kind(name: String) = className?.toString()?.substringAfterLast('.') == name
-val AccessibilityNodeInfo.bounds: Rect get() = Rect().also { getBoundsInScreen(it) }
-fun AccessibilityNodeInfo.visibleRegion() = isVisibleToUser && bounds.valid()
-fun AccessibilityNodeInfo.usable() = visibleRegion() && isEnabled
-fun AccessibilityNodeInfo.id(name: String) = viewIdResourceName == "com.immomo.momo:id/$name"
 private fun AccessibilityNodeInfo.control() = isClickable || isLongClickable || isEditable || isPassword ||
     actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 

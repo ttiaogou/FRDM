@@ -6,11 +6,11 @@ import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.page.messageInboxWorkspace
-import com.freedom.transactions.dynamic.bounds
-import com.freedom.transactions.dynamic.id
-import com.freedom.transactions.dynamic.kind
-import com.freedom.transactions.dynamic.valid
-import com.freedom.transactions.dynamic.intersection
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.id
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.intersection
 
 private const val MOMO = "com.immomo.momo"
 
