@@ -31,28 +31,6 @@ class FreedomApplication : Application() {
 
     @Volatile private var gestureHost: GestureApi? = null
 
-    @Volatile private var running = false
-    private fun reportLifecycle(event: String) = runCatching {
-        observationOwner?.submit(ObservationRecord(
-            ObservationLevel.INFO, "app.lifecycle", event, ObservationResult.SUCCESS,
-            nonSensitiveContentConfirmed = true
-        ), occurredAtNanos = System.nanoTime())
-    }
-
-    internal fun isRunning(): Boolean = running
-
-    internal fun start() {
-        if (running) return
-        running = true
-        reportLifecycle("RUN_STARTED")
-    }
-
-    internal fun stop() {
-        if (!running) return
-        running = false
-        reportLifecycle("RUN_STOPPED")
-    }
-
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
     internal val ocrManager: OcrManagement get() = ocrOwner
 

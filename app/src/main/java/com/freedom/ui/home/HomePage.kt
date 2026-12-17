@@ -16,7 +16,6 @@ import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Toast
 import android.widget.TextView
-import com.freedom.FreedomApplication
 import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.PrivateReplyConfiguration
 import com.freedom.business.receivedgreetings.GreetingConfiguration
@@ -73,7 +72,6 @@ class HomePage(
     private fun valueText(field: Field): String = greetingSettings?.get(field.greeting)?.toString() ?: "—"
     private val selectedPackage get() = FreedomAccessibilityService.targetPackage
     private val targetName get() = if (selectedPackage == FreedomAccessibilityService.DEFAULT_TARGET) "陌陌" else selectedPackage
-    private val application get() = context.applicationContext as FreedomApplication
     private var runControl: ImageView? = null
 
     fun refreshConnectionState() {
@@ -493,11 +491,7 @@ class HomePage(
                 background = runButtonBackground(context, 28f)
                 scaleType = ImageView.ScaleType.CENTER
                 setOnClickListener {
-                    if (application.isRunning()) {
-                        application.stop()
-                    } else {
-                        startSelectedTarget()
-                    }
+                    startSelectedTarget()
                     refreshConnectionState()
                 }
             }
@@ -515,15 +509,12 @@ class HomePage(
             return
         }
 
-        application.start()
         try {
             context.startActivity(launch)
         } catch (_: ActivityNotFoundException) {
-            application.stop()
             onUiEvent("target.launch", false, "TARGET_ACTIVITY_UNAVAILABLE")
             return
         } catch (_: SecurityException) {
-            application.stop()
             onUiEvent("target.launch", false, "TARGET_LAUNCH_DENIED")
             return
         }
@@ -542,7 +533,6 @@ class HomePage(
                 addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
                 row.setOnClickListener {
                     if (item == "陌陌") {
-                        if (selectedPackage != FreedomAccessibilityService.DEFAULT_TARGET) application.stop()
                         FreedomAccessibilityService.setTargetPackage(FreedomAccessibilityService.DEFAULT_TARGET)
                         targetLabel.text = targetName
                         windowDialog?.dismiss()
@@ -584,7 +574,6 @@ class HomePage(
             if (!isAndroidPackageName(candidate)) {
                 error.text = "请输入有效的 Android 应用包名"
             } else {
-                if (selectedPackage != candidate) application.stop()
                 FreedomAccessibilityService.setTargetPackage(candidate)
                 windowDialog?.dismiss()
                 targetLabel.text = targetName
