@@ -37,7 +37,7 @@ internal sealed interface ListStep {
 }
 
 /** Each business owns the direct detail invocation and its own reading budget. */
-internal class DynamicBrowsingBusiness(
+class DynamicBrowsingBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
@@ -221,7 +221,7 @@ internal class DynamicBrowsingBusiness(
 
 
     @Suppress("DEPRECATION")
-    private fun execute(live: () -> Boolean) {
+    fun execute(live: () -> Boolean) {
         while (true) {
             var owned: AccessibilityNodeInfo? = null
             try {

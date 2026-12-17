@@ -24,7 +24,7 @@ import java.util.UUID
 import kotlin.random.Random
 
 /** Owns the original list, advertisement, profile visit and local budget. */
-internal class NearbyBrowseBusiness(
+class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, Int?, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
@@ -88,7 +88,7 @@ internal class NearbyBrowseBusiness(
 
 
     @Suppress("DEPRECATION")
-    private fun execute(live: () -> Boolean) {
+    fun execute(live: () -> Boolean) {
         while (true) {
             var owned: AccessibilityNodeInfo? = null
             try {

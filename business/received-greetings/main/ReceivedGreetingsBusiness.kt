@@ -151,7 +151,7 @@ internal class GreetingRound private constructor(
 
 /** Owns traversal, local round progress and the direct conversation result.
  * Encrypted storage remains passive; the shared message transaction owns reply recovery. */
-internal class ReceivedGreetingsBusiness(
+class ReceivedGreetingsBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val visits: VisitRounds,
@@ -429,7 +429,7 @@ internal class ReceivedGreetingsBusiness(
 
 
     @Suppress("DEPRECATION")
-    private fun execute(live: () -> Boolean) {
+    fun execute(live: () -> Boolean) {
         while (true) {
             var page: AccessibilityNodeInfo? = null
             try {

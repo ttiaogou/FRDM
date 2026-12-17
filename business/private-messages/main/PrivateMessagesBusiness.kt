@@ -251,7 +251,7 @@ internal class CompletedInbox(inbox: Inbox) {
 }
 
 /** One private inbox worker step, driven by this business's real facts and user lifetime. */
-internal class PrivateMessagesBusiness(
+class PrivateMessagesBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val data: ConversationVisits,
@@ -308,7 +308,7 @@ internal class PrivateMessagesBusiness(
 
     /** Read at the actual local decision. */
     @Suppress("DEPRECATION")
-    private fun execute(live: () -> Boolean) {
+    fun execute(live: () -> Boolean) {
         while (true) {
             var page: AccessibilityNodeInfo? = null
             try {
