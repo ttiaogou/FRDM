@@ -17,7 +17,7 @@ import android.widget.Space
 import android.widget.Toast
 import android.widget.TextView
 import com.freedom.accessibility.service.FreedomAccessibilityService
-import com.freedom.PrivateReplyConfiguration
+import com.freedom.business.privatemessages.PrivateReplyConfiguration
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.business.receivedgreetings.GreetingSetting
 import com.freedom.R

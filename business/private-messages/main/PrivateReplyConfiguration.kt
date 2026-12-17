@@ -1,10 +1,10 @@
-package com.freedom
+package com.freedom.business.privatemessages
 
 import android.content.Context
 import android.content.SharedPreferences
 
 /** Main's private-chat configuration only. No running task or contact state is stored here. */
-internal class PrivateReplyConfiguration(context: Context) {
+class PrivateReplyConfiguration(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("private-reply-follow-ups", Context.MODE_PRIVATE)
 
     data class Settings(val image: Int, val interception: Int, val resources: Set<String>) {
