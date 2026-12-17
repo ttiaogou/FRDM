@@ -97,7 +97,8 @@ internal class Navigation(
             var observation = prepared ?: readSide(current, side)?.also { owned.add(it.first) } ?: return null
 
             if (step.submitted || observation.second) {
-                observation = readSide(current, side)?.also { owned.add(it.first) } ?: return null
+                if (prepared != null)
+                    observation = readSide(current, side)?.also { owned.add(it.first) } ?: return null
                 if (observation.second) {
                     if (!active(current)) return null
                     actionConsumer.clearReturnCheckpoint(step)
