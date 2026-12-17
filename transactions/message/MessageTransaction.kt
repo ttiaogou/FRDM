@@ -17,6 +17,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import com.freedom.transactions.page.MOMO
+import com.freedom.transactions.page.activeBounds
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
 import com.freedom.core.accessibility.api.ScreenRect
@@ -438,15 +439,6 @@ internal class MessageTransactionImpl(
     }
 
     @Suppress("DEPRECATION")
-    private fun activeBounds(page: AccessibilityNodeInfo): Rect? {
-        if (page.packageName?.toString() != MOMO) return null
-        val window = page.window ?: return null
-        return try {
-            if (window.id != page.windowId || !window.isActive) null
-            else Rect().also { window.getBoundsInScreen(it) }.takeUnless { it.isEmpty }
-        } finally { window.recycle() }
-    }
-
     private fun pageCurrent(live: () -> Boolean, page: AccessibilityNodeInfo) =
         active(live) && activeBounds(page) != null
 

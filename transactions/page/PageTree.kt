@@ -5,6 +5,23 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 internal const val MOMO = "com.immomo.momo"
 
+@Suppress("DEPRECATION")
+internal fun nativeActive(page: AccessibilityNodeInfo): Boolean {
+    if (page.packageName?.toString() != MOMO) return false
+    val window = page.window ?: return false
+    return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
+}
+
+@Suppress("DEPRECATION")
+internal fun activeBounds(page: AccessibilityNodeInfo): Rect? {
+    if (page.packageName?.toString() != MOMO) return null
+    val window = page.window ?: return null
+    return try {
+        if (window.id != page.windowId || !window.isActive) null
+        else Rect().also { window.getBoundsInScreen(it) }.takeUnless { it.isEmpty }
+    } finally { window.recycle() }
+}
+
 internal fun Rect.valid() = left < right && top < bottom
 
 internal val AccessibilityNodeInfo.bounds: Rect
@@ -105,12 +122,7 @@ internal class PageTree private constructor(
 
     companion object {
         fun read(root: AccessibilityNodeInfo): PageTree? {
-            if (root.packageName?.toString() != MOMO) return null
-            val window = root.window ?: return null
-            val bounds = try {
-                if (!window.isActive || window.id != root.windowId) return null
-                Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() } ?: return null
-            } finally { window.recycle() }
+            val bounds = activeBounds(root) ?: return null
             return PageTree(root, bounds)
         }
     }
