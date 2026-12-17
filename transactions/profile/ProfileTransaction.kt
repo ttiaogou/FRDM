@@ -53,17 +53,8 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         val out = ArrayList<Entry>()
         for (node in matches) {
             if (!node.isVisibleToUser || node.protectedText()) continue
-            if (!sameWindow(node)) return null
-            val parents = ArrayList<AccessibilityNodeInfo>()
-            var current = node
-            while (current != tree.root) {
-                val parent = current.parent ?: return null
-                own(parent)
-                if (!sameWindow(parent) || parents.any { it == parent }) return null
-                parents += parent
-                current = parent
-            }
-            if (parents.none { it.protectedText() }) out += Entry(node, parents.asReversed())
+            val parents = tree.ancestry(node) ?: return null
+            if (parents.none { it.protectedText() }) out += Entry(node, parents)
         }
         return out
     }

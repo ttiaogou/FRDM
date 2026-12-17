@@ -49,7 +49,7 @@ internal class PageTree private constructor(
     private fun sameWindow(node: AccessibilityNodeInfo) =
         node.packageName?.toString() == MOMO && node.windowId == root.windowId
 
-    private fun ancestry(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo>? {
+    fun ancestry(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo>? {
         if (!sameWindow(node)) return null
         if (node == root) return emptyList()
         val parents = ArrayList<AccessibilityNodeInfo>()

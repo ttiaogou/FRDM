@@ -102,10 +102,22 @@ fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
             fun AccessibilityNodeInfo.children() = nodes.children(this)
             fun AccessibilityNodeInfo.nodes() = nodes.walk(this)
             fun interactions(n: AccessibilityNodeInfo): Boolean = n.kind("ViewGroup") && n.children().any { wrapper ->
-                wrapper.kind("FrameLayout") && wrapper.children().count { action ->
-                    action.nodes().any { it.kind("ImageView") } && action.nodes().any { it.kind("TextView") } } >= 2 &&
-                    wrapper.children().any { action -> action.nodes().any { it.kind("ImageView") } &&
-                        action.nodes().none { it.kind("TextView") } }
+                if (!wrapper.kind("FrameLayout")) false else {
+                    var labeled = 0
+                    var imageOnly = false
+                    for (action in wrapper.children()) {
+                        var image = false
+                        var text = false
+                        for (node in action.nodes()) {
+                            image = image || node.kind("ImageView")
+                            text = text || node.kind("TextView")
+                            if (image && text) break
+                        }
+                        if (image && text) labeled++
+                        if (image && !text) imageOnly = true
+                    }
+                    labeled >= 2 && imageOnly
+                }
             }
             val group = row.nodes().firstOrNull { n ->
                 n.kind("ViewGroup") && n.children().size >= 3 && n.children().drop(2).any(::interactions)
