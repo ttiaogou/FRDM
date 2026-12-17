@@ -114,8 +114,8 @@ internal class PageTree private constructor(
         }
 
     fun usable(e: Entry) =
-        e.node.isVisibleToUser && e.node.isEnabled && e.node.bounds.valid() &&
-            window.contains(e.node.bounds) &&
+        e.node.isVisibleToUser && e.node.isEnabled &&
+            e.node.bounds.let { it.valid() && window.contains(it) } &&
             e.parents.none { it.protectedText() } && !e.node.protectedText()
 
     override fun close() { owned.asReversed().forEach { it.recycle() } }
@@ -137,7 +137,7 @@ fun selectedMainTab(root: AccessibilityNodeInfo): String? =
         tree.descendants(container)?.singleOrNull {
             it.below(container) && it.id.startsWith("maintab_layout_") &&
                 it.kind == "FrameLayout" && it.node.isSelected && it.node.isVisibleToUser &&
-                it.node.bounds.valid() && tree.window.contains(it.node.bounds)
+                it.node.bounds.let { b -> b.valid() && tree.window.contains(b) }
         }?.id
     }
 

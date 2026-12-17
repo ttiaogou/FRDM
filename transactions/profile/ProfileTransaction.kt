@@ -209,15 +209,18 @@ internal fun profileViewport(surface: ProfileSurface): Rect? {
     val chosen = (if (anchored.isNotEmpty()) anchored else containers).singleOrNull() ?: return null
     val b = chosen.node.bounds
     val header = t.find("personal_profile_name")?.singleOrNull {
-        it.visible() && it.node.isEnabled &&
-            it.node.bounds.left >= b.left && it.node.bounds.right <= b.right &&
-            it.node.bounds.top >= w.top + height / 3 && it.node.bounds.bottom <= b.top
+        it.node.isVisibleToUser && it.node.isEnabled && it.node.bounds.let { box ->
+            box.valid() && box.left >= b.left && box.right <= b.right &&
+                box.top >= w.top + height / 3 && box.bottom <= b.top
+        }
     }
     val fixed = (surface.findText("关注") ?: return null) + (surface.findText("对话") ?: return null)
     val fixedTop = fixed.filter {
-        it.visible() && it.label() in setOf("关注", "对话") &&
-            it.node.bounds.top >= w.top + height * 3 / 4 &&
-            it.node.bounds.left < b.right && it.node.bounds.right > b.left
+        it.node.isVisibleToUser && it.label() in setOf("关注", "对话") &&
+            it.node.bounds.let { box ->
+                box.valid() && box.top >= w.top + height * 3 / 4 &&
+                    box.left < b.right && box.right > b.left
+            }
     }.minOfOrNull { it.node.bounds.top } ?: w.bottom
     val clipped = Rect(
         maxOf(w.left, b.left), maxOf(w.top, minOf(b.top, header?.node?.bounds?.top ?: b.top)),
