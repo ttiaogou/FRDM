@@ -12,7 +12,6 @@ import com.freedom.transactions.navigation.Navigation
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.*
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** One chat's interception setting; its direct caller selects the target. */
 internal class InterceptionTransaction(
@@ -26,7 +25,6 @@ internal class InterceptionTransaction(
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { actionOrigin }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation,
         observationOrigin = { observationOrigin?.copy(transactionId = actionOrigin) })
-    private val busy = AtomicBoolean()
     private enum class Stage { OPEN, CONTROL, ENABLE, DISMISS, BACK, DONE }
     @Volatile private var stage = Stage.OPEN
     @Volatile private var step = ActionStep()
@@ -152,7 +150,6 @@ internal class InterceptionTransaction(
 
     /** Direct worker entry; the terminal result is consumed only after actual drain. */
     override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
-        if (!busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
             returned?.let { return it }
             if (!active(live)) {
@@ -245,7 +242,6 @@ internal class InterceptionTransaction(
                 .also { reportTerminal(it); returned = it }
         } finally {
             releaseRoots()
-            busy.set(false)
         }
     }
 }

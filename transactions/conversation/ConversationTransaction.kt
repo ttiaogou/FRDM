@@ -23,7 +23,6 @@ import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.text.Normalizer
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
  * recognition. The fresh locator supplies the selected row, its owned avatar and entry region
@@ -288,7 +287,6 @@ internal class ConversationTransactionImpl(
         } }
     }
 
-    private val busy = AtomicBoolean(false)
     private val entry = ActionStep()
     private val back = ActionStep()
     @Volatile private var originalAnchors: Set<String>? = null
@@ -444,8 +442,8 @@ internal class ConversationTransactionImpl(
     }
 
     override fun execute(live: () -> Boolean): ConversationResult {
-        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true))
-            return retry("WORKER_OR_INVOCATION_BUSY")
+        if (Looper.myLooper() == Looper.getMainLooper())
+            return retry("WORKER_REQUIRED")
         try {
             completed?.let { return it }
             if (!active(live)) return cancel("STOPPED")
@@ -612,7 +610,6 @@ internal class ConversationTransactionImpl(
         } finally {
             roots.forEach { it.recycle() }
             roots.clear()
-            busy.set(false)
         }
     }
 

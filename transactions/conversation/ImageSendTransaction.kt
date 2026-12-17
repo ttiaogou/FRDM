@@ -19,7 +19,6 @@ import com.freedom.transactions.action.captureNative
 import com.freedom.transactions.action.TransactionAction
 import com.freedom.transactions.page.*
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** A single configured Freedom image, selected by the direct conversation caller. */
 internal class ImageSendTransaction(
@@ -36,7 +35,6 @@ internal class ImageSendTransaction(
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { "image-send-$id" }, observation = observation, observationOrigin = observationOrigin)
     private val nav = Navigation(service, actionConsumer, observation = observation,
         observationOrigin = { observationOrigin?.copy(transactionId = "image-send-$id") })
-    private val busy = AtomicBoolean()
     private enum class Stage { OPEN, DIRECTORY, FREEDOM, SELECT, SEND, VERIFY, RETRY_OPEN, RETRY_CONFIRM, DONE }
     @Volatile private var stage = if (restoredCheckpoint == null) Stage.OPEN else Stage.VERIFY
     @Volatile private var step = ActionStep()
@@ -218,7 +216,6 @@ internal class ImageSendTransaction(
 
     /** Called directly from the conversation worker with its actual stop condition. */
     override fun executeWorker(live: () -> Boolean): PrivateFollowUpResult {
-        if (!busy.compareAndSet(false, true)) return pending("INVOCATION_BUSY")
         try {
             returned?.let { return it }
             if (!active(live)) {
@@ -418,7 +415,6 @@ internal class ImageSendTransaction(
                 .also { reportTerminal(it); returned = it }
         } finally {
             releaseRoots()
-            busy.set(false)
         }
     }
 }
