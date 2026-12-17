@@ -55,7 +55,6 @@ internal class Navigation(
 
     fun confirmed(
         current: () -> Boolean,
-        @Suppress("UNUSED_PARAMETER") first: AccessibilityNodeInfo? = null,
         accept: (AccessibilityNodeInfo) -> Boolean
     ): AccessibilityNodeInfo? = readSide(current) { if (accept(it)) true else null }?.first
 

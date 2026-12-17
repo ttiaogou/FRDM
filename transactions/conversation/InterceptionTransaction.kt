@@ -172,11 +172,11 @@ internal class InterceptionTransaction(
             // A missing component alone is never a navigation instruction.
             val current = readRoot({ active(live) })
             if (current != null && stage != Stage.OPEN && stage != Stage.DONE && parentMatches(current) &&
-                nav.confirmed({ active(live) }, current, parentMatches).owned() != null) {
+                nav.confirmed({ active(live) }, parentMatches).owned() != null) {
                 next(if (stage == Stage.DISMISS || stage == Stage.BACK) Stage.DONE else Stage.OPEN)
             }
             if (current != null && returnFailure == null && stage == Stage.BACK && InterceptionPage.settingsOn(current) == false &&
-                nav.confirmed({ active(live) }, current) { InterceptionPage.settingsOn(it) == false }.owned() != null)
+                nav.confirmed({ active(live) }) { InterceptionPage.settingsOn(it) == false }.owned() != null)
                 next(Stage.CONTROL)
             while (active(live)) {
                 val previousStage = stage
@@ -186,7 +186,7 @@ internal class InterceptionTransaction(
                         if (!step.submitted) {
                             val page = readRoot({ active(live) }, accept = parentMatches) ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                             if (InterceptionPage.avatar(page) == null) {
-                                val stable = nav.confirmed({ active(live) }, page, parentMatches).owned() ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
+                                val stable = nav.confirmed({ active(live) }, parentMatches).owned() ?: return finishUnavailable(live, "INTERCEPTION_CHAT_UNCONFIRMED")
                                 if (InterceptionPage.avatar(stable) == null)
                                     return handBack(live, stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
                             }

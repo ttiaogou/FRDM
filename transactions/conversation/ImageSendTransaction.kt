@@ -270,7 +270,7 @@ internal class ImageSendTransaction(
             stage == Stage.SEND && (step.submitted || checkpoint != null)) return
         val page = readRoot({ active(live) }) ?: return
         val originalStage = stage
-        val reason = if (original(page) && nav.confirmed({ active(live) }, page, ::original).owned() != null) {
+        val reason = if (original(page) && nav.confirmed({ active(live) }, ::original).owned() != null) {
             albumWindow = null
             baseline = null // No send was reserved; the next attempt uses the actual new tail.
             selectionRetried = false
@@ -278,13 +278,13 @@ internal class ImageSendTransaction(
             "ORIGINAL_CHAT_CONFIRMED"
         } else if (stage == Stage.FREEDOM && page.windowId == albumWindow &&
             !ImageAlbumPage.freedom(page) && ImageAlbumPage.selector(page) != null &&
-            nav.confirmed({ active(live) }, page) { it.windowId == albumWindow &&
+            nav.confirmed({ active(live) }) { it.windowId == albumWindow &&
                 !ImageAlbumPage.freedom(it) && ImageAlbumPage.selector(it) != null }.owned() != null) {
             next(Stage.DIRECTORY)
             "ALBUM_SELECTOR_CONFIRMED"
         } else if (stage == Stage.SEND && page.windowId == albumWindow &&
             ImageAlbumPage.select(page, true) != null &&
-            nav.confirmed({ active(live) }, page) { it.windowId == albumWindow && ImageAlbumPage.select(it, true) != null }.owned() != null) {
+            nav.confirmed({ active(live) }) { it.windowId == albumWindow && ImageAlbumPage.select(it, true) != null }.owned() != null) {
             selectionRetried = true
             next(Stage.SELECT)
             "SELECTION_CONFIRMED"
@@ -326,7 +326,7 @@ internal class ImageSendTransaction(
                             val page = readRoot({ active(live) }, accept = ::original) ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
                             baseline = ImageSendEvidence.baseline(page)
                             if (baseline == null || ImageAlbumPage.entry(page) == null) {
-                                val fresh = nav.confirmed({ active(live) }, page, ::original).owned() ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
+                                val fresh = nav.confirmed({ active(live) }, ::original).owned() ?: return finishUnavailable(live, "CHAT_UNCONFIRMED")
                                 baseline = ImageSendEvidence.baseline(fresh)
                                 val reason = when {
                                     baseline == null -> "IMAGE_BASELINE_UNAVAILABLE"

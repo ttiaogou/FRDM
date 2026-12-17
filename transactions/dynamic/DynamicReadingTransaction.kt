@@ -350,7 +350,7 @@ internal class DynamicReadingTransaction(
             if (regions?.isEmpty() == true) {
                 // Re-observe the confirmed parent before treating a temporarily
                 // unavailable local target as an unperformed visit.
-                source = nav.confirmed({ active(live) }, source, sourceMatches).owned() ?: return null
+                source = nav.confirmed({ active(live) }, sourceMatches).owned() ?: return null
                 confirmedParent = source
                 regions = locateRegions(source)
             }

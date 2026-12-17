@@ -263,7 +263,7 @@ internal class PersonalDynamicTransaction(
                 var tab = parentSurface(page)?.use(::personalDynamicTab)
                 if (tab == null || tab.bounds == null || tab.selected) {
                     // Recheck the actual parent using the existing navigation confirmation.
-                    page = nav.confirmed({ active(live) }, page, ::parentMatches).owned() ?: return null
+                    page = nav.confirmed({ active(live) }, ::parentMatches).owned() ?: return null
                     confirmedParent = page
                     tab = parentSurface(page)?.use(::personalDynamicTab)
                 }
@@ -305,7 +305,7 @@ internal class PersonalDynamicTransaction(
                 if (page != null && surface != null && selectedTab == false && origin(surface)) {
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
-                    val returned = nav.confirmed({ active(live) }, page, ::parentMatches).owned() ?: return null
+                    val returned = nav.confirmed({ active(live) }, ::parentMatches).owned() ?: return null
                     if (nativeActive(returned) && active(live)) {
                         observation?.let { archive -> runCatching {
                             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
