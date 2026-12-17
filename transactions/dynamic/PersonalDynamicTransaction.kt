@@ -181,40 +181,6 @@ internal class PersonalDynamicTransaction(
         return page
     }
 
-    private fun returnToComponent(live: () -> Boolean, step: ActionStep,
-                                  side: (AccessibilityNodeInfo) -> Boolean?,
-                                  control: (AccessibilityNodeInfo) -> Rect?): AccessibilityNodeInfo? {
-        if (!active(live)) return null
-        val page = readRoot(live) ?: return null
-        val state = side(page)
-        if (state == null) {
-            roots.remove(page)
-            page.recycle()
-            return null
-        }
-        if (step.submitted || state) {
-            if (state) {
-                gestureTool.clearActionStep(step)
-                return page
-            }
-            if (step.submitted && step.status == null) return null
-            gestureTool.clearActionStep(step)
-        }
-        val target = control(page) ?: return null
-        val status = gestureTool.tap(service, live, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null }
-        if (status == GestureStatus.NOT_DISPATCHED) {
-            report("PERSONAL_DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
-            return null
-        }
-        val arrived = confirmed(live) { side(it) == true } ?: run {
-            if (status == GestureStatus.COMPLETED) report("PERSONAL_DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
-            return null
-        }
-        if (!active(live)) return null
-        gestureTool.clearActionStep(step)
-        return arrived
-    }
-
     private fun report(reason: String, nature: String) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
@@ -275,9 +241,6 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun cancel(): ProfileVisitTransaction.VisitResult {
-        gestureTool.retire(entry)
-        gestureTool.retire(back)
-        scroll?.let(gestureTool::retire)
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
                 "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
@@ -426,13 +389,39 @@ internal class PersonalDynamicTransaction(
         // If it is no longer current, the existing ending path re-observes on the next step.
         val page = if (confirmedParent != null) {
             confirmedParent.takeIf { active(live) && nativeActive(it) }
-        } else returnToComponent(
-            live, back, { fresh ->
-                if (sourceMatches(fresh)) true
-                else if (parentMatches(fresh)) false
-                else null
-            }, control = { fresh -> profileShell(fresh)?.use(::profileAboutTab) }
-        ).owned()
+        } else run {
+            if (!active(live)) return
+            val current = readRoot(live) ?: return
+            val source = sourceMatches(current)
+            val parent = parentMatches(current)
+            if (!source && !parent) {
+                roots.remove(current)
+                current.recycle()
+                return
+            }
+            if (parent) {
+                gestureTool.clearActionStep(back)
+                current
+            } else {
+                if (back.submitted && back.status == null) return
+                gestureTool.clearActionStep(back)
+                val target = profileShell(current)?.use(::profileAboutTab) ?: return
+                val status = gestureTool.tap(service, live, current, target, back) { fresh ->
+                    if (sourceMatches(fresh)) profileShell(fresh)?.use(::profileAboutTab) else null
+                }
+                if (status == GestureStatus.NOT_DISPATCHED) {
+                    report("PERSONAL_DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
+                    return
+                }
+                val arrived = confirmed(live) { fresh -> parentMatches(fresh) } ?: run {
+                    if (status == GestureStatus.COMPLETED) report("PERSONAL_DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
+                    return
+                }
+                if (!active(live)) return
+                gestureTool.clearActionStep(back)
+                arrived
+            }
+        }.owned()
         if (page == null) return
         val reason = failureReason
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
