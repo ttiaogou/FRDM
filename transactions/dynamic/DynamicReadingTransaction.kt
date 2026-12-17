@@ -145,50 +145,6 @@ internal class DynamicReadingTransaction(
         return page
     }
 
-    private fun returnToComponent(live: () -> Boolean, step: ActionStep,
-                                  side: (AccessibilityNodeInfo) -> Boolean?,
-                                  control: (AccessibilityNodeInfo) -> Rect?,
-                                  existing: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
-        if (!active(live)) return null
-        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
-            val page = readRoot(live) ?: return null
-            val value = side(page)
-            if (value == null) {
-                roots.remove(page)
-                page.recycle()
-                return null
-            }
-            return page to value
-        }
-        val prepared = if (!step.submitted && existing != null && activeBounds(existing) != null)
-            side(existing)?.let { existing to it } else null
-        var observation = prepared ?: readSide() ?: return null
-        if (step.submitted || observation.second) {
-            if (prepared != null) observation = readSide() ?: return null
-            if (observation.second) {
-                if (!active(live)) return null
-                gestureTool.clearActionStep(step)
-                return observation.first
-            }
-            if (step.submitted && step.status == null) return null
-            gestureTool.clearActionStep(step)
-        }
-        val page = observation.first
-        val target = control(page) ?: return null
-        val status = gestureTool.tap(service, live, page, target, step) { fresh -> if (side(fresh) == false) control(fresh) else null }
-        if (status == GestureStatus.NOT_DISPATCHED) {
-            report("DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
-            return null
-        }
-        val arrived = confirmed(live) { side(it) == true } ?: run {
-            if (status == GestureStatus.COMPLETED) report("DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
-            return null
-        }
-        if (!active(live)) return null
-        gestureTool.clearActionStep(step)
-        return arrived
-    }
-
     private fun report(reason: String, nature: String, actionId: String? = null) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
@@ -206,9 +162,6 @@ internal class DynamicReadingTransaction(
         try {
             completed = null
             if (!active(live)) {
-                retirePending()
-                gestureTool.retire(back)
-                retireAuxiliary()
                 observation?.let { archive -> runCatching {
                     archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
                         "STOPPED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
@@ -232,9 +185,6 @@ internal class DynamicReadingTransaction(
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            retirePending()
-            gestureTool.retire(back)
-            retireAuxiliary()
             observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
                     "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
@@ -679,14 +629,62 @@ internal class DynamicReadingTransaction(
         if (!active(live)) return null
         // The navigation owner may release a root between its two observations.
         // Never retain that native object as a key for later return decisions.
-        val page = confirmedParent ?: returnToComponent({ active(live) }, back,
-            side = { fresh ->
-                if (sourceMatches(fresh)) true
-                else if (DynamicReadingPage.read(fresh)?.let(::owns) == true) false
-                else null
-            },
-            control = { fresh -> DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close },
-            existing = existing).owned() ?: return null
+        val page = confirmedParent ?: run {
+            if (!active(live)) return null
+            fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+                val current = readRoot(live) ?: return null
+                val side = when {
+                    sourceMatches(current) -> true
+                    DynamicReadingPage.read(current)?.let(::owns) == true -> false
+                    else -> null
+                }
+                if (side == null) {
+                    roots.remove(current)
+                    current.recycle()
+                    return null
+                }
+                return current to side
+            }
+            val prepared = if (!back.submitted && existing != null && activeBounds(existing) != null) {
+                val side = when {
+                    sourceMatches(existing) -> true
+                    DynamicReadingPage.read(existing)?.let(::owns) == true -> false
+                    else -> null
+                }
+                side?.let { existing to it }
+            } else null
+            var returnObservation = prepared ?: readSide() ?: return null
+            if (back.submitted || returnObservation.second) {
+                if (prepared != null) returnObservation = readSide() ?: return null
+                if (returnObservation.second) {
+                    if (!active(live)) return null
+                    gestureTool.clearActionStep(back)
+                    returnObservation.first
+                } else {
+                    if (back.submitted && back.status == null) return null
+                    gestureTool.clearActionStep(back)
+                    returnObservation
+                }
+            } else returnObservation
+            .let { current ->
+                if (sourceMatches(current)) return current
+                val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: return null
+                val status = gestureTool.tap(service, live, current, target, back) { fresh ->
+                    if (sourceMatches(fresh)) DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close else null
+                }
+                if (status == GestureStatus.NOT_DISPATCHED) {
+                    report("DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
+                    return null
+                }
+                val arrived = confirmed(live) { fresh -> sourceMatches(fresh) } ?: run {
+                    if (status == GestureStatus.COMPLETED) report("DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
+                    return null
+                }
+                if (!active(live)) return null
+                gestureTool.clearActionStep(back)
+                arrived
+            }
+        }.owned() ?: return null
         if (activeBounds(page) == null) return null
         val reason = failureReason ?: unconfirmedReason
         val status = when {
