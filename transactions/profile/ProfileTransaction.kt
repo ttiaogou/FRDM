@@ -17,7 +17,6 @@ import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 private fun Entry.visible() = node.isVisibleToUser && node.bounds.valid()
 
@@ -358,7 +357,6 @@ internal class ProfileTransaction(
         } }
     }
 
-    private val busy = AtomicBoolean(false)
     private val entry = ActionStep()
     private val scroll = ActionStep()
     private val back = ActionStep()
@@ -381,7 +379,7 @@ internal class ProfileTransaction(
     }
 
     override fun execute(live: () -> Boolean): ProfileResult {
-        if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true))
+        if (Looper.myLooper() == Looper.getMainLooper())
             return ProfileResult(ProfileOutcome.RETRYABLE)
         try {
             completed?.let { return it }
@@ -523,7 +521,6 @@ internal class ProfileTransaction(
         } finally {
             roots.forEach { it.recycle() }
             roots.clear()
-            busy.set(false)
         }
     }
 }

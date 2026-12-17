@@ -26,7 +26,6 @@ import java.util.UUID
 import com.freedom.transactions.action.ActionStep
 import com.freedom.transactions.action.captureNative
 import com.freedom.transactions.action.TransactionAction
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 /** The authorized target supplies conversation-level arrival evidence only.
@@ -369,7 +368,6 @@ internal class MessageTransactionImpl(
     private val scope = target.scope
 
 
-    private val running = AtomicBoolean(false)
 
     private val actionConsumer = TransactionAction(service, gestureTool, origin = { messageHash(id) },
         observation = observation, observationOrigin = parseRoundScope(diagnosticScope))
@@ -660,10 +658,9 @@ internal class MessageTransactionImpl(
     }
 
     private fun executeWorker(live: () -> Boolean, request: MessageRequest): MessageResult {
-        if (!running.compareAndSet(false, true)) return MessageResult(MessageOutcome.IN_PROGRESS, "INVOCATION_BUSY")
         completed?.let { saved ->
             return try { confirmReturn(live, saved).also { completed = it } }
-            finally { releaseRoot(); running.set(false) }
+            finally { releaseRoot() }
         }
         if (!active(live)) {
             runCatching {
@@ -672,7 +669,6 @@ internal class MessageTransactionImpl(
                          messageHash(id), diagnosticScope)
                 }
             }
-            running.set(false)
             return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD").also { completed = it }
         }
         var claim: String? = null
@@ -1114,7 +1110,6 @@ internal class MessageTransactionImpl(
             return confirmReturn(live, result).also { completed = it }
         } finally {
             releaseRoot()
-            running.set(false)
         }
     }
 
