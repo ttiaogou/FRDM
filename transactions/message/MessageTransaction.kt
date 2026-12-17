@@ -342,7 +342,7 @@ internal fun currentReplyRange(
 
 /** Same-page visit. The direct caller supplies a task and its actual stop condition. */
 interface MessageTransaction {
-    fun execute(live: () -> Boolean, request: MessageRequest, entryFact: AccessibilityNodeInfo?): MessageResult
+    fun execute(live: () -> Boolean, request: MessageRequest): MessageResult
 }
 
 fun createMessageTransaction(
@@ -714,18 +714,17 @@ internal class MessageTransactionImpl(
      * An unknown reservation is resolved read-only before any known-undispatched remainder. */
     override fun execute(
         live: () -> Boolean,
-        request: MessageRequest,
-        entryFact: AccessibilityNodeInfo?
+        request: MessageRequest
     ): MessageResult {
         if (Looper.myLooper() == Looper.getMainLooper())
             return MessageResult(MessageOutcome.FAILED, "WORKER_REQUIRED")
-        return executeWorker(live, request, entryFact)
+        return executeWorker(live, request)
     }
 
-    private fun executeWorker(live: () -> Boolean, request: MessageRequest, entryFact: AccessibilityNodeInfo?): MessageResult {
+    private fun executeWorker(live: () -> Boolean, request: MessageRequest): MessageResult {
         if (!running.compareAndSet(false, true)) return MessageResult(MessageOutcome.IN_PROGRESS, "INVOCATION_BUSY")
         completed?.let { saved ->
-            return try { confirmReturn(live, saved, entryFact).also { completed = it } }
+            return try { confirmReturn(live, saved).also { completed = it } }
             finally { releaseRoot(); running.set(false) }
         }
         if (!active(live)) {
@@ -1175,7 +1174,7 @@ internal class MessageTransactionImpl(
                 }
             }
             completed = result
-            return confirmReturn(live, result, entryFact).also { completed = it }
+            return confirmReturn(live, result).also { completed = it }
         } finally {
             releaseRoot()
             running.set(false)
@@ -1286,7 +1285,7 @@ internal class MessageTransactionImpl(
         }
 
     /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
-    private fun confirmReturn(live: () -> Boolean, result: MessageResult, entryFact: AccessibilityNodeInfo?): MessageResult {
+    private fun confirmReturn(live: () -> Boolean, result: MessageResult): MessageResult {
         if (result.finished || !active(live)) return result
         val page = readRoot(live)
         // An unproved destination is not a successful or final handoff.

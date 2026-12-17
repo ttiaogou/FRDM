@@ -232,7 +232,7 @@ internal class ReceivedGreetingsBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        flight?.child?.execute(null) { false }
+        flight?.child?.execute { false }
         flight = null
         scroll?.let { actionConsumer.retire(it.action) }
         scroll = null
@@ -403,7 +403,7 @@ internal class ReceivedGreetingsBusiness(
         val active = flight
         if (active != null) {
             if (active.receipt == null) {
-                val result = active.child.execute(null) { active(live) }
+                val result = active.child.execute { active(live) }
                 if (!result.finished) return
                 active.receipt = result
                 // The next step reads the actual parent after this direct child result.
@@ -519,7 +519,7 @@ internal class ReceivedGreetingsBusiness(
         }
         val started = Flight(row, visit, child, binding)
         flight = started
-        val result = child.execute(null) { active(live) }
+        val result = child.execute { active(live) }
         if (result.finished) started.receipt = result
         return
     }

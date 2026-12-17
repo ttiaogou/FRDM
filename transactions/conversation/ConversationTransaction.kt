@@ -205,7 +205,7 @@ class ConversationResult(
  * and retries this same instance on fresh page evidence; no main-business admission here. */
 interface ConversationTransaction {
     data class Fact(val transactionId: String, val reason: String, val nature: String)
-    fun execute(entryFact: AccessibilityNodeInfo?, live: () -> Boolean): ConversationResult
+    fun execute(live: () -> Boolean): ConversationResult
 }
 
 fun createConversationTransaction(
@@ -457,7 +457,7 @@ internal class ConversationTransactionImpl(
             outcome?.reason ?: reason, finished = true, returnReason = reason).also { completed = it }
     }
 
-    override fun execute(entryFact: AccessibilityNodeInfo?, live: () -> Boolean): ConversationResult {
+    override fun execute(live: () -> Boolean): ConversationResult {
         if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false, true))
             return retry("WORKER_OR_INVOCATION_BUSY")
         try {
@@ -558,7 +558,7 @@ internal class ConversationTransactionImpl(
                 if (final == null) {
                     val child = checkNotNull(message)
                     // Consume the direct result only after the actual same-page return is proved.
-                    val result = child.execute({ active(live) }, messageRequest, entryFact)
+                    val result = child.execute({ active(live) }, messageRequest)
                     if (!active(live)) return cancel("STOPPED")
                     if (!result.returnedToParent) {
                         if (!result.finished) return retry("MESSAGE_RETURN_PENDING")

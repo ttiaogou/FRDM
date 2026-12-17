@@ -412,7 +412,7 @@ internal class PrivateMessagesBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        flight?.child?.execute(null) { false }
+        flight?.child?.execute { false }
         flight = null
         pending?.let { actionConsumer.retire(it.action) }
         pending = null
@@ -485,7 +485,7 @@ internal class PrivateMessagesBusiness(
             }
             if (visiting != null) {
                 if (visiting.receipt == null) {
-                    val result = visiting.child.execute(null) { active(live) }
+                    val result = visiting.child.execute { active(live) }
                     if (!result.finished) return false
                     visiting.receipt = result
                     // The next decision reads the actual parent after the child result.
@@ -640,7 +640,7 @@ internal class PrivateMessagesBusiness(
             }
             val started = Flight(selected, visit, child)
             flight = started
-            val result = child.execute(null) { active(live) }
+            val result = child.execute { active(live) }
             if (result.finished) started.receipt = result
             return true
         } catch (_: RuntimeException) {
