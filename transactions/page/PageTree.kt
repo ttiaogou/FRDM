@@ -167,8 +167,8 @@ fun <T> walkNodes(
     childCount: (T) -> Int,
     release: (T) -> Unit = {},
     proceed: () -> Boolean = { true },
-    child: (T, Int) -> T,
-    failure: () -> RuntimeException = { NodeUnavailable() }
+    failure: () -> RuntimeException = { NodeUnavailable() },
+    child: (T, Int) -> T
 ): Sequence<T> = sequence {
     val stack = ArrayDeque<Pair<T, Iterator<Int>>>()
     var current = scope

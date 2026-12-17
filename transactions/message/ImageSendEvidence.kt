@@ -216,7 +216,7 @@ internal object ImageSendEvidence {
                         throw EvidenceUnavailable()
                     Entry(node, parent.parents + parent.node)
                 }, failure = { EvidenceUnavailable() })) {
-                if (entry.node == panel.node) return true
+                if (entry.node == panel.node) continue
                 if (entry.node.packageName?.toString() != MOMO || entry.node.windowId != tree.root.windowId)
                     return false
                 if (entry.node.isPassword) continue
