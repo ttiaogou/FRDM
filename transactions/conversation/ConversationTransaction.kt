@@ -471,18 +471,24 @@ internal class ConversationTransactionImpl(
                     if (final == null) {
                     // Receipt status is not the destination. A verified unchanged source
                     // hands back a deferred visit instead of reserving a child forever.
-                    val page = nav.settledTransition({ active(live) }, selected.sourceMatches) { sameChat(it) != null }.owned()
+                    var sourceConfirmed = false
+                    var arrivedSurface: ChatSurface? = null
+                    val page = nav.settledTransition({ active(live) }, { root ->
+                        selected.sourceMatches(root).also { sourceConfirmed = it }
+                    }) { root ->
+                        sameChat(root).also { arrivedSurface = it } != null
+                    }.owned()
                         ?: run {
                             if (active(live)) report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
                             return retry("CHAT_ARRIVAL_UNCONFIRMED")
                         }
                     actionConsumer.retire(entry)
-                    if (selected.sourceMatches(page)) {
+                    if (sourceConfirmed) {
                         report("ENTRY_NO_PROGRESS",
                             if (entry.status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                         final = retry("ENTRY_NO_PROGRESS")
                     } else {
-                        val surface = checkNotNull(sameChat(page))
+                        val surface = checkNotNull(arrivedSurface)
                         chatWindow = page.windowId
                         originalAnchors = surface.anchors
                     }

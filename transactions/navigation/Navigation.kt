@@ -5,6 +5,7 @@ import com.freedom.observation.event.*
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import com.freedom.transactions.page.nativeActive
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.GestureApi
@@ -21,12 +22,6 @@ internal class Navigation(
     private val observationOrigin: () -> RoundOrigin? = { null }
 ) {
     private fun active(current: () -> Boolean) = !Thread.currentThread().isInterrupted && current()
-
-    private fun activeRoot(page: AccessibilityNodeInfo): Boolean {
-        if (page.packageName?.toString() != "com.immomo.momo") return false
-        val window = page.window ?: return false
-        return try { window.isActive && window.id == page.windowId } finally { window.recycle() }
-    }
 
     private fun report(reason: String, faultConfirmed: Boolean = false) {
         observation?.let { archive -> runCatching {
@@ -45,9 +40,9 @@ internal class Navigation(
         val page = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (!activeRoot(page) || !active(current)) return null
+            if (!nativeActive(page) || !active(current)) return null
             val value = side(page) ?: return null
-            if (!active(current) || !activeRoot(page)) return null
+            if (!active(current) || !nativeActive(page)) return null
             retained = true
             return page to value
         } finally { if (!retained) page.recycle() }
@@ -97,7 +92,7 @@ internal class Navigation(
         val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
         var returned: AccessibilityNodeInfo? = null
         try {
-            val prepared = if (!step.submitted && existing != null && activeRoot(existing))
+            val prepared = if (!step.submitted && existing != null && nativeActive(existing))
                 side(existing)?.let { existing to it } else null
             var observation = prepared ?: readSide(current, side)?.also { owned.add(it.first) } ?: return null
 
