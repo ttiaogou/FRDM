@@ -60,22 +60,12 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
     }
 
     /** Only the actual profile pager is searched for list geometry. */
-    fun lists(scope: Entry): List<Entry>? {
-        val out = ArrayList<Entry>()
-        val stack = ArrayDeque<Pair<Entry, Iterator<Entry>>>()
-        var entry = scope
-        while (true) {
-            if (stack.any { it.first.node == entry.node }) return null
-            if (entry !== scope && entry.kind == "RecyclerView" && entry.visible() &&
-                entry.node.isEnabled && scope.node.bounds.contains(entry.node.bounds)) out += entry
-            if (!entry.node.protectedText())
-                stack.addLast(entry to (children(entry) ?: return null).iterator())
-            while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
-            if (stack.isEmpty()) break
-            entry = stack.last().second.next()
-        }
-        return out
-    }
+    fun lists(scope: Entry): List<Entry>? = try {
+        tree.walk(scope).filter { entry ->
+            entry !== scope && entry.kind == "RecyclerView" && entry.visible() &&
+                entry.node.isEnabled && scope.node.bounds.contains(entry.node.bounds)
+        }.toList()
+    } catch (_: NodeUnavailable) { null }
 
     // Tab selection/labels refer to one small, explicitly located layout.
     val tabStructure: Pair<Entry, List<Entry>>? by lazy {

@@ -3,6 +3,8 @@ package com.freedom.transactions.dynamic
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.IdentityHashMap
+import com.freedom.transactions.page.walkNodes
+import com.freedom.transactions.page.NodeUnavailable
 
 fun Rect.valid() = left < right && top < bottom
 
@@ -52,20 +54,15 @@ internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoClose
         result
     }
 
-    /** Lazy traversal: a positive consumer can stop without reading the remaining branches. */
-    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
-        return sequence {
-            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Iterator<AccessibilityNodeInfo>>>()
-            var node = scope
-            while (true) {
-                if (stack.any { it.first == node }) throw Unavailable()
-                yield(node)
-                if (descend(node)) stack.addLast(node to children(node).iterator())
-                while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
-                if (stack.isEmpty()) break
-                node = stack.last().second.next()
-            }
-        }
+    /** Read one native child at a time; stop when the consumer has enough evidence. */
+    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> = sequence {
+        try {
+            yieldAll(walkNodes(scope, { it }, descend, { direct[it]?.size ?: it.childCount }) { parent, index ->
+                direct[parent]?.get(index) ?: accept(parent.getChild(index) ?: throw Unavailable()).also {
+                    parents[it] = parent
+                }
+            })
+        } catch (_: NodeUnavailable) { throw Unavailable() }
     }
 
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {

@@ -77,32 +77,24 @@ internal class PageTree private constructor(
         return entries
     }
 
-    /** Only the explicitly selected container is traversed. A missing required child is unknown. */
-    fun descendants(scope: Entry): List<Entry>? {
-        val entries = ArrayList<Entry>()
-        val stack = ArrayDeque<Pair<Entry, Iterator<Int>>>()
-        fun enter(entry: Entry): Boolean {
-            val node = entry.node
-            if (!sameWindow(node) || entry.parents.any { it == node }) return false
-            if (node.isPassword) return true
-            entries += entry
-            if (!node.protectedText())
-                stack.addLast(entry to (0 until node.childCount).iterator())
-            return true
+    /** Consume only the selected subtree, retaining the caller's unknown-result contract. */
+    fun descendants(scope: Entry): List<Entry>? = try {
+        walk(scope).filterNot { it.node.isPassword }.toList()
+    } catch (_: NodeUnavailable) { null }
+
+    fun walk(scope: Entry): Sequence<Entry> = walkNodes(scope,
+        identity = { it.node },
+        descend = { !it.node.protectedText() && !it.node.isPassword },
+        childCount = { it.node.childCount },
+        child = { parent, index ->
+            val node = parent.node.getChild(index) ?: throw NodeUnavailable()
+            own(node)
+            if (!sameWindow(node) || parent.parents.any { it == node }) throw NodeUnavailable()
+            Entry(node, parent.parents + parent.node)
+        }).map {
+            if (!sameWindow(it.node) || it.parents.any { parent -> parent == it.node }) throw NodeUnavailable()
+            it
         }
-        if (!enter(scope)) return null
-        while (stack.isNotEmpty()) {
-            val (parent, children) = stack.last()
-            if (!children.hasNext()) {
-                stack.removeLast()
-                continue
-            }
-            val child = parent.node.getChild(children.next()) ?: return null
-            own(child)
-            if (!enter(Entry(child, parent.parents + parent.node))) return null
-        }
-        return entries
-    }
 
     fun usable(e: Entry) =
         e.node.isVisibleToUser && e.node.isEnabled && e.node.bounds.valid() &&
@@ -136,3 +128,26 @@ fun selectedMainTab(root: AccessibilityNodeInfo): String? =
                 it.node.bounds.valid() && tree.window.contains(it.node.bounds)
         }?.id
     }
+
+/** One lazy, non-recursive depth-first traversal. Child references are acquired one at a time. */
+internal class NodeUnavailable : RuntimeException()
+
+internal fun <T> walkNodes(
+    scope: T,
+    identity: (T) -> AccessibilityNodeInfo,
+    descend: (T) -> Boolean,
+    childCount: (T) -> Int,
+    child: (T, Int) -> T
+): Sequence<T> = sequence {
+    val stack = ArrayDeque<Pair<T, Iterator<Int>>>()
+    var current = scope
+    while (true) {
+        if (stack.any { identity(it.first) == identity(current) }) throw NodeUnavailable()
+        yield(current)
+        if (descend(current)) stack.addLast(current to (0 until childCount(current)).iterator())
+        while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
+        if (stack.isEmpty()) break
+        val (parent, indices) = stack.last()
+        current = child(parent, indices.next())
+    }
+}
