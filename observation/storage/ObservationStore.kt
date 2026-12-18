@@ -642,28 +642,48 @@ internal class ObservationStore(private val rootPath: File) {
         var last = 0L
         var corrupt = false
         try {
-            Part(file, file.length()).use { part ->
+            file.inputStream().buffered().use { inputStream ->
                 FileOutputStream(temporary).use { output ->
                     while (true) {
-                        val line = part.next(directory.name, false, {}, { corrupt = true }) ?: break
-                        val event = line.event
-                        if (cutoff.includes(event, part.archiveGroup)) {
-                            removed += event.eventId
-                            event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach {
-                                findAttachmentFile(event, it)?.let(payloads::add)
+                        val bytes = ByteArrayOutputStream()
+                        var value = inputStream.read()
+                        if (value == -1) break
+                        while (value != -1 && value != '\n'.code) {
+                            bytes.write(value)
+                            value = inputStream.read()
+                        }
+                        val raw = bytes.toByteArray()
+                        // Read storage identity only; do not revalidate the business record.
+                        val identity = runCatching {
+                            val json = com.google.gson.JsonParser.parseString(String(raw, Charsets.UTF_8)).asJsonObject
+                            val id = json.get("eventId").asString
+                            val sequence = json.get("sequence").asLong
+                            val session = json.get("processSessionId").asString
+                            val count = json.getAsJsonObject("repeat")?.get("count")?.asLong ?: 1L
+                            val attachments = json.getAsJsonArray("attachments").map { it.asJsonObject.get("attachmentId").asString }
+                            Triple(id, sequence, count) to (session to attachments)
+                        }.getOrNull()
+                        val group = if (parent.parentFile == faultsRoot) "faults/${parent.name}" else parent.name
+                        if (identity != null && identity.second.first == directory.name &&
+                            identity.first.second <= cutoff.logSequence &&
+                            cutoff.logGroups[identity.first.first] == group) {
+                            val id = identity.first.first
+                            removed += id
+                            identity.second.second.forEach { attachmentId ->
+                                attachmentFile(parent, id, attachmentId).takeIf { it.isFile }?.let(payloads::add)
                             }
                         } else {
-                            output.write(line.bytes)
-                            output.write('\n'.code)
-                            retained += event.repeat?.count?.toLong() ?: 1L
-                            last = event.sequence
+                            output.write(raw)
+                            if (value == '\n'.code) output.write(value)
+                            retained += identity?.first?.third ?: 1L
+                            last = maxOf(last, identity?.first?.second ?: 0L)
+                            if (identity == null) corrupt = true
                         }
                     }
                     output.fd.sync()
                 }
             }
-            if (corrupt) return false
-            if (removed.isEmpty()) return true
+            if (removed.isEmpty()) return !corrupt
             val segments = (ordinary.toList() + listOfNotNull(importantTail) + recentFiles.values)
                 .filter { it.file == file }.distinct()
             val target = file
@@ -681,7 +701,7 @@ internal class ObservationStore(private val rootPath: File) {
             }
             var allDeleted = true
             for (payload in payloads) if (!payload.delete() && payload.exists()) allDeleted = false
-            return allDeleted
+            return allDeleted && !corrupt
         } finally {
             temporary.delete()
         }
