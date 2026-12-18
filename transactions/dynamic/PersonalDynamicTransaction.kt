@@ -155,26 +155,6 @@ internal class PersonalDynamicTransaction(
         } finally { if (!kept) root.recycle() }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
-        var boundary = after
-        while (!interrupted()) {
-            val observed = currentChange()
-            val page = readRoot()
-            if (page != null) {
-                if (accept(page)) return page
-                roots.remove(page)
-                page.recycle()
-            }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!awaitChange(boundary, null)) break
-            boundary = currentChange()
-        }
-        throw InterruptedException()
-    }
-
     private fun report(reason: String, nature: String) {
         if (nature == "FAULT") RuntimeLog.fault("个人动态", "事务结果", reason, service)
         else RuntimeLog.normal("个人动态", "事务结果", reason)
@@ -234,7 +214,6 @@ internal class PersonalDynamicTransaction(
 
     private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Long? {
         if (interrupted()) return null
-        var confirmedEntry: AccessibilityNodeInfo? = null
         if (plan == null) {
             val page = readRoot() ?: return null
             val tab = parentSurface(page)?.use(::personalDynamicTab)
@@ -247,7 +226,6 @@ internal class PersonalDynamicTransaction(
                 return null
             }
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
-            val boundary = currentChange()
             val step = ActionStep()
             val status = try {
                 gestureTool.tap(service, page, tab.bounds, step) { fresh ->
@@ -261,14 +239,10 @@ internal class PersonalDynamicTransaction(
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_" + status.name
                 return null
             }
-            val arrived = awaitPage(boundary, ::sourceMatches)
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
             RuntimeLog.normal("个人动态", "阅读计划", "计划已建立; count=$count")
-            confirmedEntry = arrived
         }
-        // A confirmed child return can supply the same current parent evidence.
-        // Post-scroll and other independent observations retain their original contract.
-        val page = confirmedEntry?.takeIf { !interrupted() && nativeActive(it) } ?: readRoot()
+        val page = readRoot()
         val surface = page?.let(::scopedSurface)
         try {
             val selectedTab = surface?.let(::profileTabSelection)
@@ -348,34 +322,38 @@ internal class PersonalDynamicTransaction(
     private fun finish(): ProfileVisitTransaction.VisitResult? {
         if (interrupted()) throw InterruptedException()
         val current = readRoot() ?: return null
-        val page = if (parentMatches(current)) current else {
-            if (!sourceMatches(current)) return null
-            val target = profileShell(current)?.use(::profileAboutTab) ?: run {
-                report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
-                return null
+        val surface = scopedSurface(current) ?: return null
+        val target = surface.use {
+            when (profileTabSelection(it)) {
+                false -> if (origin(it)) {
+                    val reason = failureReason
+                    val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
+                    RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_CONFIRMED")
+                    return ProfileVisitTransaction.VisitResult(status, true, reason)
+                } else null
+                true -> profileAboutTab(it)
+                null -> null
             }
-            val boundary = currentChange()
-            val step = ActionStep()
-            val status = try {
-                gestureTool.tap(service, current, target, step) { fresh ->
-                    if (sourceMatches(fresh)) profileShell(fresh)?.use(::profileAboutTab) else null
+        } ?: run {
+            report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+            return null
+        }
+        val step = ActionStep()
+        val status = try {
+            gestureTool.tap(service, current, target, step) { fresh ->
+                scopedSurface(fresh)?.use {
+                    if (profileTabSelection(it) == true) profileAboutTab(it) else null
                 }
-            } catch (e: InterruptedException) {
-                gestureTool.retire(step)
-                throw e
             }
-            if (status != GestureStatus.COMPLETED) {
-                report("PERSONAL_DYNAMIC_RETURN_" + status.name, "FAULT")
-                return null
-            }
-            awaitPage(boundary, ::parentMatches)
+        } finally { gestureTool.retire(step) }
+        if (status != GestureStatus.COMPLETED) {
+            report("PERSONAL_DYNAMIC_RETURN_" + status.name, "FAULT")
+            return null
         }
         val reason = failureReason
-        val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
-        if (nativeActive(page) && !interrupted()) {
-            RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_CONFIRMED")
-            return ProfileVisitTransaction.VisitResult(status, true, reason)
-        }
-        return null
+        RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_ACTION_COMPLETED")
+        return ProfileVisitTransaction.VisitResult(
+            if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED,
+            true, reason)
     }
 }
