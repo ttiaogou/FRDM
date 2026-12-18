@@ -333,8 +333,6 @@ internal class ProfileTransaction(
                     ).execute()
                     dynamicResult = receipt
                     if (interrupted()) return cancel()
-                    if (receipt == null || !receipt.returnedToParent)
-                        return captured.copy(dynamicResult = receipt, finished = true)
                 }
             }
             val result = captured.copy(dynamicResult = dynamicResult)
