@@ -6,7 +6,6 @@ import com.freedom.input.api.InputResult
 import com.freedom.input.api.InputStatus
 import java.text.BreakIterator
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 import kotlin.random.Random
 
@@ -16,7 +15,6 @@ internal class InputExecution(
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val chooseChunk: (List<Int>) -> Int = { it.random() }
 ) {
-    private val busy = AtomicBoolean(false)
 
     /** Refresh only the selected native editor. Check real identity and active window;
      * no page snapshot, node search, version, retry, or connection state. */
@@ -83,82 +81,77 @@ internal class InputExecution(
         text: String,
         seed: Long? = null
     ): InputResult {
-        if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY)
-        try {
-            val segments = (
-                if (seed == null) InputSegments.remaining(text, expectedPrefix, chooseChunk)
-                else InputSegments.seededRemaining(text, expectedPrefix, seed)
-            )
-                ?: return InputResult(InputStatus.INVALID_REQUEST)
-            var confirmed = 0
-            var attempted = 0
-            var unverified = false
-            var expected = expectedPrefix
+        val segments = (
+            if (seed == null) InputSegments.remaining(text, expectedPrefix, chooseChunk)
+            else InputSegments.seededRemaining(text, expectedPrefix, seed)
+        )
+            ?: return InputResult(InputStatus.INVALID_REQUEST)
+        var confirmed = 0
+        var attempted = 0
+        var unverified = false
+        var expected = expectedPrefix
 
-            fun result(status: InputStatus): InputResult = InputResult(status, confirmed, attempted, unverified)
+        fun result(status: InputStatus): InputResult = InputResult(status, confirmed, attempted, unverified)
 
-            fun verify(value: String): InputResult? {
-                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-                val observed = try {
-                    editorStatus(target)?.let { status ->
-                        return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
-                            InputStatus.UNKNOWN else status)
-                    }
-                    actualText(target)
-                } catch (_: RuntimeException) {
-                    null
+        fun verify(value: String): InputResult? {
+            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
+            val observed = try {
+                editorStatus(target)?.let { status ->
+                    return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
+                        InputStatus.UNKNOWN else status)
                 }
-                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-                if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
-                if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
-                confirmed = value.length
-                unverified = false
-                return null
+                actualText(target)
+            } catch (_: RuntimeException) {
+                null
             }
-
-            verify(expected)?.let { return it }
-            for (segment in segments) {
-                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-                val next = expected + segment
-                val delay = try {
-                    dwellMillis()
-                } catch (_: RuntimeException) {
-                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
-                }
-                if (delay !in 500L..900L)
-                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
-                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-                attempted++
-                // User edits and conversation changes can occur after the last readback.
-                // Compare the actual draft immediately before each native write.
-                verify(expected)?.let { return it }
-                if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-                val arguments = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
-                }
-                unverified = true
-                val accepted = try {
-                    target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
-                } catch (_: RuntimeException) {
-                    return result(InputStatus.UNKNOWN)
-                }
-                if (!accepted) return result(InputStatus.UNKNOWN)
-                try {
-                    pause(delay)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return result(InputStatus.CANCELLED)
-                } catch (_: RuntimeException) {
-                    return result(InputStatus.UNKNOWN)
-                }
-                verify(next)?.let { return it }
-                expected = next
-                // Reuse the existing readback; never perform an extra platform read.
-            }
-            return result(if (Thread.currentThread().isInterrupted) InputStatus.CANCELLED else InputStatus.COMPLETE)
-        } finally {
-            busy.set(false)
+            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
+            if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
+            if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
+            confirmed = value.length
+            unverified = false
+            return null
         }
+
+        verify(expected)?.let { return it }
+        for (segment in segments) {
+            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
+            val next = expected + segment
+            val delay = try {
+                dwellMillis()
+            } catch (_: RuntimeException) {
+                return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
+            }
+            if (delay !in 500L..900L)
+                return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
+            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
+            attempted++
+            // User edits and conversation changes can occur after the last readback.
+            // Compare the actual draft immediately before each native write.
+            verify(expected)?.let { return it }
+            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
+            val arguments = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
+            }
+            unverified = true
+            val accepted = try {
+                target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+            } catch (_: RuntimeException) {
+                return result(InputStatus.UNKNOWN)
+            }
+            if (!accepted) return result(InputStatus.UNKNOWN)
+            try {
+                pause(delay)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return result(InputStatus.CANCELLED)
+            } catch (_: RuntimeException) {
+                return result(InputStatus.UNKNOWN)
+            }
+            verify(next)?.let { return it }
+            expected = next
+            // Reuse the existing readback; never perform an extra platform read.
+        }
+        return result(if (Thread.currentThread().isInterrupted) InputStatus.CANCELLED else InputStatus.COMPLETE)
     }
 }
 

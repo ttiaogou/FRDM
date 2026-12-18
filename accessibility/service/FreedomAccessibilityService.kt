@@ -1,9 +1,8 @@
 package com.freedom.accessibility.service
 
-import com.freedom.runtimelog.RuntimeLog
-
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import com.freedom.runtimelog.RuntimeLog
 import android.view.accessibility.AccessibilityEvent
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -47,6 +46,30 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
+    private val nativeChange = Object()
+    private var changeMarker = 0L
+    private var connected = false
+
+    private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
+
+    /** A notification is not a page or action result. No nodes are held by this monitor. */
+    private fun awaitChange(after: Long, timeoutMs: Long? = null): Boolean {
+        require(timeoutMs == null || timeoutMs >= 0)
+        val start = android.os.SystemClock.elapsedRealtime()
+        synchronized(nativeChange) {
+            while (connected && changeMarker == after) {
+                if (timeoutMs == null) {
+                    nativeChange.wait()
+                } else {
+                    val remaining = timeoutMs - (android.os.SystemClock.elapsedRealtime() - start)
+                    if (remaining <= 0) return false
+                    nativeChange.wait(remaining)
+                }
+            }
+            return connected && changeMarker != after
+        }
+    }
+
     private var businessThread: ExecutorService? = null
     private var gesture: GestureApi? = null
     private var privateMessages: PrivateMessagesBusiness? = null
@@ -68,37 +91,59 @@ class FreedomAccessibilityService : AccessibilityService() {
         val ocr = OcrManager.shared(this)
         val greetings = GreetingConfiguration(this)
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
-            createConversation = { entry ->
+            createConversation = { round, entry ->
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate)
-                    })
+                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
-            createMessage = { target ->
+            createMessage = { round, target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
-            }, followUps = data)
+            }, followUps = data, currentChange = ::currentChange, awaitChange = ::awaitChange)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
-            createConversation = { entry ->
+            createConversation = { round, entry ->
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate)
-                    })
+                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
-            createMessage = { target ->
+            createMessage = { round, target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
-            })
+            }, currentChange = ::currentChange, awaitChange = ::awaitChange)
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
-            createProfile = { source, threshold, locate ->
+            createProfile = { round, source, locate ->
                 createProfileVisitTransaction(this, gestures, source, locate,
                     createDetail = { parent, regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions)
-                    }, dynamicCountThreshold = threshold)
-            })
+                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    }, currentChange = ::currentChange, awaitChange = ::awaitChange)
+            }, currentChange = ::currentChange, awaitChange = ::awaitChange)
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
-            createDetail = { source, locate ->
-                createDynamicDetailTransaction(this, gestures, ocr, source, locate)
+            currentChange = ::currentChange, awaitChange = { after, timeout -> awaitChange(after, timeout) },
+            createDetail = { round, source, locate ->
+                createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
             })
-        businessThread = Executors.newSingleThreadExecutor()
+        val initial = synchronized(nativeChange) {
+            connected = true
+            changeMarker
+        }
+        businessThread = Executors.newSingleThreadExecutor().also { worker ->
+            worker.execute {
+                var boundary = initial
+                try {
+                    while (awaitChange(boundary)) {
+                        boundary = currentChange()
+                        privateMessages?.execute()
+                        receivedGreetings?.execute()
+                        nearbyBrowse?.execute()
+                        dynamicBrowsing?.execute()
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (failure: RuntimeException) {
+                    RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName, this)
+                }
+            }
+        }
         RuntimeLog.normal("原生服务", "连接", "target=$targetPackage")
     }
 
@@ -113,11 +158,11 @@ class FreedomAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         try {
             if (root.packageName?.toString() != targetPackage) return
-            businessThread?.execute {
-                privateMessages?.execute()
-                receivedGreetings?.execute()
-                nearbyBrowse?.execute()
-                dynamicBrowsing?.execute()
+            synchronized(nativeChange) {
+                if (connected) {
+                    changeMarker++
+                    nativeChange.notifyAll()
+                }
             }
         } finally {
             @Suppress("DEPRECATION")
@@ -130,6 +175,10 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private fun disconnect() {
+        synchronized(nativeChange) {
+            connected = false
+            nativeChange.notifyAll()
+        }
         if (nativeService === this) {
             nativeService = null
             RuntimeLog.normal("原生服务", "断开", "原生服务连接已解除")

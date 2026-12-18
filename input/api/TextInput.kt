@@ -6,7 +6,6 @@ import com.freedom.input.execution.InputExecution
 enum class InputStatus {
     COMPLETE,
     INVALID_REQUEST,
-    BUSY,
     NOT_WRITTEN,
     PARTIAL,
     TARGET_LOST,

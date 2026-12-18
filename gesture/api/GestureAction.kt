@@ -20,17 +20,14 @@ class ActionStep {
         private set
     var receipt: GestureResult? = null
         private set
-    @Volatile private var drainedAtMillis = -1L
-    val resultNotBeforeMillis: Long get() = if (status == GestureStatus.NOT_DISPATCHED) -1L else drainedAtMillis
     internal var requestId: String? = null
     internal var requestLive = false
 
-    internal fun reserve(id: String) { requestId = id; requestLive = true; drainedAtMillis = -1L; submitted = true; status = null; rejection = null; receipt = null }
-    internal fun markDrained(atMillis: Long) { drainedAtMillis = atMillis; requestLive = false }
+    internal fun reserve(id: String) { requestId = id; requestLive = true; submitted = true; status = null; rejection = null; receipt = null }
+    internal fun markDrained() { requestLive = false }
     internal fun settle(value: GestureStatus) { status = value; if (value == GestureStatus.NOT_DISPATCHED) submitted = false }
     internal fun settleResult(result: GestureResult, reason: Reason? = null) { receipt = result; if (result.status == GestureStatus.NOT_DISPATCHED) rejection = reason; settle(result.status) }
     internal fun reject(reason: Reason): GestureStatus { rejection = reason; settle(GestureStatus.NOT_DISPATCHED); return GestureStatus.NOT_DISPATCHED }
-    internal fun reset() { requestId = null; requestLive = false; drainedAtMillis = -1L; submitted = false; status = null; rejection = null; receipt = null }
 }
 
 @Suppress("DEPRECATION")
@@ -65,7 +62,7 @@ private fun GestureApi.perform(
     verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
     locateTarget: (AccessibilityNodeInfo) -> Rect?
 ): GestureStatus {
-    if (step.submitted) return step.status.takeIf { step.resultNotBeforeMillis >= 0L } ?: GestureStatus.UNKNOWN
+    if (step.submitted) return GestureStatus.UNKNOWN
     val expectedPackage = page.packageName?.toString()
     if (expectedPackage.isNullOrBlank()) {
         RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: STALE_PAGE", service)
@@ -90,7 +87,7 @@ private fun GestureApi.perform(
         }
     } finally { window.recycle() }
     synchronized(step) {
-        if (step.submitted) return step.status.takeIf { step.resultNotBeforeMillis >= 0L } ?: GestureStatus.UNKNOWN
+        if (step.submitted) return GestureStatus.UNKNOWN
         step.reserve(request.id)
     }
     fun requestPending() = step.requestId == request.id && step.requestLive
@@ -115,7 +112,7 @@ private fun GestureApi.perform(
                 synchronized(step) { if (step.requestId == request.id) step.settleResult(result) }
             }
             override fun onDrained(id: String) {
-                if (id == request.id) synchronized(step) { if (step.requestId == request.id) step.markDrained(System.nanoTime() / 1_000_000L) }
+                if (id == request.id) synchronized(step) { if (step.requestId == request.id) step.markDrained() }
             }
         }, 8_000L)
         synchronized(step) {
@@ -181,10 +178,3 @@ fun GestureApi.retire(step: ActionStep) {
     id?.let(::cancel)
 }
 
-fun GestureApi.clearActionStep(step: ActionStep): GestureStatus? {
-    val id: String?
-    val result: GestureStatus?
-    synchronized(step) { id = step.requestId?.takeIf { step.requestLive }; result = step.status; step.reset() }
-    id?.let(::cancel)
-    return result
-}
