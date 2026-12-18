@@ -443,18 +443,12 @@ internal class ProfileTransaction(
                 }
             }
             if (dynamicCountThreshold != null && !dynamicDone && readout?.outcome == ProfileOutcome.CAPTURED) {
-                fun sameProfile(surface: ProfileSurface): Boolean {
-                    if (surface.tree.root.windowId != profileWindow) return false
-                    val confirmed = profileSurface(surface) ?: return false
-                    val identity = profileId(confirmed) ?: return false
-                    return !identity.conflict && (identity.value == null || identity.value == readout?.contactId)
-                }
+                fun sameProfile(surface: ProfileSurface): Boolean =
+                    profileSurface(surface) != null
                 if (dynamic == null) {
                     val page = readRoot() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    val accepted = profileShell(page)?.use {
-                        if (sameProfile(it)) true to personalDynamicTab(it)?.count else null
-                    } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    val count = accepted.second
+                    val surface = profileShell(page) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val count = surface.use { personalDynamicTab(it)?.count }
                     if (count == null || count <= dynamicCountThreshold) {
                         dynamicDone = true
                     } else {
@@ -474,10 +468,6 @@ internal class ProfileTransaction(
                         return ProfileResult(captured.outcome, captured.contactId,
                             dynamicResult = receipt, finished = true).also { completed = it }
                     }
-                    if (readRoot() {
-                            profileShell(it)?.use(::sameProfile) == true
-                        } == null
-                    ) return ProfileResult(ProfileOutcome.RETRYABLE)
                     dynamic = null
                     dynamicDone = true
                 }
