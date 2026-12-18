@@ -97,7 +97,7 @@ internal fun newOutgoing(
     wrapped: Map<Int, String> = emptyMap()
 ): MessageEvidence? {
     val ids = after.map { it.stableMessageId ?: return null }
-    if (ids.distinct().size != ids.size || after.any { it.direction == Direction.UNKNOWN }) return null
+    if (ids.distinct().size != ids.size) return null
     val oldIds = baseline.rows.mapTo(HashSet()) { it.messageId }
     val count = after.takeWhile { it.stableMessageId in oldIds }.size
     val prefix = after.take(count)
@@ -199,7 +199,9 @@ internal fun sendBoundaryCurrent(
     val oldFacts = old.map(::facts)
     val currentFacts = current.map(::facts)
     if (ready.listBounds == fresh.listBounds && ready.status == fresh.status &&
-        oldFacts == currentFacts && old.zip(current).all { (a, b) -> proved(a, b) }) return true
+        oldFacts == currentFacts && old.zip(current).all { (a, b) ->
+            (a.direction != MessageDirection.OUTGOING && a.rowIndex !in targetRows) || proved(a, b)
+        } && targetRows.all { index -> old.any { it.rowIndex == index } }) return true
     if (old.isEmpty()) return current.isEmpty()
     val tail = oldFacts.last()
     if (oldFacts.count { it == tail } != 1 || currentFacts.count { it == tail } != 1) return false
