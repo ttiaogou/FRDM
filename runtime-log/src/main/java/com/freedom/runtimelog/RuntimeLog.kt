@@ -35,13 +35,13 @@ object RuntimeLog {
     }
 
     fun normal(source: String, action: String, result: String) =
-        record(source, action, result, false)
+        isolate { record(source, action, result, false) }
 
-    fun fault(source: String, action: String, result: String, service: AccessibilityService? = null) {
+    fun fault(source: String, action: String, result: String, service: AccessibilityService? = null) = isolate {
         val target = storage
         if (target == null) {
             Log.e(TAG, "Runtime log not initialized")
-            return
+            return@isolate
         }
         val record = LogRecord(System.currentTimeMillis(), source, action, result, true,
             "faults/" + UUID.randomUUID())
@@ -64,6 +64,14 @@ object RuntimeLog {
         }
         val record = LogRecord(System.currentTimeMillis(), source, action, result, fault)
         enqueue { target.append(record) }
+    }
+
+    private inline fun isolate(work: () -> Unit) {
+        try {
+            work()
+        } catch (failure: Exception) {
+            Log.e(TAG, "Runtime log submission failed", failure)
+        }
     }
 
     private fun enqueue(work: () -> Unit) {

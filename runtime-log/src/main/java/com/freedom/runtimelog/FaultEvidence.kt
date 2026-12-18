@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
@@ -19,8 +20,11 @@ internal object FaultEvidence {
     ) {
         fun failure(name: String, reason: String) {
             enqueue {
-                storage.evidenceFile(directory, name)?.writeText(reason)
-                storage.trim()
+                try {
+                    storage.evidenceFile(directory, name)?.writeText(reason)
+                } finally {
+                    storage.trim()
+                }
             }
         }
         if (service == null) {
@@ -63,8 +67,11 @@ internal object FaultEvidence {
                             } catch (e: Exception) {
                                 failure("screenshot-error.txt", e.toString())
                             } finally {
-                                copy?.recycle()
-                                buffer.close()
+                                try {
+                                    copy?.recycle()
+                                } finally {
+                                    buffer.close()
+                                }
                             }
                         }
 
@@ -87,9 +94,21 @@ internal object FaultEvidence {
         }
         if (nodes.isNotEmpty()) {
             enqueue {
-                storage.evidenceFile(directory, "nodes.txt")?.writeText(nodes.toString())
-                storage.trim()
+                try {
+                    storage.evidenceFile(directory, "nodes.txt")?.writeText(nodes.toString())
+                } finally {
+                    storage.trim()
+                }
             }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun release(node: AccessibilityNodeInfo) {
+        try {
+            node.recycle()
+        } catch (failure: Exception) {
+            Log.e("RuntimeLog", "Fault evidence node release failed", failure)
         }
     }
 
@@ -128,11 +147,11 @@ internal object FaultEvidence {
                     output.append(JSONObject().put("path", path)
                         .put("error", e.toString())).append('\n')
                 } finally {
-                    node.recycle()
+                    release(node)
                 }
             }
         } finally {
-            while (pending.isNotEmpty()) pending.removeLast().first.recycle()
+            while (pending.isNotEmpty()) release(pending.removeLast().first)
         }
     }
 }
