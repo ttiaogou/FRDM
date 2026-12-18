@@ -182,8 +182,22 @@ internal class ImageSendTransaction(
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        val page = readRoot(accept = ::original).owned()
-        return handBack(page, PrivateFollowUpResult(status, page != null, reason))
+        var page = readRoot()
+        if (page != null && !original(page) &&
+            (!step.submitted || step.status != null) &&
+            sendAttempt?.let { it.submitted && it.status == null } != true) {
+            val cancel = ImageSendEvidence.retryCancel(page)
+            if (cancel != null && retryWindow == page.windowId) {
+                val action = ActionStep()
+                try {
+                    gestureTool.tap(service, page, cancel, action) { fresh ->
+                        if (fresh.windowId == retryWindow) ImageSendEvidence.retryCancel(fresh) else null
+                    }
+                    page = readRoot()
+                } finally { gestureTool.retire(action) }
+            }
+        }
+        return handBack(page, PrivateFollowUpResult(status, page?.let(::original) == true, reason))
     }
 
     /** The image may have been sent. Retain its durable boundary and return only
@@ -359,8 +373,7 @@ internal class ImageSendTransaction(
                         retryWindow = null
                         nextAction()
                     } else {
-                        return handBack(settled, PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN,
-                            false, "IMAGE_RETRY_CONFIRM_NO_PROGRESS"))
+                        return finishUnavailable("IMAGE_RETRY_CONFIRM_NO_PROGRESS")
                     }
 
                 }
