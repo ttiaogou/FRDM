@@ -1,0 +1,19 @@
+package com.freedom.runtimelog
+
+import org.json.JSONObject
+
+internal data class LogRecord(
+    val timestamp: Long,
+    val source: String,
+    val action: String,
+    val result: String,
+    val fault: Boolean
+) {
+    fun jsonLine(): String = JSONObject()
+        .put("timestamp", timestamp)
+        .put("source", source)
+        .put("action", action)
+        .put("result", result)
+        .put("fault", fault)
+        .toString()
+}

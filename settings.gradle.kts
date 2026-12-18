@@ -13,3 +13,5 @@ project(":received-greetings").projectDir = file("business/received-greetings")
 
 include(":nearby-browse")
 project(":nearby-browse").projectDir = file("business/nearby-browse")
+
+include(":runtime-log")
