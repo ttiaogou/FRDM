@@ -10,6 +10,7 @@ on:
       - audit/host-native-direct-h00-h05-20261217
       - audit/observation-original-record-integrity-20261217
       - audit/observation-core-rewrite-20261217
+      - feature/runtime-log-core-20261218
   workflow_dispatch:
 
 permissions:
@@ -21,7 +22,8 @@ jobs:
       github.ref == 'refs/heads/audit/host-native-retirement-20261216' || github.ref == 'refs/heads/audit/host-native-retirement-integration-20261217' ||
       github.ref == 'refs/heads/audit/host-native-direct-h00-h05-20261217' ||
       github.ref == 'refs/heads/audit/observation-original-record-integrity-20261217' ||
-      github.ref == 'refs/heads/audit/observation-core-rewrite-20261217'
+      github.ref == 'refs/heads/audit/observation-core-rewrite-20261217' ||
+      github.ref == 'refs/heads/feature/runtime-log-core-20261218'
     runs-on: ubuntu-latest
     outputs:
       build_targets: ${{ steps.signing-mode.outputs.targets }}
