@@ -331,9 +331,16 @@ internal class PersonalDynamicTransaction(
     private fun finish(): ProfileVisitTransaction.VisitResult? {
         if (interrupted()) throw InterruptedException()
         val current = readRoot() ?: return null
-        val page = if (parentMatches(current)) current else {
-            if (!sourceMatches(current)) return null
-            val target = profileShell(current)?.use(::profileAboutTab) ?: run {
+        val surface = scopedSurface(current) ?: return null
+        val target = surface.use {
+            when (profileTabSelection(it)) {
+                false -> if (origin(it)) return completedReturn(current) else return null
+                true -> profileAboutTab(it)
+                null -> return null
+            }
+        }
+        val page = run {
+            if (target == null) {
                 report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
                 return null
             }
@@ -341,7 +348,9 @@ internal class PersonalDynamicTransaction(
             val step = ActionStep()
             val status = try {
                 gestureTool.tap(service, current, target, step) { fresh ->
-                    if (sourceMatches(fresh)) profileShell(fresh)?.use(::profileAboutTab) else null
+                    scopedSurface(fresh)?.use {
+                        if (profileTabSelection(it) == true) profileAboutTab(it) else null
+                    }
                 }
             } catch (e: InterruptedException) {
                 gestureTool.retire(step)
@@ -353,6 +362,10 @@ internal class PersonalDynamicTransaction(
             }
             awaitPage(boundary, ::parentMatches)
         }
+        return completedReturn(page)
+    }
+
+    private fun completedReturn(page: AccessibilityNodeInfo): ProfileVisitTransaction.VisitResult? {
         val reason = failureReason
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
         if (nativeActive(page) && !interrupted()) {
