@@ -127,7 +127,9 @@ internal class PersonalDynamicTransaction(
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) }
+    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 ) {
     private val time = ListActiveTime()
     private var plan: ListReadingPlan? = null
@@ -149,6 +151,21 @@ internal class PersonalDynamicTransaction(
             kept = true
             return root.owned()
         } finally { if (!kept) root.recycle() }
+    }
+
+    private fun <T : Any> awaitControl(read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T> {
+        while (!interrupted()) {
+            val boundary = currentChange()
+            val page = readRoot()
+            if (page != null) {
+                val value = read(page)
+                if (value != null) return page to value
+                roots.remove(page)
+                page.recycle()
+            }
+            if (!awaitChange(boundary, null)) break
+        }
+        throw InterruptedException()
     }
 
     private fun report(reason: String, nature: String) {
@@ -211,20 +228,13 @@ internal class PersonalDynamicTransaction(
     private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Long? {
         if (interrupted()) return null
         if (plan == null) {
-            val page = readRoot() ?: return null
-            val tab = parentSurface(page)?.use(::personalDynamicTab)
-            if (tab == null || tab.bounds == null || tab.selected) {
-                failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
-                report(checkNotNull(failureReason), "FAULT")
-                if (parentMatches(page)) {
-                    done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true, failureReason))
-                }
-                return null
+            val (page, tab) = awaitControl { root ->
+                parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
             }
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
             val step = ActionStep()
             val status = try {
-                gestureTool.tap(service, page, tab.bounds, step) { fresh ->
+                gestureTool.tap(service, page, checkNotNull(tab.bounds), step) { fresh ->
                     parentSurface(fresh)?.use(::personalDynamicTab)?.takeUnless { it.selected }?.bounds
                 }
             } finally {
@@ -237,10 +247,14 @@ internal class PersonalDynamicTransaction(
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
             RuntimeLog.normal("个人动态", "阅读计划", "计划已建立; count=$count")
         }
-        val page = readRoot()
-        val surface = page?.let(::scopedSurface)
+        val (page, surface) = awaitControl { root ->
+            scopedSurface(root)?.let { candidate ->
+                if (profileTabSelection(candidate) == true) candidate
+                else { candidate.close(); null }
+            }
+        }
         try {
-            val selectedTab = surface?.let(::profileTabSelection)
+            val selectedTab = profileTabSelection(surface)
             if (page == null || surface == null || selectedTab != true) {
                 time.pause(clock())
                 if (page != null && surface != null && selectedTab == false && origin(surface)) {
