@@ -128,6 +128,7 @@ class NearbyBrowseBusiness(
                 if (action.status == null) return false
                 closing = null
                 if (ad == null) RuntimeLog.normal("附近", "广告关闭结果", "当前列表未见原广告组件")
+                else if (action.status == GestureStatus.COMPLETED) RuntimeLog.normal("附近", "广告关闭观察", "物理动作完成，当前仍见广告组件")
                 // The current complete page no longer contains the known component.
                 // Its observed absence is not a successful physical receipt.
             }
@@ -176,6 +177,7 @@ class NearbyBrowseBusiness(
 
             if (region == null) return false
             val coordinates = gesture.coordinates() ?: return false
+            RuntimeLog.normal("附近", "列表滑动目标", "滑动区域已识别")
             val id = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
             swipe = checkpoint
@@ -224,6 +226,7 @@ class NearbyBrowseBusiness(
         }
         val target = NearbyPage.dynamicControl(page) ?: return
         val coordinate = gesture.coordinates() ?: return
+        RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
         val actionId = UUID.randomUUID().toString()
         val checkpoint = ActionStep()

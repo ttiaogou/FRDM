@@ -314,8 +314,8 @@ class ReceivedGreetingsBusiness(
                 stopRound()
                 return null
             }
+            if (returnStep.submitted) RuntimeLog.normal("收到的招呼", "返回页面", "目标收件箱已识别")
             gesture.clearActionStep(returnStep)
-            RuntimeLog.normal("收到的招呼", "返回页面", "目标收件箱已识别")
             val result = page
             page = null
             return result
@@ -327,7 +327,10 @@ class ReceivedGreetingsBusiness(
     private fun finish(work: GreetingRound) {
         if (!ending) {
             if (work.closing == null) {
-                val outstanding = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull() ?: return
+                val outstanding = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull() ?: run {
+                    RuntimeLog.fault("收到的招呼", "轮次结束", "未完成访问读取失败", service)
+                    return
+                }
                 val outcome = if (work.deferred || outstanding.isNotEmpty())
                     GreetingRoundOutcome.DEFERRED else GreetingRoundOutcome.COMPLETE
                 val checkpoint = work.closingCheckpoint(outcome)
@@ -446,12 +449,14 @@ class ReceivedGreetingsBusiness(
                         // Keep the original completed-send CAS gate unchanged.
                         if (actual != null && (actual.contactId != contact ||
                                 !runCatching { visits.clearVisit(actual, completed = true) }.getOrDefault(false))) return@run false
+                        RuntimeLog.normal("收到的招呼", "访问结果提交", "NO_REPLY; 无回复计数")
                     } else if (actual == null) {
                         // A commit may have succeeded on disk even when its acknowledgement was lost.
                         val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()
                             ?: return@run false
                         if (persisted.roundId != work.checkpoint.roundId) return@run false
                         work.adopt(persisted)
+                        RuntimeLog.normal("收到的招呼", "访问结果恢复", "原有轮次检查点已采用; outcome=$outcome")
                     } else {
                         if (actual.contactId != contact) return@run false
                         val countable = outcome == MessageOutcome.SENT || actual.ownsReplyTask
@@ -500,7 +505,10 @@ class ReceivedGreetingsBusiness(
             return false
         }
         val pending = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull()
-            ?: return false
+            ?: run {
+                RuntimeLog.fault("收到的招呼", "访问记录读取", "待处理访问读取失败", service)
+                return false
+            }
         val selected = work.select(list, pending)
         if (selected == null) {
             if (list.forward == false) {
@@ -540,7 +548,9 @@ class ReceivedGreetingsBusiness(
         val child = createConversation(entry)
         if (!current(page)) {
             // No child has been invoked; preserve the original never-opened intent rule.
-            if (existing == null) runCatching { visits.clearVisit(visit) }
+            if (existing == null && !runCatching { visits.clearVisit(visit) }.getOrDefault(false)) {
+                RuntimeLog.fault("收到的招呼", "访问清理", "未打开访问清理未确认", service)
+            }
             return false
         }
         val started = Flight(row, visit, child, request, binding)

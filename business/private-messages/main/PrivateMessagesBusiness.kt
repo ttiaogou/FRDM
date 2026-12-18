@@ -79,6 +79,7 @@ class PrivateMessagesBusiness(
                 nativeActive(root) && admissionRejection(root) == null
         } finally { root.recycle() }
         if (!admitted) return
+        RuntimeLog.normal("私聊", "业务准入", "消息列表已识别")
         try {
             while (withInbox { inbox ->
                 if (inbox.readBoundary || inbox.bottom) false
@@ -139,7 +140,9 @@ class PrivateMessagesBusiness(
         }
         if (!inbox.bottom) return if (submitScroll(inbox, VerticalSwipeDirection.UP)) true else null
         for (visit in history) {
-            runCatching { data.clearVisit(visit) }
+            if (!runCatching { data.clearVisit(visit) }.getOrDefault(false)) {
+                RuntimeLog.fault("私聊", "历史访问清理", "清理未确认", service)
+            }
         }
         return false
     }
@@ -339,10 +342,13 @@ class PrivateMessagesBusiness(
             if (completedVisit || selected.historical) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
-                    if (actual.size == 1) data.clearVisit(actual.single(), completed = completedVisit)
-                }
+                    if (actual.size == 1) {
+                        if (!data.clearVisit(actual.single(), completed = completedVisit)) RuntimeLog.fault("私聊", "访问清理", "清理未确认", service)
+                    } else if (actual.size > 1) RuntimeLog.fault("私聊", "访问清理", "访问记录匹配不唯一", service)
+                }.onFailure { RuntimeLog.fault("私聊", "访问清理", it.javaClass.simpleName, service) }
             }
-            if (completedVisit && returned) RuntimeLog.normal("私聊", "访问结果", "outcome=$outcome; childReturnResult=$returned")
+            if (returned) RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; 已交还列表")
+            else RuntimeLog.fault("私聊", "列表任务中断", "子事务未交还列表; outcome=$outcome", service)
             return returned
         } catch (failure: RuntimeException) {
             RuntimeLog.fault("私聊", "访问执行中断", failure.javaClass.simpleName, service)

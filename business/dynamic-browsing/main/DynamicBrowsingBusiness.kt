@@ -85,6 +85,7 @@ class DynamicBrowsingBusiness(
             }
             val current = observation.first
             val target = DynamicFeed.nearbyControl(current) ?: return null
+            RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
             val status = gesture.tap(service, current, target, exitStep) { fresh ->
                 if (!DynamicFeed.nearbySelected(fresh)) DynamicFeed.nearbyControl(fresh) else null
             }
@@ -158,6 +159,7 @@ class DynamicBrowsingBusiness(
             }
             val target = region ?: return ListStep.Waiting
             val coordinates = gesture.coordinates() ?: return ListStep.Waiting
+            RuntimeLog.normal("动态首页", "列表滑动目标", "滑动区域已识别")
             val actionId = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
             pending = checkpoint
@@ -227,10 +229,12 @@ class DynamicBrowsingBusiness(
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
                         val result = child.execute() ?: run {
+                            RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
                             finishTask()
                             return
                         }
                         if (!result.returnedToParent) {
+                            RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交还首页", service)
                             finishTask()
                             return
                         }
