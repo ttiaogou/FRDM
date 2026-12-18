@@ -9,29 +9,17 @@ import android.view.View
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.provider.Settings
 import com.freedom.business.privatemessages.PrivateReplyConfiguration
 import com.freedom.ui.floating.FloatingWindowService
-import com.freedom.observation.api.ObservationExportHandle
 import android.widget.Toast
-import com.freedom.observation.api.Observation
-import com.freedom.observation.api.ObservationExportResult
-import com.freedom.observation.api.ObservationExportStatus
-import com.freedom.observation.event.ObservationRecord
 import com.freedom.ui.UiHost
 import com.freedom.ui.ocr.INSTALL_REQUEST_CODE
 import com.freedom.ocr.OcrPluginInstallAction
 import java.io.File
-import java.io.FileInputStream
-import java.security.MessageDigest
+import com.freedom.runtimelog.RuntimeLog
 
 class MainActivity : Activity() {
-    private var observation: Observation? = null
-    private var choosingExportPath = false
-    private var exportDestination: Uri? = null
-    private var exportHandle: ObservationExportHandle? = null
-    private var saving = false
     private val privateReplyConfiguration by lazy { PrivateReplyConfiguration(applicationContext) }
     private val imagePool by lazy { ImagePoolMediaStore(applicationContext) }
 
@@ -44,26 +32,20 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        observation = (application as FreedomApplication).observationOwner
-        choosingExportPath = savedInstanceState?.getBoolean("choosing_export_path") == true
         awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true
         pendingOcrInstallApk = savedInstanceState?.getString("pending_ocr_install_apk")?.let(::File)
-        lifecycleEvent("created")
         configureEdgeToEdge()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         uiHost = UiHost(
             this,
-            onExport = ::exportObservation,
             isFloatingEnabled = { FloatingWindowService.isShowing(this) },
             onFloatingChanged = ::setFloatingEnabled,
-            onUiEvent = { event, success, detail ->
-                uiEvent(event, success, detail)
-            },
             onOcrImagePicker = ::launchOcrImagePicker,
             onOcrSystemInstall = ::requestOcrSystemInstall,
             onSystemBarsDark = ::setSystemBarIcons,
             onImageImport = ::launchPrivateImagePicker,
             onImageClear = ::clearPrivateImages,
+            onExport = ::launchLogExport,
         )
         setContentView(requireNotNull(uiHost))
         uiHost?.requestApplyInsets()
@@ -112,30 +94,25 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        lifecycleEvent("started")
         FloatingWindowService.stateChanged = { uiHost?.refreshFloatingState() }
     }
 
     override fun onResume() {
         super.onResume()
-        lifecycleEvent("resumed")
         (application as FreedomApplication).prepareOcrAtStartup(this)
         if (awaitingOverlayPermission) {
             awaitingOverlayPermission = false
             if (Settings.canDrawOverlays(this)) setFloatingEnabled(true)
-            else uiEvent("floating.permission", false, "Overlay permission not granted", cancelled = true)
         }
         uiHost?.onHostResumed()
     }
 
     override fun onPause() {
-        lifecycleEvent("paused");
         super.onPause()
     }
 
     override fun onStop() {
         FloatingWindowService.stateChanged = null
-        lifecycleEvent("stopped")
         super.onStop()
     }
 
@@ -151,17 +128,14 @@ class MainActivity : Activity() {
             awaitingOverlayPermission = true
             try {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                uiEvent("floating.permission", true, "Overlay permission settings launched")
             } catch (_: Exception) {
                 awaitingOverlayPermission = false
-                uiEvent("floating.permission", false, "Overlay permission settings unavailable")
                 Toast.makeText(this, "无法打开悬浮窗授权设置", Toast.LENGTH_SHORT).show()
             }
         } else {
             try {
                 startForegroundService(Intent(this, FloatingWindowService::class.java))
             } catch (_: Exception) {
-                uiEvent("floating.start", false, "Floating window service start rejected")
                 Toast.makeText(this, "无法启动悬浮窗", Toast.LENGTH_SHORT).show()
             }
         }
@@ -170,23 +144,12 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         destroyed = true
-        lifecycleEvent("destroyed")
         uiHost?.dispose()
         uiHost = null
-        // Activity recreation is not a process exit; the process owns the observation session.
-        exportHandle?.close()
-        exportHandle = null
-        exportDestination?.let { discardDocumentAsync(it) }
-        exportDestination = null
         super.onDestroy()
     }
 
-    private fun lifecycleEvent(name: String) {
-        observation?.submit(ObservationRecord.fromLifecycle(name))
-    }
-
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("choosing_export_path", choosingExportPath)
         outState.putBoolean("settings_open", uiHost?.isSettingsOpen == true)
         outState.putBoolean("personalization_open", uiHost?.isPersonalizationOpen == true)
         outState.putString("settings_destination", uiHost?.settingsDestination)
@@ -200,118 +163,6 @@ class MainActivity : Activity() {
         if (uiHost?.back() != true) super.onBackPressed()
     }
 
-    private fun uiEvent(
-        event: String,
-        success: Boolean,
-        detail: String,
-        cancelled: Boolean = false
-    ) {
-        observation?.submit(ObservationRecord.fromUi(event, success, detail, cancelled))
-    }
-
-    private fun exportObservation() {
-        if (choosingExportPath || exportHandle != null || exportDestination != null || saving) {
-            Toast.makeText(this, "导出正在进行，请稍后重试", Toast.LENGTH_SHORT).show()
-            return
-        }
-        choosingExportPath = true
-        try {
-            startActivityForResult(
-                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
-                    putExtra(Intent.EXTRA_TITLE, Observation.exportFileName(System.currentTimeMillis()))
-                },
-                EXPORT_REQUEST
-            )
-        } catch (_: Exception) {
-            choosingExportPath = false
-            Toast.makeText(this, "无法打开系统保存位置选择器", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun generateExport(uri: Uri) {
-        exportDestination = uri
-        val source = observation
-        if (source == null) {
-            exportDestination = null
-            failExport(uri, null, "Observation unavailable")
-            return
-        }
-        try {
-            exportHandle = source.export { result ->
-                android.os.Handler(android.os.Looper.getMainLooper()).post { onExportReady(result) }
-            }
-        } catch (_: Exception) {
-            exportDestination = null
-            failExport(uri, null, "Archive generation could not start")
-        }
-    }
-
-    private fun discardAsync(file: File?) {
-        if (file != null) Thread({ file.delete() }, "Freedom-Observation-Cleanup").apply {
-            isDaemon = true;
-            start()
-        }
-    }
-
-    private fun deleteIncompleteDestination(uri: Uri): Boolean {
-        val cleaned = runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
-        return cleaned
-    }
-
-    private fun discardDocumentAsync(uri: Uri) {
-        Thread({ deleteIncompleteDestination(uri) }, "Freedom-Observation-Cleanup").apply {
-            isDaemon = true;
-            start()
-        }
-    }
-
-    private fun onExportReady(result: ObservationExportResult) {
-        exportHandle = null
-        val uri = exportDestination.also { exportDestination = null }
-        if (destroyed || uri == null) {
-            discardAsync(result.file)
-            return
-        }
-        val archive = result.file
-        if (result.status == ObservationExportStatus.SUCCESS && archive != null) {
-            saveExport(result, archive, uri)
-        } else {
-            failExport(
-                uri, archive,
-                "Archive generation result: ${result.status.name}",
-                cancelled = result.status == ObservationExportStatus.CANCELLED
-            )
-        }
-    }
-
-    private fun failExport(
-        uri: Uri,
-        archive: File?,
-        detail: String,
-        cancelled: Boolean = false
-    ) {
-        saving = true
-        Thread({
-            archive?.delete()
-            val cleaned = deleteIncompleteDestination(uri)
-            runOnUiThread {
-                saving = false
-                if (!destroyed) Toast
-                    .makeText(
-                        this,
-                        if (cleaned) "导出未完成，原始观测数据已保留"
-                        else "导出未完成，可能留有空文件；原始观测数据已保留",
-                        Toast.LENGTH_LONG
-                    ).show()
-            }
-        }, "Freedom-Observation-Cleanup").apply {
-            isDaemon = true;
-            start()
-        }
-    }
-
     private fun requestOcrSystemInstall(
         file: File,
         launch: () -> OcrPluginInstallAction,
@@ -322,13 +173,31 @@ class MainActivity : Activity() {
         return action
     }
 
-    @Deprecated("Activity result is used for the existing SAF host integration")
+    @Deprecated("Activity result is used for image import and OCR host integration")
     override fun onActivityResult(
         requestCode: Int,
         resultCode: Int,
         data: android.content.Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == LOG_EXPORT_REQUEST) {
+            val destination = if (resultCode == RESULT_OK) data?.data else null
+            if (destination != null) {
+                RuntimeLog.export(applicationContext, destination) { result ->
+                    runOnUiThread {
+                        if (!destroyed) {
+                            val message = when {
+                                result.saved && result.cleared -> "日志已导出并清理"
+                                result.saved -> "日志已导出，但清理未完成"
+                                else -> "日志导出失败，原始记录已保留"
+                            }
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            return
+        }
         if (requestCode == PRIVATE_IMAGE_REQUEST) {
             if (resultCode == RESULT_OK && data != null) {
                 val uris = data.clipData?.let { clip ->
@@ -342,53 +211,25 @@ class MainActivity : Activity() {
             uiHost?.onOcrImageSelected(if (resultCode == RESULT_OK) data?.data else null)
             return
         }
-        if (requestCode != EXPORT_REQUEST) {
-            if (requestCode == INSTALL_REQUEST_CODE) {
-                pendingOcrInstallApk?.delete()
-                pendingOcrInstallApk = null
-            }
-            uiHost?.onOcrSystemPackageResult(requestCode, resultCode, data)
-            return
+        if (requestCode == INSTALL_REQUEST_CODE) {
+            pendingOcrInstallApk?.delete()
+            pendingOcrInstallApk = null
         }
-        if (!choosingExportPath) return
-        choosingExportPath = false
-        val uri = data?.data
-        if (resultCode != RESULT_OK || uri == null) {
-            Toast.makeText(this, "导出已取消，原始观测数据已保留", Toast.LENGTH_SHORT).show()
-            return
-        }
-        generateExport(uri)
+        uiHost?.onOcrSystemPackageResult(requestCode, resultCode, data)
     }
 
-    private fun saveExport(
-        result: ObservationExportResult,
-        archive: File,
-        uri: Uri
-    ) {
-        saving = true
-        Thread({
-            val succeeded = copyAndVerifyExport(archive, uri)
-            val purged = succeeded && result.confirmSaved()
-            // ACTION_CREATE_DOCUMENT creates a new user-selected document; remove incomplete output if possible.
-            val cleaned = succeeded || deleteIncompleteDestination(uri)
-            val temporaryRemoved = archive.delete() || !archive.exists()
-            runOnUiThread {
-                saving = false
-                if (!destroyed) Toast
-                    .makeText(
-                        this,
-                        when {
-                            succeeded && purged && temporaryRemoved -> "观测 ZIP 已保存并校验，已导出数据已清理"
-                            succeeded -> "观测 ZIP 已保存并校验，部分原始数据仍保留"
-                            cleaned -> "保存或回读校验失败，已清理不完整文件，原始观测数据已保留"
-                            else -> "保存或回读校验失败，可能留有不完整文件；原始观测数据已保留"
-                        },
-                        Toast.LENGTH_LONG
-                    ).show()
-            }
-        }, "Freedom-Observation-SAF").apply {
-            isDaemon = true;
-            start()
+    private fun launchLogExport() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE, "freedom-runtime-log_" +
+                    java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT)
+                        .format(java.util.Date()) + ".zip")
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }, LOG_EXPORT_REQUEST)
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法打开日志保存入口", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -459,66 +300,10 @@ class MainActivity : Activity() {
             false
         }
 
-    private fun copyAndVerifyExport(
-        file: File,
-        uri: Uri
-    ): Boolean =
-        try {
-            val directory = File(filesDir, "observation/export").canonicalFile
-            require(file.canonicalFile.parentFile == directory && EXPORT_NAME.matches(file.name) && file.isFile)
-            val expectedSize = file.length()
-            require(expectedSize in 1..(64L * 1024 * 1024))
-            val expected = digest(file)
-            contentResolver.openOutputStream(uri, "w")!!.use { output ->
-                FileInputStream(file).use { input ->
-                    val buffer = ByteArray(8192)
-                    var copied = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        copied += read
-                        require(copied <= expectedSize)
-                        output.write(buffer, 0, read)
-                    }
-                    output.flush()
-                    require(copied == expectedSize)
-                }
-            }
-            val actual = MessageDigest.getInstance("SHA-256")
-            var readBack = 0L
-            contentResolver.openInputStream(uri)!!.use { input ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    readBack += read
-                    require(readBack <= expectedSize)
-                    actual.update(buffer, 0, read)
-                }
-            }
-            readBack == expectedSize && actual.digest().contentEquals(expected)
-        } catch (_: Exception) {
-            false
-        }
-
-    private fun digest(file: File): ByteArray {
-        val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return digest.digest()
-    }
-
     companion object {
-        private const val EXPORT_REQUEST = 7301
+        private const val LOG_EXPORT_REQUEST = 7304
         private const val OCR_IMAGE_REQUEST = 7302
         private const val PRIVATE_IMAGE_REQUEST = 7303
         private val imagePoolBusy = java.util.concurrent.atomic.AtomicBoolean(false)
-        private val EXPORT_NAME = Regex("export-[a-f0-9-]{36}-[a-f0-9-]{36}\\.zip")
     }
 }

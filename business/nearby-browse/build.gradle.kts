@@ -19,7 +19,8 @@ android {
 }
 
 dependencies {
-    implementation(project(":observation"))
+    implementation(project(":runtime-log"))
+
     implementation(project(":transactions"))
     implementation(project(":gesture"))
     testImplementation("junit:junit:4.13.2")

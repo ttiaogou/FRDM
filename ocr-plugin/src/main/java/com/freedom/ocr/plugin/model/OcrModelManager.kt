@@ -1,8 +1,6 @@
 package com.freedom.ocr.plugin.model
 
 import android.content.Context
-import android.os.SystemClock
-import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -27,66 +25,45 @@ internal class OcrModelManager(
 
     @Synchronized
     fun ensureInstalled(): ModelFiles {
-        val startedAt = SystemClock.elapsedRealtime()
-        logModel("MODEL_PREPARE_START", "modelId=$MODEL_ID")
-        try {
-            validated?.let {
-                logModel("MODEL_VALIDATION_CACHE_HIT", "modelId=$MODEL_ID;version=${it.version}")
-                return it
+        validated?.let { return it }
+        // Never consult the retired on-disk remote catalog or selected-model preferences.
+        val catalog = appContext.assets
+            .open("ocr-model-catalog.json")
+            .bufferedReader()
+            .use { JSONObject(it.readText()) }
+        require(catalog.getInt("schemaVersion") == 1) { "不支持的内置 OCR 模型清单格式" }
+        val models = catalog.getJSONArray("models")
+        require(models.length() == 1) { "OCR 插件必须内置且仅内置一个模型" }
+        val model = models.getJSONObject(0)
+        require(
+            model.getString("modelId") == MODEL_ID &&
+                model.getString("engineId") == "paddle-onnx" &&
+                model.getInt("engineApiVersion") == 1
+        ) {
+            "内置 OCR 模型与当前引擎不兼容"
+        }
+        val version = model.getString("version")
+        require(version.isNotBlank() && version.length <= 80) { "OCR 模型版本号不合法" }
+        val sizes = model.getJSONArray("minimumSizes")
+        require(sizes.length() == 3) { "OCR 模型文件大小配置必须包含三项" }
+        val hashes = model.getJSONObject("sha256")
+        val specs = listOf("det/inference.onnx", "rec/inference.onnx", "rec/inference.yml")
+            .mapIndexed { index, path ->
+                BundledModelFile(path, sizes.getLong(index), hashes.getString(listOf("det", "rec", "recConfig")[index]))
             }
-            // Never consult the retired on-disk remote catalog or selected-model preferences.
-            val catalog = appContext.assets
-                .open("ocr-model-catalog.json")
-                .bufferedReader()
-                .use { JSONObject(it.readText()) }
-            require(catalog.getInt("schemaVersion") == 1) { "不支持的内置 OCR 模型清单格式" }
-            val models = catalog.getJSONArray("models")
-            require(models.length() == 1) { "OCR 插件必须内置且仅内置一个模型" }
-            val model = models.getJSONObject(0)
-            require(
-                model.getString("modelId") == MODEL_ID &&
-                    model.getString("engineId") == "paddle-onnx" &&
-                    model.getInt("engineApiVersion") == 1
-            ) {
-                "内置 OCR 模型与当前引擎不兼容"
-            }
-            val version = model.getString("version")
-            require(version.isNotBlank() && version.length <= 80) { "OCR 模型版本号不合法" }
-            val sizes = model.getJSONArray("minimumSizes")
-            require(sizes.length() == 3) { "OCR 模型文件大小配置必须包含三项" }
-            val hashes = model.getJSONObject("sha256")
-            val specs = listOf("det/inference.onnx", "rec/inference.onnx", "rec/inference.yml")
-                .mapIndexed { index, path ->
-                    BundledModelFile(path, sizes.getLong(index), hashes.getString(listOf("det", "rec", "recConfig")[index]))
-                }
-            logModel("MODEL_VALIDATE_START", "modelId=$MODEL_ID;version=$version")
-            val prepared = prepareBundledModel(modelDirectory, specs) { path ->
-                appContext.assets.open("models/$MODEL_ID/$path")
-            }
-            if (prepared) logModel("MODEL_INSTALL_SUCCESS", "source=apk_assets;modelId=$MODEL_ID;version=$version")
-            logModel("MODEL_VALIDATE_END", "modelId=$MODEL_ID;valid=true;extracted=$prepared")
-            return ModelFiles(
-                MODEL_ID, version,
-                File(modelDirectory, specs[0].path), File(modelDirectory, specs[1].path),
-                File(modelDirectory, specs[2].path)
-            ).also {
-                validated = it
-                logModel("MODEL_PREPARE_SUCCESS", "modelId=$MODEL_ID;version=$version;durationMs=${SystemClock.elapsedRealtime() - startedAt}")
-            }
-        } catch (failure: Throwable) {
-            Log
-                .e(LOG_TAG, "OCR_MODEL_STAGE stage=MODEL_PREPARE_FAILED;modelId=$MODEL_ID;durationMs=${SystemClock.elapsedRealtime() - startedAt};type=${failure.javaClass.simpleName};message=${failure.message}", failure)
-            throw failure
+        prepareBundledModel(modelDirectory, specs) { path ->
+            appContext.assets.open("models/$MODEL_ID/$path")
+        }
+        return ModelFiles(
+            MODEL_ID, version,
+            File(modelDirectory, specs[0].path), File(modelDirectory, specs[1].path),
+            File(modelDirectory, specs[2].path)
+        ).also {
+            validated = it
         }
     }
 
-    private fun logModel(
-        stage: String,
-        details: String
-    ) = Log.i(LOG_TAG, "OCR_MODEL_STAGE stage=$stage;pid=${android.os.Process.myPid()};thread=${Thread.currentThread().name};$details")
-
     companion object {
-        private const val LOG_TAG = "FreedomOcrModel"
         const val MODEL_ID = "ppocrv6_small"
     }
 }

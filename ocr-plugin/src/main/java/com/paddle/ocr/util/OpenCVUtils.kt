@@ -2,7 +2,6 @@ package com.paddle.ocr.util
 
 import android.content.Context
 import android.os.Build
-import android.util.Log
 import org.opencv.android.OpenCVLoader
 import java.io.File
 
@@ -30,32 +29,11 @@ object OpenCVUtils {
             ?.joinToString(",") { it.name }
             .orEmpty()
 
-        Log.i(
-            LOG_TAG,
-            "OPENCV_LOAD_START;abi=${Build.SUPPORTED_ABIS.joinToString(",")};" +
-                "primaryAbi=${Build.CPU_ABI};nativeLibraryDir=$nativeLibraryDir;" +
-                "nativeDirExists=${nativeDirectory.isDirectory};" +
-                "packagedOpenCvLibraries=$packagedOpenCvLibraries;" +
-                "sourceDir=${appContext.applicationInfo.sourceDir}",
-        )
-
         try {
             val loaded = OpenCVLoader.initLocal()
             check(loaded) { "OpenCVLoader.initLocal() returned false" }
             initialized = true
-            Log.i(
-                LOG_TAG,
-                "OPENCV_LOAD_SUCCESS;loader=OpenCVLoader.initLocal;abi=${Build.SUPPORTED_ABIS.joinToString(",")}",
-            )
         } catch (failure: Throwable) {
-            Log.e(
-                LOG_TAG,
-                "OPENCV_LOAD_FAILED;loader=OpenCVLoader.initLocal;abi=${Build.SUPPORTED_ABIS.joinToString(",")};" +
-                    "nativeLibraryDir=$nativeLibraryDir;" +
-                    "packagedOpenCvLibraries=$packagedOpenCvLibraries;" +
-                    "type=${failure.javaClass.name};message=${failure.message}",
-                failure,
-            )
             throw IllegalStateException(
                 "OpenCVLoader.initLocal() 初始化失败（ABI=${Build.SUPPORTED_ABIS.joinToString(",")}；" +
                     "nativeLibraryDir=$nativeLibraryDir；" +
@@ -64,6 +42,4 @@ object OpenCVUtils {
             )
         }
     }
-
-    private const val LOG_TAG = "OpenCVUtils"
 }

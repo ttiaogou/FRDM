@@ -1,7 +1,7 @@
 package com.freedom.business.privatemessages
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
+import com.freedom.runtimelog.RuntimeLog
+
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -15,8 +15,8 @@ internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
+
+
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) : PrivateFollowUpTransaction {
@@ -88,18 +88,9 @@ internal class InterceptionTransaction(
     }
 
     private fun reportTerminal(result: PrivateFollowUpResult) {
-        observation?.let { archive -> runCatching {
-            val fault = result.status != PrivateFollowUpResult.Status.CANCELLED &&
-                (result.status != PrivateFollowUpResult.Status.COMPLETED || !result.returnedToParent)
-            archive.submit(ObservationRecord.fromTransaction("transactions.interception",
-                observationOrigin, actionOrigin, result.reason, fault,
-                result = when (result.status) {
-                    PrivateFollowUpResult.Status.COMPLETED -> if (result.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
-                    PrivateFollowUpResult.Status.FAILED -> ObservationResult.FAILURE
-                    PrivateFollowUpResult.Status.UNKNOWN -> ObservationResult.UNKNOWN
-                    PrivateFollowUpResult.Status.CANCELLED -> ObservationResult.CANCELLED
-                }), occurredAtNanos = System.nanoTime())
-        } }
+        val fact = "status=${result.status}; returned=${result.returnedToParent}; reason=${result.reason}"
+        if (result.status == PrivateFollowUpResult.Status.CANCELLED || (result.status == PrivateFollowUpResult.Status.COMPLETED && result.returnedToParent)) RuntimeLog.normal("拦截", "事务结果", fact)
+        else RuntimeLog.fault("拦截", "事务结果", fact, service)
     }
 
     private fun finishUnavailable(reason: String): PrivateFollowUpResult {
@@ -114,6 +105,7 @@ internal class InterceptionTransaction(
             val chat = readRoot(parentMatches) ?: return finishUnavailable("INTERCEPTION_CHAT_UNCONFIRMED")
             if (InterceptionPage.avatar(chat) == null)
                 return handBack(chat, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
+            RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
             var settings = move(chat, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
                 { InterceptionPage.settings(it) != null })
                 ?: return finishUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
@@ -131,6 +123,7 @@ internal class InterceptionTransaction(
                 }
                 if (InterceptionPage.checked(control) != true)
                     return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
+                RuntimeLog.normal("拦截", "开关结果", "已开启")
                 settings = move(control, InterceptionPage::dismiss,
                     { parentMatches(it) || InterceptionPage.settings(it) != null })
                     ?: return finishUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")

@@ -1,7 +1,7 @@
 package com.freedom.business.nearbybrowse
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.ObservationRecord
+import com.freedom.runtimelog.RuntimeLog
+
 
 import com.freedom.gesture.api.*
 import com.freedom.gesture.api.ActionStep
@@ -24,24 +24,20 @@ import kotlin.random.Random
 class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
+    private val createProfile: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val observation: Observation?,
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) {
-    private var roundIdentity: String? = null
+    private var roundActive = false
 
     private fun current(page: AccessibilityNodeInfo) =
         nativeActive(page)
 
     private fun report(reason: String, nature: String = "NORMAL") {
-        val round = roundIdentity
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("nearby-browse", round,
-                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
+        if (nature == "FAULT") RuntimeLog.fault("附近", "业务结果", reason, service)
+        else RuntimeLog.normal("附近", "业务结果", reason)
     }
 
     private var deadline = 0L
@@ -52,8 +48,8 @@ class NearbyBrowseBusiness(
         if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (roundIdentity != null) report(reason, nature)
-        roundIdentity = null
+        if (roundActive) report(reason, nature)
+        roundActive = false
         preferProfile = false
         closeAttempted = false
     }
@@ -74,14 +70,14 @@ class NearbyBrowseBusiness(
                 val root = service.rootInActiveWindow ?: return
                 owned = root
                 if (root.packageName?.toString() != "com.immomo.momo" ||
-                    roundIdentity != null && departureConfirmed(root)) {
-                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+                    roundActive && departureConfirmed(root)) {
+                    if (roundActive) stopRound("ROUND_DEFERRED")
                     return
                 }
                 if (!nativeActive(root)) return
-                if (roundIdentity == null) {
+                if (!roundActive) {
                     if (admissionRejection(root) != null) return
-                    roundIdentity = UUID.randomUUID().toString()
+                    roundActive = true
                     report("ROUND_STARTED")
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
                 }
@@ -125,6 +121,7 @@ class NearbyBrowseBusiness(
                 val coordinates = gesture.coordinates() ?: return false
                 val actionId = UUID.randomUUID().toString()
                 val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
+                RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
                 closeAttempted = true
                 val checkpoint = ActionStep()
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
@@ -144,12 +141,14 @@ class NearbyBrowseBusiness(
                 scope.read(ad)?.targets()?.randomOrNull(random)
             else null
             if (target != null) {
-                val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
+                RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
+                val child = createProfile(NearbyPage::matches) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
                 val returned = child.enterProfile() && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
                 preferProfile = false
                 if (!returned) {
+                    RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false", service)
                     stopRound("ROUND_DEFERRED")
                     return false
                 }
@@ -158,6 +157,7 @@ class NearbyBrowseBusiness(
 
             if (region == null) return false
             val coordinates = gesture.coordinates() ?: return false
+            RuntimeLog.normal("附近", "列表滑动目标", "滑动区域已识别")
             val id = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
             val request = GestureIntentRequest(
@@ -182,6 +182,7 @@ class NearbyBrowseBusiness(
         val current = supplied?.takeIf { current(it) }
         val page = current ?: return
         val target = NearbyPage.dynamicControl(page) ?: return
+        RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
         val coordinate = gesture.coordinates() ?: return
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
         val actionId = UUID.randomUUID().toString()

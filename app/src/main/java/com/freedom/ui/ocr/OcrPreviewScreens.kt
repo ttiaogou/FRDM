@@ -38,7 +38,6 @@ import com.freedom.ui.theme.color
 import com.freedom.ui.theme.roundedBackground
 import java.io.Closeable
 import java.io.IOException
-import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -481,7 +480,6 @@ class OcrPreviewScreens(
     private fun startRecognition(bitmap: Bitmap, token: Long) {
         if (disposed || operationBusy || !isTestCurrent(token)) return
         selectedBitmap = null
-        val correlation = newOcrUiCorrelation()
         val cancellation = OcrRequestCancellation()
         val pendingBitmap = AtomicReference<Bitmap?>(bitmap)
         recognitionCancellation = cancellation
@@ -498,7 +496,6 @@ class OcrPreviewScreens(
                     manager.recognize(
                         ownedBitmap,
                         OcrOptions(),
-                        correlationId = correlation,
                         cancellation = cancellation,
                     )
                 )
@@ -848,7 +845,6 @@ internal fun ocrConnectionStatusText(status: OcrConnectionStatus): String = when
     OcrConnectionStatus.UNAVAILABLE -> "OCR 当前不可用"
 }
 
-private fun newOcrUiCorrelation(): String = "ocr-ui-${UUID.randomUUID()}"
 
 private const val MAIN_PLUGIN_PACKAGE = "com.freedom.ocr.plugin"
 internal const val INSTALL_REQUEST_CODE = 7303

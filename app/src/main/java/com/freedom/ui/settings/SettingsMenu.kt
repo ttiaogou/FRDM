@@ -48,7 +48,6 @@ class SettingsMenu(
     context: Context,
     floatingEnabled: Boolean,
     panelWidth: Int,
-    private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onHomeOffset: (Float, Float) -> Unit,
     private val onClosed: (SettingsMenu) -> Unit,
     private val onFloatingChanged: (Boolean) -> Unit,
@@ -391,7 +390,6 @@ class SettingsMenu(
         }
         accessibilityToggle.isChecked = authorization == true
         accessibilityToggle.contentDescription = "无障碍服务：$state，打开系统设置"
-        onUiEvent("settings.accessibility.status", authorization != null, "Accessibility state $state")
     }
 
     private fun header(context: Context, destination: MenuDestination? = null): View =
@@ -487,7 +485,6 @@ class SettingsMenu(
                 try {
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 } catch (_: android.content.ActivityNotFoundException) {
-                    onUiEvent("settings.accessibility.open", false, "System accessibility settings unavailable")
                     Toast.makeText(context, "无法打开系统无障碍设置", Toast.LENGTH_SHORT).show()
                 }
             }

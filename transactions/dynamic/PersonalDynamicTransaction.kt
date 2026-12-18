@@ -1,7 +1,7 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
+import com.freedom.runtimelog.RuntimeLog
+
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -28,7 +28,6 @@ import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
 import com.freedom.transactions.profile.profileShell
 import com.freedom.transactions.profile.profileTabSelection
-import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -129,12 +128,11 @@ internal class PersonalDynamicTransaction(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
+
+
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) {
-    private val id = "personal-dynamic-" + UUID.randomUUID()
     private val time = ListActiveTime()
     private var plan: ListReadingPlan? = null
     private var index = 0
@@ -178,10 +176,8 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun report(reason: String, nature: String) {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
+        if (nature == "FAULT") RuntimeLog.fault("个人动态", "事务结果", reason, service)
+        else RuntimeLog.normal("个人动态", "事务结果", reason)
     }
 
     private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? =
@@ -232,10 +228,7 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun cancel(): ProfileVisitTransaction.VisitResult {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
-        } }
+        RuntimeLog.normal("个人动态", "事务结果", "INTERRUPTED")
         return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "INTERRUPTED")
     }
 
@@ -253,6 +246,7 @@ internal class PersonalDynamicTransaction(
                 }
                 return null
             }
+            RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
             val boundary = currentChange()
             val step = ActionStep()
             val status = try {
@@ -269,6 +263,7 @@ internal class PersonalDynamicTransaction(
             }
             val arrived = awaitPage(boundary, ::sourceMatches)
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
+            RuntimeLog.normal("个人动态", "阅读计划", "计划已建立; count=$count")
             confirmedEntry = arrived
         }
         // A confirmed child return can supply the same current parent evidence.
@@ -283,13 +278,7 @@ internal class PersonalDynamicTransaction(
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
                     if (!interrupted()) {
-                        observation?.let { archive -> runCatching {
-                            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                                "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
-                                .copy(attributes = mapOf("visit_status" to "FAILED",
-                                    "visit_reason" to "PERSONAL_DYNAMIC_UNEXPECTED_PARENT")),
-                                occurredAtNanos = System.nanoTime())
-                        } }
+                        RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_CONFIRMED")
                         done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
                             "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
                     }
@@ -322,10 +311,12 @@ internal class PersonalDynamicTransaction(
             if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
                 // Any current safe content region is eligible for this random reading slot.
                 // Missing geometry is temporary unavailability, never a changed fixed target.
+                RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
                 val returned = detail.execute() ?: return null
                 if (!returned.returnedToParent) {
+                    if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("个人动态", "详情结果", "childReturnResult=false; reason=${returned.reason}", service)
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
@@ -382,13 +373,7 @@ internal class PersonalDynamicTransaction(
         val reason = failureReason
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
         if (nativeActive(page) && !interrupted()) {
-            observation?.let { archive -> runCatching {
-                archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                    "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
-                    .copy(attributes = mapOf("visit_status" to status.name) +
-                        (reason?.let { mapOf("visit_reason" to it) } ?: emptyMap())),
-                    occurredAtNanos = System.nanoTime())
-            } }
+            RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_CONFIRMED")
             return ProfileVisitTransaction.VisitResult(status, true, reason)
         }
         return null

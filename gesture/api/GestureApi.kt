@@ -9,38 +9,11 @@ enum class GestureStatus { COMPLETED, NOT_DISPATCHED, CANCELLED, FAILED, UNKNOWN
 data class GestureResult(
     val id: String,
     val status: GestureStatus,
-    val reason: String = "",
-    /** Declared by the physical execution owner, not inferred from a status. */
-    val faultConfirmed: Boolean = false,
-    /** Endpoints of the generated command in physical pixels, not sampled touch coordinates. */
-    val generatedStart: Pair<Float, Float>? = null,
-    val generatedEnd: Pair<Float, Float>? = null
-)
-
-/** Immutable timing facts from the physical adapter; null status means accepted dispatch.
- * Generated endpoints describe the planned command, not measured touch input. */
-data class GestureSegmentFact(
-    val index: Int,
-    val elapsedMs: Long,
-    val segmentDurationMs: Long,
-    val plannedDurationMs: Long,
-    val status: GestureStatus?,
-    val generatedStart: Pair<Float, Float>? = null,
-    val generatedEnd: Pair<Float, Float>? = null,
-    /** Non-null only for stationary retained-pointer release, never a spatial segment.
-     * index then identifies the preceding retained segment; duration is the planned release duration. */
-    val pointerReleaseReason: String? = null
+    val reason: String = ""
 )
 
 fun interface GestureListener {
     fun onResult(result: GestureResult)
-
-    /** The execution owner has armed its existing platform receipt timeout. */
-    fun onReceiptWaitStarted(id: String, limitMs: Long) = Unit
-
-    /** Optional actual consumer of read-only physical timing and release evidence.
-     * No consumer means no segment-only work. Never a command receipt or permission. */
-    val onSegmentFact: ((String, GestureSegmentFact) -> Unit)? get() = null
 
     /** The physical slot actually drained, including a late terminal receipt or host disposal. */
     fun onDrained(id: String) = Unit

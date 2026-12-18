@@ -9,6 +9,8 @@ on:
       - audit/host-native-retirement-integration-20261217
       - audit/host-native-direct-h00-h05-20261217
       - audit/observation-original-record-integrity-20261217
+      - audit/observation-core-rewrite-20261217
+      - feature/runtime-log-core-20261218
   workflow_dispatch:
 
 permissions:
@@ -19,7 +21,9 @@ jobs:
     if: github.ref == 'refs/heads/audit/runtime-direct-decoupling-20261214' ||
       github.ref == 'refs/heads/audit/host-native-retirement-20261216' || github.ref == 'refs/heads/audit/host-native-retirement-integration-20261217' ||
       github.ref == 'refs/heads/audit/host-native-direct-h00-h05-20261217' ||
-      github.ref == 'refs/heads/audit/observation-original-record-integrity-20261217'
+      github.ref == 'refs/heads/audit/observation-original-record-integrity-20261217' ||
+      github.ref == 'refs/heads/audit/observation-core-rewrite-20261217' ||
+      github.ref == 'refs/heads/feature/runtime-log-core-20261218'
     runs-on: ubuntu-latest
     outputs:
       build_targets: ${{ steps.signing-mode.outputs.targets }}
@@ -102,7 +106,7 @@ jobs:
           fi
           tasks=()
           if [[ "$BUILD_TARGET" != ocr ]]; then
-            tasks+=( :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :received-greetings:assembleDebug :nearby-browse:assembleDebug :app:assembleDebug )
+            tasks+=( :accessibility:assembleDebug :gesture:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :received-greetings:assembleDebug :nearby-browse:assembleDebug :app:assembleDebug )
           fi
           if [[ "$BUILD_TARGET" != app ]]; then
             tasks+=( :ocr-plugin:assembleDebug )

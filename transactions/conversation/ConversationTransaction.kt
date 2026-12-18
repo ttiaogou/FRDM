@@ -1,7 +1,7 @@
 package com.freedom.transactions.conversation
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
+import com.freedom.runtimelog.RuntimeLog
+
 
 import android.os.Looper
 import android.accessibilityservice.AccessibilityService
@@ -16,7 +16,6 @@ import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import java.text.Normalizer
-import java.util.UUID
 
 /** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
  * recognition. The fresh locator supplies the selected row, its owned avatar and entry region
@@ -170,23 +169,22 @@ fun createConversationTransaction(
     gestureTool: GestureApi,
     selected: ConversationEntry,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
-    observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null,
+
+
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean
-): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, createDetail, observation, observationOrigin, currentChange, awaitChange)
+): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, createDetail, currentChange, awaitChange)
 
 internal class ConversationTransactionImpl(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val selected: ConversationEntry,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
+
+
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) : ConversationTransaction {
-    private val id = "conversation-" + UUID.randomUUID()
 
 
     private fun interrupted() = Thread.currentThread().isInterrupted
@@ -207,10 +205,8 @@ internal class ConversationTransactionImpl(
     }
 
     private fun report(reason: String, nature: String) {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
-                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
+        if (nature == "FAULT") RuntimeLog.fault("会话", "事务结果", reason, service)
+        else RuntimeLog.normal("会话", "事务结果", reason)
     }
 
     private var contactId: String? = selected.matchedContactId
@@ -239,13 +235,13 @@ internal class ConversationTransactionImpl(
         var bindingFailed = false
         val profile = ProfileTransaction(
             service, gestureTool, source, avatar, selected.expectedContactId,
-            createDetail, observation = observation,
-            observationOrigin = observationOrigin,
+            createDetail,
+
             currentChange = currentChange, awaitChange = awaitChange,
             onCapturedIdentity = { captured ->
                 contactId = captured
-                try { selected.onCapturedIdentity(captured) }
-                catch (_: RuntimeException) { bindingFailed = true }
+                try { selected.onCapturedIdentity(captured); RuntimeLog.normal("会话", "身份绑定", "contactId=$captured") }
+                catch (_: RuntimeException) { bindingFailed = true; RuntimeLog.fault("会话", "身份绑定", "IDENTITY_BINDING_UNCONFIRMED", service) }
             }
         )
         val entered = profile.enterProfile()
@@ -258,7 +254,6 @@ internal class ConversationTransactionImpl(
             return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_RETURN_UNCONFIRMED", finished = true)
         }
         if (bindingFailed) {
-            report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
         }
         if (contactId == null) {
@@ -269,10 +264,7 @@ internal class ConversationTransactionImpl(
     }
 
     override fun cancel(reason: String): ConversationResult {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
-                reason, false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
-        } }
+        RuntimeLog.normal("会话", "事务结果", reason)
         return ConversationResult(ConversationOutcome.CANCELLED, reason, finished = true, returnReason = reason)
     }
 
@@ -292,6 +284,7 @@ internal class ConversationTransactionImpl(
             val page = readRoot(selected.sourceMatches) ?: return null to failure("SOURCE_NOT_CONFIRMED")
             val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
                 ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
+            RuntimeLog.normal("会话", "入口目标", "会话入口已识别")
             val boundary = currentChange()
             val entry = ActionStep()
             val status = try {
@@ -327,6 +320,7 @@ internal class ConversationTransactionImpl(
                 override fun prove(page: AccessibilityNodeInfo) =
                     current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
             }
+            RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
             return target to null
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -380,6 +374,7 @@ internal class ConversationTransactionImpl(
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
         }
+        RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
         val boundary = currentChange()
         val back = ActionStep()
         val status = try {

@@ -1,7 +1,7 @@
 package com.freedom.business.dynamicbrowsing
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.ObservationRecord
+import com.freedom.runtimelog.RuntimeLog
+
 
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
@@ -41,20 +41,16 @@ class DynamicBrowsingBusiness(
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val observation: Observation?,
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean,
-    private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate, currentChange = currentChange, awaitChange = awaitChange) }
+    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
+        { source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate, currentChange = currentChange, awaitChange = awaitChange) }
 ) {
-    private var roundIdentity: String? = null
+
 
     private fun report(reason: String, nature: String = "NORMAL") {
-        val round = roundIdentity
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", round,
-                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
+        if (nature == "FAULT") RuntimeLog.fault("动态", "业务结果", reason, service)
+        else RuntimeLog.normal("动态", "业务结果", reason)
     }
 
     private var plan: ListReadingPlan? = null
@@ -66,7 +62,7 @@ class DynamicBrowsingBusiness(
 
     private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (plan != null) report(reason, nature)
-        roundIdentity = null
+
         plan = null
     }
 
@@ -77,7 +73,7 @@ class DynamicBrowsingBusiness(
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
-                roundIdentity = UUID.randomUUID().toString()
+
                 report("ROUND_STARTED")
             }
             val current = checkNotNull(plan)
@@ -102,6 +98,7 @@ class DynamicBrowsingBusiness(
                 if (feed.loading) return ListStep.Waiting
                 if (feed.cards.isNotEmpty()) {
                     val card = feed.cards.random(random)
+                    RuntimeLog.normal("动态首页", "详情目标", "卡片已选中")
                     return ListStep.Selected(card, feed.shape)
                 }
                 region = feed.scrollRegion?.takeIf { remaining >= LIST_SWIPE_MS }
@@ -110,6 +107,7 @@ class DynamicBrowsingBusiness(
             }
             val target = region ?: return ListStep.Waiting
             val coordinates = gesture.coordinates() ?: return ListStep.Waiting
+            RuntimeLog.normal("动态首页", "列表滑动目标", "滑动区域已识别")
             val actionId = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
             val request = GestureIntentRequest(
@@ -159,6 +157,7 @@ class DynamicBrowsingBusiness(
                 finishTask("ROUND_DEFERRED")
                 return
             }
+            RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
             val status = gesture.tap(service, page, target, step) { fresh ->
                 if (DynamicFeed.matches(fresh)) DynamicFeed.nearbyControl(fresh) else null
             }
@@ -226,14 +225,16 @@ class DynamicBrowsingBusiness(
                         continue
                     }
                     is ListStep.Selected -> {
-                        val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
+                        val child = createDetail(DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
                         val result = child.execute() ?: run {
+                            RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
                             finishTask("ROUND_DEFERRED")
                             return
                         }
                         if (!result.returnedToParent) {
+                            if (result.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交还首页; reason=${result.reason}", service)
                             finishTask("ROUND_DEFERRED")
                             return
                         }

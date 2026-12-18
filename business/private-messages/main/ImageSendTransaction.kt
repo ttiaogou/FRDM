@@ -1,7 +1,7 @@
 package com.freedom.business.privatemessages
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
+import com.freedom.runtimelog.RuntimeLog
+
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -41,8 +41,8 @@ internal class ImageSendTransaction(
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
+
+
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) : PrivateFollowUpTransaction {
@@ -165,18 +165,9 @@ internal class ImageSendTransaction(
     }
 
     private fun reportTerminal(result: PrivateFollowUpResult) {
-        observation?.let { archive -> runCatching {
-            val fault = result.status != PrivateFollowUpResult.Status.CANCELLED &&
-                (result.status != PrivateFollowUpResult.Status.COMPLETED || !result.returnedToParent)
-            archive.submit(ObservationRecord.fromTransaction("transactions.image",
-                observationOrigin, "image-send-$id", result.reason, fault,
-                result = when (result.status) {
-                    PrivateFollowUpResult.Status.COMPLETED -> if (result.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
-                    PrivateFollowUpResult.Status.FAILED -> ObservationResult.FAILURE
-                    PrivateFollowUpResult.Status.UNKNOWN -> ObservationResult.UNKNOWN
-                    PrivateFollowUpResult.Status.CANCELLED -> ObservationResult.CANCELLED
-                }), occurredAtNanos = System.nanoTime())
-        } }
+        val fact = "status=${result.status}; returned=${result.returnedToParent}; reason=${result.reason}"
+        if (result.status == PrivateFollowUpResult.Status.CANCELLED || (result.status == PrivateFollowUpResult.Status.COMPLETED && result.returnedToParent)) RuntimeLog.normal("图片", "事务结果", fact)
+        else RuntimeLog.fault("图片", "事务结果", fact, service)
     }
 
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
@@ -322,6 +313,7 @@ internal class ImageSendTransaction(
                 val action = ActionStep()
                 sendAttempt = action
                 val sendBoundary = currentChange()
+                RuntimeLog.normal("图片", "发送目标", "发送控件已识别")
                 val sendStatus = gestureTool.tap(service, page, target, action, locate)
                 if (sendStatus == GestureStatus.NOT_DISPATCHED) {
                     if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
@@ -347,7 +339,10 @@ internal class ImageSendTransaction(
                 val page = readRoot(::original) ?: return finishUnavailable("IMAGE_RETURN_UNCONFIRMED")
                 val evidence = proof(page) ?: return handBackUnknown(page)
                 when (evidence.status) {
-                    ImageSendEvidence.Status.SUCCESS -> break
+                    ImageSendEvidence.Status.SUCCESS -> {
+                        RuntimeLog.normal("图片", "发送证据", "原生发送成功证据已识别")
+                        break
+                    }
                     ImageSendEvidence.Status.SENDING -> return handBackUnknown(page, "IMAGE_SENDING")
                     ImageSendEvidence.Status.FAILED -> {
                         if (ImageSendEvidence.offline(page)) return handBackUnknown(page, "IMAGE_OFFLINE")
@@ -365,6 +360,7 @@ internal class ImageSendTransaction(
                         if (visual != MessageParser.ImageStatus.SUCCESS) return handBackUnknown(page)
                         val fresh = readRoot(::original) ?: return finishUnavailable("IMAGE_RESULT_UNKNOWN")
                         if (proof(fresh) != evidence) return handBackUnknown(fresh)
+                        RuntimeLog.normal("图片", "发送证据", "图像识别成功证据已确认")
                         break
                     }
                 }
@@ -374,7 +370,10 @@ internal class ImageSendTransaction(
                         ?.takeIf { it.status == ImageSendEvidence.Status.FAILED }?.bounds
                 }
                 val retryPage = readRoot(::original) ?: return finishUnavailable("RETRY_TARGET_UNCONFIRMED")
-                if (proof(retryPage)?.status == ImageSendEvidence.Status.SUCCESS) break
+                if (proof(retryPage)?.status == ImageSendEvidence.Status.SUCCESS) {
+                    RuntimeLog.normal("图片", "发送证据", "原生发送成功证据已识别")
+                    break
+                }
                 val target = locate(retryPage) ?: return handBackUnknown(retryPage,
                     if (ImageSendEvidence.offline(retryPage)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
                 val dialogBoundary = currentChange()

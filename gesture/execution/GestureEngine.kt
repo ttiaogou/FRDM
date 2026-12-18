@@ -1,5 +1,7 @@
 package com.freedom.application.gesture
 
+import com.freedom.runtimelog.RuntimeLog
+
 import com.freedom.core.accessibility.api.*
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.*
@@ -16,7 +18,7 @@ internal class GestureEngine(
     private val visualizer: GestureVisualizationPort,
     settings: GesturePolicySettingsProvider,
     random: Random = Random.Default,
-    private val observeResult: ((GestureResult, Boolean) -> Unit)? = null
+    private val service: android.accessibilityservice.AccessibilityService
 ) : GestureApi {
     private class Entry(
         val request: GestureIntentRequest,
@@ -68,11 +70,6 @@ internal class GestureEngine(
                 }
             }
 
-            override fun onReceiptWaitStarted(id: String, limitMs: Long) =
-                listener.onReceiptWaitStarted(id, limitMs)
-
-            override val onSegmentFact get() = listener.onSegmentFact
-
             override fun onDrained(id: String) {
                 try {
                     listener.onDrained(id)
@@ -83,16 +80,22 @@ internal class GestureEngine(
         })
         val accepted = try {
             enqueue(entry)
-        } catch (_: RuntimeException) {
+        } catch (failure: RuntimeException) {
             cancelEntry(entry)
+            RuntimeLog.fault("手势", request.description, "提交异常: ${failure.javaClass.simpleName}", service)
             return completion.getNow(GestureStatus.UNKNOWN)
         }
-        if (!accepted) return GestureStatus.NOT_DISPATCHED
+        if (!accepted) {
+            RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
+            return GestureStatus.NOT_DISPATCHED
+        }
         return try {
             completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
             cancelEntry(entry)
-            completion.getNow(GestureStatus.UNKNOWN)
+            completion.getNow(GestureStatus.UNKNOWN).also { status ->
+                if (status == GestureStatus.UNKNOWN) RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认", service)
+            }
         } catch (interrupted: InterruptedException) {
             cancelEntry(entry)
             throw interrupted
@@ -103,7 +106,14 @@ internal class GestureEngine(
         request: GestureIntentRequest,
         guard: GestureRequestGuard,
         listener: GestureListener
-    ): Boolean = enqueue(Entry(request, guard, listener))
+    ): Boolean = try {
+        enqueue(Entry(request, guard, listener)).also { accepted ->
+            if (!accepted) RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
+        }
+    } catch (failure: RuntimeException) {
+        RuntimeLog.fault("手势", request.description, "提交异常: ${failure.javaClass.simpleName}", service)
+        throw failure
+    }
 
     private fun enqueue(entry: Entry): Boolean = synchronized(lock) {
         val id = entry.request.id
@@ -151,9 +161,7 @@ internal class GestureEngine(
                 GestureVisualizationResult.FAILED -> "visualization_failed"
                 GestureVisualizationResult.SHOWN -> error("Shown visualization is not a rejection")
             }
-            finish(entry, GestureStatus.NOT_DISPATCHED, reason,
-                faultConfirmed = visualization == GestureVisualizationResult.TIMEOUT ||
-                    visualization == GestureVisualizationResult.FAILED)
+            finish(entry, GestureStatus.NOT_DISPATCHED, reason)
             return
         }
         synchronized(lock) {
@@ -233,28 +241,6 @@ internal class GestureEngine(
                         }
                     }
 
-                    override val onSegment: ((Int, Long, GestureStatus?, String?) -> Unit)? =
-                        entry.listener.onSegmentFact?.let { observer ->
-                            { index, elapsedMs, status, releaseReason ->
-                                val spec = command.gesture
-                                val segmentDuration = if (releaseReason != null) 1L
-                                    else if (!spec.willContinue) command.plannedDurationMs
-                                    else if (index == 0) spec.durationMs
-                                    else spec.additionalStrokes.getOrNull(index - 1)?.durationMs
-                                if (segmentDuration != null) {
-                                    val firstDispatch = index == 0 && status == null && releaseReason == null
-                                    runCatching {
-                                        observer(entry.request.id, GestureSegmentFact(
-                                            index, elapsedMs, segmentDuration, command.plannedDurationMs, status,
-                                            command.generatedStart.takeIf { firstDispatch },
-                                            command.generatedEnd.takeIf { firstDispatch },
-                                            pointerReleaseReason = releaseReason
-                                        ))
-                                    }
-                                }
-                                Unit
-                            }
-                        }
                 },
                 command.id, guard
             ) {
@@ -266,20 +252,13 @@ internal class GestureEngine(
         }
         when (submission) {
             GestureSubmission.ACCEPTED -> {
-                val limitMs = synchronized(lock) {
-                    if (closed || active !== entry) null
-                    else {
-                        val limit = command.plannedDurationMs + 3000L
+                synchronized(lock) {
+                    if (!closed && active === entry) {
                         entry.timeout = worker.schedule(
                             { unknown(entry, "platform_callback_timeout") },
-                            limit, TimeUnit.MILLISECONDS
+                            command.plannedDurationMs + 3000L, TimeUnit.MILLISECONDS
                         )
-                        limit
                     }
-                }
-                // Report the limit already armed by this owner, outside its lock.
-                if (limitMs != null) runCatching {
-                    entry.listener.onReceiptWaitStarted(entry.request.id, limitMs)
                 }
             }
             GestureSubmission.DEFERRED_NOT_READY -> finish(entry, GestureStatus.NOT_DISPATCHED, "platform_guard_denied")
@@ -302,7 +281,7 @@ internal class GestureEngine(
         }
         if (notify) {
             entry.command?.let { runCatching { visualizer.onFailed(it, reason) } }
-            notify(entry, GestureStatus.UNKNOWN, reason, faultConfirmed = !synchronized(lock) { entry.cancelled })
+            notify(entry, GestureStatus.UNKNOWN, reason)
         }
         // Do not free the active slot until a real platform terminal callback or host disposal.
     }
@@ -310,21 +289,19 @@ internal class GestureEngine(
     private fun finish(
         entry: Entry,
         status: GestureStatus,
-        reason: String,
-        faultConfirmed: Boolean = false
+        reason: String
     ) {
-        val (notify, confirmed, actualReason) = synchronized(lock) {
+        val (notifyResult, actualReason) = synchronized(lock) {
             if (active !== entry) return
             entry.scheduled?.cancel(false)
             entry.timeout?.cancel(false)
             active = null
             val firstResult = !entry.settled
             entry.settled = true
-            Triple(firstResult, faultConfirmed && !entry.cancelled,
-                if (status == GestureStatus.NOT_DISPATCHED && entry.cancelled && !entry.attempted)
-                    "cancelled_before_dispatch" else reason)
+            firstResult to if (status == GestureStatus.NOT_DISPATCHED && entry.cancelled && !entry.attempted)
+                "cancelled_before_dispatch" else reason
         }
-        if (notify) {
+        if (notifyResult) {
             entry.command?.let { command ->
                 runCatching {
                     when (status) {
@@ -335,10 +312,13 @@ internal class GestureEngine(
                     }
                 }
             }
-            notify(entry, status, actualReason, faultConfirmed = confirmed)
+            notify(entry, status, actualReason)
+        } else if (status == GestureStatus.COMPLETED || status == GestureStatus.CANCELLED) {
+            val fact = "${entry.request.intent.javaClass.simpleName}: 迟到平台回执=$actualReason; 业务结果不变"
+            if (actualReason == "CANCELLED") RuntimeLog.fault("手势", entry.request.description, fact, service)
+            else RuntimeLog.normal("手势", entry.request.description, fact)
         }
         drained(entry)
-        if (!notify) runCatching { observeResult?.invoke(GestureResult(entry.request.id, status, actualReason), true) }
         pump()
     }
 
@@ -349,14 +329,16 @@ internal class GestureEngine(
     private fun notify(
         entry: Entry,
         status: GestureStatus,
-        reason: String,
-        faultConfirmed: Boolean = false
+        reason: String
     ) {
-        val command = entry.command
-        val result = GestureResult(entry.request.id, status, reason, faultConfirmed,
-            generatedStart = command?.generatedStart, generatedEnd = command?.generatedEnd)
+        val result = GestureResult(entry.request.id, status, reason)
         runCatching { entry.listener.onResult(result) }
-        if (faultConfirmed) runCatching { observeResult?.invoke(result, false) }
+        val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason"
+        if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") || (reason == "closed" && status == GestureStatus.NOT_DISPATCHED)) {
+            RuntimeLog.normal("手势", entry.request.description, fact)
+        } else {
+            RuntimeLog.fault("手势", entry.request.description, fact, service)
+        }
     }
 
     override fun cancel(id: String): Boolean = synchronized(lock) {

@@ -1,7 +1,7 @@
 package com.freedom.transactions.profile
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
+import com.freedom.runtimelog.RuntimeLog
+
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -12,7 +12,6 @@ import com.freedom.transactions.page.*
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
-import java.util.UUID
 
 private fun Entry.visible() = node.isVisibleToUser && node.bounds.valid()
 
@@ -202,11 +201,11 @@ fun createProfileVisitTransaction(
     origin: (AccessibilityNodeInfo) -> Boolean,
     locate: (AccessibilityNodeInfo) -> Rect?,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
-    observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null,
+
+
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin, currentChange = currentChange, awaitChange = awaitChange)
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, createDetail = createDetail, currentChange = currentChange, awaitChange = awaitChange)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
@@ -217,13 +216,12 @@ internal class ProfileTransaction(
     private val avatar: (AccessibilityNodeInfo) -> Rect?,
     private val expectedId: String? = null,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
+
+
     private val onCapturedIdentity: (String) -> Unit = {},
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) : ProfileVisitTransaction {
-    private val id = "profile-" + UUID.randomUUID()
 
     private fun interrupted() = Thread.currentThread().isInterrupted
 
@@ -242,12 +240,9 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun report(reason: String, nature: String, result: ObservationResult = ObservationResult.UNKNOWN,
-                       attributes: Map<String, String> = emptyMap()) {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                reason, nature == "FAULT", result = result).copy(attributes = attributes), occurredAtNanos = System.nanoTime())
-        } }
+    private fun report(reason: String, nature: String, attributes: Map<String, String> = emptyMap()) {
+        if (nature == "FAULT") RuntimeLog.fault("资料", "事务结果", reason, service)
+        else RuntimeLog.normal("资料", "事务结果", if (attributes.isEmpty()) reason else "$reason; $attributes")
     }
 
     override fun enterProfile(): Boolean = withRoots {
@@ -266,6 +261,7 @@ internal class ProfileTransaction(
                 report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                 return@withRoots false
             }
+            RuntimeLog.normal("资料", "入口目标", "头像入口已识别")
             val boundary = currentChange()
             if (gestureTool.tap(service, source, target, entry) { fresh ->
                     avatar(fresh)
@@ -273,7 +269,7 @@ internal class ProfileTransaction(
                 report("PROFILE_ENTRY_ACTION_UNCONFIRMED", "FAULT")
                 return@withRoots false
             }
-            report("PROFILE_ENTRY_ACTION_COMPLETED", "NORMAL", ObservationResult.SUCCESS)
+            report("PROFILE_ENTRY_ACTION_COMPLETED", "NORMAL")
             awaitPage(boundary) { !origin(it) && profilePagePresent(it) }
             true
         } finally { gestureTool.retire(entry) }
@@ -285,7 +281,7 @@ internal class ProfileTransaction(
             val current = readRoot(accept = ::profilePagePresent) ?: return@withRoots ProfileResult(ProfileOutcome.MISSING)
                 var found = profileShell(current)?.use(::profileId)
                     ?: return@withRoots ProfileResult(ProfileOutcome.MISSING)
-                report("PROFILE_ID_LOOKUP", "NORMAL", attributes = mapOf("found" to (found.value != null).toString(), "conflict" to found.conflict.toString()))
+
                 if (found.value == null && !found.conflict) {
                     val coordinates = gestureTool.coordinates()
                     if (coordinates == null) {
@@ -298,13 +294,15 @@ internal class ProfileTransaction(
                         (coordinates.widthPixels * .95f).toInt(),
                         (coordinates.heightPixels * .85f).toInt()
                     )
+                    val boundary = currentChange()
                     if (gestureTool.swipeUp(service, current, viewport, scroll) { viewport } != GestureStatus.COMPLETED) {
                         report("PROFILE_ID_SCROLL_FAILED", "FAULT")
                         return@withRoots ProfileResult(ProfileOutcome.MISSING)
                     }
-                    report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL", ObservationResult.SUCCESS)
-                    val next = readRoot(accept = ::profilePagePresent)?.let { fresh -> profileShell(fresh)?.use(::profileId) }
-                    report("PROFILE_ID_LOOKUP_AFTER_SCROLL", "NORMAL", attributes = mapOf("available" to (next != null).toString(), "found" to (next?.value != null).toString(), "conflict" to (next?.conflict == true).toString()))
+                    report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
+                    if (!awaitChange(boundary, null)) return@withRoots ProfileResult(ProfileOutcome.MISSING)
+                    val next = awaitPage(boundary, ::profilePagePresent).let { fresh -> profileShell(fresh)?.use(::profileId) }
+
                     found = next ?: found
                 }
                 val identity = when {
@@ -317,7 +315,7 @@ internal class ProfileTransaction(
                     }
                 }
                 if (identity.outcome == ProfileOutcome.CAPTURED)
-                    report("PROFILE_ID_CAPTURED", "NORMAL", ObservationResult.SUCCESS)
+                    report("PROFILE_ID_CAPTURED", "NORMAL")
                 identity.contactId?.let(onCapturedIdentity)
                 if (identity.outcome == ProfileOutcome.CONFLICT) report("PROFILE_ID_CONFLICT", "FAULT")
                 identity
@@ -333,7 +331,7 @@ internal class ProfileTransaction(
                 if (page != null && count != null && count > threshold) {
                     val receipt = PersonalDynamicTransaction(
                         service, gestureTool, count, page.windowId, { true }, createDetail,
-                        observation = observation, observationOrigin = observationOrigin,
+
                         currentChange = currentChange, awaitChange = awaitChange
                     ).execute()
                     report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to (receipt?.status?.name ?: "UNAVAILABLE")))
@@ -376,6 +374,7 @@ internal class ProfileTransaction(
             report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return@withRoots false
         }
+        RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         val boundary = currentChange()
         if (gestureTool.tap(service, page, backTarget, back) { fresh ->
                 if (profilePagePresent(fresh)) PageTree.read(fresh)?.use(::profileBackControl) else null
@@ -383,11 +382,7 @@ internal class ProfileTransaction(
             report("PROFILE_RETURN_ACTION_UNCONFIRMED", "FAULT")
             return@withRoots false
         }
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "PROFILE_RETURN_ACTION_COMPLETED", false, result = ObservationResult.SUCCESS),
-                occurredAtNanos = System.nanoTime())
-        } }
+        RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
         awaitPage(boundary, origin)
         true
         } finally { gestureTool.retire(back) }
