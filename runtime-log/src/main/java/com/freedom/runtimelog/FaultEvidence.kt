@@ -92,7 +92,7 @@ internal object FaultEvidence {
             try { failure("screenshot-error.txt", "Screenshot requires Android 11") } finally { done() }
         }
         try {
-        val nodes = StringBuilder()
+        val nodes = ArrayList<Map<String, Any?>>()
         try {
             val root = service.rootInActiveWindow ?: error("Active window root unavailable")
             readNodes(root, nodes)
@@ -102,7 +102,14 @@ internal object FaultEvidence {
         if (nodes.isNotEmpty()) {
             enqueue {
                 try {
-                    storage.evidenceFile(directory, "nodes.txt")?.writeText(nodes.toString())
+                    storage.evidenceFile(directory, "nodes.txt")?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                        for (node in nodes) {
+                            val json = JSONObject()
+                            for ((key, value) in node) json.put(key, value)
+                            writer.write(json.toString())
+                            writer.newLine()
+                        }
+                    }
                 } finally {
                     storage.trim()
                 }
@@ -121,7 +128,7 @@ internal object FaultEvidence {
     }
 
     @Suppress("DEPRECATION")
-    private fun readNodes(root: AccessibilityNodeInfo, output: StringBuilder) {
+    private fun readNodes(root: AccessibilityNodeInfo, output: MutableList<Map<String, Any?>>) {
         val pending = ArrayDeque<Pair<AccessibilityNodeInfo, String>>()
         pending.addLast(root to "0")
         try {
@@ -129,31 +136,29 @@ internal object FaultEvidence {
                 val (node, path) = pending.removeLast()
                 try {
                     val bounds = Rect().also { node.getBoundsInScreen(it) }
-                    output.append(JSONObject()
-                        .put("path", path)
-                        .put("packageName", node.packageName?.toString())
-                        .put("className", node.className?.toString())
-                        .put("viewIdResourceName", node.viewIdResourceName)
-                        .put("text", node.text?.toString())
-                        .put("contentDescription", node.contentDescription?.toString())
-                        .put("boundsInScreen", bounds.toShortString())
-                        .put("clickable", node.isClickable)
-                        .put("scrollable", node.isScrollable)
-                        .put("enabled", node.isEnabled)
-                        .put("visibleToUser", node.isVisibleToUser)
-                        .put("childCount", node.childCount)
-                        .toString()).append('\n')
+                    output.add(linkedMapOf(
+                        "path" to path,
+                        "packageName" to node.packageName?.toString(),
+                        "className" to node.className?.toString(),
+                        "viewIdResourceName" to node.viewIdResourceName,
+                        "text" to node.text?.toString(),
+                        "contentDescription" to node.contentDescription?.toString(),
+                        "boundsInScreen" to bounds.toShortString(),
+                        "clickable" to node.isClickable,
+                        "scrollable" to node.isScrollable,
+                        "enabled" to node.isEnabled,
+                        "visibleToUser" to node.isVisibleToUser,
+                        "childCount" to node.childCount
+                    ))
                     for (index in node.childCount - 1 downTo 0) {
                         try {
                             node.getChild(index)?.let { pending.addLast(it to "$path/$index") }
                         } catch (e: Exception) {
-                            output.append(JSONObject().put("path", "$path/$index")
-                                .put("error", e.toString())).append('\n')
+                            output.add(mapOf("path" to "$path/$index", "error" to e.toString()))
                         }
                     }
                 } catch (e: Exception) {
-                    output.append(JSONObject().put("path", path)
-                        .put("error", e.toString())).append('\n')
+                    output.add(mapOf("path" to path, "error" to e.toString()))
                 } finally {
                     release(node)
                 }
