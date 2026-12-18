@@ -1814,7 +1814,6 @@ private fun ocrObservationRecords(
         diagnosticScoped = event.diagnosticScope != null,
         messageOrigin = messageOrigin,
         roundCorrelation = roundOrigin?.correlation,
-        roundCycle = roundOrigin?.cycle,
         nature = if (event.nature == "FAULT") ObservationNature.FAULT else ObservationNature.NORMAL,
         waitLimitMs = event.waitLimitMs,
         performanceFields = event.performanceFields,

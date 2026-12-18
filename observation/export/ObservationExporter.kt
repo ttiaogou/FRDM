@@ -235,7 +235,6 @@ internal class ObservationExporter(
                             // Resolve actual parent and process START references against this snapshot.
                             val evidenceReference = when {
                                 decoded.eventType == "PAGE_FAULT_SCENE" -> decoded.correlation.parentEventId
-                                decoded.nature == ObservationNature.FAULT -> decoded.attributes["obs_fault_process"]
                                 else -> null
                             }
                             evidenceReference?.let { id ->

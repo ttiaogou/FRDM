@@ -75,7 +75,7 @@ internal object ObservationCodec {
         )
             return ObservationRejectReason.SENSITIVE_INPUT
         if (record.attributes.keys.any { it in setOf("node_ref_seq", "node_payload", "node_ref_payload", "scene_incident_id") ||
-                submitting && (it.startsWith("obs_cycle_") || it in setOf("obs_fault_class", "obs_fault_process")) })
+                submitting && it == "obs_fault_class" })
             return ObservationRejectReason.INVALID_INPUT
         val attributeLimit = if (record.eventType == "PAGE_FAULT_SCENE" &&
             (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
@@ -83,13 +83,6 @@ internal object ObservationCodec {
             record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } }
         )
             return ObservationRejectReason.SENSITIVE_INPUT
-        record.cycle?.let {
-            if (!isCode(it.kind) ||
-                !isCode(it.id) ||
-                record.attributes.size > attributeLimit - 5 ||
-                (it.phase == ObservationCyclePhase.COMPLETE && record.result != ObservationResult.SUCCESS)
-            ) return ObservationRejectReason.INVALID_INPUT
-        }
         if (record.faultClass == ObservationFailureClass.NONE) return ObservationRejectReason.INVALID_INPUT
         validateSourceIdentity(record)?.let { return it }
         // Capture status and fault classification are added after source admission.
@@ -99,19 +92,12 @@ internal object ObservationCodec {
                 ObservationFailureClass.entries.any { it.name == value && it != ObservationFailureClass.NONE }
             } == true) 1 else 0
         if (record.attributes.containsKey("obs_fault_class") && storedFaultField != 1) return ObservationRejectReason.INVALID_INPUT
-        val storedProcessField = if (!submitting && record.nature == ObservationNature.FAULT &&
-            record.attributes["obs_cycle_id"] != null &&
-            record.attributes["obs_fault_process"]?.let {
-                it == "NOT_AVAILABLE" || Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}").matches(it)
-            } == true) 1 else 0
-        if (record.attributes.containsKey("obs_fault_process") && storedProcessField != 1) return ObservationRejectReason.INVALID_INPUT
-        if (record.attributes.size - storedCaptureField - storedFaultField - storedProcessField > attributeLimit ||
+        if (record.attributes.size - storedCaptureField - storedFaultField > attributeLimit ||
             record.attributes.keys.any { !fieldKey.matches(it) })
             return ObservationRejectReason.INVALID_INPUT
         validateWaitFields(record)?.let { return it }
         record.attributes.forEach { (key, value) ->
-            // The store-only reference was strictly validated above; UUID digits are not message text.
-            if (key != "obs_fault_process") textRejectReason(value, 128)?.let { return it }
+            textRejectReason(value, 128)?.let { return it }
         }
         record.exception?.let { e ->
             if (!isCode(e.type) ||

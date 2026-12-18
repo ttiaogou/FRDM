@@ -11,7 +11,6 @@ import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationMetric
 import com.freedom.observation.logging.ObservationPipeline
 import java.io.Closeable
-import com.freedom.observation.event.ObservationCyclePhase
 import java.io.File
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
@@ -269,8 +268,7 @@ class Observation internal constructor(
                         pageIdentity = null, windowIdentity = scene.windowId?.let { "window-$it" }),
                     attributes = attributes, attachments = listOf(attachment),
                     attachmentContents = if (payload == null) emptyMap() else mapOf(id to payload),
-                    metric = ObservationMetric("capture_read_duration", readMillis.toDouble(), "ms"),
-                    cycle = if (accepted == null) null else original.cycle?.copy(phase = ObservationCyclePhase.STEP)
+                    metric = ObservationMetric("capture_read_duration", readMillis.toDouble(), "ms")
                 ), authorizedFaultEvidence = true, occurredAtNanos = startedAt,
                 evidenceEventId = evidenceEventId) is ObservationSubmission.Rejected)
                 pipeline.recordSceneProcessingDrop()
