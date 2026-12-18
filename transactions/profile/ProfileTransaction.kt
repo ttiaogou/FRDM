@@ -345,18 +345,6 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun settledTransition(
-                                  source: (AccessibilityNodeInfo) -> Boolean,
-                                  destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        val page = readRoot() ?: return null
-        if (source(page) == destination(page)) {
-            roots.remove(page)
-            page.recycle()
-            return null
-        }
-        return page
-    }
-
     private fun report(reason: String, nature: String) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
@@ -409,13 +397,11 @@ internal class ProfileTransaction(
                 }
                 if (readout == null) {
                     if (awaitingDrain(entry) || awaitingDrain(scroll)) return ProfileResult(ProfileOutcome.RETRYABLE)
-                    // Only the reserved avatar action plus two fresh exclusive page observations
-                    // may establish arrival. An unknown receipt alone neither proves nor denies it.
-                    val current = settledTransition(origin) {
-                        (profileWindow == null || it.windowId == profileWindow) && profileSurface(it)?.use { true } == true
-                    }.owned() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val current = readRoot() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val arrived = profileSurface(current)?.use { true } == true
+                    if (!arrived && !origin(current)) return ProfileResult(ProfileOutcome.RETRYABLE)
                     gestureTool.retire(entry)
-                    if (origin(current)) {
+                    if (!arrived) {
                         if (entry.status == GestureStatus.COMPLETED)
                             report("PROFILE_ENTRY_NO_PROGRESS", "FAULT")
                         readout = ProfileResult(ProfileOutcome.MISSING)
