@@ -28,15 +28,11 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         if (node !== tree.root) owned.add(node)
     }
 
-    private fun sameWindow(node: AccessibilityNodeInfo) =
-        node.packageName?.toString() == MOMO && node.windowId == tree.root.windowId
-
     fun children(entry: Entry): List<Entry>? {
         val out = ArrayList<Entry>()
         for (index in 0 until entry.node.childCount) {
-            val node = entry.node.getChild(index) ?: return null
+            val node = entry.node.getChild(index) ?: continue
             own(node)
-            if (!sameWindow(node)) return null
             // Preserve actual sibling positions; text access filters protected nodes separately.
             out += Entry(node, entry.parents + entry.node)
         }
@@ -49,20 +45,13 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         val out = ArrayList<Entry>()
         for (node in matches) {
             if (!node.isVisibleToUser || node.protectedText()) continue
-            val parents = tree.ancestry(node) ?: return null
+            val parents = tree.ancestry(node) ?: continue
             if (parents.none { it.protectedText() }) out += Entry(node, parents)
         }
         return out
     }
 
     /** Only the actual profile pager is searched for list geometry. */
-    fun lists(scope: Entry): List<Entry>? = try {
-        tree.walk(scope).filter { entry ->
-            entry !== scope && entry.kind == "RecyclerView" && entry.visible() &&
-                entry.node.isEnabled && scope.node.bounds.contains(entry.node.bounds)
-        }.toList()
-    } catch (_: NodeUnavailable) { null }
-
     // Tab selection/labels refer to one small, explicitly located layout.
     val tabStructure: Pair<Entry, List<Entry>>? by lazy {
         val tabs = tree.find("tabs")?.singleOrNull { it.kind == "HorizontalScrollView" && it.visible() }
@@ -76,29 +65,16 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
 }
 
 internal fun profileBackControl(tree: PageTree): Rect? {
-    val backs = tree.find("iv_back")?.filter { it.kind == "ImageView" && tree.usable(it) } ?: return null
-    val profileHeader by lazy {
-        tree.find("appbar_layout")?.any { it.visible() } == true ||
-            tree.find("personal_root_image")?.any { it.visible() } == true
-    }
-    return backs.singleOrNull { it.ancestor("rl_toolbar") || profileHeader }?.node?.bounds
+    return tree.find("iv_back")?.firstOrNull { it.kind == "ImageView" && tree.usable(it) }?.node?.bounds
 }
 
 internal fun profileShell(page: AccessibilityNodeInfo): ProfileSurface? {
     val tree = PageTree.read(page) ?: return null
     var retained = false
     try {
-        for (id in listOf("home_page_layout", "bg_click_intercept_view", "knock_web_mk_container")) {
-            val matches = tree.find(id) ?: return null
-            if (matches.any { it.visible() }) return null
-        }
-        val bar = tree.find("appbar_layout")?.any { it.kind == "LinearLayout" && it.visible() } ?: return null
-        val background = tree.find("personal_root_image")?.any { it.kind == "ImageView" && it.visible() } ?: return null
         val surface = ProfileSurface(tree)
-        val valid = background && (bar || surface.pager != null) || bar &&
-            tree.find("tabs")?.singleOrNull { it.kind == "HorizontalScrollView" && it.visible() } != null &&
-            tree.find("iv_back")?.any { it.kind == "ImageView" && it.visible() } == true
-        if (!valid) return null
+        if (tree.find("personal_root_image")?.any { it.visible() } != true &&
+            tree.find("appbar_layout")?.any { it.visible() } != true) return null
         retained = true
         return surface
     } finally { if (!retained) tree.close() }
@@ -190,42 +166,10 @@ internal fun profileId(surface: ProfileSurface): IdRead? {
 }
 
 internal fun profileViewport(surface: ProfileSurface): Rect? {
-    val t = surface.tree
     val pager = surface.pager ?: return null
-    val w = t.window
-    val width = w.width()
-    val height = w.height()
-    val containers = surface.lists(pager) ?: return null
-    val anchored = ArrayList<Entry>()
-    for (container in containers) {
-        val labels = surface.findText("个人信息", container.node) ?: return null
-        if (labels.any { it.visible() && it.below(container) && it.label() == "个人信息" }) anchored += container
-        if (anchored.size > 1) return null
-    }
-    val chosen = (if (anchored.isNotEmpty()) anchored else containers).singleOrNull() ?: return null
-    val b = chosen.node.bounds
-    val header = t.find("personal_profile_name")?.singleOrNull {
-        it.node.isVisibleToUser && it.node.isEnabled && it.node.bounds.let { box ->
-            box.valid() && box.left >= b.left && box.right <= b.right &&
-                box.top >= w.top + height / 3 && box.bottom <= b.top
-        }
-    }
-    val fixed = (surface.findText("关注") ?: return null) + (surface.findText("对话") ?: return null)
-    val fixedTop = fixed.filter {
-        it.node.isVisibleToUser && it.label() in setOf("关注", "对话") &&
-            it.node.bounds.let { box ->
-                box.valid() && box.top >= w.top + height * 3 / 4 &&
-                    box.left < b.right && box.right > b.left
-            }
-    }.minOfOrNull { it.node.bounds.top } ?: w.bottom
-    val clipped = Rect(
-        maxOf(w.left, b.left), maxOf(w.top, minOf(b.top, header?.node?.bounds?.top ?: b.top)),
-        minOf(w.right, b.right), minOf(b.bottom, w.top + (height * .82f).toInt(), fixedTop)
-    )
-    return clipped.takeIf {
-        it.valid() && it.width() >= width * .60f && it.height() >= height * .25f &&
-            it.width().toLong() * it.height() >= width.toLong() * height * .15
-    }
+    val bounds = Rect(pager.node.bounds)
+    if (!bounds.intersect(surface.tree.window)) return null
+    return bounds.takeIf { it.valid() }
 }
 
 internal typealias ProfileOutcome = ProfileVisitTransaction.Outcome
