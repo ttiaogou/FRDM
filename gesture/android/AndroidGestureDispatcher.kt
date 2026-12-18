@@ -33,6 +33,7 @@ internal class AndroidGestureDispatcher(
         onPlatformDispatch: () -> Unit
     ): GestureSubmission {
         var dispatchTimestampReported = false
+        var firstDispatchRefused = false
 
         fun reportPlatformDispatch() {
             if (!dispatchTimestampReported) {
@@ -113,10 +114,11 @@ internal class AndroidGestureDispatcher(
                         },
                         callbackHandler
                     )
+                    firstDispatchRefused = !result
                     result
                 }
             }.getOrDefault(false)
-            return if (accepted) GestureSubmission.ACCEPTED else if (dispatchTimestampReported)
+            return if (accepted) GestureSubmission.ACCEPTED else if (dispatchTimestampReported && !firstDispatchRefused)
                 GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
         }
 
@@ -227,6 +229,7 @@ internal class AndroidGestureDispatcher(
                         },
                         callbackHandler
                     )
+                    if (index == 0) firstDispatchRefused = !result
                     result
                 }
             }.getOrDefault(false)
@@ -238,7 +241,7 @@ internal class AndroidGestureDispatcher(
 
         val firstAccepted = dispatchSegment(0, null)
         if (!firstAccepted) {
-            return if (dispatchTimestampReported) GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
+            return if (dispatchTimestampReported && !firstDispatchRefused) GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
         }
         return GestureSubmission.ACCEPTED
     }

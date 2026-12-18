@@ -116,7 +116,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     createDetail = { parent, regions ->
                         createDynamicDetailTransaction(this, gestures, ocr, parent, regions, currentChange = ::currentChange, awaitChange = ::awaitChange)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
-            }, currentChange = ::currentChange, awaitChange = ::awaitChange)
+            })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = { after, timeout -> awaitChange(after, timeout) },
             createDetail = { source, locate ->

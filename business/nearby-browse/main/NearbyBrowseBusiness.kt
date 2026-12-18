@@ -26,9 +26,7 @@ class NearbyBrowseBusiness(
     private val gesture: GestureApi,
     private val createProfile: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private var roundActive = false
 
@@ -138,14 +136,14 @@ class NearbyBrowseBusiness(
 
             val region = scope.scrollRegion(ad)
             val target = if (preferProfile || region == null)
-                scope.read(ad)?.targets()?.randomOrNull(random)
+                scope.read(ad)?.people?.randomOrNull(random)
             else null
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
                 val child = createProfile(NearbyPage::matches) { fresh ->
-                    target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
+                    NearbyPage.targetRegion(fresh, target)
                 }
-                val returned = child.enterProfile() && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
+                val returned = child.enterProfile(page, target) && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
                 preferProfile = false
                 if (!returned) {
                     RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false", service)
@@ -189,7 +187,6 @@ class NearbyBrowseBusiness(
         val checkpoint = ActionStep()
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        var boundary = currentChange()
         val status = try {
             gesture.submitDirect(service, page, request, checkpoint, locateTarget = NearbyPage::dynamicControl)
         } catch (e: InterruptedException) {
@@ -200,22 +197,6 @@ class NearbyBrowseBusiness(
             stopRound("NEARBY_RETURN_" + status.name, "FAULT")
             return
         }
-        while (!Thread.currentThread().isInterrupted) {
-            val observed = currentChange()
-            val root = service.rootInActiveWindow
-            try {
-                if (root != null && nativeActive(root) && NearbyPage.dynamicSelected(root)) {
-                    stopRound("ROUND_COMPLETE")
-                    return
-                }
-            } finally { root?.recycle() }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!awaitChange(boundary, null)) break
-            boundary = currentChange()
-        }
-        stopRound("ROUND_DEFERRED")
+        stopRound("ROUND_EXIT_ACTION_COMPLETED")
     }
 }
