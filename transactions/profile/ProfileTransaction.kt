@@ -288,11 +288,11 @@ internal class ProfileTransaction(
                     avatar(fresh)
                 } != GestureStatus.COMPLETED) {
                 report("PROFILE_ENTRY_NO_PROGRESS", "FAULT")
-                return returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back)
+                return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
             }
             val current = readRoot() ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
             var found = profileShell(current)?.use(::profileId)
-                ?: return returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back)
+                ?: return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
             if (found.value == null && !found.conflict) {
                 val coordinates = gestureTool.coordinates()
                 if (coordinates == null) {
@@ -344,7 +344,7 @@ internal class ProfileTransaction(
         } catch (_: RuntimeException) {
             runCatching { report("PROFILE_EXECUTION_EXCEPTION", "FAULT") }
             return if (back.submitted) ProfileResult(ProfileOutcome.MISSING, finished = true)
-            else runCatching { returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back) }
+            else runCatching { returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back) }
                 .getOrElse { ProfileResult(ProfileOutcome.MISSING, finished = true) }
         } finally {
             gestureTool.retire(entry)
@@ -355,13 +355,18 @@ internal class ProfileTransaction(
         }
     }
 
-    private fun returnFromProfile(result: ProfileResult, back: ActionStep): ProfileResult {
-        val page = readRoot() ?: run {
-        report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
-        return result.copy(finished = true)
-        }
+    private fun returnAfterEntryFailure(result: ProfileResult, back: ActionStep): ProfileResult {
+        val page = readRoot() ?: return result.copy(finished = true)
         if (origin(page)) return result.copy(returnedToParent = true, finished = true)
         if (!profilePagePresent(page)) {
+            report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
+            return result.copy(finished = true)
+        }
+        return returnFromProfile(result, back)
+    }
+
+    private fun returnFromProfile(result: ProfileResult, back: ActionStep): ProfileResult {
+        val page = readRoot() ?: run {
         report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
         return result.copy(finished = true)
         }
@@ -370,7 +375,7 @@ internal class ProfileTransaction(
             return result.copy(finished = true)
         }
         if (gestureTool.tap(service, page, backTarget, back) { fresh ->
-                if (profilePagePresent(fresh)) PageTree.read(fresh)?.use(::profileBackControl) else null
+                PageTree.read(fresh)?.use(::profileBackControl)
             } != GestureStatus.COMPLETED) {
             report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
             return result.copy(finished = true)
