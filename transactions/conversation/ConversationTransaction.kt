@@ -60,8 +60,7 @@ class ConversationEntry(
         var current = node
         try {
             while (current != tree.root) {
-                if (current.packageName?.toString() != MOMO || current.windowId != tree.root.windowId ||
-                    parents.size >= 64) return false
+                if (current.packageName?.toString() != MOMO || current.windowId != tree.root.windowId) return false
                 val parent = current.parent ?: return false
                 parents.add(parent)
                 current = parent
@@ -111,15 +110,7 @@ internal class ChatSurface(
                 it.directionEvidence == DirectionEvidence.SAME_ROOT_AVATAR &&
                 it.avatarBounds != null
         } ?: return null
-        // The message parser above has already proved the incoming row and
-        // its same-root direction. This remaining search consumes geometry.
-        return PageTree.read(page)?.use { tree ->
-            tree.find("message_iv_userphoto")?.singleOrNull { e ->
-                e.kind == "ImageView" && tree.usable(e) &&
-                    e.parents.any { it.viewIdResourceName == "$MOMO:id/message_iv_avatar_container" && it.bounds == row.avatarBounds } &&
-                    e.ancestor("message_root") && row.rowBounds.contains(e.node.bounds)
-            }?.node?.bounds
-        }
+        return row.avatarBounds
     }
 
     // Transient return evidence only; never a persistent identity or a replacement for the profile ID.
@@ -229,18 +220,6 @@ internal class ConversationTransactionImpl(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun settledTransition(
-                                  source: (AccessibilityNodeInfo) -> Boolean,
-                                  destination: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        val page = readRoot() ?: return null
-        if (source(page) == destination(page)) {
-            roots.remove(page)
-            page.recycle()
-            return null
-        }
-        return page
-    }
-
     private fun report(reason: String, nature: String) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
@@ -329,17 +308,13 @@ internal class ConversationTransactionImpl(
             if (entryFailure == null) {
                 // Receipt status is not the destination. A verified unchanged source
                 // hands back a deferred visit instead of reserving a child forever.
-                var sourceConfirmed = false
-                var arrivedSurface: ChatSurface? = null
-                val page = settledTransition({ root ->
-                    selected.sourceMatches(root).also { sourceConfirmed = it }
-                }) { root ->
-                    sameChat(root).also { arrivedSurface = it } != null
-                }.owned()
-                    ?: run {
-                        if (!interrupted()) report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
-                        return retry("CHAT_ARRIVAL_UNCONFIRMED")
-                    }
+                val page = readRoot() ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                val arrivedSurface = sameChat(page)
+                val sourceConfirmed = arrivedSurface == null && selected.sourceMatches(page)
+                if (arrivedSurface == null && !sourceConfirmed) {
+                    report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
+                    return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                }
                 gestureTool.retire(entry)
                 if (sourceConfirmed) {
                     report("ENTRY_NO_PROGRESS",
