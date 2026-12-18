@@ -129,8 +129,9 @@ private fun GestureApi.perform(
         status
     } catch (interrupted: InterruptedException) {
         throw interrupted
-    } catch (_: RuntimeException) {
+    } catch (failure: RuntimeException) {
         synchronized(step) { if (step.requestId == request.id && step.status == null) step.settle(GestureStatus.UNKNOWN) }
+        RuntimeLog.fault("手势", request.description, "调用异常: ${failure.javaClass.simpleName}; UNKNOWN", service)
         GestureStatus.UNKNOWN
     }
 }

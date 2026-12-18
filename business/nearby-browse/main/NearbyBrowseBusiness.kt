@@ -211,11 +211,10 @@ class NearbyBrowseBusiness(
             }
             if (status == GestureStatus.COMPLETED || !NearbyPage.matches(page)) {
                 // Do not infer arrival or departure from missing partial evidence.
-                if (NearbyPage.dynamicSelected(page)) {
-                    RuntimeLog.normal("附近", "切换动态", "动态页面已识别; physical=$status")
-                    stopRound()
-                } else if (NearbyPage.matches(page) || departureConfirmed(page)) {
-                    RuntimeLog.fault("附近", "切换动态", "目的页未识别; physical=$status", service)
+                val selected = NearbyPage.dynamicSelected(page)
+                if (selected || NearbyPage.matches(page) || departureConfirmed(page)) {
+                    if (selected) RuntimeLog.normal("附近", "切换动态", "动态页面已识别; physical=$status")
+                    else RuntimeLog.fault("附近", "切换动态", "目的页未识别; physical=$status", service)
                     stopRound()
                 }
                 return

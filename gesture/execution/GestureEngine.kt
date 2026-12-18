@@ -80,8 +80,9 @@ internal class GestureEngine(
         })
         val accepted = try {
             enqueue(entry)
-        } catch (_: RuntimeException) {
+        } catch (failure: RuntimeException) {
             cancelEntry(entry)
+            RuntimeLog.fault("手势", request.description, "提交异常: ${failure.javaClass.simpleName}", service)
             return completion.getNow(GestureStatus.UNKNOWN)
         }
         if (!accepted) {
@@ -92,7 +93,9 @@ internal class GestureEngine(
             completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
             cancelEntry(entry)
-            completion.getNow(GestureStatus.UNKNOWN)
+            completion.getNow(GestureStatus.UNKNOWN).also { status ->
+                if (status == GestureStatus.UNKNOWN) RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认", service)
+            }
         } catch (interrupted: InterruptedException) {
             cancelEntry(entry)
             throw interrupted
@@ -103,8 +106,13 @@ internal class GestureEngine(
         request: GestureIntentRequest,
         guard: GestureRequestGuard,
         listener: GestureListener
-    ): Boolean = enqueue(Entry(request, guard, listener)).also { accepted ->
-        if (!accepted) RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
+    ): Boolean = try {
+        enqueue(Entry(request, guard, listener)).also { accepted ->
+            if (!accepted) RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
+        }
+    } catch (failure: RuntimeException) {
+        RuntimeLog.fault("手势", request.description, "提交异常: ${failure.javaClass.simpleName}", service)
+        throw failure
     }
 
     private fun enqueue(entry: Entry): Boolean = synchronized(lock) {
