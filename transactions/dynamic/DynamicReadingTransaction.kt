@@ -196,6 +196,7 @@ internal class DynamicReadingTransaction(
                 report(checkNotNull(failureReason), "FAULT")
                 done(finish(existing = page))
             }
+            RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random))
         }
         if (atSource) {
@@ -285,6 +286,7 @@ internal class DynamicReadingTransaction(
         val start = clock()
         started = start
         phase = surface.kind
+        RuntimeLog.normal("动态详情", "阅读事实", "kind=${surface.kind}; body=${native.first}; comments=${native.second}; images=${surface.images}; commentCount=${surface.commentCount}; likes=${surface.likes}")
         index = 0
         val position = surface.position
         awaitingImagePosition = surface.kind == ReadingKind.IMAGE && position == null
@@ -336,6 +338,7 @@ internal class DynamicReadingTransaction(
             return
         }
         if (interrupted() || clock() >= deadline) return
+        RuntimeLog.normal("动态详情", "OCR采集结果", "body=${counts.first}; comments=${counts.second}")
         val richness = ReadingPolicy.assess(task.content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
         if (phase == ReadingKind.IMAGE) commentWanted = commentWanted || richness.readComments
         if (richness.tier <= task.initial.tier ||

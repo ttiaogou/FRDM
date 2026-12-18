@@ -263,6 +263,7 @@ internal class ProfileTransaction(
                 report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                 return@withRoots false
             }
+            RuntimeLog.normal("资料", "入口目标", "头像入口已识别")
             val boundary = currentChange()
             if (gestureTool.tap(service, source, target, entry) { fresh ->
                     avatar(fresh)
@@ -373,6 +374,7 @@ internal class ProfileTransaction(
             report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return@withRoots false
         }
+        RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         val boundary = currentChange()
         if (gestureTool.tap(service, page, backTarget, back) { fresh ->
                 if (profilePagePresent(fresh)) PageTree.read(fresh)?.use(::profileBackControl) else null

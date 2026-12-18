@@ -242,8 +242,8 @@ internal class ConversationTransactionImpl(
             currentChange = currentChange, awaitChange = awaitChange,
             onCapturedIdentity = { captured ->
                 contactId = captured
-                try { selected.onCapturedIdentity(captured) }
-                catch (_: RuntimeException) { bindingFailed = true }
+                try { selected.onCapturedIdentity(captured); RuntimeLog.normal("会话", "身份绑定", "contactId=$captured") }
+                catch (_: RuntimeException) { bindingFailed = true; RuntimeLog.fault("会话", "身份绑定", "IDENTITY_BINDING_UNCONFIRMED", service) }
             }
         )
         val entered = profile.enterProfile()
@@ -256,7 +256,6 @@ internal class ConversationTransactionImpl(
             return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_RETURN_UNCONFIRMED", finished = true)
         }
         if (bindingFailed) {
-            report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
         }
         if (contactId == null) {
@@ -287,6 +286,7 @@ internal class ConversationTransactionImpl(
             val page = readRoot(selected.sourceMatches) ?: return null to failure("SOURCE_NOT_CONFIRMED")
             val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
                 ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
+            RuntimeLog.normal("会话", "入口目标", "会话入口已识别")
             val boundary = currentChange()
             val entry = ActionStep()
             val status = try {
@@ -322,6 +322,7 @@ internal class ConversationTransactionImpl(
                 override fun prove(page: AccessibilityNodeInfo) =
                     current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
             }
+            RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
             return target to null
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -375,6 +376,7 @@ internal class ConversationTransactionImpl(
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
         }
+        RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
         val boundary = currentChange()
         val back = ActionStep()
         val status = try {

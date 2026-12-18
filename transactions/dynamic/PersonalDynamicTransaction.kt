@@ -248,6 +248,7 @@ internal class PersonalDynamicTransaction(
                 }
                 return null
             }
+            RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
             val boundary = currentChange()
             val step = ActionStep()
             val status = try {
@@ -264,6 +265,7 @@ internal class PersonalDynamicTransaction(
             }
             val arrived = awaitPage(boundary, ::sourceMatches)
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
+            RuntimeLog.normal("个人动态", "阅读计划", "计划已建立; count=$count")
             confirmedEntry = arrived
         }
         // A confirmed child return can supply the same current parent evidence.
@@ -311,10 +313,12 @@ internal class PersonalDynamicTransaction(
             if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
                 // Any current safe content region is eligible for this random reading slot.
                 // Missing geometry is temporary unavailability, never a changed fixed target.
+                RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
                 val returned = detail.execute() ?: return null
                 if (!returned.returnedToParent) {
+                    if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("个人动态", "详情结果", "childReturnResult=false; reason=${returned.reason}", service)
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
