@@ -229,11 +229,7 @@ internal object ImageSendEvidence {
         finally { owned.asReversed().forEach { it.recycle() } }
     }
 
-    fun retryConfirm(root: AccessibilityNodeInfo): Rect? = retryControl(root, false)
-
-    fun retryCancel(root: AccessibilityNodeInfo): Rect? = retryControl(root, true)
-
-    private fun retryControl(root: AccessibilityNodeInfo, cancelRequested: Boolean): Rect? {
+    fun retryConfirm(root: AccessibilityNodeInfo): Rect? {
         val tree = PageTree.read(root) ?: return null
         tree.use {
             val panel = tree.find("parentPanel")?.singleOrNull {
@@ -254,7 +250,7 @@ internal object ImageSendEvidence {
             if (visible.any { competingText(it, labels) } ||
                 visible.filter { tree.usable(it) && it.node.isClickable }.toSet() != setOf(cancel, confirm)) return null
             if (!noCompetingDialogEvidence(tree, panel)) return null
-            return if (cancelRequested) cancel.node.bounds else confirm.node.bounds
+            return confirm.node.bounds
         }
     }
 }
