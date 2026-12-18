@@ -166,31 +166,28 @@ private fun profileTabTitles(surface: ProfileSurface): Triple<Entry, List<Entry>
 
 internal fun profileTabSelection(surface: ProfileSurface): Boolean? {
     val (_, titles, tabs) = profileTabTitles(surface) ?: return null
-    val selected = titles.singleOrNull { title ->
+    val selected = titles.firstOrNull { title ->
         title.node.isSelected || tabs.any { title.below(it) && it.node.isSelected }
     } ?: return null
-    val tab = tabs.singleOrNull { selected.below(it) } ?: return null
-    if (tabs.any { it.node != tab.node && it.node.isSelected }) return null
-    return when {
-        titles.singleOrNull { it.label().startsWith("动态") } === selected -> true
-        titles.singleOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } === selected -> false
+        return when {
+        selected.label().startsWith("动态") -> true
+        selected.label() in setOf("关于他", "关于她", "关于TA") -> false
         else -> null
     }
 }
 
 internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
-    val (tabs, titles, candidates) = profileTabTitles(surface) ?: return null
-    val title = titles.singleOrNull { it.label().startsWith("动态") } ?: return null
-    val tab = candidates.singleOrNull { title.below(it) } ?: return null
-    val bounds = tab.node.bounds.takeIf { surface.tree.usable(tab) && tabs.node.bounds.contains(it) }
+    val (_, titles, candidates) = profileTabTitles(surface) ?: return null
+    val title = titles.firstOrNull { it.label().startsWith("动态") } ?: return null
+    val tab = candidates.firstOrNull { title.below(it) } ?: return null
+    val bounds = tab.node.bounds.takeIf { surface.tree.usable(tab) }
     return PersonalTab(title.label(), bounds, tab.node.isSelected || title.node.isSelected)
 }
 
 internal fun profileAboutTab(surface: ProfileSurface): Rect? {
     val (tabs, titles, candidates) = profileTabTitles(surface) ?: return null
-    val title = titles.singleOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
-    return candidates.singleOrNull { title.below(it) && surface.tree.usable(it) &&
-        tabs.node.bounds.contains(it.node.bounds) }?.node?.bounds
+    val title = titles.firstOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
+    return candidates.firstOrNull { title.below(it) && surface.tree.usable(it) }?.node?.bounds
 }
 
 /** Direct profile visit. The parent supplies target locators and its actual stop condition. */

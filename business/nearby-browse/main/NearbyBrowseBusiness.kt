@@ -19,7 +19,6 @@ import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.transactions.profile.ProfileVisitTransaction
-import com.freedom.transactions.profile.profilePagePresent
 import java.util.UUID
 import kotlin.random.Random
 
@@ -52,8 +51,6 @@ class NearbyBrowseBusiness(
     private var closeAttempted = false
     private var swipe: ActionStep? = null
     private var preferProfile = false
-    private var visit: ProfileVisitTransaction? = null
-    private var visitResult: ProfileVisitTransaction.Result? = null
 
     fun admissionRejection(page: AccessibilityNodeInfo): String? =
         if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
@@ -65,8 +62,6 @@ class NearbyBrowseBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        visit = null
-        visitResult = null
         listOfNotNull(endingAction, closing, swipe).forEach(gesture::retire)
         endingAction = null
         closing = null
@@ -105,19 +100,14 @@ class NearbyBrowseBusiness(
                 val previousSwipe = swipe
                 val previousClose = closing
                 val previousEnding = endingAction
-                val previousChild = visit
-                val previousResult = visitResult
-                drive(root)
+                val profileReturned = drive(root)
                 if (roundIdentity == null) return
                 if (
                     swipe?.let { it !== previousSwipe && it.status != null && it.status != GestureStatus.NOT_DISPATCHED } == true ||
                     closing?.let { it !== previousClose && it.status != null } == true ||
                     endingAction?.let { it !== previousEnding && it.status != null &&
                         it.status != GestureStatus.NOT_DISPATCHED } == true) continue
-                val currentChild = visit
-                // Continue on a newly settled action or confirmed child transition.
-                if (visitResult != null && (currentChild !== previousChild || previousResult == null)) continue
-                if (previousChild != null && previousResult != null && currentChild == null) continue
+                if (profileReturned) continue
                 return
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -129,50 +119,22 @@ class NearbyBrowseBusiness(
         }
     }
 
-    private fun drive(first: AccessibilityNodeInfo?) {
-        val active = visit
-        if ((active != null || endingAction != null) && first?.let(::departureConfirmed) == true) {
-            stopRound("ROUND_DEFERRED")
-            return
+    private fun drive(first: AccessibilityNodeInfo?): Boolean {
+        if (endingAction != null) {
+            finish(first)
+            return false
         }
-        if (active != null) {
-            if (visitResult == null) {
-                val result = active.execute()
-                if (!result.finished) return
-                visitResult = result
-                // Re-read the parent only after the child result, on the next step.
-                return
-            }
-            val receipt = checkNotNull(visitResult)
-            if (!receipt.returnedToParent) {
-                stopRound("ROUND_DEFERRED")
-                return
-            }
-            val page = first?.takeIf { current(it) }
-            if (page == null) return
-            if (!NearbyPage.matches(page)) {
-                if (departureConfirmed(page) || profilePagePresent(page)) { stopRound("ROUND_DEFERRED") }
-                return
-            }
-            // A failed but actually returned child ends this visit, not the main business.
-            visit = null
-            visitResult = null
-            preferProfile = false
-            return
-        }
-
-        if (endingAction != null) return finish(first)
         val supplied = first?.takeIf { current(it) }
-        val page = supplied ?: return
+        val page = supplied ?: return false
         val scope = NearbyPage.listScope(page) ?: run {
             if (departureConfirmed(page)) {
                 stopRound("ROUND_DEFERRED")
             }
-            return
+            return false
         }
         scope.use {
             swipe?.let { action ->
-                if (action.status == null) return
+                if (action.status == null) return false
                 swipe = null
                 // The attempt is settled, not necessarily dispatched or successful.
                 // Re-evaluate current targets; no historical swipe result grants or denies a visit.
@@ -181,7 +143,7 @@ class NearbyBrowseBusiness(
 
             val ad = scope.advertisement()
             closing?.let { action ->
-                val status = action.status ?: return
+                val status = action.status ?: return false
                 closing = null
                 when {
                     status == GestureStatus.NOT_DISPATCHED ->
@@ -200,12 +162,13 @@ class NearbyBrowseBusiness(
             // Only an unresolved physical action or an active child delays the original deadline.
             if (clock() >= deadline) {
                 preferProfile = false
-                return finish(page)
+                finish(page)
+                return false
             }
 
             val close = ad?.close
             if (close != null && !closeAttempted) {
-                val coordinates = gesture.coordinates() ?: return
+                val coordinates = gesture.coordinates() ?: return false
                 val actionId = UUID.randomUUID().toString()
                 val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
                 closeAttempted = true
@@ -214,7 +177,7 @@ class NearbyBrowseBusiness(
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                     GestureExecutionContext(coordinates), "nearby-ad-close")
                 gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
-                return
+                return false
             }
 
             val region = scope.scrollRegion(ad)
@@ -225,15 +188,17 @@ class NearbyBrowseBusiness(
                 val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches, 10) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
-                visit = child
-                visitResult = null
                 val result = child.execute()
-                if (result.finished) visitResult = result
-                return
+                preferProfile = false
+                if (!result.returnedToParent) {
+                    stopRound("ROUND_DEFERRED")
+                    return false
+                }
+                return true
             }
 
-            if (region == null) return
-            val coordinates = gesture.coordinates() ?: return
+            if (region == null) return false
+            val coordinates = gesture.coordinates() ?: return false
             val id = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
             swipe = checkpoint
@@ -247,7 +212,7 @@ class NearbyBrowseBusiness(
                 preferProfile = true
                 swipe = null
             }
-            return
+            return false
         }
     }
 
