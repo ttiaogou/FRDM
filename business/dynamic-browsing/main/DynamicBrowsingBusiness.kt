@@ -17,22 +17,15 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
-import com.freedom.reading.ListReadingAction
-import com.freedom.reading.ListReadingPlan
-import com.freedom.reading.ReadingPolicy
 import java.util.UUID
 import kotlin.random.Random
 
-private const val LIST_SWIPE_MS = 1800L
-private const val LIST_CLICK_MS = 1000L
-
 internal sealed interface ListStep {
-    data class Selected(val card: DynamicCard, val shape: FeedShape) : ListStep
+    data class Selected(val card: DynamicCard) : ListStep
     data object Scrolling : ListStep
     data object ActionUnconfirmed : ListStep
     data object Finishing : ListStep
     data object Waiting : ListStep
-    data class PlannedWait(val millis: Long) : ListStep
 }
 
 /** Each business owns the direct detail invocation and its own reading budget. */
@@ -53,57 +46,42 @@ class DynamicBrowsingBusiness(
         else RuntimeLog.normal("动态", "业务结果", reason)
     }
 
-    private var plan: ListReadingPlan? = null
+    private var roundDurationMs: Long? = null
     private var started = 0L
-    private var index = 0
 
     fun admissionRejection(page: AccessibilityNodeInfo): String? =
         if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
 
     private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (plan != null) report(reason, nature)
+        if (roundDurationMs != null) report(reason, nature)
 
-        plan = null
+        roundDurationMs = null
     }
 
     internal fun advance(page: AccessibilityNodeInfo): ListStep {
-        val home = DynamicFeed.homeScope(page) ?: return ListStep.Waiting
+        val home = DynamicFeed.homeScope(page) ?: run {
+            if (roundDurationMs != null && departureConfirmed(page)) finishTask("ROUND_DEFERRED")
+            return ListStep.Waiting
+        }
         home.use {
-            if (plan == null) {
-                plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
+            if (roundDurationMs == null) {
+                roundDurationMs = random.nextLong(120_000L, 300_001L)
                 started = clock()
-                index = 0
-
                 report("ROUND_STARTED")
             }
-            val current = checkNotNull(plan)
-            val elapsed = (clock() - started).coerceAtLeast(0L)
-            // The root budget includes detail visits. No new reading action starts at expiry.
-            if (elapsed >= current.totalMs) {
+            if (clock() - started >= checkNotNull(roundDurationMs)) {
                 return ListStep.Finishing
             }
-            while (index + 1 < current.actions.size &&
-                elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
-            val action = current.actions.getOrNull(index) ?: return ListStep.PlannedWait(current.totalMs - elapsed)
-            if (elapsed < action.timing.startOffsetMs) return ListStep.PlannedWait(action.timing.startOffsetMs - elapsed)
-            // The scheduled preference applies when both actions are available. A missing
-            // safe target region excludes only its own action; an alternative must fit the
-            // original round budget using its own serial gesture allowance.
-            val remaining = current.totalMs - elapsed
-            // Scheduled swipes need no card content. Parse cards only for an eligible click.
-            var region = if (action.action != ListReadingAction.CLICK && remaining >= LIST_SWIPE_MS)
-                home.scrollRegion() else null
-            if (region == null && remaining >= LIST_CLICK_MS) {
-                val feed = home.read() ?: return ListStep.Waiting
-                if (feed.loading) return ListStep.Waiting
-                if (feed.cards.isNotEmpty()) {
-                    val card = feed.cards.random(random)
+            val preferSwipe = random.nextInt(100) < 70
+            var region = if (preferSwipe) home.scrollRegion() else null
+            if (region == null) {
+                val feed = home.read(random) ?: return ListStep.Waiting
+                val card = feed.card
+                if (card != null) {
                     RuntimeLog.normal("动态首页", "详情目标", "卡片已选中")
-                    return ListStep.Selected(card, feed.shape)
+                    return ListStep.Selected(card)
                 }
-                region = feed.scrollRegion?.takeIf { remaining >= LIST_SWIPE_MS }
-            } else if (region == null && remaining >= LIST_SWIPE_MS && action.action == ListReadingAction.CLICK) {
-                region = home.scrollRegion()
+                region = feed.scrollRegion
             }
             val target = region ?: return ListStep.Waiting
             val coordinates = gesture.coordinates() ?: return ListStep.Waiting
@@ -129,7 +107,6 @@ class DynamicBrowsingBusiness(
                 report("DYNAMIC_SCROLL_RESULT_UNCONFIRMED", "FAULT")
                 return ListStep.ActionUnconfirmed
             }
-            index++
             return ListStep.Scrolling
         }
     }
@@ -153,13 +130,13 @@ class DynamicBrowsingBusiness(
                 return
             }
             val target = DynamicFeed.nearbyControl(page)
-            if (!DynamicFeed.matches(page) || target == null) {
+            if (target == null) {
                 finishTask("ROUND_DEFERRED")
                 return
             }
             RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
             val status = gesture.tap(service, page, target, step) { fresh ->
-                if (DynamicFeed.matches(fresh)) DynamicFeed.nearbyControl(fresh) else null
+                DynamicFeed.nearbyControl(fresh)
             }
             if (status != GestureStatus.COMPLETED) {
                 finishTask("DYNAMIC_EXIT_ACTION_UNCONFIRMED", "FAULT")
@@ -206,8 +183,8 @@ class DynamicBrowsingBusiness(
             try {
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
-                if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
-                    if (plan != null) finishTask("ROUND_DEFERRED")
+                if (entry.packageName?.toString() != "com.immomo.momo") {
+                    if (roundDurationMs != null) finishTask("ROUND_DEFERRED")
                     return
                 }
                 return when (val next = advance(entry)) {
@@ -215,18 +192,12 @@ class DynamicBrowsingBusiness(
                     ListStep.ActionUnconfirmed -> finishTask("ROUND_DEFERRED")
                     ListStep.Finishing -> finish()
                     ListStep.Waiting -> {
-                        if (plan != null && clock() - started >= checkNotNull(plan).totalMs) finish()
+                        if (roundDurationMs != null && clock() - started >= checkNotNull(roundDurationMs)) finish()
                         else Unit
-                    }
-                    is ListStep.PlannedWait -> {
-                        owned?.recycle()
-                        owned = null
-                        Thread.sleep(next.millis)
-                        continue
                     }
                     is ListStep.Selected -> {
                         val child = createDetail(DynamicFeed::matches) { page ->
-                            DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
+                            DynamicFeed.regionsFor(page, next.card)
                         }
                         val result = child.execute() ?: run {
                             RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
@@ -238,7 +209,6 @@ class DynamicBrowsingBusiness(
                             finishTask("ROUND_DEFERRED")
                             return
                         }
-                        index++
                         continue
                     }
                 }
