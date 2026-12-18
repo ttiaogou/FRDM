@@ -410,7 +410,7 @@ class ConversationData internal constructor(
             if (evidence.map { it.observationId }.distinct().size > 1 ||
                 evidence.map { it.rowIndex }.distinct().size != evidence.size
             ) fail(DataError.INVALID_EVIDENCE)
-            if (evidence.any { it.stableMessageId != null || it.direction == Direction.UNKNOWN })
+            if (evidence.any { it.stableMessageId != null })
                 return@synchronized null
             val current = evidence.sortedBy { it.rowIndex }
             val requested = current.filter { it.rowIndex in replyRowIndices.orEmpty() }
@@ -461,7 +461,7 @@ class ConversationData internal constructor(
             fun anchor(
                 a: MessageEvidence,
                 b: MessageEvidence
-            ) = exact(a, b) &&
+            ) = exact(a, b) && a.direction != Direction.UNKNOWN &&
                 a.rawText?.isNotBlank() == true &&
                 a.kind in setOf(Kind.TEXT, Kind.EMOJI) &&
                 (
