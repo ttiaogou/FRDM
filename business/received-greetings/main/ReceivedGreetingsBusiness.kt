@@ -201,18 +201,16 @@ class ReceivedGreetingsBusiness(
 
     private fun visitConversation(visit: Flight): Boolean? {
         val child = visit.child
-        if (visit.outcome != null)
-            return child.returnToList()
+        if (visit.outcome != null) return false
         val message = visit.message ?: run {
             val (target, failure) = child.enter()
             if (failure != null) {
-                if (!failure.finished) return null
+                visit.outcome = MessageOutcome.valueOf(failure.outcome.name)
                 return failure.returnedToParent
             }
             createMessage(checkNotNull(round).checkpoint.roundId, target ?: return null).also { visit.message = it }
         }
         val result = message.execute(visit.request)
-        if (!result.finished) return null
         visit.outcome = result.outcome
         visit.message = null
         if (!result.returnedToParent) return false

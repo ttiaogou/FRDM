@@ -220,7 +220,7 @@ internal class ConversationTransactionImpl(
 
     private fun failure(reason: String, outcome: ConversationOutcome = ConversationOutcome.RETRYABLE): ConversationResult {
         report(reason, "FAULT")
-        return ConversationResult(outcome, reason, finished = true)
+        return ConversationResult(outcome, reason, returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
     }
 
     private fun captureIdentity(
@@ -255,7 +255,10 @@ internal class ConversationTransactionImpl(
     }
 
     override fun enter(): Pair<MessageTarget?, ConversationResult?> {
-        if (Looper.myLooper() == Looper.getMainLooper()) return null to failure("WORKER_REQUIRED")
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            report("WORKER_REQUIRED", "FAULT")
+            return null to ConversationResult(ConversationOutcome.RETRYABLE, "WORKER_REQUIRED", finished = true)
+        }
         try {
             if (interrupted()) return null to cancel("INTERRUPTED")
             if (selected.captureListAvatar) {
@@ -281,7 +284,11 @@ internal class ConversationTransactionImpl(
                 }
             }
             val current = readRoot()?.let(::sameChat) ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
-            val contact = contactId ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
+            val contact = contactId ?: run {
+                report("CONVERSATION_TARGET_UNCONFIRMED", "FAULT")
+                return null to ConversationResult(ConversationOutcome.RETRYABLE, "CONVERSATION_TARGET_UNCONFIRMED",
+                    returnedToParent = returnToList() == true, finished = true)
+            }
             val window = current.windowId
             val conversationScope = ConversationScope(MOMO, contact)
             val target = object : MessageTarget {
