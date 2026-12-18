@@ -252,7 +252,6 @@ internal class ConversationTransactionImpl(
     private val back = ActionStep()
     @Volatile private var originalAnchors: Set<String>? = null
     @Volatile private var chatWindow: Int? = null
-    private var profile: ProfileTransaction? = null
     private var contactId: String? = selected.matchedContactId
     private var entryFailure: ConversationResult? = null
 
@@ -267,20 +266,18 @@ internal class ConversationTransactionImpl(
         source: (AccessibilityNodeInfo) -> Boolean,
         avatar: (AccessibilityNodeInfo) -> Rect?
     ): ConversationResult? {
-        if (entryFailure == null && (contactId == null || profile != null)) {
-            val child = profile ?: ProfileTransaction(
+        if (entryFailure == null && contactId == null) {
+            val child = ProfileTransaction(
                     service, gestureTool, source, avatar, selected.expectedContactId, selected.dynamicCountThreshold, createDetail, observation = observation, observationOrigin = observationOrigin
-                ).also { profile = it }
+                )
             val result = child.execute()
             if (interrupted()) return cancel("INTERRUPTED")
             if (!result.returnedToParent) {
-                if (!result.finished) return retry("PROFILE_" + result.outcome.name)
                 return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_RETURN_UNCONFIRMED",
                     finished = true, returnReason = result.dynamicResult?.reason ?: "PROFILE_RETURN_UNCONFIRMED")
                     .also { entryFailure = it }
             }
             contactId = result.takeIf { it.outcome == ProfileOutcome.CAPTURED }?.contactId
-            profile = null
             val captured = contactId
             if (captured == null) {
                 entryFailure = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
