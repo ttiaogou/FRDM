@@ -167,71 +167,6 @@ internal fun verifiedWrappedText(
     return lines.joinToString("") { checkNotNull(it.projectedText) }
 }
 
-/** Re-prove the old occurrence boundary at the final detached platform sample.
- * Geometry is not identity. A fresh observation can extend a unique native tail,
- * but cannot substitute opaque evidence for a retained target or outgoing row. */
-internal fun sendBoundaryCurrent(
-    ready: MessageObservation,
-    fresh: MessageObservation,
-    targetRows: Set<Int>
-): Boolean {
-    fun usable(sample: MessageObservation) = sample.ocrStatus != OcrBatchStatus.STALE &&
-        sample.chatCandidate && sample.listBounds != null &&
-        sample.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
-    if (!usable(ready) || !usable(fresh)) return false
-    val old = ready.rows
-    val current = fresh.rows
-    fun facts(row: MessageRow) = listOf(row.direction, row.directionEvidence, row.kind,
-        row.contentRevision, row.rawText, row.status, row.quality, row.structureConfirmed,
-        row.ocrRegion != null, row.projectionStatus, row.textProjection)
-    fun nativeVerified(row: MessageRow) = row.quality == ContentQuality.VERIFIED &&
-        row.ocrRegion == null && !row.rawText.isNullOrBlank()
-    fun proved(a: MessageRow, b: MessageRow) =
-        nativeVerified(a) && nativeVerified(b) ||
-            a.quality == ContentQuality.VERIFIED && b.quality == ContentQuality.VERIFIED &&
-            !a.rawText.isNullOrBlank() && MessageParser.sameVerifiedCrop(a, b)
-    fun same(a: MessageRow, b: MessageRow) =
-        facts(a) == facts(b) && (a.ocrRegion == null && b.ocrRegion == null ||
-            MessageParser.sameVerifiedCrop(a, b))
-    val oldFacts = old.map(::facts)
-    val currentFacts = current.map(::facts)
-    if (ready.listBounds == fresh.listBounds && ready.status == fresh.status &&
-        oldFacts == currentFacts && old.zip(current).all { (a, b) ->
-            (a.direction != MessageDirection.OUTGOING && a.rowIndex !in targetRows) || proved(a, b)
-        } && targetRows.all { index -> old.any { it.rowIndex == index } }) return true
-    if (old.isEmpty()) return current.isEmpty()
-    val tail = oldFacts.last()
-    if (oldFacts.count { it == tail } != 1 || currentFacts.count { it == tail } != 1) return false
-    val count = currentFacts.indexOf(tail) + 1
-    if (count > old.size) return false
-    val retained = old.takeLast(count)
-    val observed = current.take(count)
-    fun exact(i: Int) = same(retained[i], observed[i])
-    fun nativeAnchor(i: Int) = exact(i) && nativeVerified(retained[i]) && nativeVerified(observed[i])
-    // Only a positively bracketed, native, unrelated incoming text correction
-    // can differ inside the necessary tail. Never treat a target revision,
-    // opaque body, an old outgoing change or missing occurrence as harmless.
-    if (retained.indices.any { i ->
-            val a = retained[i]
-            val b = observed[i]
-            !exact(i) && !(i > 0 && i < retained.lastIndex &&
-                a.direction == MessageDirection.INCOMING && b.direction == MessageDirection.INCOMING &&
-                a.directionEvidence == b.directionEvidence && a.rowIndex !in targetRows &&
-                a.kind == MessageKind.TEXT && b.kind == MessageKind.TEXT &&
-                nativeVerified(a) && nativeVerified(b) && nativeAnchor(i - 1) && nativeAnchor(i + 1))
-        }) return false
-    if (!proved(old.last(), observed.last()) &&
-        !(old.last().direction == MessageDirection.UNKNOWN && exact(retained.lastIndex) &&
-            retained.indices.any { i -> retained[i].direction != MessageDirection.UNKNOWN &&
-                exact(i) && proved(retained[i], observed[i]) })) return false
-    if (current.drop(count).any { it.direction == MessageDirection.OUTGOING }) return false
-    return retained.indices.none { i ->
-        val row = retained[i]
-        (row.direction == MessageDirection.OUTGOING || row.rowIndex in targetRows) &&
-            !proved(row, observed[i])
-    } && targetRows.all { index -> retained.any { it.rowIndex == index } }
-}
-
 /** Map collected message rows without truncating their ordered evidence. */
 internal fun bindObservation(
     observed: MessageObservation,
@@ -375,8 +310,7 @@ internal class MessageTransactionImpl(
     private fun observeMessages(
         page: AccessibilityNodeInfo, previous: MessageObservation?,
         reuseIncomingOnly: Boolean,
-        receiptBoundary: MessageObservation?,
-        reuseOnly: Boolean = false
+        receiptBoundary: MessageObservation?
     ): MessageObservation {
         val native = MessageParser.parse(page)
         if (native.rows.none { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null })
@@ -384,7 +318,7 @@ internal class MessageTransactionImpl(
         val windowBounds = activeBounds(page)
         fun complete(image: Bitmap?, source: Rect, isolated: Boolean) =
             MessageParser.complete(native, image, source, isolated, ocr, this,
-                previous, reuseIncomingOnly, receiptBoundary, reuseOnly)
+                previous, reuseIncomingOnly, receiptBoundary)
         if (windowBounds == null) return complete(null, Rect(), false)
         val windowId = page.windowId
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds, false)
@@ -733,13 +667,11 @@ internal class MessageTransactionImpl(
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val before = frame(taskId, "BEFORE_INPUT", previous = expected) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
-                    if (data.draftBasis(scope, taskId, expected.baseline) != draftProjection)
-                        return@execution failKnown("CONVERSATION_CHANGED")
-                    val entered = MomoComposer.resolve(before.page)?.use { controls ->
+                    val before = readRoot() ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
+                    val entered = MomoComposer.resolve(before)?.use { controls ->
                         val editor = controls.editor
                         val prefix = text.take(segment.verifiedInputPrefix)
-                        if (!target.matches(before.page)) return@execution failKnown("CONVERSATION_CHANGED")
+                        if (!target.matches(before)) return@execution failKnown("CONVERSATION_CHANGED")
                         val verifiedPrefix = if (prefix.isEmpty()) "" else when {
                             input.matches(editor, prefix) -> prefix
                             input.matches(editor, "") -> ""
@@ -756,10 +688,9 @@ internal class MessageTransactionImpl(
                         data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution failKnown("INPUT_" + entered.status.name)
-                    val ready = frame(taskId, "BEFORE_SEND", previous = before) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
-                    if (data.draftBasis(scope, taskId, before.baseline) != draftProjection)
-                        return@execution failKnown("CONVERSATION_CHANGED")
-                    val button = MomoComposer.resolve(ready.page)?.use { controls ->
+                    val ready = readRoot() ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
+                    if (!target.matches(ready)) return@execution failKnown("CONVERSATION_CHANGED")
+                    val button = MomoComposer.resolve(ready)?.use { controls ->
                         if (!input.matches(controls.editor, text))
                             return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                         controls.send?.let { Rect(it) }
@@ -772,16 +703,10 @@ internal class MessageTransactionImpl(
                         action, GestureIntent.Tap(rect, rect, Random.nextLong(80, 121)),
                         GestureExecutionContext(coordinates), "message-send"
                     )
-                    // Final locator re-proves the occurrence boundary and editor/button.
-                    // No recognition or persistence inside the action guard. Reuse only
-                    // exact current pixels of the already recognized rows when necessary.
-                    val boundary = ready.observation
-                    val targetIds = task.request.replyTargets.mapTo(HashSet()) { it.messageId }
-                    val targetRows = ready.rows.filter { it.stableMessageId in targetIds }.mapTo(HashSet()) { it.rowIndex }
-                    // Persist the pre-dispatch baseline before any platform submission.
+                    // Reuse the last admitted occurrence baseline for receipt attribution.
                     dispatched = true
-                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, ready.baseline)
-                    if (!targetCurrent(ready.page.windowId)) {
+                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, expected.baseline)
+                    if (!targetCurrent(ready.windowId)) {
                         data.confirmNotDispatched(ticket);
                         dispatched = false;
                         claim = null
@@ -789,21 +714,13 @@ internal class MessageTransactionImpl(
                     }
                     val step = ActionStep()
                     val gesture = try {
-                        gestureTool.submitDirect(service, ready.page, intent, step,
+                        gestureTool.submitDirect(service, ready, intent, step,
                             verifyDraft = { fresh -> MomoComposer.resolve(fresh)?.use {
                                 input.matches(it.editor, text)
                             } == true }
                         ) { fresh ->
-                            val proof = target.prove(fresh)
-                            if (proof == null || proof.scope != scope || !proof.directChat || !proof.atLatest) null
-                            else {
-                                val sample = if (boundary.nativeObservation.rows.any {
-                                        it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null
-                                    }) observeMessages(fresh, boundary, false, null, reuseOnly = true)
-                                    else MessageParser.parse(fresh)
-                                if (sample == null || !sendBoundaryCurrent(boundary, sample, targetRows)) null
-                                else MomoComposer.resolve(fresh)?.use { it.send }
-                            }
+                            if (!target.matches(fresh)) null
+                            else MomoComposer.resolve(fresh)?.use { it.send }
                         }
                     } finally {
                         // The durable ticket and independent readback own subsequent send recovery.
@@ -820,7 +737,7 @@ internal class MessageTransactionImpl(
                         }
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
-                    val verified = verifySend(ticket, "AFTER_SEND", ready)
+                    val verified = verifySend(ticket, "AFTER_SEND", expected)
                     if (verified == null) {
                         // The actual receipt-verification boundary owns the failure fact.
                         // Preserve cancellation as an unknown outcome rather than declaring a new fault.
