@@ -158,12 +158,12 @@ internal class DynamicReadingTransaction(
                 if (interrupted()) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                 if (delay == null) {
                     val reason = failureReason ?: unconfirmedReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
+                    if (failureReason == null && unconfirmedReason == null) RuntimeLog.fault("动态详情", "查阅中断", reason, service)
                     if (!returnRequested && !back.submitted && pending?.action?.let { it.status == null } != true) {
                         failureReason = reason
                         finish()
                         completed?.let { return it }
                     }
-                    RuntimeLog.fault("动态详情", "查阅中断", reason, service)
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
                 if (delay > 0L) navigationPause(delay)
@@ -208,6 +208,7 @@ internal class DynamicReadingTransaction(
                             regions.isEmpty() -> "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"
                             else -> "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
                         }
+                        RuntimeLog.fault("动态详情", "入口中断", failureReason.orEmpty(), service)
                         retirePending()
                         returnRequested = true
                     }
@@ -218,6 +219,7 @@ internal class DynamicReadingTransaction(
                         retirePending()
                         val reason = "DYNAMIC_${p.kind.name}_UNEXPECTED_SOURCE"
                         failureReason = reason
+                        RuntimeLog.fault("动态详情", "查阅中断", reason, service)
                         returnRequested = true
                     } else {
                         val surface = observed?.takeIf(::owns)
@@ -228,8 +230,10 @@ internal class DynamicReadingTransaction(
                             // Missing local progress evidence is not a failed page identity.
                             val remaining = deadline - clock()
                             if (remaining > 0L) return remaining
-                            if (status != GestureStatus.NOT_DISPATCHED)
+                            if (status != GestureStatus.NOT_DISPATCHED) {
+                                if (unconfirmedReason == null) RuntimeLog.fault("动态详情", "查阅结果未确认", "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED", service)
                                 unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
+                            }
                             retirePending()
                             returnRequested = true
                             return finish(existing = page)
@@ -249,10 +253,12 @@ internal class DynamicReadingTransaction(
                             else surface.progress == p.before?.progress
                             if (settled && status == GestureStatus.COMPLETED && unchanged) {
                                 val reason = "DYNAMIC_${p.kind.name}_NO_PROGRESS"
+                                if (failureReason == null) RuntimeLog.fault("动态详情", "查阅中断", reason, service)
                                 failureReason = failureReason ?: reason
                             } else {
                                 // Missing or unexpected progress is not a confirmed fault,
                                 // but cannot be promoted to a successful detail result.
+                                if (unconfirmedReason == null) RuntimeLog.fault("动态详情", "查阅结果未确认", "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED", service)
                                 unconfirmedReason = unconfirmedReason ?: "DYNAMIC_${p.kind.name}_RESULT_UNCONFIRMED"
                             }
                         }
@@ -279,6 +285,7 @@ internal class DynamicReadingTransaction(
                             // The owned surface is confirmed, but the requested comment
                             // entry is not. Do not read it or wait on the old image index.
                             failureReason = "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"
+                            RuntimeLog.fault("动态详情", "查阅中断", "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED", service)
                             returnRequested = true
                         }
                     }
@@ -287,8 +294,10 @@ internal class DynamicReadingTransaction(
                             p.commentSourceWindow = null
                         if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null) {
                             val reason = "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS"
+                            if (failureReason == null) RuntimeLog.fault("动态详情", "查阅中断", reason, service)
                             failureReason = failureReason ?: reason
                         } else if (status != GestureStatus.NOT_DISPATCHED) {
+                            if (unconfirmedReason == null) RuntimeLog.fault("动态详情", "查阅结果未确认", "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED", service)
                             unconfirmedReason = unconfirmedReason ?: "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"
                         }
                         retirePending()
@@ -297,6 +306,7 @@ internal class DynamicReadingTransaction(
                     atSource -> {
                         retirePending()
                         failureReason = "DYNAMIC_COMMENT_UNEXPECTED_SOURCE"
+                            RuntimeLog.fault("动态详情", "查阅中断", "DYNAMIC_COMMENT_UNEXPECTED_SOURCE", service)
                         returnRequested = true
                     }
                     else -> {
@@ -322,6 +332,7 @@ internal class DynamicReadingTransaction(
             if (regions.isNullOrEmpty()) {
                 failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
                     else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
+                RuntimeLog.fault("动态详情", "入口中断", failureReason.orEmpty(), service)
                 returnRequested = true
                 return finish(confirmedParent)
             }
@@ -330,6 +341,7 @@ internal class DynamicReadingTransaction(
         }
         if (atSource) {
             failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
+                            RuntimeLog.fault("动态详情", "查阅中断", "DYNAMIC_DETAIL_UNEXPECTED_SOURCE", service)
             returnRequested = true
             return finish(existing = page)
         }
@@ -345,7 +357,8 @@ internal class DynamicReadingTransaction(
             if (phase == null) return pageUnconfirmed("DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
             val remaining = deadline - clock()
             if (remaining > 0) return remaining
-            unconfirmedReason = unconfirmedReason ?: "DYNAMIC_READING_EVIDENCE_UNAVAILABLE"
+            if (unconfirmedReason == null) RuntimeLog.fault("动态详情", "查阅结果未确认", "DYNAMIC_READING_EVIDENCE_UNAVAILABLE", service)
+                            unconfirmedReason = unconfirmedReason ?: "DYNAMIC_READING_EVIDENCE_UNAVAILABLE"
             returnRequested = true
             return finish(existing = page)
         }
@@ -664,13 +677,14 @@ internal class DynamicReadingTransaction(
         }
         if (interrupted()) return null
         if (reason == null) RuntimeLog.normal("动态详情", "查阅结果", "COMPLETED; 父页已识别")
-        else RuntimeLog.fault("动态详情", "查阅结果", "$status; $reason; 父页已识别", service)
+        else RuntimeLog.normal("动态详情", "返回页面", "父页已识别; 查阅结果=$status")
         completed = DynamicDetailTransaction.Result(status, true, reason)
         return null
     }
 
     private fun pageUnconfirmed(code: String): Long? {
         failureReason = code
+        RuntimeLog.fault("动态详情", "查阅中断", code, service)
         return null
     }
 

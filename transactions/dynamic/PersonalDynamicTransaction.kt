@@ -211,13 +211,13 @@ internal class PersonalDynamicTransaction(
                 if (completed != null) return completed
                 if (wait == null) {
                     val reason = failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
+                    if (failureReason == null) RuntimeLog.fault("个人动态", "查阅中断", reason, service)
                     if (!ending && !back.submitted && entry.status != null &&
                         scroll?.let { it.submitted && it.status == null } != true) {
                         failureReason = reason
                         finish()
                         completed?.let { return it }
                     }
-                    RuntimeLog.fault("个人动态", "查阅中断", reason, service)
                     return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false, reason)
                 }
                 roots.forEach { it.recycle() }
@@ -258,6 +258,7 @@ internal class PersonalDynamicTransaction(
                 }
                 if (tab == null || tab.bounds == null || tab.selected) {
                     failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
+                    RuntimeLog.fault("个人动态", "入口中断", "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE", service)
                     ending = true
                     finish(confirmedParent)
                     return null
@@ -273,6 +274,7 @@ internal class PersonalDynamicTransaction(
             if (parentMatches(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
+                    RuntimeLog.fault("个人动态", "入口中断", "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS", service)
                 ending = true
                 finish(arrived)
                 return null
@@ -293,6 +295,7 @@ internal class PersonalDynamicTransaction(
                     // not an unknown page or a successful reading round.
                     val returned = confirmed(::parentMatches).owned() ?: return null
                     if (nativeActive(returned) && !interrupted()) {
+                        RuntimeLog.fault("个人动态", "查阅中断", "PERSONAL_DYNAMIC_UNEXPECTED_PARENT", service)
                         completed = ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
                             "PERSONAL_DYNAMIC_UNEXPECTED_PARENT")
                     }
@@ -337,6 +340,7 @@ internal class PersonalDynamicTransaction(
                 time.pause(clock())
                 val returned = detail.execute() ?: return null
                 if (!returned.returnedToParent) {
+                    if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("个人动态", "查阅中断", "详情未交还个人动态", service)
                     completed = ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
@@ -405,7 +409,7 @@ internal class PersonalDynamicTransaction(
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
         if (nativeActive(page) && !interrupted()) {
             if (reason == null) RuntimeLog.normal("个人动态", "查阅结果", "COMPLETED; 父页已识别")
-            else RuntimeLog.fault("个人动态", "查阅结果", "$status; $reason; 父页已识别", service)
+            else RuntimeLog.normal("个人动态", "返回页面", "父页已识别; 查阅结果=$status")
             completed = ProfileVisitTransaction.VisitResult(status, true, reason)
         }
     }

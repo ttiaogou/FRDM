@@ -895,7 +895,7 @@ internal class MessageTransactionImpl(
         }
         try {
             completed = result
-            if (result.outcome == MessageOutcome.NO_REPLY || result.outcome == MessageOutcome.ALREADY_COMPLETED) {
+            if ((result.outcome == MessageOutcome.NO_REPLY && result.reason != "AI_SAFETY_REJECTED") || result.outcome == MessageOutcome.ALREADY_COMPLETED) {
                 RuntimeLog.normal("消息事务", "任务结果", "${result.outcome}; ${result.reason}")
             } else if (result.reason in setOf("LATEST_POSITION_UNCONFIRMED", "LATEST_IDENTITY_NOT_PROVEN", "CURRENT_REPLY_RANGE_UNPROVEN", "CURRENT_TEXT_NOT_PROVEN", "TASK_ID_CONFLICT", "RECOVERY_TASK_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN", "INVALID_DRAFT", "FINAL_EVIDENCE_STALE", "INTERRUPTED_AFTER_RESERVATION", "PREVIOUS_SEND_UNKNOWN", "AI_INVALID_TARGET_EVIDENCE", "COMPOSER_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED", "SEND_CONTROL_UNAVAILABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "CONVERSATION_CHANGED", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT", "COORDINATES_UNAVAILABLE", "STORAGE_UNCONFIRMED", "EXECUTION_FAILED", "RESERVATION_OR_SEND_UNCERTAIN", "READ_ONLY_RECOVERY_UNCONFIRMED") || result.reason.startsWith("DATA_")) {
                 RuntimeLog.fault("消息事务", "任务中断", "${result.outcome}; ${result.reason}", service)
@@ -966,6 +966,7 @@ internal class MessageTransactionImpl(
         if (task.state != TaskState.COMPLETED) {
             // Preserve confirmed prefix; reacquire only the known-undispatched remainder.
             data.failBeforeDispatch(scope, taskId, checkNotNull(task.claimId))
+            RuntimeLog.normal("消息事务", "历史发送恢复", "RECOVERY_REMAINDER_READY; confirmedSegments=$count")
             return MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REMAINDER_READY", count)
         }
         RuntimeLog.normal("消息事务", "历史发送恢复", "RECOVERY_CONFIRMED; confirmedSegments=$count")

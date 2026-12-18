@@ -289,6 +289,7 @@ internal class ProfileTransaction(
             if (found.value == null && !found.conflict) {
                 val coordinates = gestureTool.coordinates()
                 if (coordinates == null) {
+                    RuntimeLog.fault("个人资料", "滑动目标", "坐标不可用", service)
                     return ProfileResult(ProfileOutcome.MISSING, finished = true)
                 }
                 val viewport = Rect(
@@ -330,7 +331,8 @@ internal class ProfileTransaction(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return cancel()
-        } catch (_: RuntimeException) {
+        } catch (failure: RuntimeException) {
+            RuntimeLog.fault("个人资料", "事务中断", failure.javaClass.simpleName, service)
             return if (back.submitted) ProfileResult(ProfileOutcome.MISSING, finished = true)
             else runCatching { returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back) }
                 .getOrElse { ProfileResult(ProfileOutcome.MISSING, finished = true) }
@@ -357,7 +359,8 @@ internal class ProfileTransaction(
 
     private fun returnFromProfile(result: ProfileResult, back: ActionStep): ProfileResult {
         val page = readRoot() ?: run {
-        return result.copy(finished = true)
+            RuntimeLog.fault("个人资料", "返回目标", "活动窗口不可用", service)
+            return result.copy(finished = true)
         }
         val backTarget = PageTree.read(page)?.use(::profileBackControl) ?: run {
             RuntimeLog.fault("个人资料", "返回目标", "返回控件未找到", service)

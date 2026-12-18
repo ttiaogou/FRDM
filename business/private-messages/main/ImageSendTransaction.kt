@@ -140,13 +140,14 @@ internal class ImageSendTransaction(
             else result
         val fact = "${actual.status}; ${actual.reason}; parent=${actual.returnedToParent}"
         if (actual.status == PrivateFollowUpResult.Status.COMPLETED || actual.status == PrivateFollowUpResult.Status.CANCELLED) RuntimeLog.normal("图片发送", "事务结果", fact)
-        else RuntimeLog.fault("图片发送", "事务结果", fact, service)
+        else if (result.status == PrivateFollowUpResult.Status.COMPLETED || result.status == PrivateFollowUpResult.Status.CANCELLED) RuntimeLog.fault("图片发送", "事务结果", fact, service)
         return actual
     }
 
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
     private fun finishUnavailable(reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
+        RuntimeLog.fault("图片发送", "事务中断", "$status; $reason", service)
         val page = readRoot(accept = ::original).owned()
         return handBack(page, PrivateFollowUpResult(status, page != null, reason))
     }
@@ -154,8 +155,10 @@ internal class ImageSendTransaction(
     /** The image may have been sent. Retain its durable boundary and return only
      * after the actual original chat is observed; the parent can defer this visit. */
     private fun handBackUnknown(page: AccessibilityNodeInfo,
-                                reason: String = "IMAGE_RESULT_UNKNOWN"): PrivateFollowUpResult =
-        handBack(page, PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, true, reason))
+                                reason: String = "IMAGE_RESULT_UNKNOWN"): PrivateFollowUpResult {
+        RuntimeLog.fault("图片发送", "发送结果未确认", reason, service)
+        return handBack(page, PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, true, reason))
+    }
 
     private fun click(locate: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
         val page = readRoot() ?: return GestureStatus.NOT_DISPATCHED
