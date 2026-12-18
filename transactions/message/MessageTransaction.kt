@@ -687,6 +687,7 @@ internal class MessageTransactionImpl(
                     if (existing?.state == TaskState.FAILED) "DRAFT_RECOVERY" else "INITIAL",
                     freshIntake = freshIntake, replyRequested = generated != null)
                     ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
+                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
                 if (generated != null && existing == null &&
@@ -859,11 +860,16 @@ internal class MessageTransactionImpl(
                                         if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
                                         else ReplyTask.Generation.SAFETY_REJECTED, rejected)
                                     claim = null
+                                    RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
                                     return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
                                 }
+                                if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
+                                else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
                                 return@execution failKnown("AI_" + decision.code.name, MessageOutcome.FAILED)
                             }
                             decision as AiResult.Decision
+                            if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
+                            else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
                             generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
                                 else ReplyTask.Generation.REMOTE
                             decision.draft
@@ -895,9 +901,13 @@ internal class MessageTransactionImpl(
                             input.matches(editor, "") -> ""
                             else -> return@execution failKnown("INPUT_CONTENT_CONFLICT")
                         }
+                        RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
                         input.enter(editor, text, expectedPrefix = verifiedPrefix,
                             seed = segment.inputSeed)
                     } ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
+                    val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"
+                    if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
+                    else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                     if (entered.confirmedUtf16Length > 0)
                         data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
@@ -911,6 +921,7 @@ internal class MessageTransactionImpl(
                         controls.send?.let { Rect(it) }
                     } ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
                     val coordinates = gestureTool.coordinates() ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
+                    RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val rect = ScreenRect(button.left, button.top, button.right, button.bottom)
                     val action = UUID.randomUUID().toString()
                     val intent = GestureIntentRequest(
@@ -977,6 +988,7 @@ internal class MessageTransactionImpl(
                     }
                     data.confirm(ticket, verified.second, verified.first.baseline, draftProjection)
                     confirmedCount++;
+                    RuntimeLog.normal("消息", "文本发送", "发送回读及提交已确认; confirmedSegments=$confirmedCount")
                     dispatched = false
                     expected = verified.first
                 }

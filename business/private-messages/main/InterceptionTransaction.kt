@@ -105,6 +105,7 @@ internal class InterceptionTransaction(
             val chat = readRoot(parentMatches) ?: return finishUnavailable("INTERCEPTION_CHAT_UNCONFIRMED")
             if (InterceptionPage.avatar(chat) == null)
                 return handBack(chat, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
+            RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
             var settings = move(chat, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
                 { InterceptionPage.settings(it) != null })
                 ?: return finishUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
@@ -122,6 +123,7 @@ internal class InterceptionTransaction(
                 }
                 if (InterceptionPage.checked(control) != true)
                     return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
+                RuntimeLog.normal("拦截", "开关结果", "已开启")
                 settings = move(control, InterceptionPage::dismiss,
                     { parentMatches(it) || InterceptionPage.settings(it) != null })
                     ?: return finishUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
