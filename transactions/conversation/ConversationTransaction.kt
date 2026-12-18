@@ -227,8 +227,6 @@ internal class ConversationTransactionImpl(
         } }
     }
 
-    private val entry = ActionStep()
-    private val back = ActionStep()
     @Volatile private var originalAnchors: Set<String>? = null
     @Volatile private var chatWindow: Int? = null
     private var contactId: String? = selected.matchedContactId
@@ -259,11 +257,7 @@ internal class ConversationTransactionImpl(
                 )
             val result = child.execute()
             if (interrupted()) return cancel("INTERRUPTED")
-            if (!result.returnedToParent) {
-                return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_RETURN_UNCONFIRMED",
-                    finished = true, returnReason = result.dynamicResult?.reason ?: "PROFILE_RETURN_UNCONFIRMED")
-                    .also { entryFailure = it }
-            }
+            if (!result.returnedToParent) report("PROFILE_RETURN_UNCONFIRMED", "FAULT")
             if (contactId == null) {
                 entryFailure = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
             }
@@ -272,8 +266,6 @@ internal class ConversationTransactionImpl(
     }
 
     override fun cancel(reason: String): ConversationResult {
-        gestureTool.retire(entry)
-        gestureTool.retire(back)
         // Preserve an entry failure; stop is not proof of return.
         val failure = entryFailure
         observation?.let { archive -> runCatching {
@@ -290,42 +282,24 @@ internal class ConversationTransactionImpl(
             captureIdentity(selected.sourceMatches, selected::avatarBounds)?.let { return it }
         }
         if (entryFailure == null && chatWindow == null) {
-            if (!entry.submitted) {
-                val page = readRoot(selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
-                val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
-                if (region == null) {
-                    report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
-                    entryFailure = retry("SELECTED_ROW_NOT_ACTIONABLE")
-                } else {
-                    val status = gestureTool.tap(service, page, region, entry) { fresh ->
-                        if (selected.sourceMatches(fresh))
-                            PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
-                        else null
-                    }
-                    if (status == GestureStatus.NOT_DISPATCHED) entryFailure = retry("ENTRY_NOT_DISPATCHED")
+            val page = readRoot(selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
+            val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
+                ?: return retry("SELECTED_ROW_NOT_ACTIONABLE").also { report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT") }
+            val entry = ActionStep()
+            val status = try {
+                gestureTool.tap(service, page, region, entry) { fresh ->
+                    if (selected.sourceMatches(fresh))
+                        PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
+                    else null
                 }
+            } finally { gestureTool.retire(entry) }
+            if (status != GestureStatus.COMPLETED) {
+                report("ENTRY_NO_PROGRESS", "FAULT")
+                return retry("ENTRY_NO_PROGRESS")
             }
-            if (entryFailure == null) {
-                // Receipt status is not the destination. A verified unchanged source
-                // hands back a deferred visit instead of reserving a child forever.
-                val page = readRoot() ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
-                val arrivedSurface = sameChat(page)
-                val sourceConfirmed = arrivedSurface == null && selected.sourceMatches(page)
-                if (arrivedSurface == null && !sourceConfirmed) {
-                    report("CHAT_ARRIVAL_UNCONFIRMED", "FAULT")
-                    return retry("CHAT_ARRIVAL_UNCONFIRMED")
-                }
-                gestureTool.retire(entry)
-                if (sourceConfirmed) {
-                    report("ENTRY_NO_PROGRESS",
-                        if (entry.status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
-                    entryFailure = retry("ENTRY_NO_PROGRESS")
-                } else {
-                    val surface = checkNotNull(arrivedSurface)
-                    chatWindow = page.windowId
-                    originalAnchors = surface.anchors
-                }
-            }
+            val arrived = readRoot()?.let(::sameChat) ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
+            chatWindow = arrived.windowId
+            originalAnchors = arrived.anchors
         }
         if (!selected.captureListAvatar) {
             captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let { return it }
@@ -401,7 +375,7 @@ internal class ConversationTransactionImpl(
             if (interrupted()) return null
             val returned = returnToParent()
             if (interrupted()) return null
-            if (returned == true) report("CONVERSATION_RETURN_CONFIRMED", "NORMAL")
+            if (returned == true) report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
             return returned
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -417,49 +391,19 @@ internal class ConversationTransactionImpl(
     }
 
     private fun returnToParent(): Boolean? {
-        fun awaitingDrain() = back.submitted &&
-            (back.status == null || back.resultNotBeforeMillis < 0L)
-        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
-            val page = readRoot() ?: return null
-            val from = sameChat(page) != null
-            val to = selected.sourceMatches(page)
-            if (from == to) {
-                roots.remove(page)
-                page.recycle()
-                return null
-            }
-            return page to to
+        val page = readRoot() ?: return null
+        val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
+            report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
+            return false
         }
-        if (interrupted() || awaitingDrain()) return null
-        var observed = readSide() ?: return null
-        if (!observed.second && !back.submitted && back.status != GestureStatus.NOT_DISPATCHED) {
-            val page = observed.first
-            val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
-                report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
-                return false
+        val back = ActionStep()
+        val status = try {
+            gestureTool.tap(service, page, control, back) { fresh ->
+                PageTree.read(fresh)?.use(::chatBackControl)
             }
-            val status = gestureTool.tap(service, page, control, back) { fresh ->
-                val from = sameChat(fresh) != null
-                val to = selected.sourceMatches(fresh)
-                if (from && !to) PageTree.read(fresh)?.use(::chatBackControl) else null
-            }
-            if (status == GestureStatus.NOT_DISPATCHED) {
-                if (interrupted()) return null
-                report("RETURN_NOT_DISPATCHED", "FAULT")
-                return false
-            }
-            if (interrupted() || awaitingDrain()) return null
-            observed = readSide() ?: return null
-        }
-        if (interrupted() || !nativeActive(observed.first)) return null
-        if (observed.second) {
-            gestureTool.clearActionStep(back)
-            return true
-        }
-        // A drained or rejected request with the original chat still visible cannot
-        // authorize a second tap or claim arrival at the caller's list.
-        report(if (back.status == GestureStatus.NOT_DISPATCHED) "RETURN_NOT_DISPATCHED"
-            else "RETURN_NO_PROGRESS", "FAULT")
+        } finally { gestureTool.retire(back) }
+        if (status == GestureStatus.COMPLETED) return true
+        report("RETURN_NO_PROGRESS", "FAULT")
         return false
     }
 
