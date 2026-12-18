@@ -8,6 +8,7 @@ on:
       - audit/host-native-retirement-20261216
       - audit/host-native-retirement-integration-20261217
       - audit/host-native-direct-h00-h05-20261217
+      - audit/observation-original-record-integrity-20261217
   workflow_dispatch:
 
 permissions:
@@ -17,7 +18,8 @@ jobs:
   build-paired-apks:
     if: github.ref == 'refs/heads/audit/runtime-direct-decoupling-20261214' ||
       github.ref == 'refs/heads/audit/host-native-retirement-20261216' || github.ref == 'refs/heads/audit/host-native-retirement-integration-20261217' ||
-      github.ref == 'refs/heads/audit/host-native-direct-h00-h05-20261217'
+      github.ref == 'refs/heads/audit/host-native-direct-h00-h05-20261217' ||
+      github.ref == 'refs/heads/audit/observation-original-record-integrity-20261217'
     name: Build device-test APKs (not acceptance)
     runs-on: ubuntu-latest
     steps:
