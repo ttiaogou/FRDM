@@ -168,7 +168,7 @@ class NearbyBrowseBusiness(
                 val result = child.execute()
                 preferProfile = false
                 if (!result.returnedToParent) {
-                    RuntimeLog.fault("附近", "资料查阅中断", "子事务未返回，附近轮次停止", service)
+                    RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false; 附近轮次停止", service)
                     stopRound()
                     return false
                 }

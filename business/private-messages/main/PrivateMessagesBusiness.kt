@@ -347,8 +347,8 @@ class PrivateMessagesBusiness(
                     } else if (actual.size > 1) RuntimeLog.fault("私聊", "访问清理", "访问记录匹配不唯一", service)
                 }.onFailure { RuntimeLog.fault("私聊", "访问清理", it.javaClass.simpleName, service) }
             }
-            if (returned) RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; 已交还列表")
-            else RuntimeLog.fault("私聊", "列表任务中断", "子事务未交还列表; outcome=$outcome", service)
+            if (returned) RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=true")
+            else RuntimeLog.fault("私聊", "列表任务中断", "childReturnResult=false; outcome=$outcome", service)
             return returned
         } catch (failure: RuntimeException) {
             RuntimeLog.fault("私聊", "访问执行中断", failure.javaClass.simpleName, service)

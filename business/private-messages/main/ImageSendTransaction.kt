@@ -139,7 +139,7 @@ internal class ImageSendTransaction(
                     returnedToParent = false)
             else result
         val fact = "${actual.status}; ${actual.reason}; parent=${actual.returnedToParent}"
-        if (actual.status == PrivateFollowUpResult.Status.COMPLETED || actual.status == PrivateFollowUpResult.Status.CANCELLED) RuntimeLog.normal("图片发送", "事务结果", fact)
+        if ((actual.status == PrivateFollowUpResult.Status.COMPLETED && actual.returnedToParent) || actual.status == PrivateFollowUpResult.Status.CANCELLED) RuntimeLog.normal("图片发送", "事务结果", fact)
         else if (result.status == PrivateFollowUpResult.Status.COMPLETED || result.status == PrivateFollowUpResult.Status.CANCELLED) RuntimeLog.fault("图片发送", "事务结果", fact, service)
         return actual
     }

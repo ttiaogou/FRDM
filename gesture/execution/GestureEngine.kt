@@ -313,6 +313,10 @@ internal class GestureEngine(
                 }
             }
             notify(entry, status, actualReason)
+        } else if (status == GestureStatus.COMPLETED || status == GestureStatus.CANCELLED) {
+            val fact = "${entry.request.intent.javaClass.simpleName}: 迟到平台回执=$actualReason; 业务结果不变"
+            if (actualReason == "CANCELLED") RuntimeLog.fault("手势", entry.request.description, fact, service)
+            else RuntimeLog.normal("手势", entry.request.description, fact)
         }
         drained(entry)
         pump()
