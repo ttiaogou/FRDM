@@ -34,8 +34,7 @@ import kotlin.random.Random
 internal class PersonalFeed(
     val regions: List<Rect>,
     val scroll: Rect?,
-    val end: Boolean,
-    val loading: Boolean
+    val end: Boolean
 ) {
     companion object {
         private fun source(page: AccessibilityNodeInfo): ProfileSurface? {
@@ -70,11 +69,9 @@ internal class PersonalFeed(
                     val outside = dynamicObstacles(tree.root, list, viewport) ?: return@use null
                     val visible = outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
                     var end = false
-                    var loading = false
                     for (node in nodes.walk(list)) {
                         if (!node.isVisibleToUser || visible.none { it.intersection(node.bounds) != null }) continue
                         when (node.kind()) {
-                            "ProgressBar" -> loading = true
                             "TextView" -> if (!node.protectedText() && nodes.path(node).none { it.protectedText() }) {
                                 val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
                                     ?: node.contentDescription?.toString()?.trim().orEmpty()
@@ -82,15 +79,14 @@ internal class PersonalFeed(
                                     label == "双向关注后可查看更多动态") end = true
                             }
                         }
-                        if (end) return@use PersonalFeed(emptyList(), null, true, loading)
+                        if (end) return@use PersonalFeed(emptyList(), null, true)
                     }
-                    if (loading) return@use PersonalFeed(emptyList(), null, false, true)
                     val regions = nodes.children(list).filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
                         dynamicContentRegions(row).flatMap { region ->
                             visible.mapNotNull { it.intersection(region)?.intersection(row.bounds) }
                         }
                     }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-                    PersonalFeed(regions, visible.maxByOrNull { it.width().toLong() * it.height() }, end, loading)
+                    PersonalFeed(regions, visible.maxByOrNull { it.width().toLong() * it.height() }, end)
                 }
             } catch (_: DynamicNodes.Unavailable) { null }
         }
@@ -290,7 +286,7 @@ internal class PersonalDynamicTransaction(
                 finish()?.let { done(it) }
                 return false
             }
-            if (list == null || list.loading) {
+            if (list == null) {
                 awaitChange(observed, (total - elapsed).coerceAtLeast(1L))
                 return !interrupted()
             }
@@ -317,7 +313,7 @@ internal class PersonalDynamicTransaction(
             val step = ActionStep()
             val status = try {
                 gestureTool.swipeUp(service, page, region, step, "personal-dynamic-list-scroll") { fresh ->
-                    feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
+                    feed(fresh)?.takeUnless { it.end }?.scroll
                 }
             } catch (e: InterruptedException) {
                 gestureTool.retire(step)
