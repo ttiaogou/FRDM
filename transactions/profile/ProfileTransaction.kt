@@ -144,10 +144,11 @@ private val labels = setOf("陌陌号", "陌陌ID", "用户ID", "用户号", "MO
 internal fun profileId(surface: ProfileSurface): IdRead? {
     val candidates = linkedSetOf<String>()
     val tree = surface.tree
-    val entries = ArrayList<Entry>()
-    for (id in explicitIds + "name") entries += tree.find(id) ?: return null
-    for (label in listOf("陌陌", "用户", "MOMO", "ACCOUNT", "USER"))
-        entries += surface.findText(label) ?: return null
+    val entries = sequence {
+        for (id in explicitIds + "name") yieldAll(tree.find(id).orEmpty())
+        for (label in listOf("陌陌", "用户", "MOMO", "ACCOUNT", "USER"))
+            yieldAll(surface.findText(label).orEmpty())
+    }
 
     fun eligible(entry: Entry) = entry.visible() && tree.window.contains(entry.node.bounds) &&
         !entry.node.protectedText() && entry.parents.none { it.protectedText() }
@@ -164,29 +165,28 @@ internal fun profileId(surface: ProfileSurface): IdRead? {
             labelled.findAll(value).forEach { candidates += it.groupValues[1] }
             if (entry.id in explicitIds && idValue.matches(value)) candidates += value
         }
-        if (candidates.size > 1) return IdRead(null, true)
+        if (candidates.isNotEmpty()) return IdRead(candidates.singleOrNull(), candidates.size > 1)
         val parent = entry.parents.lastOrNull() ?: continue
         val parentEntry = Entry(parent, entry.parents.dropLast(1))
         if (actual.any {
                 it.uppercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ").trimEnd(':', '：', '#', ' ') in labels
             }) {
-            val siblings = surface.children(parentEntry) ?: return null
+            val siblings = surface.children(parentEntry).orEmpty()
             val index = siblings.indexOfFirst { it.node == node }
-            if (index < 0) return null
-            for (sibling in siblings.drop(index + 1).take(2))
+            if (index >= 0) for (sibling in siblings.drop(index + 1).take(2))
                 candidates += values(sibling).filter(idValue::matches)
         }
         if (entry.id == "name" && entry.kind == "TextView" &&
             parent.className?.toString()?.substringAfterLast('.') == "LinearLayout" &&
             parent.isClickable && parent.isLongClickable && actual.any(numeric::matches)) {
-            val siblings = surface.children(parentEntry) ?: return null
+            val siblings = surface.children(parentEntry).orEmpty()
             if (siblings.any { it.node != node && it.node.isVisibleToUser &&
                     it.node.viewIdResourceName == "$MOMO:id/icon" && it.node.className == "android.widget.ImageView" })
                 candidates += actual.filter(numeric::matches)
         }
-        if (candidates.size > 1) return IdRead(null, true)
+        if (candidates.isNotEmpty()) return IdRead(candidates.singleOrNull(), candidates.size > 1)
     }
-    return IdRead(candidates.singleOrNull(), false)
+    return IdRead(null, false)
 }
 
 internal fun profileViewport(surface: ProfileSurface): Rect? {
@@ -407,8 +407,6 @@ internal class ProfileTransaction(
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
                         profileWindow = current.windowId
-                        // Arrival is proved independently; the ID search still
-                        // requires all of its potential visible label candidates.
                         val initial = profileSurface(current)?.use { surface ->
                             val identity = profileId(surface) ?: return@use null
                             val viewport = if (identity.value == null && !identity.conflict && !scroll.submitted)
@@ -420,13 +418,8 @@ internal class ProfileTransaction(
                             val viewport = initial.second
                             if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "FAULT")
                             else {
-                                val currentWindow = current.windowId
                                 val status = gestureTool.swipeUp(service, current, viewport, scroll) { fresh ->
-                                    if (fresh.windowId != currentWindow || origin(fresh)) null
-                                    else profileSurface(fresh)?.use {
-                                        val identity = profileId(it) ?: return@use null
-                                        if (identity.value == null && !identity.conflict) profileViewport(it) else null
-                                    }
+                                    profileSurface(fresh)?.use(::profileViewport)
                                 }
                                 if (status == GestureStatus.NOT_DISPATCHED || awaitingDrain(scroll))
                                     return ProfileResult(ProfileOutcome.RETRYABLE)
