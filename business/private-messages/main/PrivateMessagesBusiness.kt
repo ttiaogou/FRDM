@@ -369,17 +369,15 @@ class PrivateMessagesBusiness(
             }
             val (outcome, returned) = executeVisit(child, request)
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-            val cleared = if (completedVisit) {
+            if (!completedVisit) report("VISIT_" + outcome.name, FactNature.FAULT)
+            val cleared = if (completedVisit || selected.historical) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
-                    actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single(), completed = true))
+                    actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single(), completed = completedVisit))
                 }.getOrDefault(false).also {
                     if (!it) report("VISIT_CLEAR_UNCONFIRMED", FactNature.FAULT)
                 }
-            } else {
-                report("VISIT_" + outcome.name, FactNature.FAULT)
-                false
-            }
+            } else false
             if (!returned) report("VISIT_RETURN_UNCONFIRMED", FactNature.FAULT)
             if (selected.historical) observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
