@@ -201,12 +201,8 @@ fun createProfileVisitTransaction(
     gestureTool: GestureApi,
     origin: (AccessibilityNodeInfo) -> Boolean,
     locate: (AccessibilityNodeInfo) -> Rect?,
-    createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
-
-
-    currentChange: () -> Long,
-    awaitChange: (Long, Long?) -> Boolean
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, createDetail = createDetail, currentChange = currentChange, awaitChange = awaitChange)
+    createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, createDetail = createDetail)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
@@ -219,9 +215,7 @@ internal class ProfileTransaction(
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
 
 
-    private val onCapturedIdentity: (String) -> Unit = {},
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val onCapturedIdentity: (String) -> Unit = {}
 ) : ProfileVisitTransaction {
 
     private fun interrupted() = Thread.currentThread().isInterrupted
@@ -335,9 +329,7 @@ internal class ProfileTransaction(
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (page != null && count != null && count > threshold) {
                     val receipt = PersonalDynamicTransaction(
-                        service, gestureTool, count, page.windowId, { true }, createDetail,
-
-                        currentChange = currentChange, awaitChange = awaitChange
+                        service, gestureTool, count, page.windowId, { true }, createDetail
                     ).execute()
                     report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to (receipt?.status?.name ?: "UNAVAILABLE")))
                     return@withRoots receipt ?: ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false)
