@@ -323,7 +323,7 @@ class ConversationData internal constructor(
             val task = scope?.let { actualScope -> s.tasks.singleOrNull {
                 it.request.scope == actualScope && it.request.taskId == (old.replyTaskId ?: old.taskId)
             } }
-            if (task != null && (task.state == TaskState.SEND_UNKNOWN || recoverableDraft(s, task)))
+            if (task != null && (task.state == TaskState.SEND_UNKNOWN || recoverableDraft(task)))
                 return@synchronized false
             if (pendingFor(s, old)) return@synchronized completed
             persist(s.copy(visits = s.visits.filterNot { it === old }))
@@ -746,15 +746,10 @@ class ConversationData internal constructor(
 
     /** The existing continuation proof also determines whether a missing
      * locator still owns a resumable saved draft. No new page or replay authority. */
-    private fun recoverableDraft(s: State, task: ReplyTask): Boolean {
-        if (task.state !in setOf(TaskState.FAILED, TaskState.EXECUTING) ||
-            task.segments.none { it.state == SegmentState.PREPARED } ||
-            task.segments.any { it.state == SegmentState.PREPARED && it.originalText == null } ||
-            task.continuationProjection == null ||
-            s.histories.none { it.scope == task.request.scope }) return false
-        val boundary = task.continuationBaseline ?: return false
-        return draftBasis(s, task, boundary) != null
-    }
+    private fun recoverableDraft(task: ReplyTask): Boolean =
+        task.state in setOf(TaskState.FAILED, TaskState.EXECUTING) &&
+            task.segments.any { it.state == SegmentState.PREPARED } &&
+            task.segments.none { it.state == SegmentState.PREPARED && it.originalText == null }
 
     private fun draftBasis(s: State, task: ReplyTask, boundary: SendBaseline): String? {
         val history = s.histories.singleOrNull { it.scope == task.request.scope }
@@ -979,7 +974,7 @@ class ConversationData internal constructor(
         at: Long
     ): ClaimResult {
         if (at < t.cooldownUntilMillis) fail(DataError.COOLDOWN)
-        verifyTargets(s, t.request)
+        if (t.segments.isEmpty()) verifyTargets(s, t.request)
         val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
         replace(s, t, next);
         return ClaimResult(next, true)

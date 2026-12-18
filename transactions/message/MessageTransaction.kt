@@ -490,23 +490,18 @@ internal class MessageTransactionImpl(
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
                 val owner: String
                 val segments: List<ReplySegment>
-                val draftProjection: String
+                val draftProjection: String?
                 if (task.state == TaskState.FAILED) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
                     val remaining = task.segments.filter { it.state == SegmentState.PREPARED }
                     fun draftRecovery(reason: String, checkpointState: String, outcome: String) {
                         RuntimeLog.normal("消息", "草稿恢复", "$reason; $checkpointState; $outcome")
                     }
-                    val checkpoint = task.continuationBaseline
-                    if (remaining.isEmpty() || remaining.any { it.originalText == null } ||
-                        checkpoint == null || task.continuationProjection == null) {
+                    if (remaining.isEmpty() || remaining.any { it.originalText == null }) {
                         draftRecovery("REMAINDER_CHECKPOINT_NOT_PROVEN", "UNPROVEN", "DEFERRED")
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN", confirmedCount)
                     }
-                    draftProjection = data.draftBasis(scope, taskId, checkpoint) ?: run {
-                        draftRecovery("REMAINDER_CHECKPOINT_NOT_PROVEN", "BASIS_UNCONFIRMED", "DEFERRED")
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN", confirmedCount)
-                    }
+                    draftProjection = null
                     if (!active()) {
                         draftRecovery("INTERRUPTED", "BASIS_CONFIRMED", "CANCELLED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
@@ -595,7 +590,6 @@ internal class MessageTransactionImpl(
                         ).segments
                 }
                 var expected = initial.observation
-                var continuation = initial.baseline
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
@@ -635,9 +629,8 @@ internal class MessageTransactionImpl(
                         action, GestureIntent.Tap(rect, rect, Random.nextLong(80, 121)),
                         GestureExecutionContext(coordinates), "message-send"
                     )
-                    // Reuse the last admitted occurrence baseline for receipt attribution.
                     dispatched = true
-                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, continuation)
+                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, null)
                     if (!targetCurrent(ready.windowId)) {
                         data.confirmNotDispatched(ticket);
                         dispatched = false;
@@ -679,17 +672,19 @@ internal class MessageTransactionImpl(
                         }
                         return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
                     }
-                    // Historical association may enrich the checkpoint, never reject the receipt.
-                    val linked = runCatching {
-                        data.reconcileLatest(scope, bindObservation(verified.first, UUID.randomUUID().toString(), System.currentTimeMillis()))
-                    }.getOrNull()
-                    val checkpoint = linked?.rows?.takeIf { rows -> rows.all { it.stableMessageId != null } }
-                        ?.let { rows -> SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }) }
-                    data.confirm(ticket, verified.second, checkpoint, draftProjection.takeIf { checkpoint != null })
-                    if (checkpoint != null) continuation = checkpoint
-                    confirmedCount++;
-                    RuntimeLog.normal("消息", "文本发送", "发送回读及提交已确认; confirmedSegments=$confirmedCount")
+                    RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
+                    data.confirm(ticket, verified.second, null, null)
+                    confirmedCount++
                     dispatched = false
+                    RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
+                    // History intake cannot adjudicate an already recorded receipt.
+                    try {
+                        if (data.reconcileLatest(scope, bindObservation(verified.first,
+                                UUID.randomUUID().toString(), System.currentTimeMillis())) == null)
+                            RuntimeLog.fault("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED", service)
+                    } catch (e: Exception) {
+                        RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
+                    }
                     expected = verified.first
                 }
                 claim = null
@@ -755,27 +750,23 @@ internal class MessageTransactionImpl(
         val observed = observeMessages(page, previous, true, previous)
         if (!observed.chatCandidate || observed.listBounds == null) return null
         if (MomoComposer.resolve(page)?.use { input.matches(it.editor, "") } != true) return null
-        val old = previous.rows
-        val rows = observed.rows
-        val boundary = if (old.isEmpty()) -1 else {
-            val tail = old.last()
-            if (tail.direction == MessageDirection.UNKNOWN || tail.rawText.isNullOrBlank() ||
-                tail.quality != ContentQuality.VERIFIED) return null
-            fun same(row: MessageRow) = row.direction == tail.direction &&
-                row.kind == tail.kind && row.contentRevision == tail.contentRevision &&
-                row.rawText == tail.rawText
-            if (old.count(::same) != 1) return null
-            rows.indices.filter { same(rows[it]) }.singleOrNull() ?: return null
+        // Compare only the actual outgoing content being sent, never other rows.
+        fun matchingText(row: MessageRow): String? {
+            if (row.direction != MessageDirection.OUTGOING ||
+                row.quality != ContentQuality.VERIFIED ||
+                row.kind !in setOf(MessageKind.TEXT, MessageKind.EMOJI) ||
+                row.projectionConfidence?.let { it < 0.80f } == true) return null
+            val raw = row.rawText ?: return null
+            val text = if (messageHash(raw) == ticket.textHash) raw else
+                verifiedWrappedText(raw, row.textProjection, row.ocrEvidence) ?: return null
+            return text.takeIf { it.isNotBlank() && it.length <= 2000 && messageHash(it) == ticket.textHash }
         }
-        val sent = rows.drop(boundary + 1).filter { it.direction == MessageDirection.OUTGOING }
-            .singleOrNull() ?: return null
-        if (sent.recognitionReused || sent.quality != ContentQuality.VERIFIED ||
-            sent.kind !in setOf(MessageKind.TEXT, MessageKind.EMOJI) ||
-            sent.projectionConfidence?.let { it < 0.80f } == true) return null
-        val raw = sent.rawText ?: return null
-        val text = if (messageHash(raw) == ticket.textHash) raw else
-            verifiedWrappedText(raw, sent.textProjection, sent.ocrEvidence) ?: return null
-        if (text.isBlank() || text.length > 2000 || messageHash(text) != ticket.textHash) return null
+        val oldCount = previous.rows.count { matchingText(it) != null }
+        val matches = observed.rows.filter { matchingText(it) != null }
+        if (matches.size != oldCount + 1) return null
+        val sent = matches.last()
+        if (sent.recognitionReused) return null
+        val text = matchingText(sent) ?: return null
         return observed to SendReceipt(ticket.dispatchId, null, sent.contentRevision, text)
     }
 
