@@ -242,20 +242,18 @@ class PrivateMessagesBusiness(
         return null
     }
 
-    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest): Pair<MessageOutcome, Boolean>? {
+    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest): Pair<MessageOutcome, Boolean> {
         val (target, failure) = child.enter()
         if (failure != null) {
-            if (!failure.finished) return null
             return MessageOutcome.valueOf(failure.outcome.name) to failure.returnedToParent
         }
-        target ?: return null
-        fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean>? {
-            val returned = child.returnToList() ?: return null
+        target ?: return MessageOutcome.FAILED to false
+        fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
+            val returned = child.returnToList() == true
             if (!returned) report("CONVERSATION_RETURN_UNCONFIRMED", FactNature.FAULT)
             return outcome to returned
         }
-        fun followUpFailure(result: PrivateFollowUpResult): Pair<MessageOutcome, Boolean>? {
-            if (!result.finished) return null
+        fun followUpFailure(result: PrivateFollowUpResult): Pair<MessageOutcome, Boolean> {
             report(result.reason, FactNature.FAULT)
             val outcome = when (result.status) {
                 PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
@@ -276,11 +274,10 @@ class PrivateMessagesBusiness(
                 else return returnToList(MessageOutcome.NO_REPLY)
             }
             PrivateReplyFollowUps.Status.PENDING ->
-                if (settings != null && settings.interception > 0) return null
+                if (settings != null && settings.interception > 0) return returnToList(MessageOutcome.RETRYABLE)
             PrivateReplyFollowUps.Status.NOT_DUE -> Unit
         }
         val result = createMessage(checkNotNull(roundIdentity), target).execute(request)
-        if (!result.finished) return null
         if (!result.returnedToParent) return result.outcome to false
         if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
             val latest = configuration.read()
@@ -288,7 +285,7 @@ class PrivateMessagesBusiness(
             executeFollowUps(target, latest)?.let { return followUpFailure(it) }
             if (latest != null && latest.interception > 0 &&
                 followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
-                return null
+                return returnToList(MessageOutcome.RETRYABLE)
         }
         return returnToList(result.outcome)
     }
@@ -370,17 +367,20 @@ class PrivateMessagesBusiness(
             } catch (_: RuntimeException) {
                 return false
             }
-            val result = executeVisit(child, request)
-            if (result == null) {
-                return false
+            val (outcome, returned) = executeVisit(child, request)
+            val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
+            val cleared = if (completedVisit) {
+                runCatching {
+                    val actual = visits().filter { it.taskId == visit.taskId }
+                    actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single(), completed = true))
+                }.getOrDefault(false).also {
+                    if (!it) report("VISIT_CLEAR_UNCONFIRMED", FactNature.FAULT)
+                }
+            } else {
+                report("VISIT_" + outcome.name, FactNature.FAULT)
+                false
             }
-            val (outcome, returned) = result
-            val completedVisit = returned &&
-                outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-            val cleared = completedVisit && runCatching {
-                val actual = visits().singleOrNull { it.taskId == visit.taskId }
-                actual == null || data.clearVisit(actual, completed = true)
-            }.getOrDefault(false)
+            if (!returned) report("VISIT_RETURN_UNCONFIRMED", FactNature.FAULT)
             if (selected.historical) observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
                     "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
@@ -391,10 +391,7 @@ class PrivateMessagesBusiness(
                         "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",
                         "recovery_outcome" to outcome.name)), occurredAtNanos = System.nanoTime())
             } }
-            if (!cleared) {
-                return false
-            }
-            return true
+            return returned
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
             return false
