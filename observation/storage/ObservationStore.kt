@@ -599,7 +599,10 @@ internal class ObservationStore(private val rootPath: File) {
     private fun isIndependentRecord(event: ObservationEvent) = isFaultRecord(event) ||
         event.eventType == "RECOVERY_RESULT"
 
-    @Synchronized fun purgeExported(cutoffs: Map<String, ExportCutoff>): Boolean {
+    data class PurgeResult(val complete: Boolean, val removedIds: Set<String>)
+
+    @Synchronized fun purgeExported(cutoffs: Map<String, ExportCutoff>): PurgeResult {
+        val removedIds = HashSet<String>()
         var complete = true
         for (directory in sessions().filter { it.name in cutoffs }) {
             if (pinned(directory)) {
@@ -608,7 +611,7 @@ internal class ObservationStore(private val rootPath: File) {
             }
             val cutoff = cutoffs.getValue(directory.name)
             for (file in eventFiles(directory)) {
-                val cleaned = runCatching { purgePart(directory, file, cutoff) }.getOrDefault(false)
+                val cleaned = runCatching { purgePart(directory, file, cutoff, removedIds) }.getOrDefault(false)
                 if (!cleaned) complete = false
             }
             // A historical directory with no remaining events owns no new records.
@@ -624,13 +627,10 @@ internal class ObservationStore(private val rootPath: File) {
         refreshUsage()
         pruneEmptyFaults()
         pruneEmptySessions()
-        return complete
+        return PurgeResult(complete, removedIds)
     }
 
-    @Synchronized fun retainsLog(eventId: String): Boolean =
-        recentFiles[eventId]?.file?.isFile == true
-
-    private fun purgePart(directory: File, input: File, cutoff: ExportCutoff): Boolean {
+    private fun purgePart(directory: File, input: File, cutoff: ExportCutoff, removedIds: MutableSet<String>): Boolean {
         val parent = requireNotNull(input.parentFile)
         val file = checkedFile(parent, input)
         if (partName(file).substringAfterLast('-').removeSuffix(".jsonl").toLong() >
@@ -689,6 +689,7 @@ internal class ObservationStore(private val rootPath: File) {
             val target = file
             val committed = if (retained == 0L) target.delete() else temporary.renameTo(target)
             if (!committed) return false
+            removedIds.addAll(removed)
             removed.forEach(recentFiles::remove)
             if (retained == 0L) {
                 ordinary.removeAll { it in segments }

@@ -77,10 +77,8 @@ internal class ObservationExporter(
                 check(!cancelled.get() && !Thread.currentThread().isInterrupted) { "CANCELLED" }
                 if (temporary!!.length() > MAX_EXPORT_BYTES) error("EXPORT_TEMP_LIMIT")
                 if (finished!!.exists() || !temporary!!.renameTo(finished!!)) error("EXPORT_PUBLISH_FAILED")
-                val confirmed = AtomicBoolean(false)
                 result = ObservationExportResult(ObservationExportStatus.SUCCESS, finished, savedAction = {
-                    confirmed.compareAndSet(false, true) &&
-                        runCatching { onSaved(exported) }.getOrDefault(false)
+                    runCatching { onSaved(exported) }.getOrDefault(false)
                 })
                 temporary = null
             } catch (error: Exception) {

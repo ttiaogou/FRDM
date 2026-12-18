@@ -291,29 +291,12 @@ internal class ObservationPipeline(
 
     private fun confirmExportSaved(cutoffs: Map<String, ObservationStore.ExportCutoff>): Boolean = synchronized(store) {
         val purged = store.purgeExported(cutoffs)
-        if (purged) {
-            val cutoff = cutoffs[sessionId]
-            // The store monitor already excludes ordinary log persistence while
-            // export confirmation is in progress. Only snapshot the candidate
-            // identities under the event monitor; filesystem checks stay outside it.
-            val removedLogs = if (cutoff == null) emptySet() else {
-                val candidates = lock.withLock {
-                    recent.map { it.first }.filter {
-                        it.sequence <= cutoff.logSequence
-                    }.map { it.eventId }
-                }
-                candidates.filterNot(store::retainsLog).toSet()
-            }
-            lock.withLock {
-                if (cutoff != null) {
-                    recent.removeAll { it.first.sequence <= cutoff.logSequence &&
-                        it.first.eventId in removedLogs }
-                    recentBytes = recent.sumOf { it.second }
-                }
-                recovery = recovery.filterNot { it.sessionId in cutoffs }
-            }
+        lock.withLock {
+            recent.removeAll { it.first.eventId in purged.removedIds }
+            recentBytes = recent.sumOf { it.second }
+            if (purged.complete) recovery = recovery.filterNot { it.sessionId in cutoffs }
         }
-        purged
+        purged.complete
     }
 
     private fun runWriter() {
