@@ -102,7 +102,7 @@ internal object MomoMessages {
                 val found = ArrayList<Entry>()
                 for (node in matches(root, id)) {
                     if (!node.isVisibleToUser) continue
-                    val parents = ancestry(node, root) ?: return null
+                    val parents = ancestry(node, root) ?: continue
                     found += Entry(node, parents)
                 }
                 return found
@@ -217,25 +217,36 @@ internal object MomoMessages {
             MessageObservation(observation, candidate, status, listBounds, frozen(rows))
         return ChatRead(root).use { read ->
             val listEvidence = read.find(LIST) ?: return@use result(false, ObservationStatus.TRUNCATED)
-            val list = listEvidence.firstOrNull()?.node
-                ?: return@use result(false, ObservationStatus.NOT_CHAT)
-            val slots = read.rows(list)
+            val lists = listEvidence.map { it.node }.distinct()
+            if (lists.isEmpty()) return@use result(false, ObservationStatus.NOT_CHAT)
+            val slots = lists.flatMap(read::rows).distinct()
+            val listBounds = Rect(lists.first().bounds)
+            lists.drop(1).forEach { listBounds.union(it.bounds) }
             val ordered = slots.withIndex().sortedWith(compareBy<IndexedValue<AccessibilityNodeInfo>> { it.value.bounds.top }
                 .thenBy { it.value.bounds.bottom }.thenBy { it.index })
             val rows = ArrayList<MessageRow>()
             var previous: Rect? = null
             for ((_, node) in ordered) {
                 val local = read.row(node)
-                val parsed = parseRow(rows.size, node, local, previous) ?: continue
-                rows += parsed
-                previous = node.bounds
+                val roots = local.filter { it.id == ROOT }.distinctBy { it.node }
+                    .sortedWith(compareBy<Entry> { it.node.bounds.top }.thenBy { it.node.bounds.bottom })
+                for (rootEntry in roots) {
+                    val root = rootEntry.node
+                    val scoped = local.filter { entry ->
+                        entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root ||
+                            roots.size == 1 && entry.id == "message_tv_timestamp"
+                    }
+                    val parsed = parseRow(rows.size, root, scoped, previous) ?: continue
+                    rows += parsed
+                    previous = root.bounds
+                }
             }
             val status = when {
                 rows.any { it.status == RowStatus.UNRESOLVED || it.status == RowStatus.UNKNOWN_DIRECTION } -> ObservationStatus.PARTIAL
                 rows.any { it.status == RowStatus.OCR_REQUIRED } -> ObservationStatus.OCR_REQUIRED
                 else -> ObservationStatus.COMPLETE
             }
-            result(true, status, list.bounds, rows)
+            result(true, status, listBounds, rows)
         }
     }
 
@@ -348,9 +359,10 @@ internal object MomoMessages {
                 ?: e.node.contentDescription?.toString()?.takeIf { cls(e.node, "TextView") && !e.node.isClickable && it.isNotBlank() }
             value?.let { it to e.node.bounds }
         }.distinct()
-        val native = textEvidence.map { it.first }.distinct().joinToString("\n").takeIf { it.isNotBlank() }
+        val native = textEvidence.map { it.first }.distinct().singleOrNull()
         if (native == null) {
-            val crop = body?.let { cropRegion(it.node.bounds, root.bounds, bubble ?: it.node.bounds) }
+            val crop = if (textEvidence.size > 1) root.bounds.takeIf(::good)
+                else body?.let { cropRegion(it.node.bounds, root.bounds, bubble ?: it.node.bounds) }
             return build(
                 MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
                 if (textEvidence.size > 1) ContentQuality.AMBIGUOUS else ContentQuality.UNEXPOSED,
