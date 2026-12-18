@@ -299,17 +299,9 @@ internal class MessageTransactionImpl(
 
     private fun frame(
         taskId: String,
-        phase: String,
         freshIntake: Boolean = false,
-        replyRequested: Boolean = false,
-        previous: Frame? = null,
-        receiptSample: Int? = null,
-        receiptBoundary: MessageObservation? = null
+        replyRequested: Boolean = false
     ): Frame? {
-        // Each actual input/send/receipt boundary consumes fresh native evidence.
-        // Reuse only detached recognition/alignment results, never stale node references.
-        val recognitionSource = previous?.observation
-        val admitted = previous?.latest.takeIf { receiptSample == null }
         run {
 
             if (!active()) {
@@ -320,8 +312,7 @@ internal class MessageTransactionImpl(
             val rejection = run attemptResult@{
                 val current = readRoot() ?: return@attemptResult "FRAME_READ_UNAVAILABLE"
 
-                val observed = observeMessages(current, recognitionSource,
-                    receiptSample != null, receiptBoundary)
+                val observed = observeMessages(current, null, false, null)
                 val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
                 // Conversation association belongs to the data consumer, not collection.
                 val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
@@ -330,12 +321,9 @@ internal class MessageTransactionImpl(
                 if (!observed.chatCandidate || observed.listBounds == null)
                     return@attemptResult "FRAME_MESSAGE_LIST_UNAVAILABLE"
                 val currentRange = if (freshIntake) currentReplyRange(raw) else null
-                // Initial intake and independent receipt samples have no admitted
-                // continuation. Pre-input and pre-send may instead consume the
-                // original data owner's positively revalidated result.
                 val evidence = data.reconcileLatest(scope, raw,
                     replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
-                    replyRequested = replyRequested, admitted = admitted,
+                    replyRequested = replyRequested,
                     replyTaskId = taskId.takeIf { replyRequested })
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
 
@@ -348,8 +336,7 @@ internal class MessageTransactionImpl(
         return null
     }
 
-    /** Worker-thread entry; this instance owns its local visit.
-     * An unknown reservation is resolved read-only before any known-undispatched remainder. */
+    /** Worker-thread entry; this instance owns its local visit. */
     override fun execute(
         request: MessageRequest
     ): MessageResult {
@@ -434,7 +421,6 @@ internal class MessageTransactionImpl(
                     ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
                 val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
                 val initial = frame(taskId,
-                    if (existing?.state == TaskState.FAILED) "DRAFT_RECOVERY" else "INITIAL",
                     freshIntake = freshIntake, replyRequested = generated != null)
                     ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "MESSAGE_FRAME_UNAVAILABLE")
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
@@ -796,15 +782,11 @@ internal class MessageTransactionImpl(
     private fun recover(
         taskId: String
     ): MessageResult {
-        // The actual recovery owner reports its own target/result before the caller can replace it.
-        fun report(result: MessageResult, checkpoint: String, dispatchId: String? = null): MessageResult {
-            RuntimeLog.normal("消息", "恢复或返回结果", "${result.outcome}: ${result.reason}")
-            return result
-        }
-        val ticket = data.unresolvedDispatch(scope, taskId)
-            ?: return report(MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION"), "NO_RESERVATION")
-        return report(MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED"),
-            "RESERVATION_UNCONFIRMED", ticket.dispatchId)
+        val result = if (data.unresolvedDispatch(scope, taskId) == null)
+            MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION")
+        else MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
+        RuntimeLog.normal("消息", "恢复或返回结果", "${result.outcome}: ${result.reason}")
+        return result
     }
 
     private fun sameRequest(
