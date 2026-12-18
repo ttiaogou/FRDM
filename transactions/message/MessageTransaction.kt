@@ -88,38 +88,6 @@ internal fun messageHash(text: String) =
         .digest(text.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
-/** A unique new outgoing occurrence must extend the admitted old tail.
- * Other incoming or unresolved-direction occurrences do not prove or negate it. */
-internal fun newOutgoing(
-    baseline: SendBaseline,
-    after: List<MessageEvidence>,
-    expectedHash: String,
-    wrapped: Map<Int, String> = emptyMap()
-): MessageEvidence? {
-    val ids = after.map { it.stableMessageId ?: return null }
-    if (ids.distinct().size != ids.size) return null
-    val oldIds = baseline.rows.mapTo(HashSet()) { it.messageId }
-    val count = after.takeWhile { it.stableMessageId in oldIds }.size
-    val prefix = after.take(count)
-    val added = after.drop(count)
-    if (baseline.rows.isNotEmpty()) {
-        if (prefix.isEmpty() || prefix.size > baseline.rows.size) return null
-        val old = baseline.rows.takeLast(prefix.size)
-        // The data owner has already associated these occurrences.
-        if (prefix.zip(old).any { (fresh, prior) -> fresh.stableMessageId != prior.messageId }) return null
-    }
-    if (added.any { it.stableMessageId in oldIds }) return null
-    val sent = added.filter { it.direction == Direction.OUTGOING }.singleOrNull() ?: return null
-    val raw = sent.rawText ?: return null
-    if (sent.kind !in setOf(Kind.TEXT, Kind.EMOJI) ||
-        sent.quality != Quality.VERIFIED ||
-        sent.projectionConfidence?.let { it < 0.80f } == true ||
-        raw.isBlank() || raw.length > 2000 ||
-        (messageHash(raw) != expectedHash && wrapped[sent.rowIndex]?.let(::messageHash) != expectedHash)
-    ) return null
-    return sent
-}
-
 /** Only independently verified ordinary OCR lines may be joined for send equality.
  * Never remove a native newline, whitespace, unverified symbol, or an actual model character. */
 internal fun verifiedWrappedText(
@@ -237,19 +205,6 @@ internal class MessageTransactionImpl(
         val replyRows get() = latest.replyRows
         val replySettled get() = latest.replySettled
         val baseline by lazy { SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }) }
-        /** Only the actual new outgoing receipt row needs wrapped-text reconstruction. */
-        fun independentlyObserved(row: MessageEvidence): Boolean =
-            observation.rows.singleOrNull { it.rowIndex == row.rowIndex }?.let {
-                it.direction == MessageDirection.OUTGOING && !it.recognitionReused
-            } == true
-
-        fun wrappedText(row: MessageEvidence): String? {
-            val actual = observation.rows.singleOrNull { it.rowIndex == row.rowIndex } ?: return null
-            if (actual.direction != MessageDirection.OUTGOING || actual.kind != MessageKind.TEXT ||
-                actual.quality != ContentQuality.VERIFIED || actual.projectionStatus != ProjectionStatus.COMPLETE ||
-                !actual.structureConfirmed || actual.ocrRegion == null) return null
-            return verifiedWrappedText(actual.rawText, actual.textProjection, actual.ocrEvidence)
-        }
     }
 
     private fun active() =
@@ -838,41 +793,6 @@ internal class MessageTransactionImpl(
         return observed to SendReceipt(ticket.dispatchId, null, sent.contentRevision, text)
     }
 
-    private fun verifySend(
-        ticket: DispatchTicket,
-        phase: String,
-        previous: Frame? = null
-    ): Pair<Frame, SendReceipt>? {
-        val baseline = ticket.baseline ?: return null
-        val oldIds = baseline.rows.mapTo(HashSet()) { it.messageId }
-        run {
-            if (!active()) return null
-            // The fixed pre-dispatch boundary, never the preceding receipt
-            // sample, delimits old rows eligible for exact-pixel reuse.
-            val fresh = frame(ticket.taskId, phase, previous = previous, receiptSample = 1,
-                receiptBoundary = previous?.observation)
-            val possible = fresh?.rows?.filter { it.direction == Direction.OUTGOING && it.stableMessageId !in oldIds }
-                ?.singleOrNull()
-            val wrapped = if (possible != null && possible.rawText?.let(::messageHash) != ticket.textHash)
-                fresh?.wrappedText(possible)?.let { mapOf(possible.rowIndex to it) }.orEmpty() else emptyMap()
-            val emptyEditor = fresh?.let { sample ->
-                MomoComposer.resolve(sample.page)?.use { controls ->
-                    input.matches(controls.editor, "")
-                }
-            } == true
-            val candidate = if (fresh != null && possible != null && emptyEditor &&
-                fresh.independentlyObserved(possible)
-            ) newOutgoing(baseline, fresh.rows, ticket.textHash, wrapped) else null
-            if (candidate != null && fresh != null) {
-                val text = candidate.rawText?.takeIf { messageHash(it) == ticket.textHash }
-                    ?: checkNotNull(wrapped[candidate.rowIndex])
-                return fresh to SendReceipt(ticket.dispatchId, checkNotNull(candidate.stableMessageId),
-                    candidate.contentRevision, text)
-            }
-        }
-        return null
-    }
-
     private fun recover(
         taskId: String
     ): MessageResult {
@@ -883,25 +803,8 @@ internal class MessageTransactionImpl(
         }
         val ticket = data.unresolvedDispatch(scope, taskId)
             ?: return report(MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION"), "NO_RESERVATION")
-        val confirmed = verifySend(ticket, "UNKNOWN_SEND_RECOVERY")
-            ?: return report(MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED"),
-                "RESERVATION_UNCONFIRMED", ticket.dispatchId)
-        // Resolve the receipt even if the original draft basis is now invalid.
-        // Never replace an invalid saved basis with the current projection.
-        val original = data.task(scope, taskId)?.continuationProjection
-        val basis = if (original == null) null
-            else data.draftBasis(scope, taskId, confirmed.first.baseline) ?: original
-        val task = data.confirm(ticket, confirmed.second,
-            confirmed.first.baseline.takeIf { basis != null }, basis)
-        val count = task.segments.count { it.state == SegmentState.CONFIRMED }
-        if (task.state != TaskState.COMPLETED) {
-            // Preserve confirmed prefix; reacquire only the known-undispatched remainder.
-            data.failBeforeDispatch(scope, taskId, checkNotNull(task.claimId))
-            return report(MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REMAINDER_READY", count),
-                "CONFIRMED_PREFIX", ticket.dispatchId)
-        }
-        return report(MessageResult(MessageOutcome.SENT, "RECOVERY_CONFIRMED", count),
-            "COMPLETED", ticket.dispatchId)
+        return report(MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED"),
+            "RESERVATION_UNCONFIRMED", ticket.dispatchId)
     }
 
     private fun sameRequest(
