@@ -192,6 +192,7 @@ interface ProfileVisitTransaction {
     )
     fun enterProfile(): Boolean
     fun browsePersonalDynamics(threshold: Int?): VisitResult
+    /** True means the physical return gesture completed; the caller owns destination recognition. */
     fun returnFromProfile(): Boolean
 }
 
@@ -375,7 +376,6 @@ internal class ProfileTransaction(
             return@withRoots false
         }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
-        val boundary = currentChange()
         if (gestureTool.tap(service, page, backTarget, back) { fresh ->
                 if (profilePagePresent(fresh)) PageTree.read(fresh)?.use(::profileBackControl) else null
             } != GestureStatus.COMPLETED) {
@@ -383,7 +383,6 @@ internal class ProfileTransaction(
             return@withRoots false
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
-        awaitPage(boundary, origin)
         true
         } finally { gestureTool.retire(back) }
     }
