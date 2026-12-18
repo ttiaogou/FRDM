@@ -190,7 +190,7 @@ interface ProfileVisitTransaction {
         val outcome: Outcome,
         val contactId: String? = null
     )
-    fun enterProfile(): Boolean
+    fun enterProfile(page: AccessibilityNodeInfo? = null, target: Rect? = null): Boolean
     fun browsePersonalDynamics(threshold: Int?): VisitResult
     /** True means the physical return gesture completed; the caller owns destination recognition. */
     fun returnFromProfile(): Boolean
@@ -246,25 +246,25 @@ internal class ProfileTransaction(
         else RuntimeLog.normal("资料", "事务结果", if (attributes.isEmpty()) reason else "$reason; $attributes")
     }
 
-    override fun enterProfile(): Boolean = withRoots {
+    override fun enterProfile(page: AccessibilityNodeInfo?, target: Rect?): Boolean = withRoots {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             report("PROFILE_WORKER_REQUIRED", "FAULT")
             return@withRoots false
         }
         val entry = ActionStep()
         try {
-            val source = readRoot(accept = origin)
+            val source = page ?: readRoot(accept = origin)
                 ?: run {
                     report("PROFILE_SOURCE_UNAVAILABLE", "FAULT")
                     return@withRoots false
                 }
-            val target = avatar(source) ?: run {
+            val entryTarget = target ?: avatar(source) ?: run {
                 report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                 return@withRoots false
             }
             RuntimeLog.normal("资料", "入口目标", "头像入口已识别")
             val boundary = currentChange()
-            if (gestureTool.tap(service, source, target, entry) { fresh ->
+            if (gestureTool.tap(service, source, entryTarget, entry) { fresh ->
                     avatar(fresh)
                 } != GestureStatus.COMPLETED) {
                 report("PROFILE_ENTRY_ACTION_UNCONFIRMED", "FAULT")
