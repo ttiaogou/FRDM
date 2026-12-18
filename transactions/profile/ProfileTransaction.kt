@@ -255,10 +255,11 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun report(reason: String, nature: String) {
+    private fun report(reason: String, nature: String, result: ObservationResult = ObservationResult.UNKNOWN,
+                       attributes: Map<String, String> = emptyMap()) {
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+                reason, nature == "FAULT", result = result).copy(attributes = attributes), occurredAtNanos = System.nanoTime())
         } }
     }
 
@@ -271,15 +272,20 @@ internal class ProfileTransaction(
     }
 
     override fun execute(): ProfileResult {
-        if (Looper.myLooper() == Looper.getMainLooper())
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            report("PROFILE_WORKER_REQUIRED", "FAULT")
             return ProfileResult(ProfileOutcome.RETRYABLE)
+        }
         val entry = ActionStep()
         val scroll = ActionStep()
         val back = ActionStep()
         try {
             if (interrupted()) return cancel()
             val source = readRoot(accept = origin)
-                ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                ?: run {
+                    report("PROFILE_SOURCE_UNAVAILABLE", "FAULT")
+                    return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                }
             val target = avatar(source) ?: run {
                 report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                 return ProfileResult(ProfileOutcome.MISSING, finished = true)
@@ -290,9 +296,17 @@ internal class ProfileTransaction(
                 report("PROFILE_ENTRY_NO_PROGRESS", "FAULT")
                 return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
             }
-            val current = readRoot() ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
+            report("PROFILE_ENTRY_ACTION_COMPLETED", "NORMAL", ObservationResult.SUCCESS)
+            val current = readRoot() ?: run {
+                report("PROFILE_ENTRY_ROOT_UNAVAILABLE", "FAULT")
+                return ProfileResult(ProfileOutcome.MISSING, finished = true)
+            }
             var found = profileShell(current)?.use(::profileId)
-                ?: return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
+                ?: run {
+                    report("PROFILE_STRUCTURE_UNAVAILABLE", "FAULT")
+                    return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
+                }
+            report("PROFILE_ID_LOOKUP", "NORMAL", attributes = mapOf("found" to (found.value != null).toString(), "conflict" to found.conflict.toString()))
             if (found.value == null && !found.conflict) {
                 val coordinates = gestureTool.coordinates()
                 if (coordinates == null) {
@@ -309,7 +323,10 @@ internal class ProfileTransaction(
                     report("PROFILE_ID_SCROLL_FAILED", "FAULT")
                     return ProfileResult(ProfileOutcome.MISSING, finished = true)
                 }
-                found = readRoot()?.let { fresh -> profileShell(fresh)?.use(::profileId) } ?: found
+                report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL", ObservationResult.SUCCESS)
+                val next = readRoot()?.let { fresh -> profileShell(fresh)?.use(::profileId) }
+                report("PROFILE_ID_LOOKUP_AFTER_SCROLL", "NORMAL", attributes = mapOf("available" to (next != null).toString(), "found" to (next?.value != null).toString(), "conflict" to (next?.conflict == true).toString()))
+                found = next ?: found
             }
             val captured = when {
                 found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
@@ -320,18 +337,24 @@ internal class ProfileTransaction(
                     ProfileResult(ProfileOutcome.MISSING)
                 }
             }
+            if (captured.outcome == ProfileOutcome.CAPTURED)
+                report("PROFILE_ID_CAPTURED", "NORMAL", ObservationResult.SUCCESS)
             captured.contactId?.let(onCapturedIdentity)
             var dynamicResult: ProfileVisitTransaction.VisitResult? = null
             if (dynamicCountThreshold != null && captured.outcome == ProfileOutcome.CAPTURED) {
                 val page = readRoot()
                 val count = page?.let { profileShell(it)?.use(::personalDynamicTab)?.count }
+                report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to dynamicCountThreshold.toString()))
                 if (page != null && count != null && count > dynamicCountThreshold) {
                     val receipt = PersonalDynamicTransaction(
                         service, gestureTool, count, page.windowId, { true }, createDetail,
                         observation = observation, observationOrigin = observationOrigin
                     ).execute()
                     dynamicResult = receipt
+                    report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to receipt.status.name))
                     if (interrupted()) return cancel()
+                } else {
+                    report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")
                 }
             }
             val result = captured.copy(dynamicResult = dynamicResult)
@@ -356,8 +379,14 @@ internal class ProfileTransaction(
     }
 
     private fun returnAfterEntryFailure(result: ProfileResult, back: ActionStep): ProfileResult {
-        val page = readRoot() ?: return result.copy(finished = true)
-        if (origin(page)) return result.copy(returnedToParent = true, finished = true)
+        val page = readRoot() ?: run {
+            report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
+            return result.copy(finished = true)
+        }
+        if (origin(page)) {
+            report("PROFILE_ALREADY_AT_ORIGIN", "NORMAL", ObservationResult.SUCCESS)
+            return result.copy(returnedToParent = true, finished = true)
+        }
         if (!profilePagePresent(page)) {
             report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
             return result.copy(finished = true)
