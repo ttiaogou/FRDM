@@ -2,6 +2,7 @@ package com.freedom.transactions.message
 
 import com.freedom.runtimelog.RuntimeLog
 
+
 import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
@@ -80,6 +81,36 @@ class MessageResult(
     val returnedToParent: Boolean = false,
     val finished: Boolean = returnedToParent || outcome == MessageOutcome.CANCELLED
 )
+
+private val MESSAGE_FRAME_PROGRESS_EVIDENCE = setOf(
+    "FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
+    "OCR_REUSED", "OCR_REUSED_PARTIAL"
+)
+
+private fun messageProgressEvidence(outcome: MessageOutcome?, reason: String): Boolean =
+    if (outcome == null) reason in MESSAGE_FRAME_PROGRESS_EVIDENCE
+    else outcome == MessageOutcome.SENT || outcome == MessageOutcome.ALREADY_COMPLETED
+
+class MessageFact(
+    val outcome: MessageOutcome?,
+    val reason: String,
+    val taskDigest: String,
+    val transactionId: String,
+    val diagnosticScope: String,
+    val framePhase: String? = null,
+    val frameAttempt: Int? = null,
+    val receiptSample: Int? = null,
+    val pageVersion: Long? = null,
+    val windowId: Int? = null,
+    val rowIndex: Int? = null,
+    val nature: String? = null,
+    val waitId: String? = null,
+    val waitStarted: Boolean? = null,
+    val waitOutcome: String? = null
+) {
+    val normalProgressEvidence: Boolean
+        get() = messageProgressEvidence(outcome, reason)
+}
 
 internal fun messageHash(text: String) =
     MessageDigest
@@ -238,15 +269,31 @@ internal fun bindObservation(
     proof: ConversationProof,
     scope: ConversationScope,
     batch: String,
-    at: Long
+    at: Long,
+    onRejection: (String) -> Unit = {}
 ): List<MessageEvidence>? {
-    if (proof.scope != scope || !proof.directChat || !proof.atLatest || !observed.chatCandidate ||
-        observed.listBounds == null || observed.status !in setOf(
+    val rejection = when {
+        proof.scope != scope -> "BIND_SCOPE_MISMATCH"
+        !proof.directChat -> "BIND_NOT_DIRECT_CHAT"
+        !proof.atLatest -> "BIND_NOT_LATEST"
+        !observed.chatCandidate -> "BIND_NOT_CHAT"
+        observed.listBounds == null -> "BIND_NO_LIST"
+        observed.status !in setOf(
             ObservationStatus.COMPLETE,
             ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED
-        ) || observed.ocrStatus == OcrBatchStatus.STALE) return null
+        ) -> "BIND_" + observed.status.name
+        observed.ocrStatus == OcrBatchStatus.STALE -> "BIND_OCR_STALE"
+        else -> null
+    }
+    if (rejection != null) {
+        onRejection(rejection)
+        return null
+    }
     val suffix = observed.structurallyProvenSuffix
-    if (observed.rows.isNotEmpty() && suffix.isEmpty()) return null
+    if (observed.rows.isNotEmpty() && suffix.isEmpty()) {
+        onRejection("BIND_UNPROVEN_SUFFIX")
+        return null
+    }
     return suffix.map { row ->
         MessageEvidence(
             batch, row.rowIndex, row.visualIdentity, row.contentRevision, null,
@@ -305,16 +352,14 @@ internal class MessageTransactionImpl(
     private val ai: AiReplyGenerator,
     private val data: ConversationReplies,
     private val ocr: OcrRecognition,
-    private val target: MessageTarget,
-    private val samplingPause: (Long) -> Unit = { Thread.sleep(it) }
+    private val target: MessageTarget
 ) : MessageTransaction {
     val id = "message-" + UUID.randomUUID()
+    private val diagnosticScope = "transaction/${messageHash(id)}"
     private val scope = target.scope
 
 
 
-    // Keep the computed outcome while the caller supplies valid parent-page evidence; never send again.
-    @Volatile private var completed: MessageResult? = null
 
     private class Frame(
         val page: AccessibilityNodeInfo,
@@ -391,7 +436,7 @@ internal class MessageTransactionImpl(
     @Suppress("DEPRECATION")
     private fun observeMessages(
         page: AccessibilityNodeInfo, previous: MessageObservation?,
-        reuseIncomingOnly: Boolean,
+        onRecognition: ((Int, String) -> Unit)?, reuseIncomingOnly: Boolean,
         receiptBoundary: MessageObservation?,
         reuseOnly: Boolean = false
     ): MessageObservation? {
@@ -421,8 +466,8 @@ internal class MessageTransactionImpl(
             } finally { fresh.recycle() }
         }
         fun complete(image: Bitmap?, source: Rect, isolated: Boolean) =
-            MessageParser.complete(native, image, source, isolated, ocr, this,
-                previous, reuseIncomingOnly, receiptBoundary, reuseOnly, ::current)
+            MessageParser.complete(native, image, source, isolated, ocr, this, { diagnosticScope },
+                previous, onRecognition, reuseIncomingOnly, receiptBoundary, reuseOnly, ::current)
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds, false)
         if (!sameContent()) return null
         return captureNative(service, windowId, windowBounds, ::sameContent,
@@ -436,9 +481,6 @@ internal class MessageTransactionImpl(
         }
     }
 
-    private fun pause() {
-        samplingPause(Random.nextLong(500, 701))
-    }
 
     /** The admitted, stored message context no longer needs a live page for generation.
      * The business selects the conversation and editor before input and send. */
@@ -447,43 +489,83 @@ internal class MessageTransactionImpl(
         messages: List<AiMessage>,
         replyTargetIndices: Set<Int>
     ): AiRequest = AiRequest(
-        UUID.randomUUID().toString(), taskId, messages, replyTargetIndices
+        UUID.randomUUID().toString(), taskId, messages, replyTargetIndices,
+        diagnosticScope = { diagnosticScope }
     )
+
+    private fun publishFact(create: () -> MessageFact) = recordFact(create())
+
+    private fun recordFact(fact: MessageFact) {
+        if (fact.nature == "FAULT") RuntimeLog.fault("消息", "事务结果", fact.reason, service)
+        else if (fact.outcome != null) RuntimeLog.normal("消息", "事务结果", "${fact.outcome}: ${fact.reason}")
+    }
+
+    /** Read-only facts emitted by this transaction; the optional observer cannot decide execution. */
+    private fun reportFact(taskId: String, reason: String, nature: String? = null,
+                           waitId: String? = null, waitStarted: Boolean? = null, waitOutcome: String? = null) {
+        recordFact(MessageFact(null, reason, messageHash(taskId),
+            messageHash(id), diagnosticScope, nature = nature, waitId = waitId, waitStarted = waitStarted,
+            waitOutcome = waitOutcome))
+    }
 
     private fun frame(
         taskId: String,
+        phase: String,
         freshIntake: Boolean = false,
         replyRequested: Boolean = false,
         previous: Frame? = null,
         receiptSample: Int? = null,
         receiptBoundary: MessageObservation? = null
     ): Frame? {
+        val fact = run {
+            val taskDigest = messageHash(taskId)
+            val transactionId = messageHash(id)
+            fun report(reason: String, attempt: Int, page: AccessibilityNodeInfo?, rowIndex: Int?) {
+                runCatching {
+                    publishFact {
+                        MessageFact(null, reason, taskDigest,
+                            transactionId, diagnosticScope,
+                            framePhase = phase,
+                            frameAttempt = attempt,
+                            receiptSample = receiptSample,
+                            windowId = page?.windowId,
+                            rowIndex = rowIndex)
+                    }
+                }
+            }
+            ::report
+        } else null
         // Each actual input/send/receipt boundary consumes fresh native evidence.
         // Reuse only detached recognition/alignment results, never stale node references.
-        var recognitionSource = previous?.observation
-        var admitted = previous?.latest.takeIf { receiptSample == null }
-        repeat(3) { attempt ->
-            if (!active()) return null
-            val result = run attemptResult@{
-                val current = readRoot() ?: return@attemptResult null
-                val proof = target.prove(current) ?: return@attemptResult null
-                if (!proof.atLatest || proof.scope != scope || !proof.directChat) return@attemptResult null
-                if (!pageCurrent(current)) return@attemptResult null
+        val recognitionSource = previous?.observation
+        val admitted = previous?.latest.takeIf { receiptSample == null }
+        run {
+            val number = 1
+            if (!active()) {
+                fact?.invoke("FRAME_AUTH_NOT_CURRENT", number, null, null)
+                return null
+            }
+            var page: AccessibilityNodeInfo? = null
+            val rejection = run attemptResult@{
+                val current = readRoot() ?: return@attemptResult "FRAME_READ_UNAVAILABLE"
+                page = current
+                val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
+                if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
+                if (proof.scope != scope) return@attemptResult "BIND_SCOPE_MISMATCH"
+                if (!proof.directChat) return@attemptResult "BIND_NOT_DIRECT_CHAT"
+                if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
                 val observed = observeMessages(current, recognitionSource,
-                    receiptSample != null, receiptBoundary) ?: return@attemptResult null
-                if (observed.ocrStatus !in setOf(OcrBatchStatus.STALE, OcrBatchStatus.FAILED) &&
-                    observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
-                ) {
-                    recognitionSource = observed
-                }
-                if (!pageCurrent(current)) return@attemptResult null
+                    fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row) } },
+                    receiptSample != null, receiptBoundary) ?: return@attemptResult "FRAME_STALE_AFTER_PARSE"
+                if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
+                var bindRejection = "FRAME_BIND_REJECTED"
                 val raw = bindObservation(
                     observed, proof, scope,
                     UUID.randomUUID().toString(), System.currentTimeMillis()
-                ) ?: return@attemptResult null
+                ) { bindRejection = it } ?: return@attemptResult bindRejection
                 val currentRange = if (freshIntake) currentReplyRange(raw,
                     proof.structure?.atStart == true && raw.size == observed.rows.size) else null
-                if (!pageCurrent(current)) return@attemptResult null
+                if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_BEFORE_ALIGN"
                 // Initial intake and independent receipt samples have no admitted
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.
@@ -491,17 +573,18 @@ internal class MessageTransactionImpl(
                     replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
                     replyRequested = replyRequested, admitted = admitted,
                     replyTaskId = taskId.takeIf { replyRequested })
-                    ?: return@attemptResult null
-                // A saved result remains data even when its page is subsequently
-                // invalidated. Do not reuse reply selection or receipt evidence
-                // as an independent confirmation of another sample.
-                if (!replyRequested && receiptSample == null) admitted = evidence
-                if (!pageCurrent(current)) return@attemptResult null
-                return@attemptResult Frame(current, evidence, observed, currentRange)
+                    ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
+                fact?.invoke(when {
+                    evidence.reused -> "FRAME_MESSAGES_REUSED"
+                    evidence.rows.any { it.stableMessageId == null } || evidence.rows.isEmpty() -> "FRAME_CURRENT_ONLY"
+                    else -> "FRAME_MESSAGES_ALIGNED"
+                }, number, current, null)
+                if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
+                fact?.invoke("FRAME_READY", number, current, null)
+                return Frame(current, evidence, observed, currentRange)
             }
-            if (result != null) return result
+            fact?.invoke(rejection, number, page, null)
             releaseRoot()
-            if (attempt < 2) pause()
         }
         return null
     }
@@ -517,12 +600,14 @@ internal class MessageTransactionImpl(
     }
 
     private fun executeWorker(request: MessageRequest): MessageResult {
-        completed?.let { saved ->
-            return try { confirmReturn(saved).also { completed = it } }
-            finally { releaseRoot() }
-        }
         if (!active()) {
-            return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD").also { completed = it }
+            runCatching {
+                publishFact {
+                    MessageFact(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD", messageHash(request.taskId),
+                         messageHash(id), diagnosticScope)
+                }
+            }
+            return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD")
         }
         var claim: String? = null
         var taskId = request.taskId
@@ -599,9 +684,9 @@ internal class MessageTransactionImpl(
                     ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
                 val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
                 val initial = frame(taskId,
+                    if (existing?.state == TaskState.FAILED) "DRAFT_RECOVERY" else "INITIAL",
                     freshIntake = freshIntake, replyRequested = generated != null)
                     ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
-                RuntimeLog.normal("消息事务", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
                 if (generated != null && existing == null &&
@@ -676,27 +761,36 @@ internal class MessageTransactionImpl(
                 if (task.state == TaskState.FAILED) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
                     val remaining = task.segments.filter { it.state == SegmentState.PREPARED }
+                    fun draftRecovery(reason: String, checkpointState: String, outcome: String) {
+                        RuntimeLog.normal("消息", "草稿恢复", "$reason; $checkpointState; $outcome")
+                    }
                     val checkpoint = task.continuationBaseline
                     if (remaining.isEmpty() || remaining.any { it.originalText == null } ||
                         checkpoint == null || task.continuationProjection == null) {
+                        draftRecovery("REMAINDER_CHECKPOINT_NOT_PROVEN", "UNPROVEN", "DEFERRED")
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN", confirmedCount)
                     }
                     draftProjection = data.draftBasis(scope, taskId, checkpoint) ?: run {
+                        draftRecovery("REMAINDER_CHECKPOINT_NOT_PROVEN", "BASIS_UNCONFIRMED", "DEFERRED")
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN", confirmedCount)
                     }
                     if (!active()) {
+                        draftRecovery("INTERRUPTED", "BASIS_CONFIRMED", "CANCELLED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
                     }
                     if (!composerPresent(initial.page)) {
+                        draftRecovery("COMPOSER_UNAVAILABLE", "BASIS_CONFIRMED", "DEFERRED")
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE", confirmedCount)
                     }
                     val resumed = data.resumeKnownFailure(scope, taskId, checkNotNull(task.claimId))
                     if (!resumed.acquired) {
+                        draftRecovery("TASK_NOT_CLAIMED", "CLAIM_NOT_ACQUIRED", "DEFERRED")
                         return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED", confirmedCount)
                     }
                     owner = checkNotNull(resumed.task.claimId)
                     claim = owner
                     segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
+                    draftRecovery("REMAINDER_CLAIM_ACQUIRED", "CLAIM_ACQUIRED", "READY_FOR_INPUT")
                 } else {
                     // A PENDING alias must refer to the same frozen target versions.
                     if (mode is MessageMode.Generated && replyTargetIndices.map { index ->
@@ -727,7 +821,30 @@ internal class MessageTransactionImpl(
                                     )
                                 }, replyTargetIndices
                             )
-                            val decision = ai.generate(aiRequest)
+                            // Observe the caller's actual generation wait, with no invented total deadline.
+                            reportFact(taskId, "AI_GENERATION_REQUESTED", waitId = aiRequest.requestId,
+                                waitStarted = true, waitOutcome = "UNKNOWN")
+                            var actual: AiResult? = null
+                            val decision = try {
+                                ai.generate(aiRequest).also { actual = it }
+                            } finally {
+                                run {
+                                    val result = actual
+                                    val outcome = when (result) {
+                                        is AiResult.Decision -> "SUCCESS"
+                                        is AiResult.Failure -> if (result.code == AiError.CANCELLED)
+                                            "CANCELLED" else "FAILURE"
+                                        null -> "UNKNOWN"
+                                    }
+                                    val reason = when (result) {
+                                        is AiResult.Decision -> if (result.localFallback) "LOCAL_FALLBACK" else "REPLY"
+                                        is AiResult.Failure -> result.code.name
+                                        null -> "GENERATION_RESULT_UNCONFIRMED"
+                                    }
+                                    reportFact(taskId, reason, waitId = aiRequest.requestId,
+                                        waitStarted = false, waitOutcome = outcome)
+                                }
+                            }
                             if (decision is AiResult.Failure) {
                                 if (decision.code == AiError.SAFETY_BLOCKED &&
                                     (decision.blockedTargetIndices.isNotEmpty() || decision.attempts > 0)) {
@@ -742,16 +859,11 @@ internal class MessageTransactionImpl(
                                         if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
                                         else ReplyTask.Generation.SAFETY_REJECTED, rejected)
                                     claim = null
-                                    RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
                                     return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
                                 }
-                                if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
-                                else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
                                 return@execution failKnown("AI_" + decision.code.name, MessageOutcome.FAILED)
                             }
                             decision as AiResult.Decision
-                            if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
-                            else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}; model=${decision.metadata.model}")
                             generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
                                 else ReplyTask.Generation.REMOTE
                             decision.draft
@@ -771,11 +883,10 @@ internal class MessageTransactionImpl(
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val before = frame(taskId, previous = expected) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
+                    val before = frame(taskId, "BEFORE_INPUT", previous = expected) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
                     if (data.draftBasis(scope, taskId, expected.baseline) != draftProjection)
                         return@execution failKnown("CONVERSATION_CHANGED")
                     val entered = MomoComposer.resolve(before.page)?.use { controls ->
-                        RuntimeLog.normal("消息事务", "输入目标", "输入控件已识别")
                         val editor = controls.editor
                         val prefix = text.take(segment.verifiedInputPrefix)
                         if (!target.matches(before.page)) return@execution failKnown("CONVERSATION_CHANGED")
@@ -784,16 +895,14 @@ internal class MessageTransactionImpl(
                             input.matches(editor, "") -> ""
                             else -> return@execution failKnown("INPUT_CONTENT_CONFLICT")
                         }
-                        input.enter(editor, text, expectedPrefix = verifiedPrefix, seed = segment.inputSeed)
+                        input.enter(editor, text, expectedPrefix = verifiedPrefix,
+                            seed = segment.inputSeed, diagnosticScope = diagnosticScope)
                     } ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
-                    val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}; attempted=${entered.attemptedSegments}; unverified=${entered.lastWriteUnverified}"
-                    if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
-                    else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                     if (entered.confirmedUtf16Length > 0)
                         data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution failKnown("INPUT_" + entered.status.name)
-                    val ready = frame(taskId, previous = before) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
+                    val ready = frame(taskId, "BEFORE_SEND", previous = before) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
                     if (data.draftBasis(scope, taskId, before.baseline) != draftProjection)
                         return@execution failKnown("CONVERSATION_CHANGED")
                     val button = MomoComposer.resolve(ready.page)?.use { controls ->
@@ -801,7 +910,6 @@ internal class MessageTransactionImpl(
                             return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                         controls.send?.let { Rect(it) }
                     } ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
-                    RuntimeLog.normal("消息事务", "发送目标", "发送控件已识别")
                     val coordinates = gestureTool.coordinates() ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
                     val rect = ScreenRect(button.left, button.top, button.right, button.bottom)
                     val action = UUID.randomUUID().toString()
@@ -836,7 +944,7 @@ internal class MessageTransactionImpl(
                             else {
                                 val sample = if (boundary.nativeObservation.structurallyProvenSuffix.any {
                                         it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null
-                                    }) observeMessages(fresh, boundary, false, null, reuseOnly = true)
+                                    }) observeMessages(fresh, boundary, null, false, null, reuseOnly = true)
                                     else MessageParser.parse(fresh)
                                 if (sample == null || !sendBoundaryCurrent(boundary, sample, targetRows)) null
                                 else MomoComposer.resolve(fresh)?.use { it.send }
@@ -857,14 +965,18 @@ internal class MessageTransactionImpl(
                         }
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
-                    val verified = verifySend(ticket, ready)
+                    val verified = verifySend(ticket, "AFTER_SEND", ready)
                     if (verified == null) {
-                        RuntimeLog.fault("消息事务", "文本发送", "SEND_NOT_CONFIRMED; confirmedSegments=$confirmedCount", service)
+                        // The actual receipt-verification boundary owns the failure fact.
+                        // Preserve cancellation as an unknown outcome rather than declaring a new fault.
+                        runCatching {
+                            reportFact(taskId, "SEND_NOT_CONFIRMED",
+                                if (active()) "FAULT" else "NORMAL")
+                        }
                         return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
                     }
                     data.confirm(ticket, verified.second, verified.first.baseline, draftProjection)
                     confirmedCount++;
-                    RuntimeLog.normal("消息事务", "文本发送", "发送回读及提交已确认; confirmedSegments=$confirmedCount")
                     dispatched = false
                     expected = verified.first
                 }
@@ -882,8 +994,13 @@ internal class MessageTransactionImpl(
                 MessageResult(MessageOutcome.RETRYABLE, "STORAGE_UNCONFIRMED")
             }
         } catch (e: Exception) {
-            // Storage owns its own failure declaration. Unexpected execution errors retain
-            // the transaction's existing retry and unresolved-send semantics.
+            // Storage owns its own failure declaration. Unexpected transaction execution
+            // exceptions are reported here, before task cleanup or handoff.
+            if (e !is ConversationDataException) {
+                runCatching {
+                    reportFact(taskId, "MESSAGE_EXECUTION_EXCEPTION", "FAULT")
+                }
+            }
             result = if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "RESERVATION_OR_SEND_UNCERTAIN", confirmedCount)
             else try {
                 failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
@@ -894,13 +1011,29 @@ internal class MessageTransactionImpl(
             }
         }
         try {
-            completed = result
-            if ((result.outcome == MessageOutcome.NO_REPLY && result.reason != "AI_SAFETY_REJECTED") || result.outcome == MessageOutcome.ALREADY_COMPLETED) {
-                RuntimeLog.normal("消息事务", "任务结果", "${result.outcome}; ${result.reason}")
-            } else if (result.reason in setOf("LATEST_POSITION_UNCONFIRMED", "LATEST_IDENTITY_NOT_PROVEN", "CURRENT_REPLY_RANGE_UNPROVEN", "CURRENT_TEXT_NOT_PROVEN", "TASK_ID_CONFLICT", "RECOVERY_TASK_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN", "INVALID_DRAFT", "FINAL_EVIDENCE_STALE", "INTERRUPTED_AFTER_RESERVATION", "PREVIOUS_SEND_UNKNOWN", "AI_INVALID_TARGET_EVIDENCE", "COMPOSER_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED", "SEND_CONTROL_UNAVAILABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "CONVERSATION_CHANGED", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT", "COORDINATES_UNAVAILABLE", "STORAGE_UNCONFIRMED", "EXECUTION_FAILED", "RESERVATION_OR_SEND_UNCERTAIN", "READ_ONLY_RECOVERY_UNCONFIRMED") || result.reason.startsWith("DATA_")) {
-                RuntimeLog.fault("消息事务", "任务中断", "${result.outcome}; ${result.reason}", service)
+            // Local safety refusals and recovery waits are not new faults. Input execution
+            // owns its result and fault declaration; send verification reports at its boundary.
+            val pageNature = when (result.reason) {
+                "CONVERSATION_CHANGED", "FINAL_EVIDENCE_STALE", "CURRENT_REPLY_RANGE_UNPROVEN" -> "NORMAL"
+                "REMAINDER_CHECKPOINT_NOT_PROVEN",
+                "CURRENT_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
+                "READ_ONLY_RECOVERY_UNCONFIRMED" -> "NORMAL"
+                "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
+                "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED" ->
+                    if (active()) "FAULT" else "NORMAL"
+                else -> null
             }
-            return confirmReturn(result).also { completed = it }
+            if (pageNature != null) {
+                runCatching { reportFact(taskId, result.reason, pageNature) }
+            }
+            // Report the actual result before the parent consumes it; handoff is a separate fact.
+            runCatching {
+                publishFact {
+                    MessageFact(result.outcome, result.reason, messageHash(taskId),
+                         messageHash(id), diagnosticScope)
+                }
+            }
+            return confirmReturn(result)
         } finally {
             releaseRoot()
         }
@@ -908,17 +1041,16 @@ internal class MessageTransactionImpl(
 
     private fun verifySend(
         ticket: DispatchTicket,
+        phase: String,
         previous: Frame? = null
     ): Pair<Frame, SendReceipt>? {
         val baseline = ticket.baseline ?: return null
         val oldIds = baseline.rows.mapTo(HashSet()) { it.messageId }
-        var prior: MessageEvidence? = null
-        var recognition = previous
-        repeat(3) { attempt ->
+        run {
             if (!active()) return null
             // The fixed pre-dispatch boundary, never the preceding receipt
             // sample, delimits old rows eligible for exact-pixel reuse.
-            val fresh = frame(ticket.taskId, previous = recognition, receiptSample = attempt + 1,
+            val fresh = frame(ticket.taskId, phase, previous = previous, receiptSample = 1,
                 receiptBoundary = previous?.observation)
             val possible = fresh?.rows?.filter { it.direction == Direction.OUTGOING && it.stableMessageId !in oldIds }
                 ?.singleOrNull()
@@ -932,18 +1064,12 @@ internal class MessageTransactionImpl(
             val candidate = if (fresh != null && possible != null && emptyEditor &&
                 fresh.independentlyObserved(possible)
             ) newOutgoing(baseline, fresh.rows, ticket.textHash, wrapped) else null
-            if (candidate != null && fresh != null &&
-                prior?.stableMessageId == candidate.stableMessageId &&
-                prior?.contentRevision == candidate.contentRevision
-            ) {
+            if (candidate != null && fresh != null) {
                 val text = candidate.rawText?.takeIf { messageHash(it) == ticket.textHash }
                     ?: checkNotNull(wrapped[candidate.rowIndex])
                 return fresh to SendReceipt(ticket.dispatchId, checkNotNull(candidate.stableMessageId),
                     candidate.contentRevision, text)
             }
-            prior = candidate
-            recognition = fresh ?: recognition
-            if (attempt < 2) pause()
         }
         return null
     }
@@ -951,10 +1077,16 @@ internal class MessageTransactionImpl(
     private fun recover(
         taskId: String
     ): MessageResult {
+        // The actual recovery owner reports its own target/result before the caller can replace it.
+        fun report(result: MessageResult, checkpoint: String, dispatchId: String? = null): MessageResult {
+            RuntimeLog.normal("消息", "恢复或返回结果", "${result.outcome}: ${result.reason}")
+            return result
+        }
         val ticket = data.unresolvedDispatch(scope, taskId)
-            ?: return MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION")
-        val confirmed = verifySend(ticket)
-            ?: return MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
+            ?: return report(MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION"), "NO_RESERVATION")
+        val confirmed = verifySend(ticket, "UNKNOWN_SEND_RECOVERY")
+            ?: return report(MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED"),
+                "RESERVATION_UNCONFIRMED", ticket.dispatchId)
         // Resolve the receipt even if the original draft basis is now invalid.
         // Never replace an invalid saved basis with the current projection.
         val original = data.task(scope, taskId)?.continuationProjection
@@ -966,11 +1098,11 @@ internal class MessageTransactionImpl(
         if (task.state != TaskState.COMPLETED) {
             // Preserve confirmed prefix; reacquire only the known-undispatched remainder.
             data.failBeforeDispatch(scope, taskId, checkNotNull(task.claimId))
-            RuntimeLog.normal("消息事务", "历史发送恢复", "RECOVERY_REMAINDER_READY; confirmedSegments=$count")
-            return MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REMAINDER_READY", count)
+            return report(MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REMAINDER_READY", count),
+                "CONFIRMED_PREFIX", ticket.dispatchId)
         }
-        RuntimeLog.normal("消息事务", "历史发送恢复", "RECOVERY_CONFIRMED; confirmedSegments=$count")
-        return MessageResult(MessageOutcome.SENT, "RECOVERY_CONFIRMED", count)
+        return report(MessageResult(MessageOutcome.SENT, "RECOVERY_CONFIRMED", count),
+            "COMPLETED", ticket.dispatchId)
     }
 
     private fun sameRequest(
@@ -989,8 +1121,11 @@ internal class MessageTransactionImpl(
         if (result.returnedToParent || !active()) return result
         val page = readRoot()
         // An unproved destination is not a successful or final handoff.
-        if (page == null || !target.parentMatches(page)) return result
-        RuntimeLog.normal("消息事务", "交还会话", "原会话页面已识别")
+        if (page == null || !target.parentMatches(page)) {
+            if (active()) RuntimeLog.fault("消息", "返回", "MESSAGE_RETURN_UNCONFIRMED", service)
+            return result
+        }
+        RuntimeLog.normal("消息", "恢复或返回结果", "${result.outcome}: ${result.reason}")
         return MessageResult(result.outcome, result.reason, result.confirmedSegments, true)
     }
 }
