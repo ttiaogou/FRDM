@@ -1,9 +1,11 @@
 package com.freedom.runtimelog
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.util.Log
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.UUID
 
 object RuntimeLog {
     private const val TAG = "RuntimeLog"
@@ -22,8 +24,17 @@ object RuntimeLog {
     fun normal(source: String, action: String, result: String) =
         record(source, action, result, false)
 
-    fun fault(source: String, action: String, result: String) =
-        record(source, action, result, true)
+    fun fault(source: String, action: String, result: String, service: AccessibilityService? = null) {
+        val target = storage
+        if (target == null) {
+            Log.e(TAG, "Runtime log not initialized")
+            return
+        }
+        val record = LogRecord(System.currentTimeMillis(), source, action, result, true,
+            "faults/" + UUID.randomUUID())
+        enqueue { target.append(record) }
+        FaultEvidence.capture(service, target, requireNotNull(record.evidence), ::enqueue)
+    }
 
     private fun record(source: String, action: String, result: String, fault: Boolean) {
         val target = storage
@@ -32,9 +43,13 @@ object RuntimeLog {
             return
         }
         val record = LogRecord(System.currentTimeMillis(), source, action, result, fault)
+        enqueue { target.append(record) }
+    }
+
+    private fun enqueue(work: () -> Unit) {
         writer.execute {
             try {
-                target.append(record)
+                work()
             } catch (failure: Exception) {
                 Log.e(TAG, "Runtime log write failed", failure)
             }

@@ -10,4 +10,11 @@ internal class LogStorage(private val directory: File) {
         }
         File(directory, "runtime.jsonl").appendText(record.jsonLine() + "\n", Charsets.UTF_8)
     }
+    fun evidenceFile(relative: String, name: String): File {
+        val folder = File(directory, relative)
+        if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) {
+            throw IOException("Cannot create fault evidence directory")
+        }
+        return File(folder, name)
+    }
 }

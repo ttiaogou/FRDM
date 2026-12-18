@@ -1,0 +1,130 @@
+package com.freedom.runtimelog
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.view.Display
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONObject
+import java.util.ArrayDeque
+import java.util.concurrent.Executor
+
+internal object FaultEvidence {
+    fun capture(
+        service: AccessibilityService?,
+        storage: LogStorage,
+        directory: String,
+        enqueue: (() -> Unit) -> Unit
+    ) {
+        fun failure(name: String, reason: String) {
+            enqueue { storage.evidenceFile(directory, name).writeText(reason) }
+        }
+        if (service == null) {
+            failure("screenshot-error.txt", "Accessibility service unavailable")
+            failure("nodes-error.txt", "Accessibility service unavailable")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() },
+                    object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                            val buffer = result.hardwareBuffer
+                            var copy: Bitmap? = null
+                            try {
+                                val bitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                                    ?: error("Cannot wrap screenshot buffer")
+                                try {
+                                    copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                        ?: error("Cannot copy screenshot")
+                                } finally {
+                                    bitmap.recycle()
+                                }
+                                val image = requireNotNull(copy)
+                                enqueue {
+                                    try {
+                                        storage.evidenceFile(directory, "screenshot.png").outputStream().use {
+                                            check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                                        }
+                                    } catch (e: Exception) {
+                                        storage.evidenceFile(directory, "screenshot.png").delete()
+                                        storage.evidenceFile(directory, "screenshot-error.txt").writeText(e.toString())
+                                    } finally {
+                                        image.recycle()
+                                    }
+                                }
+                                copy = null
+                            } catch (e: Exception) {
+                                failure("screenshot-error.txt", e.toString())
+                            } finally {
+                                copy?.recycle()
+                                buffer.close()
+                            }
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            failure("screenshot-error.txt", "Android screenshot error: $errorCode")
+                        }
+                    })
+            } catch (e: Exception) {
+                failure("screenshot-error.txt", e.toString())
+            }
+        } else {
+            failure("screenshot-error.txt", "Screenshot requires Android 11")
+        }
+        val nodes = StringBuilder()
+        try {
+            val root = service.rootInActiveWindow ?: error("Active window root unavailable")
+            readNodes(root, nodes)
+        } catch (e: Exception) {
+            failure("nodes-error.txt", e.toString())
+        }
+        if (nodes.isNotEmpty()) {
+            enqueue { storage.evidenceFile(directory, "nodes.txt").writeText(nodes.toString()) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readNodes(root: AccessibilityNodeInfo, output: StringBuilder) {
+        val pending = ArrayDeque<Pair<AccessibilityNodeInfo, String>>()
+        pending.addLast(root to "0")
+        try {
+            while (pending.isNotEmpty()) {
+                val (node, path) = pending.removeLast()
+                try {
+                    val bounds = Rect().also { node.getBoundsInScreen(it) }
+                    output.append(JSONObject()
+                        .put("path", path)
+                        .put("packageName", node.packageName?.toString())
+                        .put("className", node.className?.toString())
+                        .put("viewIdResourceName", node.viewIdResourceName)
+                        .put("text", node.text?.toString())
+                        .put("contentDescription", node.contentDescription?.toString())
+                        .put("boundsInScreen", bounds.toShortString())
+                        .put("clickable", node.isClickable)
+                        .put("scrollable", node.isScrollable)
+                        .put("enabled", node.isEnabled)
+                        .put("visibleToUser", node.isVisibleToUser)
+                        .put("childCount", node.childCount)
+                        .toString()).append('\n')
+                    for (index in node.childCount - 1 downTo 0) {
+                        try {
+                            node.getChild(index)?.let { pending.addLast(it to "$path/$index") }
+                        } catch (e: Exception) {
+                            output.append(JSONObject().put("path", "$path/$index")
+                                .put("error", e.toString())).append('\n')
+                        }
+                    }
+                } catch (e: Exception) {
+                    output.append(JSONObject().put("path", path)
+                        .put("error", e.toString())).append('\n')
+                } finally {
+                    node.recycle()
+                }
+            }
+        } finally {
+            while (pending.isNotEmpty()) pending.removeLast().first.recycle()
+        }
+    }
+}
