@@ -207,7 +207,6 @@ internal fun sendBoundaryCurrent(
     if (count > old.size) return false
     val retained = old.takeLast(count)
     val observed = current.take(count)
-    if (!proved(old.last(), observed.last())) return false
     fun exact(i: Int) = same(retained[i], observed[i])
     fun nativeAnchor(i: Int) = exact(i) && nativeVerified(retained[i]) && nativeVerified(observed[i])
     // Only a positively bracketed, native, unrelated incoming text correction
@@ -222,7 +221,11 @@ internal fun sendBoundaryCurrent(
                 a.kind == MessageKind.TEXT && b.kind == MessageKind.TEXT &&
                 nativeVerified(a) && nativeVerified(b) && nativeAnchor(i - 1) && nativeAnchor(i + 1))
         }) return false
-    if (current.drop(count).any { it.direction != MessageDirection.INCOMING }) return false
+    if (!proved(old.last(), observed.last()) &&
+        !(old.last().direction == MessageDirection.UNKNOWN && exact(retained.lastIndex) &&
+            retained.indices.any { i -> retained[i].direction != MessageDirection.UNKNOWN &&
+                exact(i) && proved(retained[i], observed[i]) })) return false
+    if (current.drop(count).any { it.direction == MessageDirection.OUTGOING }) return false
     return retained.indices.none { i ->
         val row = retained[i]
         (row.direction == MessageDirection.OUTGOING || row.rowIndex in targetRows) &&

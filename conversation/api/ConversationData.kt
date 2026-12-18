@@ -771,7 +771,7 @@ class ConversationData internal constructor(
             if (at < 0) return null
             chain.drop(at + 1)
         }
-        if (after.any { it.direction != Direction.INCOMING }) return null
+        if (after.any { it.direction == Direction.OUTGOING }) return null
         val byId = chain.associateBy { it.stableMessageId }
         val targets = task.request.replyTargets.map { target ->
             val row = byId[target.messageId] ?: return null
