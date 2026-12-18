@@ -413,10 +413,11 @@ class ConversationData internal constructor(
             if (evidence.any { it.stableMessageId != null })
                 return@synchronized null
             val current = evidence.sortedBy { it.rowIndex }
-            val requested = current.filter { it.rowIndex in replyRowIndices.orEmpty() }
-            if (replyRowIndices != null && (!replyRequested || requested.size != replyRowIndices.size ||
-                    requested.any { it.direction != Direction.INCOMING || it.kind == Kind.SYSTEM }))
-                return@synchronized null
+            val requested = current.filter {
+                it.rowIndex in replyRowIndices.orEmpty() &&
+                    it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM
+            }
+            if (replyRowIndices != null && !replyRequested) return@synchronized null
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
             val scopedTasks = s.tasks.filter { it.request.scope == scope }
@@ -512,7 +513,7 @@ class ConversationData internal constructor(
             }
 
             // The caller selects the fresh range from the current authorized snapshot.
-            val rangeStart = current.indexOfFirst { it.rowIndex in replyRowIndices.orEmpty() }
+            val rangeStart = current.indexOfFirst { it in requested }
                 .takeIf { it >= 0 } ?: current.size
             // Each offset represents one alignment, not a separate match per pair of rows.
             // The previous latest tail must be present in the fresh latest view.
@@ -531,11 +532,14 @@ class ConversationData internal constructor(
                         exact(a, b) ||
                             i > 0 &&
                             i + 1 < count &&
-                            a.direction == b.direction &&
                             (
-                                a.kind == Kind.TEXT && b.kind == Kind.TEXT ||
-                                    a.kind == Kind.TEXT && b.kind == Kind.UNKNOWN && b.qualifiedText() == null ||
-                                    b.kind == Kind.TEXT && a.kind == Kind.UNKNOWN && a.qualifiedText() == null
+                                a.direction == b.direction &&
+                                    (a.kind == Kind.TEXT && b.kind == Kind.TEXT ||
+                                        a.kind == Kind.TEXT && b.kind == Kind.UNKNOWN && b.qualifiedText() == null ||
+                                        b.kind == Kind.TEXT && a.kind == Kind.UNKNOWN && a.qualifiedText() == null) ||
+                                    (a.direction == Direction.UNKNOWN || b.direction == Direction.UNKNOWN) &&
+                                        a.kind == b.kind && a.rawText?.isNotBlank() == true &&
+                                        a.rawText == b.rawText
                             ) &&
                             anchored(i - 1) &&
                             anchored(i + 1)
@@ -651,6 +655,7 @@ class ConversationData internal constructor(
                 previous.size == mapped.size &&
                 previous.zip(mapped).all { (a, b) ->
                     a.stableMessageId == b.stableMessageId &&
+                        a.direction == b.direction && a.kind == b.kind &&
                         a.contentRevision == b.contentRevision &&
                         a.qualifiedText() == b.qualifiedText() &&
                         a.projectionCoverage == b.projectionCoverage &&
