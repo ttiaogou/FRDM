@@ -711,7 +711,7 @@ internal class MessageTransactionImpl(
     ): Pair<MessageObservation, SendReceipt>? {
         val page = readRoot() ?: return null
         if (!target.matches(page)) return null
-        val observed = observeMessages(page, null, false, null)
+        val observed = MessageParser.parse(page)
         val oldCount = previous?.rows?.count { it.direction == MessageDirection.OUTGOING } ?: return null
         val outgoing = observed.rows.filter { it.direction == MessageDirection.OUTGOING }
         if (outgoing.size <= oldCount) return null
