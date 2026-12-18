@@ -18,9 +18,6 @@ import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
 import com.freedom.gesture.api.*
-import com.freedom.reading.ListReadingAction
-import com.freedom.reading.ListReadingPlan
-import com.freedom.reading.ReadingPolicy
 import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.ProfileSurface
@@ -32,8 +29,6 @@ import kotlin.math.ln
 import kotlin.math.roundToLong
 import kotlin.random.Random
 
-private const val LIST_SWIPE_MS = 1800L
-private const val LIST_CLICK_MS = 1000L
 
 /** Only the selected personal-feed list and its required local evidence. */
 internal class PersonalFeed(
@@ -127,15 +122,13 @@ internal class PersonalDynamicTransaction(
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
 
 
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) {
     private val time = ListActiveTime()
-    private var plan: ListReadingPlan? = null
-    private var index = 0
+    private var readingDurationMs: Long? = null
     private var failureReason: String? = null
 
     private fun interrupted() = Thread.currentThread().isInterrupted
@@ -207,16 +200,15 @@ internal class PersonalDynamicTransaction(
         try {
             if (interrupted()) return cancel()
             while (true) {
-                val wait = advance { return it }
+                val advanced = advance { return it }
                 if (interrupted()) return cancel()
-                if (wait == null) {
+                if (!advanced) {
                     val reason = failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
                     report(reason, "FAULT")
                     return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false, reason)
                 }
                 roots.forEach { it.recycle() }
                 roots.clear()
-                navigationPause(wait)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -232,11 +224,11 @@ internal class PersonalDynamicTransaction(
         return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "INTERRUPTED")
     }
 
-    private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Long? {
-        if (interrupted()) return null
+    private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Boolean {
+        if (interrupted()) return false
         var confirmedEntry: AccessibilityNodeInfo? = null
-        if (plan == null) {
-            val page = readRoot() ?: return null
+        if (readingDurationMs == null) {
+            val page = readRoot() ?: return false
             val tab = parentSurface(page)?.use(::personalDynamicTab)
             if (tab == null || tab.bounds == null || tab.selected) {
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
@@ -244,7 +236,7 @@ internal class PersonalDynamicTransaction(
                 if (parentMatches(page)) {
                     done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true, failureReason))
                 }
-                return null
+                return false
             }
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
             val boundary = currentChange()
@@ -259,15 +251,16 @@ internal class PersonalDynamicTransaction(
             }
             if (status != GestureStatus.COMPLETED) {
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_" + status.name
-                return null
+                return false
             }
             val arrived = awaitPage(boundary, ::sourceMatches)
-            plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
-            RuntimeLog.normal("个人动态", "阅读计划", "计划已建立; count=$count")
+            readingDurationMs = personalListReadingTime(count)
+            RuntimeLog.normal("个人动态", "阅读开始", "count=$count")
             confirmedEntry = arrived
         }
         // A confirmed child return can supply the same current parent evidence.
         // Post-scroll and other independent observations retain their original contract.
+        val observed = currentChange()
         val page = confirmedEntry?.takeIf { !interrupted() && nativeActive(it) } ?: readRoot()
         val surface = page?.let(::scopedSurface)
         try {
@@ -283,38 +276,31 @@ internal class PersonalDynamicTransaction(
                             "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
                     }
                 }
-                return null
+                return false
             }
             // The confirmed personal-list page owns this active time, not its local
             // scroll/card geometry. Temporary absence of that geometry cannot stop
             // the clock or veto the independently due return.
             time.resume(clock())
-            val current = checkNotNull(plan)
+            val total = checkNotNull(readingDurationMs)
             val elapsed = time.elapsed(clock())
             val list = PersonalFeed.readConfirmed(surface)
-            if (elapsed >= current.totalMs || list?.end == true) {
+            if (elapsed >= total || list?.end == true) {
                 time.pause(clock())
                 finish()?.let { done(it) }
-                return null
+                return false
             }
-            if (list == null || list.loading) return current.totalMs - elapsed
-            // Superseded slots expire; never catch up missed actions beyond their time.
-            while (index + 1 < current.actions.size &&
-                elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
-            val action = current.actions.getOrNull(index) ?: return current.totalMs - elapsed
-            if (elapsed < action.timing.startOffsetMs) return action.timing.startOffsetMs - elapsed
-            // The plan provides preference, not permission. Use the current safe regions
-            // and the actual action's existing allowance within the original active-list budget.
-            val remaining = current.totalMs - elapsed
-            val scrollRegion = list.scroll?.takeIf { remaining >= LIST_SWIPE_MS }
-            val canClick = list.regions.isNotEmpty() && remaining >= LIST_CLICK_MS
-            if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
-                // Any current safe content region is eligible for this random reading slot.
-                // Missing geometry is temporary unavailability, never a changed fixed target.
+            if (list == null || list.loading) {
+                awaitChange(observed, (total - elapsed).coerceAtLeast(1L))
+                return !interrupted()
+            }
+            val scrollRegion = list.scroll
+            val canClick = list.regions.isNotEmpty()
+            if (canClick && (random.nextInt(100) >= 70 || scrollRegion == null)) {
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
-                val returned = detail.execute() ?: return null
+                val returned = detail.execute() ?: return false
                 if (!returned.returnedToParent) {
                     if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("个人动态", "详情结果", "childReturnResult=false; reason=${returned.reason}", service)
                     done(ProfileVisitTransaction.VisitResult(
@@ -322,10 +308,12 @@ internal class PersonalDynamicTransaction(
                             ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
                         false, returned.reason))
                 }
-                index++
-                return 0L
+                return true
             }
-            val region = scrollRegion ?: return current.totalMs - elapsed
+            val region = scrollRegion ?: run {
+                awaitChange(observed, (total - elapsed).coerceAtLeast(1L))
+                return !interrupted()
+            }
             val step = ActionStep()
             val status = try {
                 gestureTool.swipeUp(service, page, region, step, "personal-dynamic-list-scroll") { fresh ->
@@ -336,13 +324,12 @@ internal class PersonalDynamicTransaction(
                 throw e
             }
             if (status == GestureStatus.COMPLETED) {
-                index++
-                return 0L
+                return true
             }
             failureReason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
             finish()?.let { done(it) }
         } finally { surface?.close() }
-        return null
+        return false
     }
 
     private fun finish(): ProfileVisitTransaction.VisitResult? {
