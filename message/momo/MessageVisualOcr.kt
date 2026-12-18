@@ -33,25 +33,15 @@ internal object MessageVisualOcr {
         windowIsolated: Boolean,
         ocr: OcrRecognition,
         previous: MessageObservation?,
-        callerCurrent: () -> Boolean,
         reuseIncomingOnly: Boolean = false,
         receiptBoundary: MessageObservation? = null,
         reuseOnly: Boolean = false
     ): MessageObservation {
         val candidates = recognitionCandidates(native)
         val oldPrefix = if (reuseIncomingOnly) oldReceiptPrefix(native, receiptBoundary) else emptySet()
-        fun current() =
-            try {
-                callerCurrent()
-            } catch (_: RuntimeException) {
-                false
-            }
-
-        if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
         if (candidates.isEmpty()) return native
         val deadline = SystemClock.elapsedRealtime() + if (reuseOnly) 2_000L else BATCH_MS
-        val list = native.listBounds ?: return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
-        if (image == null || !contains(sourceBounds, list))
+        if (image == null)
             return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         run {
             val completed = ArrayList<MessageRow>()
@@ -64,7 +54,6 @@ internal object MessageVisualOcr {
                     completed += row;
                     continue
                 }
-                if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
                 if (attempted++ >= MAX_TARGETS || SystemClock.elapsedRealtime() >= deadline) {
                     completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
                     continue
@@ -87,7 +76,7 @@ internal object MessageVisualOcr {
                 val projection = try {
                     val full = Rect(0, 0, crop.width, crop.height)
                     fun recognize(rect: Rect): List<OcrLineResult> {
-                        check(current() && SystemClock.elapsedRealtime() < deadline)
+                        check(SystemClock.elapsedRealtime() < deadline)
                         val image = if (rect == full) crop else
                             Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
@@ -114,10 +103,8 @@ internal object MessageVisualOcr {
                 } finally {
                     if (crop !== image) crop.recycle()
                 }
-                if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
                 completed += update(row, projection, fingerprint, recognitionReused)
             }
-            if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
             completed.reverse()
             val allResolved = completed.none {
                 it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION)
@@ -143,10 +130,9 @@ internal object MessageVisualOcr {
         batch: OcrBatchStatus
     ) = MessageObservation(
         native.id, native.chatCandidate,
-        if (batch == OcrBatchStatus.STALE) ObservationStatus.STALE else ObservationStatus.PARTIAL,
+        ObservationStatus.PARTIAL,
         native.listBounds,
-        if (batch == OcrBatchStatus.STALE) emptyList() else
-            frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
+        frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
         batch, native = native
     )
 
