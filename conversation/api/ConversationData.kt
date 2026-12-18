@@ -1147,7 +1147,7 @@ class ConversationData internal constructor(
                     val chainStart = history.latestChainStart ?: fail(DataError.INVALID_EVIDENCE)
                     val chain = history.rows.dropWhile { it.stableMessageId != chainStart }
                     val actual = chain.takeLast(continuation.rows.size)
-                    if (segment.baseline?.rows.isNullOrEmpty() ||
+                    if (segment.baseline == null ||
                         actual.size != continuation.rows.size ||
                         actual.zip(continuation.rows).any { (row, ref) ->
                             row.stableMessageId != ref.messageId || row.contentRevision != ref.revision
