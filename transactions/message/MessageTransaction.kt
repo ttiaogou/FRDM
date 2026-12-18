@@ -256,20 +256,17 @@ internal fun bindObservation(
  * Nontext and content execution failures do not invalidate earlier available text.
  * Direction and stable identity are still required. */
 internal fun replyTargets(rows: List<MessageEvidence>): List<MessageEvidence> {
-    if (rows.any { it.direction != Direction.INCOMING }) return emptyList()
-    return rows.filter { it.qualifiedText() != null && it.stableMessageId != null }
+    return rows.filter { it.direction == Direction.INCOMING && it.qualifiedText() != null && it.stableMessageId != null }
 }
 
-/** The current ordered formal-message suffix is the only fresh reply range.
- * Without an outgoing boundary, use the entire suffix only if the conversation starts here.
- * Null means unproved; an empty proved range means no fresh candidates. */
-internal fun currentReplyRange(
-    rows: List<MessageEvidence>,
-    atStart: Boolean
-): List<MessageEvidence>? {
+/** Select known incoming messages after the last known outgoing message.
+ * Unknown direction affects only that row. Null means no incoming row was
+ * identified in a tail containing unknown direction. */
+internal fun currentReplyRange(rows: List<MessageEvidence>): List<MessageEvidence>? {
     val boundary = rows.indexOfLast { it.direction == Direction.OUTGOING }
-    if (boundary < 0 && !atStart) return null
-    return rows.drop(boundary + 1).takeIf { tail -> tail.all { it.direction == Direction.INCOMING } }
+    val tail = rows.drop(boundary + 1)
+    val incoming = tail.filter { it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM }
+    return incoming.takeUnless { it.isEmpty() && tail.any { row -> row.direction == Direction.UNKNOWN } }
 }
 
 /** Same-page visit. The direct caller supplies a task and its actual stop condition. */
@@ -451,8 +448,7 @@ internal class MessageTransactionImpl(
                 if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
                 if (!observed.chatCandidate || observed.listBounds == null)
                     return@attemptResult "FRAME_MESSAGE_LIST_UNAVAILABLE"
-                val currentRange = if (freshIntake) currentReplyRange(raw,
-                    proof.structure?.atStart == true) else null
+                val currentRange = if (freshIntake) currentReplyRange(raw) else null
                 // Initial intake and independent receipt samples have no admitted
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.

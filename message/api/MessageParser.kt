@@ -159,7 +159,7 @@ class MessageObservation internal constructor(
 
 /** Read-only chat structure; no live node is retained. */
 class ChatPageStructure internal constructor(
-    val title: String?, val atLatest: Boolean, val atStart: Boolean
+    val title: String?, val atLatest: Boolean
 )
 
 /** The task supplies the actual native root or authorized image.

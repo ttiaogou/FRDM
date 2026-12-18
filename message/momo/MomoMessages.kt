@@ -198,8 +198,7 @@ internal object MomoMessages {
                 it.text?.toString()?.trim()?.takeIf { text -> text.isNotBlank() }
                     ?: it.contentDescription?.toString()?.trim().orEmpty()
             }
-            val atStart = list?.let { !it.canScrollBackward || !it.isScrollable } == true
-            ChatPageStructure(label, atLatest, atStart)
+            ChatPageStructure(label, atLatest)
         }
     }
 
