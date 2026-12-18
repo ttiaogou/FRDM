@@ -195,7 +195,7 @@ class ReceivedGreetingsBusiness(
     }
 
     private fun advanceVisit(visit: Flight): Boolean {
-        visit.receipt = visitConversation(visit) ?: return false
+        visit.receipt = visitConversation(visit) == true
         return true
     }
 
@@ -439,62 +439,61 @@ class ReceivedGreetingsBusiness(
 
     private fun drive(first: AccessibilityNodeInfo? = null): Boolean {
         val work = checkNotNull(round)
-        if ((flight != null || work.closing != null || work.reachedLimit) &&
-            first?.let(::departureConfirmed) == true) {
-            stopRound("ROUND_DEFERRED")
-            return false
-        }
         val active = flight
         if (active != null) {
             if (active.receipt == null) return advanceVisit(active)
-            val receipt = checkNotNull(active.receipt)
-            if (!receipt) {
-                // Keep the durable visit. No return proof means no counting or sibling action.
+            val returned = checkNotNull(active.receipt)
+            val recorded = run {
+                val outcome = active.outcome
+                val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
+                if (successful) {
+                    val contact = active.binding.contact ?: return@run false
+                    val saved = runCatching {
+                        visits.pendingVisits(id, "com.immomo.momo").singleOrNull { it.taskId == active.visit.taskId }
+                    }
+                    if (saved.isFailure) return@run false
+                    val actual = saved.getOrNull()
+                    if (outcome == MessageOutcome.NO_REPLY) {
+                        // A normal visit without sending owns no reply task or count.
+                        // Keep the original completed-send CAS gate unchanged.
+                        if (actual != null && (actual.contactId != contact ||
+                                !runCatching { visits.clearVisit(actual, completed = true) }.getOrDefault(false))) return@run false
+                    } else if (actual == null) {
+                        // A commit may have succeeded on disk even when its acknowledgement was lost.
+                        val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()
+                            ?: return@run false
+                        if (persisted.roundId != work.checkpoint.roundId) return@run false
+                        work.adopt(persisted)
+                    } else {
+                        if (actual.contactId != contact) return@run false
+                        val countable = outcome == MessageOutcome.SENT || actual.ownsReplyTask
+                        val next = work.completedCheckpoint(active.visit.taskId, contact, countable)
+                        if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
+                            return@run false
+                        work.adopt(next)
+                    }
+                } else {
+                    work.defer()
+                }
+                true
+            }
+            if (!recorded) {
+                work.defer()
+                report("GREETINGS_VISIT_RECORD_UNCONFIRMED", "FAULT")
+            }
+            if (!returned) {
+                report("GREETINGS_CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
                 stopRound("ROUND_DEFERRED")
                 return false
             }
-            val page = first?.takeIf { current(it) }
-            if (page == null) return false
-            if (!GreetingList.matches(page)) {
-                if (departureConfirmed(page)) {
-                    stopRound("ROUND_DEFERRED")
-                }
-                return false
-            }
-            val outcome = active.outcome
-            val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-            if (successful) {
-                val contact = active.binding.contact ?: return false
-                val saved = runCatching {
-                    visits.pendingVisits(id, "com.immomo.momo").singleOrNull { it.taskId == active.visit.taskId }
-                }
-                if (saved.isFailure) return false
-                val actual = saved.getOrNull()
-                if (outcome == MessageOutcome.NO_REPLY) {
-                    // A normal visit without sending owns no reply task or count.
-                    // Keep the original completed-send CAS gate unchanged.
-                    if (actual != null && (actual.contactId != contact ||
-                            !runCatching { visits.clearVisit(actual, completed = true) }.getOrDefault(false))) return false
-                } else if (actual == null) {
-                    // A commit may have succeeded on disk even when its acknowledgement was lost.
-                    val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()
-                        ?: return false
-                    if (persisted.roundId != work.checkpoint.roundId) return false
-                    work.adopt(persisted)
-                } else {
-                    if (actual.contactId != contact) return false
-                    val countable = outcome == MessageOutcome.SENT || actual.ownsReplyTask
-                    val next = work.completedCheckpoint(active.visit.taskId, contact, countable)
-                    if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
-                        return false
-                    work.adopt(next)
-                }
-            } else {
-                work.defer()
-            }
-            checkNotNull(round).attempted(active.row, active.visit)
+            work.attempted(active.row, active.visit)
             flight = null
             return true
+        }
+        if ((work.closing != null || work.reachedLimit) &&
+            first?.let(::departureConfirmed) == true) {
+            stopRound("ROUND_DEFERRED")
+            return false
         }
         if (work.closing != null || work.reachedLimit) {
             finish(work)
