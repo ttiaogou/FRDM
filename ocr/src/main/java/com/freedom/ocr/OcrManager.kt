@@ -1,5 +1,7 @@
 package com.freedom.ocr
 
+import com.freedom.runtimelog.RuntimeLog
+
 
 import android.app.Activity
 import android.graphics.Bitmap
@@ -474,12 +476,18 @@ override fun recognize(
                 recognizeOwned(encoded, options, requestId, hostDeadlineElapsedMs, token)
             }
             ownsSlot = false
-            return awaitOcrOperation(physical, token, hostDeadlineElapsedMs, SystemClock::elapsedRealtime)
+            val lines = awaitOcrOperation(physical, token, hostDeadlineElapsedMs, SystemClock::elapsedRealtime)
+            RuntimeLog.normal("OCR", "识别结果", "lines=${lines.size}")
+            return lines
         } catch (failure: Exception) {
             if (failure is InterruptedException) {
                 token.cancel()
                 Thread.currentThread().interrupt()
                 throw OcrRequestCancelledException()
+            }
+            val kind = (failure as? OcrPluginException)?.failureKind
+            if (failure !is CancellationException && kind !in setOf(OcrPluginFailureKind.REQUEST_CANCELLED, OcrPluginFailureKind.REQUEST_INVALIDATED, OcrPluginFailureKind.BUSY_DEFERRED)) {
+                RuntimeLog.fault("OCR", "识别结果", "${kind ?: failure.javaClass.simpleName}")
             }
             throw failure
         } finally {

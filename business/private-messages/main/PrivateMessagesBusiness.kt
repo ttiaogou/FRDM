@@ -1,5 +1,7 @@
 package com.freedom.business.privatemessages
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationVisits
@@ -91,6 +93,7 @@ class PrivateMessagesBusiness(
                 if (row != null) {
                     val matches = visits().filter { it.rowKey == row.hint.rowKey && it.nameKey == row.hint.nameKey }
                     if (matches.size > 1) {
+                        RuntimeLog.fault("私聊", "未读目标", "访问记录匹配不唯一", service)
                         null
                     } else if (processVisit(inbox, SessionSelection(row.hint, matches.singleOrNull(), false))) true
                     else null
@@ -102,7 +105,8 @@ class PrivateMessagesBusiness(
                 else null
             } ?: return) { }
             while (withInbox { inbox -> processHistory(inbox) } ?: return) { }
-        } catch (_: RuntimeException) {
+        } catch (failure: RuntimeException) {
+            RuntimeLog.fault("私聊", "列表任务中断", failure.javaClass.simpleName, service)
         }
     }
 
@@ -128,6 +132,7 @@ class PrivateMessagesBusiness(
             if (visit == null || !row.full || row.target == null || row.hint in inbox.duplicates ||
                 inbox.rows.count { it.hint.nameKey == visit.nameKey &&
                     (it.hint.rowKey == visit.rowKey || visit.contactId != null) } != 1) {
+                RuntimeLog.fault("私聊", "历史目标", "历史会话匹配不唯一或目标不可操作", service)
                 return null
             }
             return if (processVisit(inbox, SessionSelection(row.hint, visit, true))) true else null
@@ -249,8 +254,15 @@ class PrivateMessagesBusiness(
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
     private fun submitScroll(inbox: Inbox, direction: VerticalSwipeDirection): Boolean {
-        val coordinates = gesture.coordinates() ?: return false
-        val b = inbox.scrollRegion ?: return false
+        val coordinates = gesture.coordinates() ?: run {
+            RuntimeLog.fault("私聊", "列表滑动目标", "坐标不可用", service)
+            return false
+        }
+        val b = inbox.scrollRegion ?: run {
+            RuntimeLog.fault("私聊", "列表滑动目标", "滑动范围不可用", service)
+            return false
+        }
+        RuntimeLog.normal("私聊", "列表滑动目标", "direction=$direction")
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
@@ -280,12 +292,14 @@ class PrivateMessagesBusiness(
     }
 
     private fun processVisit(inbox: Inbox, selected: SessionSelection): Boolean {
+        RuntimeLog.normal("私聊", "会话目标已选中", "historical=${selected.historical}; rowKey=${selected.hint.rowKey}")
         return try {
             val visit = try {
                 selected.visit ?: data.rememberVisit(
                     VisitCheckpoint(id, "com.immomo.momo", selected.taskId, selected.hint.nameKey, selected.hint.rowKey)
                 )
-            } catch (_: RuntimeException) {
+            } catch (failure: RuntimeException) {
+                RuntimeLog.fault("私聊", "访问记录", failure.javaClass.simpleName, service)
                 return false
             }
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
@@ -316,7 +330,8 @@ class PrivateMessagesBusiness(
                     matchedContactId = matched
                 )
                 createConversation(entry)
-            } catch (_: RuntimeException) {
+            } catch (failure: RuntimeException) {
+                RuntimeLog.fault("私聊", "会话事务准备", failure.javaClass.simpleName, service)
                 return false
             }
             val (outcome, returned) = executeVisit(child, request)
@@ -327,8 +342,10 @@ class PrivateMessagesBusiness(
                     if (actual.size == 1) data.clearVisit(actual.single(), completed = completedVisit)
                 }
             }
+            if (completedVisit && returned) RuntimeLog.normal("私聊", "访问结果", "outcome=$outcome; childReturnResult=$returned")
             return returned
-        } catch (_: RuntimeException) {
+        } catch (failure: RuntimeException) {
+            RuntimeLog.fault("私聊", "访问执行中断", failure.javaClass.simpleName, service)
             return false
         }
     }

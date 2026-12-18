@@ -1,5 +1,7 @@
 package com.freedom.application.gesture
 
+import com.freedom.runtimelog.RuntimeLog
+
 import com.freedom.core.accessibility.api.*
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.*
@@ -15,7 +17,8 @@ internal class GestureEngine(
     private val platform: GestureExecutionPort,
     private val visualizer: GestureVisualizationPort,
     settings: GesturePolicySettingsProvider,
-    random: Random = Random.Default
+    random: Random = Random.Default,
+    private val service: android.accessibilityservice.AccessibilityService
 ) : GestureApi {
     private class Entry(
         val request: GestureIntentRequest,
@@ -81,7 +84,10 @@ internal class GestureEngine(
             cancelEntry(entry)
             return completion.getNow(GestureStatus.UNKNOWN)
         }
-        if (!accepted) return GestureStatus.NOT_DISPATCHED
+        if (!accepted) {
+            RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
+            return GestureStatus.NOT_DISPATCHED
+        }
         return try {
             completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
@@ -97,7 +103,9 @@ internal class GestureEngine(
         request: GestureIntentRequest,
         guard: GestureRequestGuard,
         listener: GestureListener
-    ): Boolean = enqueue(Entry(request, guard, listener))
+    ): Boolean = enqueue(Entry(request, guard, listener)).also { accepted ->
+        if (!accepted) RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
+    }
 
     private fun enqueue(entry: Entry): Boolean = synchronized(lock) {
         val id = entry.request.id
@@ -313,6 +321,12 @@ internal class GestureEngine(
     ) {
         val result = GestureResult(entry.request.id, status, reason)
         runCatching { entry.listener.onResult(result) }
+        val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason"
+        if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") || (reason == "closed" && status == GestureStatus.NOT_DISPATCHED)) {
+            RuntimeLog.normal("手势", entry.request.description, fact)
+        } else {
+            RuntimeLog.fault("手势", entry.request.description, fact, service)
+        }
     }
 
     override fun cancel(id: String): Boolean = synchronized(lock) {

@@ -17,4 +17,7 @@ kotlin {
     sourceSets["main"].kotlin.srcDirs("api", "algorithm", "execution", "android")
     sourceSets["test"].kotlin.srcDir("test")
 }
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    implementation(project(":runtime-log"))
+    testImplementation("junit:junit:4.13.2")
+}

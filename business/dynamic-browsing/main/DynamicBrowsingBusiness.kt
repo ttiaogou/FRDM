@@ -1,5 +1,7 @@
 package com.freedom.business.dynamicbrowsing
 
+import com.freedom.runtimelog.RuntimeLog
+
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
@@ -114,6 +116,7 @@ class DynamicBrowsingBusiness(
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
+                RuntimeLog.normal("动态首页", "业务准入", "首页阅读任务已开始")
             }
             val current = checkNotNull(plan)
             pending?.let { action ->
@@ -146,6 +149,7 @@ class DynamicBrowsingBusiness(
                 if (feed.loading) return ListStep.Waiting
                 if (feed.cards.isNotEmpty()) {
                     val card = feed.cards.random(random)
+                    RuntimeLog.normal("动态首页", "详情目标", "卡片已选中")
                     return ListStep.Selected(card, feed.shape)
                 }
                 region = feed.scrollRegion?.takeIf { remaining >= LIST_SWIPE_MS }
@@ -178,6 +182,7 @@ class DynamicBrowsingBusiness(
         val arrived = returnToFeed()
         try {
             if (arrived != null) {
+                RuntimeLog.normal("动态首页", "轮次结束", "附近目的页已识别")
                 finishTask()
             }
         } finally { arrived?.recycle() }
@@ -230,14 +235,17 @@ class DynamicBrowsingBusiness(
                             return
                         }
                         val returned = service.rootInActiveWindow ?: run {
+                            RuntimeLog.fault("动态首页", "恢复首页", "活动窗口不可用", service)
                             finishTask()
                             return
                         }
                         try {
                             if (!DynamicFeed.matches(returned)) {
+                                RuntimeLog.fault("动态首页", "恢复首页", "首页未确认", service)
                                 finishTask()
                                 return
                             }
+                            RuntimeLog.normal("动态首页", "恢复首页", "首页已识别")
                             index++
                         } finally { returned.recycle() }
                         continue

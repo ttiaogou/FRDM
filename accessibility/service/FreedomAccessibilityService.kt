@@ -1,8 +1,9 @@
 package com.freedom.accessibility.service
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
-import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -26,7 +27,6 @@ import com.freedom.gesture.api.GestureApi
 class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         const val DEFAULT_TARGET = "com.immomo.momo"
-        private const val TAG = "FreedomAccessibility"
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
             AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
@@ -99,7 +99,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 createDynamicDetailTransaction(this, gestures, ocr, source, locate)
             })
         businessThread = Executors.newSingleThreadExecutor()
-        Log.i(TAG, "connected target=$targetPackage events=$EVENTS")
+        RuntimeLog.normal("原生服务", "连接", "target=$targetPackage")
     }
 
     private fun applyTarget(packageName: String) {
@@ -127,13 +127,12 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         // Interrupt is not evidence of an unbind or revoked permission.
-        Log.i(TAG, "interrupted")
     }
 
     private fun disconnect() {
         if (nativeService === this) {
             nativeService = null
-            Log.i(TAG, "disconnected")
+            RuntimeLog.normal("原生服务", "断开", "原生服务连接已解除")
         }
         businessThread?.shutdownNow()
         businessThread = null

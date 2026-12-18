@@ -46,7 +46,11 @@ object RuntimeLog {
         val record = LogRecord(System.currentTimeMillis(), source, action, result, true,
             "faults/" + UUID.randomUUID())
         enqueue {
-            target.prepareEvidence(requireNotNull(record.evidence))
+            try {
+                target.prepareEvidence(requireNotNull(record.evidence))
+            } catch (failure: Exception) {
+                Log.e(TAG, "Fault evidence directory unavailable", failure)
+            }
             target.append(record)
         }
         FaultEvidence.capture(service, target, requireNotNull(record.evidence), ::enqueue)

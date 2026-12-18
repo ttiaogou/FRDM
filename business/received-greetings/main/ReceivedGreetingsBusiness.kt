@@ -1,5 +1,7 @@
 package com.freedom.business.receivedgreetings
 
+import com.freedom.runtimelog.RuntimeLog
+
 import com.freedom.conversation.api.VisitRounds
 import com.freedom.conversation.api.VisitRoundCheckpoint
 import com.freedom.conversation.api.Unread
@@ -236,11 +238,18 @@ class ReceivedGreetingsBusiness(
             else {
                 val settings = configuration() ?: return false
                 val initial = GreetingRound.start(id, "com.immomo.momo", settings)
-                if (!visits.commitRound(null, initial.checkpoint)) return false
+                if (!visits.commitRound(null, initial.checkpoint)) {
+                    RuntimeLog.fault("收到的招呼", "轮次准入", "初始轮次提交未确认", service)
+                    return false
+                }
                 initial
             }
-        }.getOrNull() ?: return false
+        }.getOrNull() ?: run {
+            RuntimeLog.fault("收到的招呼", "轮次准入", "轮次读取或恢复失败", service)
+            return false
+        }
         round = work
+        RuntimeLog.normal("收到的招呼", "轮次准入", "已建立或恢复轮次")
         ending = false
         flight = null
         scroll = null
@@ -281,6 +290,7 @@ class ReceivedGreetingsBusiness(
             if (!observed.second && !returnStep.submitted && returnStep.status != GestureStatus.NOT_DISPATCHED) {
                 val sourcePage = observed.first
                 val target = GreetingList.backControl(sourcePage) ?: run {
+                    RuntimeLog.fault("收到的招呼", "返回目标", "返回控件未找到", service)
                     stopRound()
                     return null
                 }
@@ -300,10 +310,12 @@ class ReceivedGreetingsBusiness(
             }
             if (!nativeActive(observed.first)) return null
             if (!observed.second) {
+                RuntimeLog.fault("收到的招呼", "返回页面", "目标收件箱未确认", service)
                 stopRound()
                 return null
             }
             gesture.clearActionStep(returnStep)
+            RuntimeLog.normal("收到的招呼", "返回页面", "目标收件箱已识别")
             val result = page
             page = null
             return result
@@ -319,7 +331,10 @@ class ReceivedGreetingsBusiness(
                 val outcome = if (work.deferred || outstanding.isNotEmpty())
                     GreetingRoundOutcome.DEFERRED else GreetingRoundOutcome.COMPLETE
                 val checkpoint = work.closingCheckpoint(outcome)
-                if (!runCatching { visits.commitRound(work.checkpoint, checkpoint) }.getOrDefault(false)) return
+                if (!runCatching { visits.commitRound(work.checkpoint, checkpoint) }.getOrDefault(false)) {
+                    RuntimeLog.fault("收到的招呼", "轮次提交", "结束检查点未确认", service)
+                    return
+                }
                 work.adopt(checkpoint)
             }
             ending = true
@@ -330,9 +345,12 @@ class ReceivedGreetingsBusiness(
                 val closingRound = checkNotNull(round)
                 val outcome = checkNotNull(closingRound.closing)
                 if (runCatching { visits.commitRound(closingRound.checkpoint, null) }.getOrDefault(false)) {
+                    RuntimeLog.normal("收到的招呼", "轮次结束", "outcome=$outcome")
                     round = null
                     ending = false
                     scroll = null
+                } else {
+                    RuntimeLog.fault("收到的招呼", "轮次结束", "结束轮次清理未确认", service)
                 }
             }
         } finally { arrived?.recycle() }
@@ -441,6 +459,7 @@ class ReceivedGreetingsBusiness(
                         if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
                             return@run false
                         work.adopt(next)
+                        RuntimeLog.normal("收到的招呼", "访问结果提交", "outcome=$outcome; countable=$countable")
                     }
                 } else {
                     work.defer()
@@ -448,6 +467,7 @@ class ReceivedGreetingsBusiness(
                 true
             }
             if (!recorded) {
+                RuntimeLog.fault("收到的招呼", "访问结果提交", "访问记录或轮次计数未确认", service)
                 work.defer()
             }
             if (!returned) {
@@ -492,10 +512,14 @@ class ReceivedGreetingsBusiness(
         }
         val row = selected.row
         val existing = selected.visit
+        RuntimeLog.normal("收到的招呼", "目标已选中", "rowKey=${row.rowKey}; historical=${existing != null}")
         val visit = existing ?: runCatching {
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
                 row.nameKey, row.rowKey))
-        }.getOrNull() ?: return false
+        }.getOrNull() ?: run {
+            RuntimeLog.fault("收到的招呼", "访问记录", "目标访问记录未取得", service)
+            return false
+        }
         val binding = Binding()
         val changed = existing != null && existing.rowKey != row.rowKey
         val settings = work.settings

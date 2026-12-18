@@ -1,5 +1,7 @@
 package com.freedom.business.privatemessages
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -113,8 +115,10 @@ internal class InterceptionTransaction(
         val result = PrivateFollowUpResult(
             if (step.status == GestureStatus.COMPLETED) PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN,
             parentMatches(page), "INTERCEPTION_" + phase + "_NO_PROGRESS")
-        return if (result.returnedToParent) handBack(page, result)
-        else finishUnavailable(result.reason, result.status)
+        return if (result.returnedToParent) {
+            RuntimeLog.fault("拦截事务", "动作未达预期", result.reason, service)
+            handBack(page, result)
+        } else finishUnavailable(result.reason, result.status)
     }
 
     private fun handBack(page: AccessibilityNodeInfo?,
@@ -124,6 +128,9 @@ internal class InterceptionTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
+        val fact = "${actual.status}; ${actual.reason}; parent=${actual.returnedToParent}"
+        if (actual.status == PrivateFollowUpResult.Status.COMPLETED || actual.status == PrivateFollowUpResult.Status.CANCELLED) RuntimeLog.normal("拦截事务", "事务结果", fact)
+        else if (result.status == PrivateFollowUpResult.Status.COMPLETED) RuntimeLog.fault("拦截事务", "事务结果", fact, service)
         return actual
     }
 
@@ -137,6 +144,7 @@ internal class InterceptionTransaction(
         val terminalStatus = if (status == PrivateFollowUpResult.Status.UNKNOWN &&
             step.status == GestureStatus.COMPLETED && reason.contains("UNCONFIRMED"))
             PrivateFollowUpResult.Status.FAILED else status
+        RuntimeLog.fault("拦截事务", "事务中断", "$terminalStatus; $reason", service)
         if (page != null && !parentMatches(page) &&
             (!step.submitted || step.status != null) &&
             reason != "INTERCEPTION_RETURN_UNCONFIRMED" &&
@@ -173,8 +181,10 @@ internal class InterceptionTransaction(
             if (InterceptionPage.avatar(chat) == null) {
                 val stable = readRoot(parentMatches).owned()
                     ?: return finishUnavailable("INTERCEPTION_CHAT_UNCONFIRMED")
-                if (InterceptionPage.avatar(stable) == null)
+                if (InterceptionPage.avatar(stable) == null) {
+                    RuntimeLog.fault("拦截事务", "入口目标", "INTERCEPTION_ENTRY_UNAVAILABLE", service)
                     return handBack(stable, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
+                }
             }
             val settings = move({ p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
                 { InterceptionPage.settings(it) != null })
@@ -194,6 +204,7 @@ internal class InterceptionTransaction(
                     val enabled = move(InterceptionPage::offSwitch, { InterceptionPage.checked(it) == true })
                         ?: return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                     if (InterceptionPage.checked(enabled) != true) return noProgress(enabled, "ENABLE")
+                    RuntimeLog.normal("拦截事务", "开关结果", "已开启")
                     nextAction()
                 }
                 val dismissed = returnToComponent(step,

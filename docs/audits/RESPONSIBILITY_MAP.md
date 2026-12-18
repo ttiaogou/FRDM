@@ -1,6 +1,6 @@
 # Main 职责归属表
 
-本文记录既有职责、协作与依赖边界。职责以 AGENTS.md 和第00节为准；实际工程依赖以当前施工树 Gradle 声明为证。当前分支正在退役旧观测外围机制；本次变更不实现新的记录、故障归档或导出系统，也不代表 main 已同步或构建/真机验收通过。
+本文记录既有职责、协作与依赖边界。职责以 AGENTS.md 和第00节为准；实际工程依赖以当前施工树 Gradle 声明为证。当前施工分支已退役旧观测系统，新增独立 runtime-log 并接入现有事实出口；不代表 main 已同步或真机验收通过。
 
 ## 1. 总架构与职责速查
 
@@ -28,6 +28,7 @@
 | ocr | 插件连接、安装、识别及真实结果、资源 | 业务准入、截图资格裁决 |
 | ocr-plugin-api | IPC 协议与能力合同 | 推理、宿主状态 |
 | ocr-plugin | 插件 APK、模型、推理及实际资源 | 主程序业务及操作权 |
+| runtime-log | 接收既有事实、保存、即时故障证据、容量滚动、成功导出后清理 | 业务控制、事实再审查、公共页面供应、运行状态、重试及调度 |
 
 ## 2. 总架构图
 
@@ -45,9 +46,17 @@ flowchart TD
  C <-->|原生能力及真实结果| S
  D <-->|原生能力及真实结果| S
  F <-->|原生能力及真实结果| S
+ L[独立 runtime-log]
+ S -->|既有连接事实| L
+ B -->|既有事实| L
+ C -->|既有事实| L
+ D -->|既有事实| L
+ F -->|既有事实| L
+ T[手势、事务、OCR 宿主] -->|既有结果| L
+ A -->|初始化及导出| L
 ```
 
-图示记录应用与业务对目标应用及原生服务的现行关系。旧观测模块已从本分支工程图中移除；本专项继续清理外围旧提交、取证、导出与 OCR 诊断通道，不建立替代接线。业务按需取得原生节点，自行识别、执行、确认、退出；真实物理执行、安全、回执、资源释放、发送及隐私契约保留。历史职责/施工记录仍可通过 Git 追溯，不作为现行生产调用链。
+图示记录应用与业务对目标应用及原生服务的现行关系。旧观测模块已移除；新 runtime-log 单向消费实际事实，不参与原有业务执行。OCR 宿主无直接原生服务引用的故障如实记录取证不可用；不建立跨进程日志传输。业务按需取得原生节点，自行识别、执行、确认、退出；真实物理执行、安全、回执、资源释放、发送及隐私契约保留。历史职责/施工记录仍可通过 Git 追溯，不作为现行生产调用链。
 
 ## 3. 实际依赖关系
 
@@ -55,24 +64,25 @@ flowchart TD
 
 | 模块 | 直接项目依赖 |
 |---|---|
-| :app | :accessibility, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr |
-| :private-messages | :gesture, :transactions, :conversation, :message |
-| :received-greetings | :conversation, :gesture, :transactions |
-| :dynamic-browsing | :gesture, :transactions, :ocr, :reading |
-| :nearby-browse | :transactions, :gesture |
-| :transactions | :gesture, :input, :message, :ai, :conversation, :ocr, :reading |
+| :app | :accessibility, :input, :message, :ai, :conversation, :transactions, :private-messages, :dynamic-browsing, :received-greetings, :nearby-browse, :gesture, :ocr, :runtime-log |
+| :private-messages | :gesture, :transactions, :conversation, :message, :runtime-log |
+| :received-greetings | :conversation, :gesture, :transactions, :runtime-log |
+| :dynamic-browsing | :gesture, :transactions, :ocr, :reading, :runtime-log |
+| :nearby-browse | :transactions, :gesture, :runtime-log |
+| :transactions | :gesture, :input, :message, :ai, :conversation, :ocr, :reading, :runtime-log |
 | :input | 无项目依赖 |
 | :message | :ocr |
-| :ocr | :ocr-plugin-api（api） |
+| :ocr | :ocr-plugin-api（api）, :runtime-log |
 | :ocr-plugin | :ocr-plugin-api |
-| :accessibility | 无项目依赖 |
-| :gesture | 无项目依赖 |
+| :accessibility | :gesture, :private-messages, :received-greetings, :nearby-browse, :dynamic-browsing, :conversation, :transactions, :input, :ai, :ocr, :runtime-log |
+| :gesture | :runtime-log |
 | :ai | 无项目依赖 |
 | :conversation | 无项目依赖 |
 | :reading | 无项目依赖 |
 | :ocr-plugin-api | 无项目依赖 |
+| :runtime-log | 无项目依赖 |
 
-四个业务模块位于 business/。共16个模块、35条直接项目依赖边。当前施工树不存在 observation Gradle 模块或其外围依赖边。
+四个业务模块位于 business/。共17个模块；依赖边以表内列举及各 Gradle 声明为准。当前施工树不存在 observation Gradle 模块或其外围依赖边。
 
 
 ## 4. 权威状态归属
@@ -89,7 +99,7 @@ flowchart TD
 | 会话、历史、访问、回复任务及检查点 | conversation |
 | 模型设置及生成请求 | ai |
 | 插件连接、请求、推理及资源 | ocr、ocr-plugin |
-| 旧观测记录、故障现场归档及导出 | 当前施工树无生产所有者；本专项只退役旧机制，不创建替代实现 |
+| 运行记录、故障现场归档及导出 | runtime-log；实际事实与正常/故障语义由责任组件提交 |
 | 用户配置、窗口及图片资源 | App 对应组件 |
 | 中央调度、业务控制、公共事实供应及公共异常隔离 | 不设所有者 |
 
@@ -99,7 +109,7 @@ flowchart TD
 - 主业务拥有自身流程；直接父事务决定是否调用子事务，子事务负责局部执行、真实返回及结果，父事务消费结果并继续自身流程。不设中央授权、交接或调度。
 - 公共工具只承担自身职责；纯解析与计算消费传入参数，不采集公共页面事实，不控制业务。
 - 状态由第4节责任者持有和更新；其他组件通过实际职责接口消费必要事实，不建立第二权威状态。
-- 本分支旧观测提交、故障归档及导出调用正在退役；本专项不创建新事实接收、保存、取证或导出所有者。
+- 新日志只接收既有事实；原生服务、手势、四业务、公共事务、OCR 宿主按直接依赖提交。AI 和输入由已经取得实际结果的消息事务直接提交。无服务时如实记录取证不可用，不构造额外服务注册或供应机制。
 - 业务独立退役仅删除其目录及必要装配、构建调用点，不影响其他业务。真实物理执行、安全、回执、资源释放、发送及隐私契约仍须遵守现行规范。
 
 本文维护遵循 AGENTS.md；涉及职责、依赖、状态或事务边界变更时同步更新。未完成的构建、设备验收及有效业务保护不因文档收敛而核销。

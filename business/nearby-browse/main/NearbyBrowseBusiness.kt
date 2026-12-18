@@ -1,5 +1,7 @@
 package com.freedom.business.nearbybrowse
 
+import com.freedom.runtimelog.RuntimeLog
+
 import com.freedom.gesture.api.*
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
@@ -74,6 +76,7 @@ class NearbyBrowseBusiness(
                 if (!roundActive) {
                     if (admissionRejection(root) != null) return
                     roundActive = true
+                    RuntimeLog.normal("附近", "业务准入", "附近列表已识别")
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
                 }
                 val previousSwipe = swipe
@@ -124,6 +127,7 @@ class NearbyBrowseBusiness(
             closing?.let { action ->
                 if (action.status == null) return false
                 closing = null
+                if (ad == null) RuntimeLog.normal("附近", "广告关闭结果", "当前列表未见原广告组件")
                 // The current complete page no longer contains the known component.
                 // Its observed absence is not a successful physical receipt.
             }
@@ -142,6 +146,7 @@ class NearbyBrowseBusiness(
                 val actionId = UUID.randomUUID().toString()
                 val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
                 closeAttempted = true
+                RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
                 val checkpoint = ActionStep()
                 closing = checkpoint
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
@@ -155,12 +160,14 @@ class NearbyBrowseBusiness(
                 scope.read(ad)?.targets()?.randomOrNull(random)
             else null
             if (target != null) {
+                RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
                 val child = createProfile(NearbyPage::matches, 10) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
                 val result = child.execute()
                 preferProfile = false
                 if (!result.returnedToParent) {
+                    RuntimeLog.fault("附近", "资料查阅中断", "子事务未返回，附近轮次停止", service)
                     stopRound()
                     return false
                 }
@@ -192,6 +199,7 @@ class NearbyBrowseBusiness(
         endingAction?.let { action ->
             val status = action.status ?: return
             if (status == GestureStatus.COMPLETED && NearbyPage.dynamicSelected(page)) {
+                RuntimeLog.normal("附近", "切换动态", "动态页面已识别")
                 endingAction = null
                 stopRound()
                 return
@@ -203,7 +211,11 @@ class NearbyBrowseBusiness(
             }
             if (status == GestureStatus.COMPLETED || !NearbyPage.matches(page)) {
                 // Do not infer arrival or departure from missing partial evidence.
-                if (NearbyPage.dynamicSelected(page) || NearbyPage.matches(page) || departureConfirmed(page)) {
+                if (NearbyPage.dynamicSelected(page)) {
+                    RuntimeLog.normal("附近", "切换动态", "动态页面已识别; physical=$status")
+                    stopRound()
+                } else if (NearbyPage.matches(page) || departureConfirmed(page)) {
+                    RuntimeLog.fault("附近", "切换动态", "目的页未识别; physical=$status", service)
                     stopRound()
                 }
                 return

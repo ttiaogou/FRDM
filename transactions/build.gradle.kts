@@ -18,6 +18,8 @@ android {
     }
 }
 dependencies {
+    implementation(project(":runtime-log"))
+
     implementation(project(":gesture"))
     implementation(project(":input"))
     implementation(project(":message"))

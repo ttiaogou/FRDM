@@ -54,7 +54,8 @@ object AndroidGestureSystem {
             },
             platform = AndroidGestureDispatcher(service),
             visualizer = AndroidGestureVisualizer(service),
-            settings = provider
+            settings = provider,
+            service = service
         )
         bound[service] = true
         return object : GestureApi by engine {

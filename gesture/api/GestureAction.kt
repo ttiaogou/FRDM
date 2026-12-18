@@ -1,5 +1,7 @@
 package com.freedom.gesture.api
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -65,15 +67,27 @@ private fun GestureApi.perform(
 ): GestureStatus {
     if (step.submitted) return step.status.takeIf { step.resultNotBeforeMillis >= 0L } ?: GestureStatus.UNKNOWN
     val expectedPackage = page.packageName?.toString()
-    if (expectedPackage.isNullOrBlank()) return step.reject(ActionStep.Reason.STALE_PAGE)
+    if (expectedPackage.isNullOrBlank()) {
+        RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: STALE_PAGE", service)
+        return step.reject(ActionStep.Reason.STALE_PAGE)
+    }
     val windowId = page.windowId
-    val window = page.window ?: return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+    val window = page.window ?: run {
+        RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: WINDOW_REJECTED", service)
+        return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+    }
     val type: Int; val bounds: Rect
     try {
-        if (!window.isActive || window.id != windowId) return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+        if (!window.isActive || window.id != windowId) {
+            RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: WINDOW_REJECTED", service)
+            return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+        }
         type = window.type
         bounds = Rect().also { window.getBoundsInScreen(it) }
-        if (bounds.isEmpty) return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+        if (bounds.isEmpty) {
+            RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: empty window bounds", service)
+            return step.reject(ActionStep.Reason.WINDOW_REJECTED)
+        }
     } finally { window.recycle() }
     synchronized(step) {
         if (step.submitted) return step.status.takeIf { step.resultNotBeforeMillis >= 0L } ?: GestureStatus.UNKNOWN
@@ -123,9 +137,15 @@ private fun GestureApi.perform(
 
 fun GestureApi.tap(service: AccessibilityService, page: AccessibilityNodeInfo,
                    target: Rect, step: ActionStep, locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
-    if (target.isEmpty) return GestureStatus.NOT_DISPATCHED
+    if (target.isEmpty) {
+        RuntimeLog.fault("手势", "点击", "NOT_DISPATCHED: empty target", service)
+        return GestureStatus.NOT_DISPATCHED
+    }
     val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
-    val coordinates = coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
+    val coordinates = coordinates() ?: run {
+        RuntimeLog.fault("手势", "点击", "NOT_DISPATCHED: coordinates unavailable", service)
+        return step.reject(ActionStep.Reason.NOT_AVAILABLE)
+    }
     return perform(service, page,
         GestureIntentRequest(java.util.UUID.randomUUID().toString(), GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinates), "transaction-tap"), step, locateTarget = locateTarget)
@@ -134,9 +154,15 @@ fun GestureApi.tap(service: AccessibilityService, page: AccessibilityNodeInfo,
 fun GestureApi.swipeUp(service: AccessibilityService, page: AccessibilityNodeInfo,
                         viewport: Rect, step: ActionStep, description: String = "profile-id-scroll",
                         locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
-    if (viewport.isEmpty) return GestureStatus.NOT_DISPATCHED
+    if (viewport.isEmpty) {
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty viewport", service)
+        return GestureStatus.NOT_DISPATCHED
+    }
     val rect = ScreenRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
-    val coordinates = coordinates() ?: return step.reject(ActionStep.Reason.NOT_AVAILABLE)
+    val coordinates = coordinates() ?: run {
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable", service)
+        return step.reject(ActionStep.Reason.NOT_AVAILABLE)
+    }
     return perform(service, page,
         GestureIntentRequest(java.util.UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520L),

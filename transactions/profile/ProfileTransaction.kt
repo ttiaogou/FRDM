@@ -1,5 +1,7 @@
 package com.freedom.transactions.profile
 
+import com.freedom.runtimelog.RuntimeLog
+
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -260,18 +262,30 @@ internal class ProfileTransaction(
         try {
             if (interrupted()) return cancel()
             val source = readRoot(accept = origin)
-                ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                ?: run {
+                    RuntimeLog.fault("个人资料", "资料入口", "来源页面未识别", service)
+                    return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                }
             val target = avatar(source) ?: run {
+                RuntimeLog.fault("个人资料", "资料入口", "目标控件未找到", service)
                 return ProfileResult(ProfileOutcome.MISSING, finished = true)
             }
+            RuntimeLog.normal("个人资料", "资料入口", "目标控件已识别")
             if (gestureTool.tap(service, source, target, entry) { fresh ->
                     avatar(fresh)
                 } != GestureStatus.COMPLETED) {
                 return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
             }
-            val current = readRoot() ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
+            val current = readRoot() ?: run {
+                RuntimeLog.fault("个人资料", "资料页面", "活动窗口不可用", service)
+                return ProfileResult(ProfileOutcome.MISSING, finished = true)
+            }
             var found = profileShell(current)?.use(::profileId)
-                ?: return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
+                ?: run {
+                    RuntimeLog.fault("个人资料", "资料页面", "资料结构未识别", service)
+                    return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
+                }
+            RuntimeLog.normal("个人资料", "资料页面", "资料结构已识别")
             if (found.value == null && !found.conflict) {
                 val coordinates = gestureTool.coordinates()
                 if (coordinates == null) {
@@ -302,6 +316,7 @@ internal class ProfileTransaction(
                 val page = readRoot()
                 val count = page?.let { profileShell(it)?.use(::personalDynamicTab)?.count }
                 if (page != null && count != null && count > dynamicCountThreshold) {
+                    RuntimeLog.normal("个人资料", "个人动态入口", "count=$count")
                     val receipt = PersonalDynamicTransaction(
                         service, gestureTool, count, page.windowId, { true }, createDetail,
                     ).execute()
@@ -330,7 +345,10 @@ internal class ProfileTransaction(
 
     private fun returnAfterEntryFailure(result: ProfileResult, back: ActionStep): ProfileResult {
         val page = readRoot() ?: return result.copy(finished = true)
-        if (origin(page)) return result.copy(returnedToParent = true, finished = true)
+        if (origin(page)) {
+            RuntimeLog.normal("个人资料", "返回页面", "原父页已识别")
+            return result.copy(returnedToParent = true, finished = true)
+        }
         if (!profilePagePresent(page)) {
             return result.copy(finished = true)
         }
@@ -342,8 +360,10 @@ internal class ProfileTransaction(
         return result.copy(finished = true)
         }
         val backTarget = PageTree.read(page)?.use(::profileBackControl) ?: run {
+            RuntimeLog.fault("个人资料", "返回目标", "返回控件未找到", service)
             return result.copy(finished = true)
         }
+        RuntimeLog.normal("个人资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget, back) { fresh ->
                 PageTree.read(fresh)?.use(::profileBackControl)
             } != GestureStatus.COMPLETED) {

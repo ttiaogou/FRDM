@@ -1,5 +1,7 @@
 package com.freedom.transactions.message
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
@@ -599,6 +601,7 @@ internal class MessageTransactionImpl(
                 val initial = frame(taskId,
                     freshIntake = freshIntake, replyRequested = generated != null)
                     ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
+                RuntimeLog.normal("消息事务", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
                 if (generated != null && existing == null &&
@@ -739,11 +742,16 @@ internal class MessageTransactionImpl(
                                         if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
                                         else ReplyTask.Generation.SAFETY_REJECTED, rejected)
                                     claim = null
+                                    RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
                                     return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
                                 }
+                                if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
+                                else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
                                 return@execution failKnown("AI_" + decision.code.name, MessageOutcome.FAILED)
                             }
                             decision as AiResult.Decision
+                            if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
+                            else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}; model=${decision.metadata.model}")
                             generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
                                 else ReplyTask.Generation.REMOTE
                             decision.draft
@@ -767,6 +775,7 @@ internal class MessageTransactionImpl(
                     if (data.draftBasis(scope, taskId, expected.baseline) != draftProjection)
                         return@execution failKnown("CONVERSATION_CHANGED")
                     val entered = MomoComposer.resolve(before.page)?.use { controls ->
+                        RuntimeLog.normal("消息事务", "输入目标", "输入控件已识别")
                         val editor = controls.editor
                         val prefix = text.take(segment.verifiedInputPrefix)
                         if (!target.matches(before.page)) return@execution failKnown("CONVERSATION_CHANGED")
@@ -777,6 +786,9 @@ internal class MessageTransactionImpl(
                         }
                         input.enter(editor, text, expectedPrefix = verifiedPrefix, seed = segment.inputSeed)
                     } ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
+                    val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}; attempted=${entered.attemptedSegments}; unverified=${entered.lastWriteUnverified}"
+                    if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
+                    else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                     if (entered.confirmedUtf16Length > 0)
                         data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
@@ -789,6 +801,7 @@ internal class MessageTransactionImpl(
                             return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                         controls.send?.let { Rect(it) }
                     } ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
+                    RuntimeLog.normal("消息事务", "发送目标", "发送控件已识别")
                     val coordinates = gestureTool.coordinates() ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
                     val rect = ScreenRect(button.left, button.top, button.right, button.bottom)
                     val action = UUID.randomUUID().toString()
@@ -846,10 +859,12 @@ internal class MessageTransactionImpl(
                     }
                     val verified = verifySend(ticket, ready)
                     if (verified == null) {
+                        RuntimeLog.fault("消息事务", "文本发送", "SEND_NOT_CONFIRMED; confirmedSegments=$confirmedCount", service)
                         return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
                     }
                     data.confirm(ticket, verified.second, verified.first.baseline, draftProjection)
                     confirmedCount++;
+                    RuntimeLog.normal("消息事务", "文本发送", "发送回读及提交已确认; confirmedSegments=$confirmedCount")
                     dispatched = false
                     expected = verified.first
                 }
@@ -880,6 +895,11 @@ internal class MessageTransactionImpl(
         }
         try {
             completed = result
+            if (result.outcome == MessageOutcome.NO_REPLY || result.outcome == MessageOutcome.ALREADY_COMPLETED) {
+                RuntimeLog.normal("消息事务", "任务结果", "${result.outcome}; ${result.reason}")
+            } else if (result.reason in setOf("LATEST_POSITION_UNCONFIRMED", "LATEST_IDENTITY_NOT_PROVEN", "CURRENT_REPLY_RANGE_UNPROVEN", "CURRENT_TEXT_NOT_PROVEN", "TASK_ID_CONFLICT", "RECOVERY_TASK_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN", "INVALID_DRAFT", "FINAL_EVIDENCE_STALE", "INTERRUPTED_AFTER_RESERVATION", "PREVIOUS_SEND_UNKNOWN", "AI_INVALID_TARGET_EVIDENCE", "COMPOSER_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED", "SEND_CONTROL_UNAVAILABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "CONVERSATION_CHANGED", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT", "COORDINATES_UNAVAILABLE", "STORAGE_UNCONFIRMED", "EXECUTION_FAILED", "RESERVATION_OR_SEND_UNCERTAIN", "READ_ONLY_RECOVERY_UNCONFIRMED") || result.reason.startsWith("DATA_")) {
+                RuntimeLog.fault("消息事务", "任务中断", "${result.outcome}; ${result.reason}", service)
+            }
             return confirmReturn(result).also { completed = it }
         } finally {
             releaseRoot()
@@ -948,6 +968,7 @@ internal class MessageTransactionImpl(
             data.failBeforeDispatch(scope, taskId, checkNotNull(task.claimId))
             return MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REMAINDER_READY", count)
         }
+        RuntimeLog.normal("消息事务", "历史发送恢复", "RECOVERY_CONFIRMED; confirmedSegments=$count")
         return MessageResult(MessageOutcome.SENT, "RECOVERY_CONFIRMED", count)
     }
 
@@ -968,6 +989,7 @@ internal class MessageTransactionImpl(
         val page = readRoot()
         // An unproved destination is not a successful or final handoff.
         if (page == null || !target.parentMatches(page)) return result
+        RuntimeLog.normal("消息事务", "交还会话", "原会话页面已识别")
         return MessageResult(result.outcome, result.reason, result.confirmedSegments, true)
     }
 }

@@ -1,5 +1,7 @@
 package com.freedom.business.privatemessages
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.graphics.Bitmap
@@ -136,6 +138,9 @@ internal class ImageSendTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
+        val fact = "${actual.status}; ${actual.reason}; parent=${actual.returnedToParent}"
+        if (actual.status == PrivateFollowUpResult.Status.COMPLETED || actual.status == PrivateFollowUpResult.Status.CANCELLED) RuntimeLog.normal("图片发送", "事务结果", fact)
+        else RuntimeLog.fault("图片发送", "事务结果", fact, service)
         return actual
     }
 
@@ -191,6 +196,7 @@ internal class ImageSendTransaction(
                 }
                 val page = readRoot { locate(it) != null } ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
                 val target = locate(page) ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
+                RuntimeLog.normal("图片发送", "发送目标", "发送控件已识别")
                 val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
                     .also { checkpoint = it }
                 if (!reserveImage(saved)) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
@@ -219,7 +225,10 @@ internal class ImageSendTransaction(
                 val page = readRoot(::original) ?: return finishUnavailable("IMAGE_RETURN_UNCONFIRMED")
                 val evidence = proof(page) ?: return handBackUnknown(page)
                 when (evidence.status) {
-                    ImageSendEvidence.Status.SUCCESS -> break
+                    ImageSendEvidence.Status.SUCCESS -> {
+                        RuntimeLog.normal("图片发送", "发送证据", "原生发送成功证据已识别")
+                        break
+                    }
                     ImageSendEvidence.Status.SENDING -> return handBackUnknown(page, "IMAGE_SENDING")
                     ImageSendEvidence.Status.FAILED -> {
                         if (ImageSendEvidence.offline(page)) return handBackUnknown(page, "IMAGE_OFFLINE")
@@ -237,6 +246,7 @@ internal class ImageSendTransaction(
                         if (visual != MessageParser.ImageStatus.SUCCESS) return handBackUnknown(page)
                         val fresh = readRoot(::original) ?: return finishUnavailable("IMAGE_RESULT_UNKNOWN")
                         if (proof(fresh) != evidence) return handBackUnknown(fresh)
+                        RuntimeLog.normal("图片发送", "发送证据", "图像识别成功证据已确认")
                         break
                     }
                 }
@@ -246,7 +256,10 @@ internal class ImageSendTransaction(
                         ?.takeIf { it.status == ImageSendEvidence.Status.FAILED }?.bounds
                 }
                 val retryPage = readRoot(::original) ?: return finishUnavailable("RETRY_TARGET_UNCONFIRMED")
-                if (proof(retryPage)?.status == ImageSendEvidence.Status.SUCCESS) break
+                if (proof(retryPage)?.status == ImageSendEvidence.Status.SUCCESS) {
+                    RuntimeLog.normal("图片发送", "发送证据", "原生发送成功证据已识别")
+                    break
+                }
                 val target = locate(retryPage) ?: return handBackUnknown(retryPage,
                     if (ImageSendEvidence.offline(retryPage)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
                 if (click(locate) != GestureStatus.COMPLETED)

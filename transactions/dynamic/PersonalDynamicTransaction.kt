@@ -1,5 +1,7 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.valid
@@ -215,6 +217,7 @@ internal class PersonalDynamicTransaction(
                         finish()
                         completed?.let { return it }
                     }
+                    RuntimeLog.fault("个人动态", "查阅中断", reason, service)
                     return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false, reason)
                 }
                 roots.forEach { it.recycle() }
@@ -274,6 +277,7 @@ internal class PersonalDynamicTransaction(
                 finish(arrived)
                 return null
             }
+            RuntimeLog.normal("个人动态", "入口", "个人动态页面已识别")
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
             confirmedEntry = arrived
         }
@@ -400,6 +404,8 @@ internal class PersonalDynamicTransaction(
         val reason = failureReason
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
         if (nativeActive(page) && !interrupted()) {
+            if (reason == null) RuntimeLog.normal("个人动态", "查阅结果", "COMPLETED; 父页已识别")
+            else RuntimeLog.fault("个人动态", "查阅结果", "$status; $reason; 父页已识别", service)
             completed = ProfileVisitTransaction.VisitResult(status, true, reason)
         }
     }

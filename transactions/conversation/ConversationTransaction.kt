@@ -1,5 +1,7 @@
 package com.freedom.transactions.conversation
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -230,11 +232,14 @@ internal class ConversationTransactionImpl(
         ).execute()
         if (interrupted()) return cancel("INTERRUPTED")
         if (bindingFailed) {
+            RuntimeLog.fault("会话事务", "身份绑定", "IDENTITY_BINDING_UNCONFIRMED", service)
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
         }
         if (contactId == null) {
+            RuntimeLog.fault("会话事务", "身份采集", "PROFILE_ID_UNCONFIRMED", service)
             return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
         }
+        RuntimeLog.normal("会话事务", "身份采集及绑定", "contactId=$contactId")
         return null
     }
 
@@ -254,9 +259,15 @@ internal class ConversationTransactionImpl(
                     return null to failure(it.reason, it.outcome)
                 }
             }
-            val page = readRoot(selected.sourceMatches) ?: return null to failure("SOURCE_NOT_CONFIRMED")
+            val page = readRoot(selected.sourceMatches) ?: run {
+                RuntimeLog.fault("会话事务", "会话入口", "SOURCE_NOT_CONFIRMED", service)
+                return null to failure("SOURCE_NOT_CONFIRMED")
+            }
             val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
-                ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
+                ?: run {
+                    RuntimeLog.fault("会话事务", "会话目标", "SELECTED_ROW_NOT_ACTIONABLE", service)
+                    return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
+                }
             val entry = ActionStep()
             val status = try {
                 gestureTool.tap(service, page, region, entry) { fresh ->
@@ -269,15 +280,24 @@ internal class ConversationTransactionImpl(
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            if (readRoot()?.let(::sameChat) == null) return null to failure("CHAT_ARRIVAL_UNCONFIRMED")
+            if (readRoot()?.let(::sameChat) == null) {
+                RuntimeLog.fault("会话事务", "会话进入", "CHAT_ARRIVAL_UNCONFIRMED", service)
+                return null to failure("CHAT_ARRIVAL_UNCONFIRMED")
+            }
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
                     return null to failure(it.reason, it.outcome)
                 }
             }
-            val current = readRoot()?.let(::sameChat) ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
-            val contact = contactId ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
+            val current = readRoot()?.let(::sameChat) ?: run {
+                RuntimeLog.fault("会话事务", "会话目标", "CONVERSATION_TARGET_UNCONFIRMED", service)
+                return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
+            }
+            val contact = contactId ?: run {
+                RuntimeLog.fault("会话事务", "会话身份", "CONVERSATION_TARGET_UNCONFIRMED", service)
+                return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
+            }
             val window = current.windowId
             val conversationScope = ConversationScope(MOMO, contact)
             val target = object : MessageTarget {
@@ -290,11 +310,13 @@ internal class ConversationTransactionImpl(
                 override fun prove(page: AccessibilityNodeInfo) =
                     current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
             }
+            RuntimeLog.normal("会话事务", "会话进入", "会话目标已识别")
             return target to null
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return null to cancel("INTERRUPTED")
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            RuntimeLog.fault("会话事务", "执行中断", error.javaClass.simpleName, service)
             return null to failure("TRANSACTION_EXECUTION_UNCONFIRMED")
         } finally {
             roots.forEach { it.recycle() }
@@ -322,10 +344,15 @@ internal class ConversationTransactionImpl(
     }
 
     private fun returnToParent(): Boolean? {
-        val page = readRoot() ?: return null
+        val page = readRoot() ?: run {
+            RuntimeLog.fault("会话事务", "返回目标", "活动窗口不可用", service)
+            return null
+        }
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
+            RuntimeLog.fault("会话事务", "返回目标", "返回控件未找到", service)
             return false
         }
+        RuntimeLog.normal("会话事务", "返回目标", "返回控件已识别")
         val back = ActionStep()
         val status = try {
             gestureTool.tap(service, page, control, back) { fresh ->

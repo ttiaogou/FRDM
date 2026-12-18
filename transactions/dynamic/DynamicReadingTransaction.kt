@@ -1,5 +1,7 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.runtimelog.RuntimeLog
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.activeBounds
@@ -161,6 +163,7 @@ internal class DynamicReadingTransaction(
                         finish()
                         completed?.let { return it }
                     }
+                    RuntimeLog.fault("动态详情", "查阅中断", reason, service)
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
                 if (delay > 0L) navigationPause(delay)
@@ -193,6 +196,7 @@ internal class DynamicReadingTransaction(
                     status != GestureStatus.NOT_DISPATCHED && observed != null &&
                         observed.kind != ReadingKind.IMAGE_COMMENTS -> {
                         entered = observed.kind
+                        RuntimeLog.normal("动态详情", "详情页面", "kind=${observed.kind}; 已识别")
                         retirePending()
                     }
                     atSource -> {
@@ -321,6 +325,7 @@ internal class DynamicReadingTransaction(
                 returnRequested = true
                 return finish(confirmedParent)
             }
+            RuntimeLog.normal("动态详情", "详情入口", "可用目标区域已识别")
             return submit(source, Kind.ENTRY, tap(regions.random(random)), null)
         }
         if (atSource) {
@@ -413,6 +418,7 @@ internal class DynamicReadingTransaction(
         val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
         val richness = ReadingPolicy.assess(content)
         if (interrupted()) return false
+        RuntimeLog.normal("动态详情", "阅读内容", "kind=${surface.kind}; body=${native.first}; comments=${native.second}")
         val start = clock()
         started = start
         phase = surface.kind
@@ -466,6 +472,7 @@ internal class DynamicReadingTransaction(
             return
         }
         if (interrupted() || clock() >= deadline) return
+        RuntimeLog.normal("动态详情", "辅助文本计数", "body=${counts.first}; comments=${counts.second}")
         val richness = ReadingPolicy.assess(task.content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
         if (phase == ReadingKind.IMAGE) commentWanted = commentWanted || richness.readComments
         if (richness.tier <= task.initial.tier ||
@@ -656,6 +663,8 @@ internal class DynamicReadingTransaction(
             else -> DynamicDetailTransaction.Result.Status.COMPLETED
         }
         if (interrupted()) return null
+        if (reason == null) RuntimeLog.normal("动态详情", "查阅结果", "COMPLETED; 父页已识别")
+        else RuntimeLog.fault("动态详情", "查阅结果", "$status; $reason; 父页已识别", service)
         completed = DynamicDetailTransaction.Result(status, true, reason)
         return null
     }
