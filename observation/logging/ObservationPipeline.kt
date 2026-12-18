@@ -398,17 +398,12 @@ internal class ObservationPipeline(
                 }
                 if (pending == null) {
                     if (admission.get().let { it.accepting || it.queue.isNotEmpty() }) continue
-                    val rejectedEnds = updateAdmission { state ->
-                        state.copy(cycles = emptyMap()) to
-                            state.cycles.filterValues { it == CycleAdmission.REJECTED_END }.keys.toList()
-                    }
-                    rejectedEnds.forEach(::retireRejectedCycle)
+                    updateAdmission { state -> state.copy(cycles = emptyMap()) to Unit }
                     runCatching { store.checkpointLosses(stats()) }.onFailure { lock.withLock { persistenceFailures++ } }
                     // The shutdown wake-up was consumed. Do not wait for another permit.
                     drainedNormally = true
                     break
                 }
-                pending.rejectedCycleEnds.forEach(::retireRejectedCycle)
                 persistEvent(pending.event, pending.normal, pending.contents)
                 updateAdmission { state ->
                     state.copy(payloadBytes = state.payloadBytes - pending.contents.values.sumOf { it.size.toLong() },
@@ -449,10 +444,6 @@ internal class ObservationPipeline(
         }
     }
 
-    private fun retireRejectedCycle(key: Pair<String, String>) {
-        runCatching { store.retireIncompleteCycle(key) }
-            .onFailure { lock.withLock { persistenceFailures++ } }
-    }
 
     private fun persistEvent(
         pendingEvent: ObservationEvent,
@@ -469,7 +460,6 @@ internal class ObservationPipeline(
                 event.result == ObservationResult.SUCCESS && event.attachments.any {
                     it.availability != AttachmentAvailability.AVAILABLE
                 }) event = event.copy(level = ObservationLevel.WARN, result = ObservationResult.UNKNOWN)
-            event = store.prepareCycle(event)
             if (event != encodedEvent) {
                 encoded = ObservationCodec.encodeLine(event)
                 encodedEvent = event
@@ -479,12 +469,10 @@ internal class ObservationPipeline(
             if (!written) {
                 event = notPersisted(event, contents.isNotEmpty())
             }
-            store.noteCycle(event, written)
             accountAppend(result, event)
         } catch (_: Exception) {
             lock.withLock { persistenceFailures += event.repeat?.count?.toLong() ?: 1L }
             event = notPersisted(event, contents.isNotEmpty())
-            runCatching { store.noteCycle(event, false) }
         }
         val bytes = (if (event == encodedEvent) encoded.size else ObservationCodec.encodeLine(event).size) - 1
         lock.withLock {
@@ -525,9 +513,7 @@ internal class ObservationPipeline(
             attachments = if (!hasContents) event.attachments else event.attachments.map { a ->
                 if (a.availability == AttachmentAvailability.AVAILABLE)
                     a.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EVENT_NOT_PERSISTED") else a
-            },
-            attributes = if (event.attributes["obs_cycle_commit"] == "VALID")
-                event.attributes + ("obs_cycle_commit" to "NOT_PERSISTED") else event.attributes
+            }
         )
     }
 
