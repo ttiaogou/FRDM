@@ -256,12 +256,15 @@ internal class PersonalDynamicTransaction(
                 else { candidate.close(); null }
             }
         }
-        var surfaceReleased = false
-        try {
-            val selectedTab = profileTabSelection(surface)
+        val (selectedTab, returnedToProfile, list) = surface.use {
+            val selected = profileTabSelection(it)
+            Triple(selected, selected == false && origin(it),
+                if (selected == true) PersonalFeed.readConfirmed(it) else null)
+        }
+        run {
             if (selectedTab != true) {
                 time.pause(clock())
-                if (selectedTab == false && origin(surface)) {
+                if (returnedToProfile) {
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
                     if (!interrupted()) {
@@ -278,11 +281,8 @@ internal class PersonalDynamicTransaction(
             time.resume(clock())
             val current = checkNotNull(plan)
             val elapsed = time.elapsed(clock())
-            val list = PersonalFeed.readConfirmed(surface)
             if (elapsed >= current.totalMs || list?.end == true) {
                 time.pause(clock())
-                surface.close()
-                surfaceReleased = true
                 roots.remove(page)
                 page.recycle()
                 finish()?.let { done(it) }
@@ -305,6 +305,8 @@ internal class PersonalDynamicTransaction(
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
+                roots.remove(page)
+                page.recycle()
                 val returned = detail.execute() ?: return null
                 if (!returned.returnedToParent) {
                     if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("个人动态", "详情结果", "childReturnResult=false; reason=${returned.reason}", service)
@@ -330,22 +332,31 @@ internal class PersonalDynamicTransaction(
                 return 0L
             }
             failureReason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
-            surface.close()
-            surfaceReleased = true
             roots.remove(page)
             page.recycle()
             finish()?.let { done(it) }
-        } finally { if (!surfaceReleased) surface.close() }
+        }
         return null
     }
 
     private fun finish(): ProfileVisitTransaction.VisitResult? {
         if (interrupted()) throw InterruptedException()
-        val (current, target) = awaitControl { root ->
+        val (current, destination) = awaitControl { root ->
             scopedSurface(root)?.use {
-                if (profileTabSelection(it) == true) profileAboutTab(it) else null
+                when (profileTabSelection(it)) {
+                    false -> if (origin(it)) true to null else null
+                    true -> profileAboutTab(it)?.let { bounds -> false to bounds }
+                    null -> null
+                }
             }
         }
+        if (destination.first) {
+            val reason = failureReason
+            return ProfileVisitTransaction.VisitResult(
+                if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED,
+                true, reason)
+        }
+        val target = checkNotNull(destination.second)
         val step = ActionStep()
         val status = try {
             gestureTool.tap(service, current, target, step) { fresh ->
