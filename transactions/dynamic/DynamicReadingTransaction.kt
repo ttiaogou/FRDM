@@ -59,10 +59,9 @@ fun createDynamicDetailTransaction(
     locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
 
 
-    diagnosticRoundScope: String? = null,
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, diagnosticRoundScope = diagnosticRoundScope, currentChange = currentChange, awaitChange = awaitChange)
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, currentChange = currentChange, awaitChange = awaitChange)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
@@ -76,12 +75,10 @@ internal class DynamicReadingTransaction(
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
 
 
-    diagnosticRoundScope: String? = null,
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) : DynamicDetailTransaction {
     private val id = "dynamic-detail-" + UUID.randomUUID()
-    private val diagnosticScope = diagnosticRoundScope?.let { "$it/$id" } ?: id
 
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private var entered: ReadingKind? = null
@@ -379,7 +376,6 @@ internal class DynamicReadingTransaction(
         }
         val windowId = page.windowId
         val windowBounds = activeBounds(page) ?: return null
-        val correlation = id + "-" + UUID.randomUUID()
         fun current() = !interrupted() && clock() < originalDeadline
         fun matchesContent(): Boolean {
             if (!current()) return false
@@ -405,7 +401,7 @@ internal class DynamicReadingTransaction(
             ) { bitmap, source, _ ->
                 text.count(bitmap, source, surface.body, surface.comments,
                     SystemClock.elapsedRealtime() + (originalDeadline - clock()).coerceAtLeast(0L),
-                    native, ::current, correlation, { diagnosticScope }) { if (current()) reportFailure(it) }
+                    native, ::current)
             }
         }
         return try {
