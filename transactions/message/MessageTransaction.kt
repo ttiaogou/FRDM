@@ -534,7 +534,7 @@ internal class MessageTransactionImpl(
                 }
             }
             ::report
-        } else null
+        }
         // Each actual input/send/receipt boundary consumes fresh native evidence.
         // Reuse only detached recognition/alignment results, never stale node references.
         val recognitionSource = previous?.observation
@@ -896,7 +896,7 @@ internal class MessageTransactionImpl(
                             else -> return@execution failKnown("INPUT_CONTENT_CONFLICT")
                         }
                         input.enter(editor, text, expectedPrefix = verifiedPrefix,
-                            seed = segment.inputSeed, diagnosticScope = diagnosticScope)
+                            seed = segment.inputSeed)
                     } ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                     if (entered.confirmedUtf16Length > 0)
                         data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
