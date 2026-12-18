@@ -530,19 +530,15 @@ class ConversationData internal constructor(
                         val a = previous[old + i];
                         val b = current[fresh + i]
                         exact(a, b) ||
-                            i > 0 &&
-                            i + 1 < count &&
-                            (
+                            (a.direction == Direction.UNKNOWN || b.direction == Direction.UNKNOWN) &&
+                                a.kind == b.kind && a.rawText?.isNotBlank() == true &&
+                                a.rawText == b.rawText ||
+                            i > 0 && i + 1 < count &&
                                 a.direction == b.direction &&
-                                    (a.kind == Kind.TEXT && b.kind == Kind.TEXT ||
-                                        a.kind == Kind.TEXT && b.kind == Kind.UNKNOWN && b.qualifiedText() == null ||
-                                        b.kind == Kind.TEXT && a.kind == Kind.UNKNOWN && a.qualifiedText() == null) ||
-                                    (a.direction == Direction.UNKNOWN || b.direction == Direction.UNKNOWN) &&
-                                        a.kind == b.kind && a.rawText?.isNotBlank() == true &&
-                                        a.rawText == b.rawText
-                            ) &&
-                            anchored(i - 1) &&
-                            anchored(i + 1)
+                                (a.kind == Kind.TEXT && b.kind == Kind.TEXT ||
+                                    a.kind == Kind.TEXT && b.kind == Kind.UNKNOWN && b.qualifiedText() == null ||
+                                    b.kind == Kind.TEXT && a.kind == Kind.UNKNOWN && a.qualifiedText() == null) &&
+                                anchored(i - 1) && anchored(i + 1)
                     }
                 ) matches += Triple(old, fresh, count)
             }

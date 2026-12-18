@@ -105,18 +105,8 @@ internal fun newOutgoing(
     if (baseline.rows.isNotEmpty()) {
         if (prefix.isEmpty() || prefix.size > baseline.rows.size) return null
         val old = baseline.rows.takeLast(prefix.size)
-        // Stable occurrence identity comes from the conversation data owner.
-        // Preserve the exact tail and every old outgoing revision. A positively
-        // admitted correction to an interior incoming occurrence must not hide
-        // a later, independently proved physical send.
+        // The data owner has already associated these occurrences.
         if (prefix.zip(old).any { (fresh, prior) -> fresh.stableMessageId != prior.messageId }) return null
-        fun exact(i: Int) = prefix[i].contentRevision == old[i].revision
-        if (prefix.indices.any { i ->
-                !exact(i) && !(i > 0 && i < prefix.lastIndex &&
-                    prefix[i].direction == Direction.INCOMING && prefix[i].kind == Kind.TEXT &&
-                    prefix[i].quality == Quality.VERIFIED && prefix[i].qualifiedText() != null &&
-                    exact(i - 1) && exact(i + 1))
-            }) return null
     }
     if (added.any { it.stableMessageId in oldIds }) return null
     val sent = added.filter { it.direction == Direction.OUTGOING }.singleOrNull() ?: return null
