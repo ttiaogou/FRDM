@@ -329,7 +329,6 @@ internal object ObservationCodec {
                     it.firstWallTimeMillis >= 0 && it.firstElapsedNanos in 0..event.elapsedTimeNanos)
             }
             require(event.sequence > 0 && isCode(event.eventId) && isCode(event.processSessionId))
-            require(validate(event.asRecord()) == null) { "event contains invalid fields" }
         }
     }
 
@@ -378,14 +377,6 @@ internal object ObservationCodec {
         "level", "component", "eventType", "result", "reason", "message", "correlation", "stage", "attributes",
         "exception", "metric", "attachments", "nature"
     )
-
-    private fun ObservationEvent.asRecord() =
-        ObservationRecord(
-            level, component, eventType, result, reason, message, correlation,
-            stage, attributes, exception, metric, attachments,
-            faultClass = attributes["obs_fault_class"]
-                ?.let { ObservationFailureClass.valueOf(it) }
-        ).also { require(it.nature == nature) }
 
     private fun Map<*, *>.string(key: String) = this[key] as? String ?: error("$key is not text")
 
