@@ -279,8 +279,9 @@ class PrivateMessagesBusiness(
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
     private fun submitScroll(inbox: Inbox, direction: VerticalSwipeDirection): Boolean {
-        val coordinates = gesture.coordinates() ?: return false
-        val b = inbox.scrollRegion ?: return false
+        val coordinates = gesture.coordinates() ?: run { RuntimeLog.fault("私聊", "列表滑动目标", "坐标不可用", service); return false }
+        val b = inbox.scrollRegion ?: run { RuntimeLog.fault("私聊", "列表滑动目标", "范围不可用", service); return false }
+        RuntimeLog.normal("私聊", "列表滑动目标", "direction=$direction")
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
@@ -312,6 +313,7 @@ class PrivateMessagesBusiness(
     }
 
     private fun processVisit(inbox: Inbox, selected: SessionSelection): Boolean {
+        RuntimeLog.normal("私聊", "会话目标", "historical=${selected.historical}; rowKey=${selected.hint.rowKey}")
         return try {
             val visit = try {
                 selected.visit ?: data.rememberVisit(
@@ -363,6 +365,7 @@ class PrivateMessagesBusiness(
                 }
             } else false
             if (!returned) report("VISIT_RETURN_UNCONFIRMED", FactNature.FAULT)
+            else RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=true")
             if (selected.historical) if (cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true") else RuntimeLog.fault("私聊", "历史任务清理", "cleared=false", service)
             return returned
         } catch (_: RuntimeException) {

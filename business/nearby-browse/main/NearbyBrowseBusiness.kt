@@ -121,6 +121,7 @@ class NearbyBrowseBusiness(
                 val coordinates = gesture.coordinates() ?: return false
                 val actionId = UUID.randomUUID().toString()
                 val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
+                RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
                 closeAttempted = true
                 val checkpoint = ActionStep()
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
@@ -140,12 +141,14 @@ class NearbyBrowseBusiness(
                 scope.read(ad)?.targets()?.randomOrNull(random)
             else null
             if (target != null) {
+                RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
                 val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
                 val returned = child.enterProfile() && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
                 preferProfile = false
                 if (!returned) {
+                    RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false", service)
                     stopRound("ROUND_DEFERRED")
                     return false
                 }
@@ -154,6 +157,7 @@ class NearbyBrowseBusiness(
 
             if (region == null) return false
             val coordinates = gesture.coordinates() ?: return false
+            RuntimeLog.normal("附近", "列表滑动目标", "滑动区域已识别")
             val id = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
             val request = GestureIntentRequest(
@@ -178,6 +182,7 @@ class NearbyBrowseBusiness(
         val current = supplied?.takeIf { current(it) }
         val page = current ?: return
         val target = NearbyPage.dynamicControl(page) ?: return
+        RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
         val coordinate = gesture.coordinates() ?: return
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
         val actionId = UUID.randomUUID().toString()

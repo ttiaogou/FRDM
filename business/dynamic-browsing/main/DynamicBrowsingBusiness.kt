@@ -98,6 +98,7 @@ class DynamicBrowsingBusiness(
                 if (feed.loading) return ListStep.Waiting
                 if (feed.cards.isNotEmpty()) {
                     val card = feed.cards.random(random)
+                    RuntimeLog.normal("动态首页", "详情目标", "卡片已选中")
                     return ListStep.Selected(card, feed.shape)
                 }
                 region = feed.scrollRegion?.takeIf { remaining >= LIST_SWIPE_MS }
@@ -106,6 +107,7 @@ class DynamicBrowsingBusiness(
             }
             val target = region ?: return ListStep.Waiting
             val coordinates = gesture.coordinates() ?: return ListStep.Waiting
+            RuntimeLog.normal("动态首页", "列表滑动目标", "滑动区域已识别")
             val actionId = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
             val request = GestureIntentRequest(
@@ -155,6 +157,7 @@ class DynamicBrowsingBusiness(
                 finishTask("ROUND_DEFERRED")
                 return
             }
+            RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
             val status = gesture.tap(service, page, target, step) { fresh ->
                 if (DynamicFeed.matches(fresh)) DynamicFeed.nearbyControl(fresh) else null
             }

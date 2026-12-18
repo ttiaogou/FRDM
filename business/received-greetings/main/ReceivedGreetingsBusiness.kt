@@ -374,6 +374,7 @@ class ReceivedGreetingsBusiness(
         }
         val row = selected.row
         val existing = selected.visit
+        RuntimeLog.normal("招呼", "目标已选中", "rowKey=${row.rowKey}; historical=${existing != null}")
         val visit = existing ?: runCatching {
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
                 row.nameKey, row.rowKey))
@@ -435,6 +436,7 @@ class ReceivedGreetingsBusiness(
                         ?: return@run false
                     if (persisted.roundId != work.checkpoint.roundId) return@run false
                     work.adopt(persisted)
+                    RuntimeLog.normal("招呼", "访问结果恢复", "outcome=$outcome")
                 } else {
                     if (actual.contactId != contact) return@run false
                     val countable = outcome == MessageOutcome.SENT || actual.ownsReplyTask
@@ -442,6 +444,7 @@ class ReceivedGreetingsBusiness(
                     if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
                         return@run false
                     work.adopt(next)
+                    RuntimeLog.normal("招呼", "访问结果提交", "outcome=$outcome; countable=$countable")
                 }
             } else {
                 work.defer()
