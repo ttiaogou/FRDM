@@ -8,7 +8,6 @@ import com.freedom.observation.event.RoundOrigin
 import com.freedom.observation.event.ObservationCyclePhase
 
 import android.accessibilityservice.AccessibilityService
-import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.ConversationScope
@@ -34,150 +33,13 @@ import java.util.UUID
 /** Selected row and its durable visit intent have one owner: this traversal. */
 internal class SessionSelection(
     val hint: RowHint,
-    val unread: Unread,
-    var visit: VisitCheckpoint?,
+    val visit: VisitCheckpoint?,
     val historical: Boolean
 ) {
     val taskId = visit?.taskId ?: UUID.randomUUID().toString()
-    val newVisit = visit == null
 }
 
 internal enum class FactNature { NORMAL, FAULT }
-
-internal sealed interface Decision {
-    data class Wait(
-        val reason: String
-    ) : Decision
-
-    data class Scroll(
-        val direction: VerticalSwipeDirection,
-        val bounds: Rect
-    ) : Decision
-
-    data object Select : Decision
-
-    data class HistoryExhausted(
-        val absent: List<VisitCheckpoint>
-    ) : Decision
-
-    data class Deferred(val reason: String, val nature: FactNature = FactNature.NORMAL) : Decision
-
-    data object Done : Decision
-}
-
-private fun scrollDecision(
-    inbox: Inbox,
-    direction: VerticalSwipeDirection
-): Decision {
-    val b = inbox.scrollRegion ?: return Decision.Deferred("SCROLL_REGION_UNAVAILABLE")
-    return Decision.Scroll(direction, b)
-}
-
-internal class Traversal {
-    private enum class Phase { SEEK_READ_BOUNDARY, SCAN_UP, HISTORY_DOWN, DONE }
-
-    private var phase = Phase.SEEK_READ_BOUNDARY
-
-    var deferred = false
-        private set
-    var selection: SessionSelection? = null
-        private set
-
-    fun defer() { deferred = true }
-
-    private fun select(row: InboxRow, visit: VisitCheckpoint?, historical: Boolean = false): Decision.Select {
-        selection = SessionSelection(row.hint, row.badge.status, visit, historical)
-        return Decision.Select
-    }
-
-    fun clearSelection() { selection = null }
-
-    fun next(
-        inbox: Inbox,
-        history: List<VisitCheckpoint> = emptyList()
-    ): Decision {
-        if (selection != null) return Decision.Wait("CHILD_RETURN_PENDING")
-        if (phase == Phase.DONE) return Decision.Done
-        if (phase == Phase.HISTORY_DOWN) return historical(inbox, history)
-        if (phase == Phase.SEEK_READ_BOUNDARY) {
-            if (!inbox.readBoundary && !inbox.bottom)
-                return scrollDecision(inbox, VerticalSwipeDirection.UP)
-            phase = Phase.SCAN_UP
-        }
-
-        val candidate = inbox.rows.asReversed().firstOrNull {
-            it.full && it.target != null && it.badge.status == Unread.UNREAD &&
-                it.hint !in inbox.duplicates
-        }
-        if (candidate != null) {
-            val old = history.filter {
-                it.rowKey == candidate.hint.rowKey &&
-                    it.nameKey == candidate.hint.nameKey
-            }
-            if (old.size > 1) {
-                return Decision.Deferred("VISIT_HINT_AMBIGUOUS")
-            }
-            return select(candidate, old.singleOrNull())
-        }
-        // A local unread/identity/target problem defers only that row, not the rest of the list.
-        if (inbox.rows.any { it.full && it.badge.status == Unread.UNREAD }) defer()
-        if (inbox.top) {
-            if (history.isNotEmpty()) {
-                phase = Phase.HISTORY_DOWN
-                return historical(inbox, history)
-            }
-            phase = Phase.DONE
-            return Decision.Done
-        }
-        return scrollDecision(inbox, VerticalSwipeDirection.DOWN)
-    }
-
-    /** Runs only after ordinary unread traversal has independently reached the top.
-     * No nickname or row digest is ever promoted to a platform ID. */
-    private fun historical(
-        inbox: Inbox,
-        history: List<VisitCheckpoint>
-    ): Decision {
-        val remaining = history
-        if (remaining.isEmpty()) {
-            phase = Phase.DONE;
-            return Decision.Done
-        }
-        val duplicates = inbox.duplicates
-        if (inbox.anonymous || !inbox.hasFullRow) return Decision.Deferred("HISTORY_ROWS_UNAVAILABLE")
-        for (row in inbox.rows) {
-            if (!row.full || row.target == null || row.badge.status == Unread.UNKNOWN || row.hint in duplicates) {
-                if (remaining.any { it.nameKey == row.hint.nameKey }) return Decision.Deferred("HISTORY_ROW_UNAVAILABLE")
-                continue
-            }
-            val matches = remaining.filter { v ->
-                v.nameKey == row.hint.nameKey &&
-                    (v.rowKey == row.hint.rowKey || v.contactId != null)
-            }
-            if (matches.size > 1) return Decision.Deferred("VISIT_HINT_AMBIGUOUS")
-            val v = matches.singleOrNull() ?: run {
-                if (remaining.any { it.nameKey == row.hint.nameKey }) return Decision.Deferred("HISTORY_IDENTITY_UNCONFIRMED")
-                null
-            } ?: continue
-            // Same-name fallback is allowed only for an already verified contact. The
-            // detail transaction captures and compares that contact ID from the list avatar before entry.
-            val candidates = inbox.rows.filter { r ->
-                r.hint.nameKey == v.nameKey &&
-                    (r.hint.rowKey == v.rowKey || v.contactId != null)
-            }
-            if (candidates.size != 1) return Decision.Deferred("VISIT_HINT_AMBIGUOUS")
-            return select(row, v, true)
-        }
-        if (inbox.bottom) {
-            phase = Phase.DONE
-            val absent = remaining
-            return Decision.HistoryExhausted(absent)
-        }
-        return scrollDecision(inbox, VerticalSwipeDirection.UP)
-    }
-
-
-}
 
 /** One private inbox worker step, driven by this business's real facts and user lifetime. */
 class PrivateMessagesBusiness(
@@ -212,41 +74,103 @@ class PrivateMessagesBusiness(
         else progress
     }
     private val id = "private-messages"
-    @Volatile private var roundIdentity: String? = null
+    private var roundIdentity: String? = null
 
     internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean =
         selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
 
 
-    /** Read at the actual local decision. */
     @Suppress("DEPRECATION")
     fun execute() {
-        while (true) {
-            var page: AccessibilityNodeInfo? = null
-            try {
-                val root = service.rootInActiveWindow ?: return
-                page = root
-                if (root.packageName?.toString() != "com.immomo.momo" ||
-                    roundIdentity != null && departureConfirmed(root)) {
-                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
-                    return
+        val root = service.rootInActiveWindow ?: return
+        val admitted = try {
+            root.packageName?.toString() == "com.immomo.momo" &&
+                nativeActive(root) && admissionRejection(root) == null
+        } finally { root.recycle() }
+        if (!admitted) return
+        roundIdentity = UUID.randomUUID().toString()
+        report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+        var complete = false
+        try {
+            while (withInbox { inbox ->
+                if (inbox.readBoundary || inbox.bottom) false
+                else if (submitScroll(inbox, VerticalSwipeDirection.UP)) true
+                else null
+            } ?: return) { }
+            while (withInbox { inbox ->
+                val row = inbox.rows.asReversed().firstOrNull {
+                    it.full && it.target != null && it.badge.status == Unread.UNREAD &&
+                        it.hint !in inbox.duplicates
                 }
-                if (!nativeActive(root)) return
-                if (roundIdentity == null) {
-                    val rejection = admissionRejection(root)
-                    if (rejection != null) return
-                    traversal = Traversal()
-                    roundIdentity = UUID.randomUUID().toString()
-                    report("ROUND_STARTED", phase = ObservationCyclePhase.START)
-                }
-                val progressed = drive(root)
-                if (roundIdentity == null) return
-                if (progressed) continue
-                return
-            } finally {
-                page?.recycle()
-            }
+                if (row != null) {
+                    val matches = visits().filter { it.rowKey == row.hint.rowKey && it.nameKey == row.hint.nameKey }
+                    if (matches.size > 1) {
+                        report("VISIT_HINT_AMBIGUOUS", FactNature.FAULT)
+                        null
+                    } else if (processVisit(inbox, SessionSelection(row.hint, matches.singleOrNull(), false))) true
+                    else null
+                } else if (inbox.top) {
+                    if (inbox.rows.any { it.badge.status == Unread.UNREAD }) {
+                        report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
+                        null
+                    } else false
+                } else if (submitScroll(inbox, VerticalSwipeDirection.DOWN)) true
+                else null
+            } ?: return) { }
+            while (withInbox { inbox -> processHistory(inbox) } ?: return) { }
+            complete = visits().isEmpty()
+        } catch (_: RuntimeException) {
+            report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
+        } finally {
+            report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED",
+                phase = if (complete) ObservationCyclePhase.COMPLETE else ObservationCyclePhase.DEFERRED)
+            roundIdentity = null
         }
+    }
+
+    private fun <T> withInbox(action: (Inbox) -> T?): T? {
+        val page = service.rootInActiveWindow ?: return null
+        return try {
+            if (page.packageName?.toString() != "com.immomo.momo" || !nativeActive(page)) null
+            else Inbox.read(page)?.let(action)
+        } finally { page.recycle() }
+    }
+
+    private fun processHistory(inbox: Inbox): Boolean? {
+        val history = visits()
+        if (history.isEmpty()) return false
+        if (inbox.anonymous || !inbox.hasFullRow) {
+            report("HISTORY_ROWS_UNAVAILABLE", FactNature.FAULT)
+            return null
+        }
+        for (row in inbox.rows) {
+            val sameName = history.filter { it.nameKey == row.hint.nameKey }
+            if (sameName.isEmpty()) continue
+            val matches = sameName.filter { it.rowKey == row.hint.rowKey || it.contactId != null }
+            val visit = matches.singleOrNull()
+            if (visit == null || !row.full || row.target == null || row.hint in inbox.duplicates ||
+                inbox.rows.count { it.hint.nameKey == visit.nameKey &&
+                    (it.hint.rowKey == visit.rowKey || visit.contactId != null) } != 1) {
+                report("HISTORY_IDENTITY_UNCONFIRMED", FactNature.FAULT)
+                return null
+            }
+            return if (processVisit(inbox, SessionSelection(row.hint, visit, true))) true else null
+        }
+        if (!inbox.bottom) return if (submitScroll(inbox, VerticalSwipeDirection.UP)) true else null
+        for (visit in history) {
+            val cleared = runCatching { data.clearVisit(visit) }.getOrDefault(false)
+            observation?.let { archive -> runCatching {
+                archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
+                    "HISTORICAL_VISIT_ABSENT", ObservationCyclePhase.STEP, false).copy(
+                    eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_DOWN",
+                    correlation = ObservationCorrelation(taskId = roundIdentity, traceId = visit.taskId),
+                    result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                    attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
+                        "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",
+                        "recovery_outcome" to "LOCATOR_ABSENT")), occurredAtNanos = System.nanoTime())
+            } }
+        }
+        return false
     }
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL,
@@ -262,8 +186,6 @@ class PrivateMessagesBusiness(
         var reason = "INBOX_ANCHOR_STRUCTURE"
         return if (Inbox.matches(page) { reason = it }) null else reason
     }
-
-    private var traversal: Traversal? = null
 
     private fun executeFollowUps(target: MessageTarget, settings: PrivateReplyConfiguration.Settings?): PrivateFollowUpResult? {
         val scope = target.scope
@@ -375,21 +297,11 @@ class PrivateMessagesBusiness(
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
-    private fun stopRound(reason: String = "ROUND_ABORTED", nature: FactNature = FactNature.NORMAL) {
-        if (roundIdentity != null) report(reason, nature, phase = when (reason) {
-            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
-            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
-            else -> ObservationCyclePhase.ABORT
-        })
-        roundIdentity = null
-        traversal = null
-    }
-
-    private fun submitScroll(inbox: Inbox, next: Decision.Scroll): Boolean {
+    private fun submitScroll(inbox: Inbox, direction: VerticalSwipeDirection): Boolean {
         val coordinates = gesture.coordinates() ?: return false
-        val b = next.bounds
+        val b = inbox.scrollRegion ?: return false
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
-            GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), next.direction, 520L),
+            GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
         val step = ActionStep()
         val status = try {
@@ -413,93 +325,20 @@ class PrivateMessagesBusiness(
         // Do not read the mutable traversal from the gesture dispatch thread.
         return inbox.rows.singleOrNull { it.hint == current.hint }
             ?.takeIf {
-                it.full && it.target != null && it.badge.status == current.unread &&
+                it.full && it.target != null &&
                     (current.historical || it.badge.status == Unread.UNREAD)
             }
     }
 
-    private fun finishRound(inbox: Inbox, reason: String? = null,
-                            nature: FactNature = FactNature.NORMAL): Boolean {
-        val traversal = checkNotNull(this.traversal)
-        if (reason != null) traversal.defer()
-        if (!nativeActive(inbox.page)) return false
-        if (reason != null) report(reason, nature)
-        val complete = !traversal.deferred && runCatching { visits().isEmpty() }.getOrDefault(false)
-        // End the round after its result is recorded below.
-        report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED",
-            phase = if (complete) ObservationCyclePhase.COMPLETE else ObservationCyclePhase.DEFERRED)
-        roundIdentity = null
-        this.traversal = null
-        return false
-    }
-
-    /** The inbox owns its traversal, the selected child, and the actual terminal result. */
-    private fun drive(first: AccessibilityNodeInfo? = null): Boolean {
-        try {
-            val traversal = checkNotNull(this.traversal)
-            val page = first?.takeIf { nativeActive(it) } ?: return false
-            val inbox = list(page) ?: run {
-                if (departureConfirmed(page)) {
-                    stopRound("ROUND_DEFERRED")
-                }
-                return false
-            }
-            val history = try { visits() } catch (_: RuntimeException) {
-                return finishRound(inbox, "VISITS_UNAVAILABLE")
-            }
-            if (traversal.selection == null) {
-                when (val next = traversal.next(inbox, history)) {
-                    is Decision.Wait -> return false
-                    is Decision.Deferred -> return finishRound(inbox, next.reason, next.nature)
-                    is Decision.Scroll -> return submitScroll(inbox, next)
-                    is Decision.HistoryExhausted -> {
-                        for (visit in next.absent) {
-                            if (!nativeActive(page)) {
-                                traversal.defer()
-                                break
-                            }
-                            // A retained obligation defers this round, not the cleanup
-                            // of other independently absent locators.
-                            val cleared = runCatching { data.clearVisit(visit) }.getOrDefault(false)
-                            if (!cleared) traversal.defer()
-                            observation?.let { archive -> runCatching {
-                                archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
-                                    "HISTORICAL_VISIT_ABSENT", ObservationCyclePhase.STEP, false).copy(
-                                    eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_DOWN",
-                                    correlation = ObservationCorrelation(taskId = roundIdentity, traceId = visit.taskId),
-                                    result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
-                                    attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
-                                        "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",
-                                        "recovery_outcome" to "LOCATOR_ABSENT")),
-                                    occurredAtNanos = System.nanoTime())
-                            } }
-                        }
-                        return finishRound(inbox)
-                    }
-                    Decision.Done -> return finishRound(inbox)
-                    Decision.Select -> Unit
-                }
-            }
-            val selected = checkNotNull(traversal.selection)
-            if (locateSelectedRow(selected, inbox) == null) {
-                // Retract only a never-dispatched new intent; failure keeps the record.
-                if (selected.newVisit) {
-                    val saved = history.singleOrNull { it.taskId == selected.taskId }
-                    if (saved != null && saved.contactId == null)
-                        runCatching { data.clearVisit(saved) }
-                }
-                stopRound("ROUND_DEFERRED")
-                return false
-            }
+    private fun processVisit(inbox: Inbox, selected: SessionSelection): Boolean {
+        return try {
             val visit = try {
                 selected.visit ?: data.rememberVisit(
                     VisitCheckpoint(id, "com.immomo.momo", selected.taskId, selected.hint.nameKey, selected.hint.rowKey)
-                ).also { selected.visit = it }
+                )
             } catch (_: RuntimeException) {
-                stopRound("ROUND_DEFERRED")
                 return false
             }
-            if (!nativeActive(page)) return false
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
             val request = MessageRequest(
                 visit.replyTaskId ?: visit.taskId,
@@ -529,12 +368,10 @@ class PrivateMessagesBusiness(
                 )
                 createConversation(checkNotNull(roundIdentity), entry)
             } catch (_: RuntimeException) {
-                stopRound("ROUND_DEFERRED")
                 return false
             }
             val result = executeVisit(child, request)
             if (result == null) {
-                stopRound("ROUND_DEFERRED")
                 return false
             }
             val (outcome, returned) = result
@@ -544,7 +381,6 @@ class PrivateMessagesBusiness(
                 val actual = visits().singleOrNull { it.taskId == visit.taskId }
                 actual == null || data.clearVisit(actual, completed = true)
             }.getOrDefault(false)
-            traversal.clearSelection()
             if (selected.historical) observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
                     "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
@@ -556,13 +392,11 @@ class PrivateMessagesBusiness(
                         "recovery_outcome" to outcome.name)), occurredAtNanos = System.nanoTime())
             } }
             if (!cleared) {
-                stopRound("ROUND_DEFERRED")
                 return false
             }
             return true
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
-            stopRound("ROUND_DEFERRED")
             return false
         }
     }
