@@ -111,7 +111,7 @@ internal class GestureEngine(
 
     private fun enqueue(entry: Entry): Boolean = synchronized(lock) {
         val id = entry.request.id
-        if (closed || id.isBlank() || active?.request?.id == id ||
+        if (closed || id.isBlank() || active?.settled == true || active?.request?.id == id ||
             pending.any { it.request.id == id } || pending.size >= 32
         ) return false
         pending.addLast(entry)
@@ -265,17 +265,17 @@ internal class GestureEngine(
         entry: Entry,
         reason: String
     ) {
-        val notify = synchronized(lock) {
-            if (active !== entry || entry.settled) false
-            else {
-                entry.settled = true;
-                true
-            }
+        val discarded = synchronized(lock) {
+            if (active !== entry || entry.settled) return
+            entry.settled = true
+            pending.toList().also { pending.clear() }
         }
-        if (notify) {
-            notify(entry, GestureStatus.UNKNOWN, reason)
-            entry.command?.let { runCatching { visualizer.onFailed(it, reason) } }
+        notify(entry, GestureStatus.UNKNOWN, reason)
+        discarded.forEach {
+            notify(it, GestureStatus.NOT_DISPATCHED, "previous_physical_result_unknown")
+            drained(it)
         }
+        entry.command?.let { runCatching { visualizer.onFailed(it, reason) } }
         // Do not free the active slot until a real platform terminal callback or host disposal.
     }
 
