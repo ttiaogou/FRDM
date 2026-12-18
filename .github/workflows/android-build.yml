@@ -9,6 +9,7 @@ on:
       - audit/host-native-retirement-integration-20261217
       - audit/host-native-direct-h00-h05-20261217
       - audit/observation-original-record-integrity-20261217
+      - audit/observation-core-rewrite-20261217
   workflow_dispatch:
 
 permissions:
@@ -19,7 +20,8 @@ jobs:
     if: github.ref == 'refs/heads/audit/runtime-direct-decoupling-20261214' ||
       github.ref == 'refs/heads/audit/host-native-retirement-20261216' || github.ref == 'refs/heads/audit/host-native-retirement-integration-20261217' ||
       github.ref == 'refs/heads/audit/host-native-direct-h00-h05-20261217' ||
-      github.ref == 'refs/heads/audit/observation-original-record-integrity-20261217'
+      github.ref == 'refs/heads/audit/observation-original-record-integrity-20261217' ||
+      github.ref == 'refs/heads/audit/observation-core-rewrite-20261217'
     runs-on: ubuntu-latest
     outputs:
       build_targets: ${{ steps.signing-mode.outputs.targets }}
