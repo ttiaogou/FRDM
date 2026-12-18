@@ -102,9 +102,7 @@ internal fun newOutgoing(
     val count = after.takeWhile { it.stableMessageId in oldIds }.size
     val prefix = after.take(count)
     val added = after.drop(count)
-    if (baseline.rows.isEmpty()) {
-        if (after.size != 1) return null
-    } else {
+    if (baseline.rows.isNotEmpty()) {
         if (prefix.isEmpty() || prefix.size > baseline.rows.size) return null
         val old = baseline.rows.takeLast(prefix.size)
         // Stable occurrence identity comes from the conversation data owner.
