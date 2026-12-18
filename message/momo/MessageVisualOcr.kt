@@ -229,41 +229,34 @@ internal object MessageVisualOcr {
         native: MessageObservation,
         row: MessageRow,
         previous: MessageObservation?,
-        digest: String,
-        onRejection: ((String) -> Unit)? = null
+        digest: String
     ): Projection? {
-        fun rejected(reason: String): Projection? = null
-        if (previous == null) return rejected("OCR_REUSE_NO_PREVIOUS")
-        if (previous.ocrStatus == OcrBatchStatus.STALE) return rejected("OCR_REUSE_PREVIOUS_STALE")
+        if (previous == null) return null
+        if (previous.ocrStatus == OcrBatchStatus.STALE) return null
         if (native.recognitionScope == null || previous.recognitionScope !== native.recognitionScope ||
             previous.id.windowId != native.id.windowId
-        ) return rejected("OCR_REUSE_SCOPE_CHANGED")
+        ) return null
         if (previous.id === native.id || previous.id.capturedAtMillis > native.id.capturedAtMillis)
-            return rejected("OCR_REUSE_NOT_NEWER")
+            return null
         if (!row.structureConfirmed || row.ocrRegion == null)
-            return rejected("OCR_REUSE_STRUCTURE_UNPROVEN")
+            return null
         // Exact crop pixels (including dimensions and source) identify recognition
         // evidence, not a message occurrence. The current row owns its geometry.
         val samePixels = previous.rows.filter { it.cropDigest == digest }
-        if (samePixels.isEmpty()) return rejected(
-            if (previous.rows.any { it.cropDigest != null }) "OCR_REUSE_PIXELS_CHANGED"
-            else "OCR_REUSE_PREVIOUS_PIXELS_UNAVAILABLE"
-        )
+        if (samePixels.isEmpty()) return null
         val candidates = samePixels.filter {
             it.structureConfirmed && it.ocrRegion != null &&
                 it.direction == row.direction && it.directionEvidence == row.directionEvidence
         }
-        val prior = candidates.singleOrNull() ?: return rejected(
-            if (candidates.isEmpty()) "OCR_REUSE_LOCAL_EVIDENCE_UNPROVEN" else "OCR_REUSE_AMBIGUOUS_ROW"
-        )
+        val prior = candidates.singleOrNull() ?: return null
         if (!(prior.quality == ContentQuality.VERIFIED && prior.projectionStatus == ProjectionStatus.COMPLETE ||
                 prior.projectionStatus == ProjectionStatus.PARTIAL &&
                 prior.kind == MessageKind.TEXT && !prior.textProjection.isNullOrBlank()))
-            return rejected("OCR_REUSE_PROJECTION_INCOMPLETE")
+            return null
         val evidence = prior.ocrEvidence?.takeIf {
             it.executionFailure == null &&
                 (prior.projectionStatus == ProjectionStatus.PARTIAL || it.failure == null)
-        } ?: return rejected("OCR_REUSE_EVIDENCE_UNAVAILABLE")
+        } ?: return null
         return Projection(prior.rawText, prior.tokens, prior.textProjection, prior.projectionStatus,
             prior.quality, prior.kind, evidence)
     }
