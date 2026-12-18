@@ -15,12 +15,32 @@ permissions:
   contents: read
 
 jobs:
-  build-paired-apks:
+  choose-build-targets:
     if: github.ref == 'refs/heads/audit/runtime-direct-decoupling-20261214' ||
       github.ref == 'refs/heads/audit/host-native-retirement-20261216' || github.ref == 'refs/heads/audit/host-native-retirement-integration-20261217' ||
       github.ref == 'refs/heads/audit/host-native-direct-h00-h05-20261217' ||
       github.ref == 'refs/heads/audit/observation-original-record-integrity-20261217'
-    name: Build device-test APKs (not acceptance)
+    runs-on: ubuntu-latest
+    outputs:
+      build_targets: ${{ steps.signing-mode.outputs.targets }}
+    steps:
+      - name: Choose build targets without exporting signing key
+        id: signing-mode
+        env:
+          FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$FREEDOM_DEV_KEYSTORE_BASE64" ]]; then
+            echo 'targets=["app","ocr"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'targets=["paired"]' >> "$GITHUB_OUTPUT"
+          fi
+  build-apks:
+    needs: choose-build-targets
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.choose-build-targets.outputs.build_targets) }}
+    name: Build ${{ matrix.target }} device-test APKs (not acceptance)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +83,7 @@ jobs:
           fi
       - name: Build selected debug APKs
         env:
-          BUILD_TARGET: paired
+          BUILD_TARGET: ${{ matrix.target }}
           ORG_GRADLE_PROJECT_ocrPluginCatalogUrl: ${{ vars.FREEDOM_OCR_CATALOG_URL }}
           ORG_GRADLE_PROJECT_ocrPluginVersionCode: ${{ vars.FREEDOM_OCR_VERSION_CODE }}
           ORG_GRADLE_PROJECT_ocrPluginVersionName: ${{ vars.FREEDOM_OCR_VERSION_NAME }}
@@ -100,7 +120,7 @@ jobs:
       - name: Verify paired APK signatures and record delivery evidence
         shell: bash
         env:
-          BUILD_TARGET: paired
+          BUILD_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           mkdir -p ocr-paired-delivery
@@ -134,7 +154,7 @@ jobs:
       - name: Upload unverified device-test APKs and evidence
         uses: actions/upload-artifact@v4
         with:
-          name: UNVERIFIED-device-test-APKs-${{ github.run_id }}
+          name: UNVERIFIED-device-test-${{ matrix.target }}-${{ github.run_id }}
           path: |
             ocr-paired-delivery/*.apk
             ocr-paired-delivery/*-evidence.txt
