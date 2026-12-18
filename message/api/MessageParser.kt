@@ -174,10 +174,9 @@ object MessageParser {
         ocr: OcrRecognition, recognitionScope: Any,
         previous: MessageObservation? = null,
         reuseIncomingOnly: Boolean = false, receiptBoundary: MessageObservation? = null,
-        reuseOnly: Boolean = false,
-        callerCurrent: () -> Boolean
+        reuseOnly: Boolean = false
     ): MessageObservation = MessageVisualOcr.complete(native.inRecognitionScope(recognitionScope),
-        image, sourceBounds, windowIsolated, ocr, previous, callerCurrent,
+        image, sourceBounds, windowIsolated, ocr, previous,
         reuseIncomingOnly, receiptBoundary, reuseOnly)
 
     /** Exact crop evidence already obtained by this transaction, never a message ID. */
