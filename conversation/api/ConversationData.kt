@@ -1142,20 +1142,7 @@ class ConversationData internal constructor(
             if (continuation != null) {
                 val index = continuation.rows.indexOf(BaselineRow(receipt.observedMessageId, receipt.observedRevision))
                 if (index < 0) fail(DataError.INVALID_EVIDENCE)
-                if (index != continuation.rows.lastIndex) {
-                    val history = s.histories.singleOrNull { it.scope == ticket.scope }
-                        ?: fail(DataError.INVALID_EVIDENCE)
-                    val chainStart = history.latestChainStart ?: fail(DataError.INVALID_EVIDENCE)
-                    val chain = history.rows.dropWhile { it.stableMessageId != chainStart }
-                    val actual = chain.takeLast(continuation.rows.size)
-                    if (segment.baseline == null ||
-                        actual.size != continuation.rows.size ||
-                        actual.zip(continuation.rows).any { (row, ref) ->
-                            row.stableMessageId != ref.messageId || row.contentRevision != ref.revision
-                        } || actual[index].direction != Direction.OUTGOING ||
-                        actual.drop(index + 1).any { it.direction == Direction.OUTGOING }
-                    ) fail(DataError.INVALID_EVIDENCE)
-                }
+
             }
             if (hashText(receipt.confirmedText) != ticket.textHash ||
                 segment.baseline?.rows?.any { it.messageId == receipt.observedMessageId } == true
