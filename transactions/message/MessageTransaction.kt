@@ -420,13 +420,14 @@ internal class MessageTransactionImpl(
                 val generated = (request.mode as? MessageMode.Generated)
                     ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
                 val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
-                val initial = frame(taskId,
-                    freshIntake = freshIntake, replyRequested = generated != null)
-                    ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "MESSAGE_FRAME_UNAVAILABLE")
-                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
+                val initial = if (existing?.state == TaskState.FAILED) null else
+                    frame(taskId, freshIntake = freshIntake, replyRequested = generated != null)
+                        ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "MESSAGE_FRAME_UNAVAILABLE")
+                if (initial != null)
+                    RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
-                if (generated != null && existing == null &&
+                if (initial != null && generated != null && existing == null &&
                     (initial.replySettled && replyTargets(initial.replyRows).isEmpty() ||
                         freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
                         initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
@@ -439,11 +440,11 @@ internal class MessageTransactionImpl(
                 val mode = request.mode
                 // A new fixed reply retains its original composer gate. Saved
                 // drafts are checked at the actual continuation boundary below.
-                if (generated == null && existing?.state != TaskState.FAILED && !composerPresent(initial.page))
+                if (generated == null && initial != null && !composerPresent(initial.page))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
-                if (existing?.state != TaskState.FAILED) {
+                if (initial != null && existing?.state != TaskState.FAILED) {
                     val targets = when (mode) {
                         is MessageMode.Fixed -> emptyList()
                         is MessageMode.Generated -> {
@@ -503,11 +504,12 @@ internal class MessageTransactionImpl(
                     }
                     draftProjection = null
                     if (!active()) {
-                        draftRecovery("INTERRUPTED", "BASIS_CONFIRMED", "CANCELLED")
+                        draftRecovery("INTERRUPTED", "SAVED_DRAFT", "CANCELLED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
                     }
-                    if (!composerPresent(initial.page)) {
-                        draftRecovery("COMPOSER_UNAVAILABLE", "BASIS_CONFIRMED", "DEFERRED")
+                    val page = readRoot()
+                    if (page == null || !target.matches(page) || !composerPresent(page)) {
+                        draftRecovery("COMPOSER_UNAVAILABLE", "SAVED_DRAFT", "DEFERRED")
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE", confirmedCount)
                     }
                     val resumed = data.resumeKnownFailure(scope, taskId, checkNotNull(task.claimId))
@@ -531,7 +533,8 @@ internal class MessageTransactionImpl(
                     if (!acquired.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
                     owner = checkNotNull(acquired.task.claimId)
                     claim = owner
-                    draftProjection = data.draftBasis(scope, taskId, initial.baseline)
+                    val intake = checkNotNull(initial)
+                    draftProjection = data.draftBasis(scope, taskId, intake.baseline)
                         ?: return@execution failKnown("CONTEXT_NOT_CURRENT")
                     // Generation consumes only detached conversation context.
                     releaseRoot()
@@ -586,10 +589,13 @@ internal class MessageTransactionImpl(
                         return@execution failKnown("INVALID_DRAFT", MessageOutcome.FAILED)
                     segments = data
                         .prepare(
-                            scope, taskId, owner, draft, initial.baseline, draftProjection, generation
+                            scope, taskId, owner, draft, intake.baseline, draftProjection, generation
                         ).segments
                 }
-                var expected = initial.observation
+                var expected = initial?.observation ?: readRoot()?.let { page ->
+                    if (!target.matches(page)) return@execution failKnown("CONVERSATION_CHANGED")
+                    observeMessages(page, null, false, null)
+                }
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
@@ -742,7 +748,7 @@ internal class MessageTransactionImpl(
     /** Live send confirmation consumes detached page evidence, not durable message identities. */
     private fun verifyActualSend(
         ticket: DispatchTicket,
-        previous: MessageObservation
+        previous: MessageObservation?
     ): Pair<MessageObservation, SendReceipt>? {
         val page = readRoot() ?: return null
         val proof = target.prove(page) ?: return null
@@ -761,7 +767,7 @@ internal class MessageTransactionImpl(
                 verifiedWrappedText(raw, row.textProjection, row.ocrEvidence) ?: return null
             return text.takeIf { it.isNotBlank() && it.length <= 2000 && messageHash(it) == ticket.textHash }
         }
-        val oldCount = previous.rows.count { matchingText(it) != null }
+        val oldCount = previous?.rows?.count { matchingText(it) != null } ?: return null
         val matches = observed.rows.filter { matchingText(it) != null }
         if (matches.size != oldCount + 1) return null
         val sent = matches.last()
