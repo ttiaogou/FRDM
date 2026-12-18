@@ -129,7 +129,7 @@ internal object NearbyPage {
                     }.toList()
                     if (fields.any { (it.text?.length ?: 0) > 4096 }) return@mapNotNull null
                     val labels = fields.mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }
-                    Target(bounds, labels).takeIf { labels.isNotEmpty() }
+                    Target(bounds).takeIf { labels.isNotEmpty() }
                 }
             }
         } catch (_: NearbyRead.Unavailable) { emptyList() }
@@ -214,9 +214,9 @@ internal object NearbyPage {
         return Advertisement(close?.bounds, bounds)
     }
 
-    internal data class Target(val bounds: Rect, val labels: List<String>)
-    fun target(page: AccessibilityNodeInfo, bounds: Rect): Target? =
-        listScope(page)?.use { it.read(only = bounds)?.targets(bounds)?.singleOrNull() }
+    internal data class Target(val bounds: Rect)
+    fun targetRegion(page: AccessibilityNodeInfo, bounds: Rect): Rect? =
+        listScope(page)?.use { it.read(only = bounds)?.people?.singleOrNull() }
 
     fun scrollRegion(page: AccessibilityNodeInfo): Rect? =
         listScope(page)?.use { it.scrollRegion() }
