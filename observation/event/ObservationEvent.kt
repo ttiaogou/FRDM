@@ -276,7 +276,7 @@ data class ObservationRecord(
                 null -> if (started) ObservationResult.UNKNOWN else ObservationResult.SUCCESS
                 "COMPLETE" -> ObservationResult.SUCCESS
                 "CANCELLED" -> ObservationResult.CANCELLED
-                "UNKNOWN", "READ_UNAVAILABLE", "TARGET_LOST", "BUSY" ->
+                "UNKNOWN", "READ_UNAVAILABLE", "TARGET_LOST" ->
                     ObservationResult.UNKNOWN
                 else -> ObservationResult.FAILURE
             }

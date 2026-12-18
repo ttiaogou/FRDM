@@ -12,7 +12,6 @@ import com.freedom.transactions.page.*
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
-import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.util.UUID
 
 private fun Entry.visible() = node.isVisibleToUser && node.bounds.valid()
@@ -190,24 +189,11 @@ interface ProfileVisitTransaction {
     data class VisitResult(val status: Status, val returnedToParent: Boolean, val reason: String? = null)
     data class Result(
         val outcome: Outcome,
-        val contactId: String? = null,
-        val returnedToParent: Boolean = false,
-        val dynamicResult: VisitResult? = null,
-        val finished: Boolean = returnedToParent || outcome == Outcome.CANCELLED
-    ) {
-        /** Identity and optional browsing outcome are independent facts. */
-        fun completion(): VisitResult {
-            val dynamicFailure = dynamicResult?.takeIf { it.status != Status.COMPLETED }
-            return VisitResult(
-                if (outcome == Outcome.CAPTURED && dynamicFailure == null) Status.COMPLETED
-                else if (outcome == Outcome.CANCELLED) Status.CANCELLED else Status.FAILED,
-                returnedToParent,
-                if (dynamicFailure == null) "PROFILE_ID_" + outcome.name
-                else "PROFILE_DYNAMICS_" + dynamicFailure.status.name
-            )
-        }
-    }
-    fun execute(): Result
+        val contactId: String? = null
+    )
+    fun enterProfile(): Boolean
+    fun browsePersonalDynamics(threshold: Int?): VisitResult
+    fun returnFromProfile(): Boolean
 }
 
 fun createProfileVisitTransaction(
@@ -216,10 +202,11 @@ fun createProfileVisitTransaction(
     origin: (AccessibilityNodeInfo) -> Boolean,
     locate: (AccessibilityNodeInfo) -> Rect?,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
-    dynamicCountThreshold: Int?,
     observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, dynamicCountThreshold = dynamicCountThreshold, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin)
+    observationOrigin: RoundOrigin? = null,
+    currentChange: () -> Long,
+    awaitChange: (Long, Long?) -> Boolean
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin, currentChange = currentChange, awaitChange = awaitChange)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
@@ -229,12 +216,12 @@ internal class ProfileTransaction(
     private val origin: (AccessibilityNodeInfo) -> Boolean,
     private val avatar: (AccessibilityNodeInfo) -> Rect?,
     private val expectedId: String? = null,
-    private val dynamicCountThreshold: Int? = null,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
+    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val observation: Observation? = null,
     private val observationOrigin: RoundOrigin? = null,
-    private val onCapturedIdentity: (String) -> Unit = {}
+    private val onCapturedIdentity: (String) -> Unit = {},
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 ) : ProfileVisitTransaction {
     private val id = "profile-" + UUID.randomUUID()
 
@@ -263,159 +250,146 @@ internal class ProfileTransaction(
         } }
     }
 
-    private fun cancel(): ProfileResult {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
-        } }
-        return ProfileResult(ProfileOutcome.CANCELLED)
-    }
-
-    override fun execute(): ProfileResult {
+    override fun enterProfile(): Boolean = withRoots {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             report("PROFILE_WORKER_REQUIRED", "FAULT")
-            return ProfileResult(ProfileOutcome.RETRYABLE)
+            return@withRoots false
         }
         val entry = ActionStep()
-        val scroll = ActionStep()
-        val back = ActionStep()
         try {
-            if (interrupted()) return cancel()
             val source = readRoot(accept = origin)
                 ?: run {
                     report("PROFILE_SOURCE_UNAVAILABLE", "FAULT")
-                    return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                    return@withRoots false
                 }
             val target = avatar(source) ?: run {
                 report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
-                return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                return@withRoots false
             }
+            val boundary = currentChange()
             if (gestureTool.tap(service, source, target, entry) { fresh ->
                     avatar(fresh)
                 } != GestureStatus.COMPLETED) {
-                report("PROFILE_ENTRY_NO_PROGRESS", "FAULT")
-                return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
+                report("PROFILE_ENTRY_ACTION_UNCONFIRMED", "FAULT")
+                return@withRoots false
             }
             report("PROFILE_ENTRY_ACTION_COMPLETED", "NORMAL", ObservationResult.SUCCESS)
-            val current = readRoot() ?: run {
-                report("PROFILE_ENTRY_ROOT_UNAVAILABLE", "FAULT")
-                return ProfileResult(ProfileOutcome.MISSING, finished = true)
-            }
-            var found = profileShell(current)?.use(::profileId)
-                ?: run {
-                    report("PROFILE_STRUCTURE_UNAVAILABLE", "FAULT")
-                    return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
+            awaitPage(boundary) { !origin(it) && profilePagePresent(it) }
+            true
+        } finally { gestureTool.retire(entry) }
+    }
+
+    fun captureIdentity(): ProfileResult = withRoots {
+        val scroll = ActionStep()
+        try {
+            val current = readRoot(accept = ::profilePagePresent) ?: return@withRoots ProfileResult(ProfileOutcome.MISSING)
+                var found = profileShell(current)?.use(::profileId)
+                    ?: return@withRoots ProfileResult(ProfileOutcome.MISSING)
+                report("PROFILE_ID_LOOKUP", "NORMAL", attributes = mapOf("found" to (found.value != null).toString(), "conflict" to found.conflict.toString()))
+                if (found.value == null && !found.conflict) {
+                    val coordinates = gestureTool.coordinates()
+                    if (coordinates == null) {
+                        report("PROFILE_ID_SCROLL_FAILED", "FAULT")
+                        return@withRoots ProfileResult(ProfileOutcome.MISSING)
+                    }
+                    val viewport = Rect(
+                        (coordinates.widthPixels * .05f).toInt(),
+                        (coordinates.heightPixels * .10f).toInt(),
+                        (coordinates.widthPixels * .95f).toInt(),
+                        (coordinates.heightPixels * .85f).toInt()
+                    )
+                    if (gestureTool.swipeUp(service, current, viewport, scroll) { viewport } != GestureStatus.COMPLETED) {
+                        report("PROFILE_ID_SCROLL_FAILED", "FAULT")
+                        return@withRoots ProfileResult(ProfileOutcome.MISSING)
+                    }
+                    report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL", ObservationResult.SUCCESS)
+                    val next = readRoot(accept = ::profilePagePresent)?.let { fresh -> profileShell(fresh)?.use(::profileId) }
+                    report("PROFILE_ID_LOOKUP_AFTER_SCROLL", "NORMAL", attributes = mapOf("available" to (next != null).toString(), "found" to (next?.value != null).toString(), "conflict" to (next?.conflict == true).toString()))
+                    found = next ?: found
                 }
-            report("PROFILE_ID_LOOKUP", "NORMAL", attributes = mapOf("found" to (found.value != null).toString(), "conflict" to found.conflict.toString()))
-            if (found.value == null && !found.conflict) {
-                val coordinates = gestureTool.coordinates()
-                if (coordinates == null) {
-                    report("PROFILE_ID_SCROLL_FAILED", "FAULT")
-                    return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                val identity = when {
+                    found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
+                        ProfileResult(ProfileOutcome.CONFLICT)
+                    found.value != null -> ProfileResult(ProfileOutcome.CAPTURED, found.value)
+                    else -> {
+                        report("PROFILE_ID_UNAVAILABLE", "FAULT")
+                        ProfileResult(ProfileOutcome.MISSING)
+                    }
                 }
-                val viewport = Rect(
-                    (coordinates.widthPixels * .05f).toInt(),
-                    (coordinates.heightPixels * .10f).toInt(),
-                    (coordinates.widthPixels * .95f).toInt(),
-                    (coordinates.heightPixels * .85f).toInt()
-                )
-                if (gestureTool.swipeUp(service, current, viewport, scroll) { viewport } != GestureStatus.COMPLETED) {
-                    report("PROFILE_ID_SCROLL_FAILED", "FAULT")
-                    return ProfileResult(ProfileOutcome.MISSING, finished = true)
-                }
-                report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL", ObservationResult.SUCCESS)
-                val next = readRoot()?.let { fresh -> profileShell(fresh)?.use(::profileId) }
-                report("PROFILE_ID_LOOKUP_AFTER_SCROLL", "NORMAL", attributes = mapOf("available" to (next != null).toString(), "found" to (next?.value != null).toString(), "conflict" to (next?.conflict == true).toString()))
-                found = next ?: found
-            }
-            val captured = when {
-                found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
-                    ProfileResult(ProfileOutcome.CONFLICT)
-                found.value != null -> ProfileResult(ProfileOutcome.CAPTURED, found.value)
-                else -> {
-                    report("PROFILE_ID_UNAVAILABLE", "FAULT")
-                    ProfileResult(ProfileOutcome.MISSING)
-                }
-            }
-            if (captured.outcome == ProfileOutcome.CAPTURED)
-                report("PROFILE_ID_CAPTURED", "NORMAL", ObservationResult.SUCCESS)
-            captured.contactId?.let(onCapturedIdentity)
-            var dynamicResult: ProfileVisitTransaction.VisitResult? = null
-            if (dynamicCountThreshold != null && captured.outcome == ProfileOutcome.CAPTURED) {
-                val page = readRoot()
+                if (identity.outcome == ProfileOutcome.CAPTURED)
+                    report("PROFILE_ID_CAPTURED", "NORMAL", ObservationResult.SUCCESS)
+                identity.contactId?.let(onCapturedIdentity)
+                if (identity.outcome == ProfileOutcome.CONFLICT) report("PROFILE_ID_CONFLICT", "FAULT")
+                identity
+        } finally { gestureTool.retire(scroll) }
+    }
+
+    override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
+        if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
+                val page = readRoot(accept = ::profilePagePresent)
+                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false)
                 val count = page?.let { profileShell(it)?.use(::personalDynamicTab)?.count }
-                report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to dynamicCountThreshold.toString()))
-                if (page != null && count != null && count > dynamicCountThreshold) {
+                report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
+                if (page != null && count != null && count > threshold) {
                     val receipt = PersonalDynamicTransaction(
                         service, gestureTool, count, page.windowId, { true }, createDetail,
-                        observation = observation, observationOrigin = observationOrigin
+                        observation = observation, observationOrigin = observationOrigin,
+                        currentChange = currentChange, awaitChange = awaitChange
                     ).execute()
-                    dynamicResult = receipt
                     report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to (receipt?.status?.name ?: "UNAVAILABLE")))
-                    if (interrupted()) return cancel()
+                    return@withRoots receipt ?: ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false)
                 } else {
                     report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")
                 }
+                return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
+    }
+
+    private inline fun <T> withRoots(block: () -> T): T {
+        try { return block() }
+        finally { roots.forEach { it.recycle() }; roots.clear() }
+    }
+
+    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+        var boundary = after
+        while (!interrupted()) {
+            val observed = currentChange()
+            val page = readRoot(accept)
+            if (page != null) return page
+            if (observed != boundary) {
+                boundary = observed
+                continue
             }
-            val result = captured.copy(dynamicResult = dynamicResult)
-            if (result.outcome == ProfileOutcome.CONFLICT) report("PROFILE_ID_CONFLICT", "FAULT")
-            if (interrupted()) return cancel()
-            return returnFromProfile(result, back)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            return cancel()
-        } catch (_: RuntimeException) {
-            runCatching { report("PROFILE_EXECUTION_EXCEPTION", "FAULT") }
-            return if (back.submitted) ProfileResult(ProfileOutcome.MISSING, finished = true)
-            else runCatching { returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back) }
-                .getOrElse { ProfileResult(ProfileOutcome.MISSING, finished = true) }
-        } finally {
-            gestureTool.retire(entry)
-            gestureTool.retire(scroll)
-            gestureTool.retire(back)
-            roots.forEach { it.recycle() }
-            roots.clear()
+            if (!awaitChange(boundary, null)) break
+            boundary = currentChange()
         }
+        throw InterruptedException()
     }
 
-    private fun returnAfterEntryFailure(result: ProfileResult, back: ActionStep): ProfileResult {
-        val page = readRoot() ?: run {
-            report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
-            return result.copy(finished = true)
-        }
-        if (origin(page)) {
-            report("PROFILE_ALREADY_AT_ORIGIN", "NORMAL", ObservationResult.SUCCESS)
-            return result.copy(returnedToParent = true, finished = true)
-        }
-        if (!profilePagePresent(page)) {
-            report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
-            return result.copy(finished = true)
-        }
-        return returnFromProfile(result, back)
-    }
-
-    private fun returnFromProfile(result: ProfileResult, back: ActionStep): ProfileResult {
-        val page = readRoot() ?: run {
+    override fun returnFromProfile(): Boolean = withRoots {
+        val back = ActionStep()
+        try {
+        val page = readRoot(accept = ::profilePagePresent) ?: run {
         report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
-        return result.copy(finished = true)
+        return@withRoots false
         }
         val backTarget = PageTree.read(page)?.use(::profileBackControl) ?: run {
             report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
-            return result.copy(finished = true)
+            return@withRoots false
         }
+        val boundary = currentChange()
         if (gestureTool.tap(service, page, backTarget, back) { fresh ->
-                PageTree.read(fresh)?.use(::profileBackControl)
+                if (profilePagePresent(fresh)) PageTree.read(fresh)?.use(::profileBackControl) else null
             } != GestureStatus.COMPLETED) {
-            report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
-            return result.copy(finished = true)
+            report("PROFILE_RETURN_ACTION_UNCONFIRMED", "FAULT")
+            return@withRoots false
         }
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "PROFILE_RETURN_ACTION_COMPLETED", false, result = ObservationResult.SUCCESS)
-                .copy(attributes = mapOf("identity_outcome" to result.outcome.name) +
-                    (result.dynamicResult?.let { mapOf("visit_status" to it.status.name) } ?: emptyMap())),
+                "PROFILE_RETURN_ACTION_COMPLETED", false, result = ObservationResult.SUCCESS),
                 occurredAtNanos = System.nanoTime())
         } }
-        return result.copy(returnedToParent = true, finished = true)
+        awaitPage(boundary, origin)
+        true
+        } finally { gestureTool.retire(back) }
     }
 }

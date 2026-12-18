@@ -10,7 +10,6 @@ import java.util.UUID
 enum class InputStatus {
     COMPLETE,
     INVALID_REQUEST,
-    BUSY,
     NOT_WRITTEN,
     PARTIAL,
     TARGET_LOST,

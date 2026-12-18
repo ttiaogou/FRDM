@@ -15,7 +15,6 @@ import com.freedom.transactions.page.*
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
-import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.text.Normalizer
 import java.util.UUID
 
@@ -170,11 +169,12 @@ fun createConversationTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
     selected: ConversationEntry,
-    createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
+    createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null
-): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, createDetail, observation, observationOrigin)
+    observationOrigin: RoundOrigin? = null,
+    currentChange: () -> Long,
+    awaitChange: (Long, Long?) -> Boolean
+): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, createDetail, observation, observationOrigin, currentChange, awaitChange)
 
 internal class ConversationTransactionImpl(
     private val service: AccessibilityService,
@@ -182,7 +182,9 @@ internal class ConversationTransactionImpl(
     private val selected: ConversationEntry,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null
+    private val observationOrigin: RoundOrigin? = null,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 ) : ConversationTransaction {
     private val id = "conversation-" + UUID.randomUUID()
 
@@ -224,7 +226,6 @@ internal class ConversationTransactionImpl(
         val returned = when {
             page == null -> false
             selected.sourceMatches(page) -> true
-            sameChat(page) != null -> returnToList() == true
             else -> false
         }
         return ConversationResult(outcome, reason, returnedToParent = returned, finished = true)
@@ -236,18 +237,26 @@ internal class ConversationTransactionImpl(
     ): ConversationResult? {
         if (contactId != null) return null
         var bindingFailed = false
-        val result = ProfileTransaction(
+        val profile = ProfileTransaction(
             service, gestureTool, source, avatar, selected.expectedContactId,
-            selected.dynamicCountThreshold, createDetail, observation = observation,
+            createDetail, observation = observation,
             observationOrigin = observationOrigin,
+            currentChange = currentChange, awaitChange = awaitChange,
             onCapturedIdentity = { captured ->
                 contactId = captured
                 try { selected.onCapturedIdentity(captured) }
                 catch (_: RuntimeException) { bindingFailed = true }
             }
-        ).execute()
+        )
+        val entered = profile.enterProfile()
+        val identity = if (entered) profile.captureIdentity() else null
+        val dynamics = if (identity?.contactId != null) profile.browsePersonalDynamics(selected.dynamicCountThreshold) else null
+        val returned = entered && dynamics?.returnedToParent != false && profile.returnFromProfile()
         if (interrupted()) return cancel("INTERRUPTED")
-        if (!result.returnedToParent) report("PROFILE_RETURN_UNCONFIRMED", "FAULT")
+        if (!returned) {
+            report("PROFILE_RETURN_UNCONFIRMED", "FAULT")
+            return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_RETURN_UNCONFIRMED", finished = true)
+        }
         if (bindingFailed) {
             report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
@@ -283,6 +292,7 @@ internal class ConversationTransactionImpl(
             val page = readRoot(selected.sourceMatches) ?: return null to failure("SOURCE_NOT_CONFIRMED")
             val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
                 ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
+            val boundary = currentChange()
             val entry = ActionStep()
             val status = try {
                 gestureTool.tap(service, page, region, entry) { fresh ->
@@ -296,7 +306,7 @@ internal class ConversationTransactionImpl(
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            if (readRoot()?.let(::sameChat) == null) return null to failure("CHAT_ARRIVAL_UNCONFIRMED")
+            awaitPage(boundary) { sameChat(it) != null }
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
@@ -350,19 +360,37 @@ internal class ConversationTransactionImpl(
         }
     }
 
+    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean) {
+        var boundary = after
+        while (!interrupted()) {
+            val observed = currentChange()
+            if (readRoot(accept) != null) return
+            if (observed != boundary) {
+                boundary = observed
+                continue
+            }
+            if (!awaitChange(boundary, null)) break
+        }
+        throw InterruptedException()
+    }
+
     private fun returnToParent(): Boolean? {
         val page = readRoot() ?: return null
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
         }
+        val boundary = currentChange()
         val back = ActionStep()
         val status = try {
             gestureTool.tap(service, page, control, back) { fresh ->
                 PageTree.read(fresh)?.use(::chatBackControl)
             }
         } finally { gestureTool.retire(back) }
-        if (status == GestureStatus.COMPLETED) return true
+        if (status == GestureStatus.COMPLETED) {
+            awaitPage(boundary, selected.sourceMatches)
+            return true
+        }
         report("RETURN_NO_PROGRESS", "FAULT")
         return false
     }

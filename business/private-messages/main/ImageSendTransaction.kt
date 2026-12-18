@@ -8,6 +8,9 @@ import android.graphics.Rect
 import android.graphics.Bitmap
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.gesture.*
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.gesture.api.*
 import com.freedom.message.api.MessageParser
@@ -39,7 +42,9 @@ internal class ImageSendTransaction(
     private val releaseImage: (String) -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
     private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null
+    private val observationOrigin: RoundOrigin? = null,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 ) : PrivateFollowUpTransaction {
     private val id = UUID.randomUUID().toString()
     private var sendAttempt: ActionStep? = null
@@ -73,6 +78,20 @@ internal class ImageSendTransaction(
             kept = true
             return page.owned()
         } finally { if (!kept) page.recycle() }
+    }
+
+    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+        var boundary = after
+        while (active()) {
+            val observed = currentChange()
+            readRoot(accept)?.let { return it }
+            if (observed != boundary) {
+                boundary = observed
+                continue
+            }
+            if (!awaitChange(boundary, null)) break
+        }
+        throw InterruptedException()
     }
 
     private fun directory(page: AccessibilityNodeInfo) = albumWindow?.let {
@@ -184,6 +203,69 @@ internal class ImageSendTransaction(
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun dismissDirectory(page: AccessibilityNodeInfo): GestureStatus {
+        val popupId = page.windowId
+        val albumId = albumWindow ?: return GestureStatus.NOT_DISPATCHED
+        val coordinates = gestureTool.coordinates() ?: return GestureStatus.NOT_DISPATCHED
+        fun outsideRegion(): Rect? {
+            val windows = service.windows
+            try {
+                val popup = windows.singleOrNull { it.id == popupId && it.isActive &&
+                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
+                val album = windows.singleOrNull { it.id == albumId &&
+                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.layer < popup.layer } ?: return null
+                val popupRoot = popup.root ?: return null
+                try {
+                    if (!nativeActive(popupRoot) || !ImageAlbumPage.directoryPresent(popupRoot)) return null
+                } finally { popupRoot.recycle() }
+                val albumRoot = album.root ?: return null
+                try {
+                    if (albumRoot.packageName?.toString() != MOMO || albumRoot.windowId != albumId) return null
+                } finally { albumRoot.recycle() }
+                val popupBounds = Rect().also { popup.getBoundsInScreen(it) }
+                val albumBounds = Rect().also { album.getBoundsInScreen(it) }
+                val target = Rect(albumBounds.left, albumBounds.top, albumBounds.right, popupBounds.top)
+                if (target.isEmpty || !albumBounds.contains(target) || Rect.intersects(popupBounds, target)) return null
+                if (windows.any { other ->
+                    other.id != popupId && other.id != albumId && other.layer > album.layer &&
+                        Rect.intersects(Rect().also { other.getBoundsInScreen(it) }, target) &&
+                        !isGestureVisualization(other)
+                }) return null
+                return target
+            } finally { windows.forEach { it.recycle() } }
+        }
+        val target = outsideRegion() ?: return GestureStatus.NOT_DISPATCHED
+        val region = ScreenRect(target.left, target.top, target.right, target.bottom)
+        val request = GestureIntentRequest(UUID.randomUUID().toString(),
+            GestureIntent.Tap(region, region, 90L), GestureExecutionContext(coordinates),
+            "image-directory-dismiss")
+        return try {
+            gestureTool.submitAndAwait(request, GestureRequestGuard { actual, trajectory, segment, dispatch ->
+                val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
+                if (actual !== request || segment != 0 || !active() || area.isEmpty ||
+                    gestureTool.coordinates() != coordinates || outsideRegion() != target ||
+                    !target.contains(area)) false
+                else dispatch { }
+            }, GestureListener { }, 8_000L)
+        } finally {
+            gestureTool.cancel(request.id)
+            releaseRoots()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isGestureVisualization(window: AccessibilityWindowInfo): Boolean {
+        if (window.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
+            window.isActive || window.isFocused) return false
+        val root = window.root ?: return false
+        return try {
+            root.windowId == window.id && root.packageName?.toString() == service.packageName &&
+                root.contentDescription?.toString() == "FRDM physical gesture visualization" &&
+                !root.isClickable && !root.isLongClickable && !root.isFocusable && !root.isEditable
+        } finally { root.recycle() }
+    }
+
     /** Called directly from the conversation worker with its actual stop condition. */
     override fun executeWorker(): PrivateFollowUpResult {
         try {
@@ -193,17 +275,39 @@ internal class ImageSendTransaction(
                 baseline = ImageSendEvidence.baseline(chat)
                     ?: return finishUnavailable("IMAGE_BASELINE_UNAVAILABLE", PrivateFollowUpResult.Status.FAILED)
                 originalWindow = chat.windowId
+                val albumBoundary = currentChange()
                 if (click { if (original(it)) ImageAlbumPage.entry(it) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_OPEN_NO_PROGRESS")
-                val album = readRoot { ImageAlbumPage.selector(it) != null }
-                    ?: return finishUnavailable("ALBUM_UNCONFIRMED")
+                val album = awaitPage(albumBoundary) { ImageAlbumPage.selector(it) != null }
                 albumWindow = album.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.selector(it) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_DIRECTORY_NO_PROGRESS")
-                if (click(::directory) != GestureStatus.COMPLETED)
+                val freedomBoundary = currentChange()
+                val directoryPage = readRoot { it.windowId != albumWindow && ImageAlbumPage.directoryPresent(it) }
+                    ?: return finishUnavailable("IMAGE_DIRECTORY_UNCONFIRMED")
+                val freedomTarget = directory(directoryPage)
+                if (freedomTarget == null) {
+                    val closeBoundary = currentChange()
+                    if (dismissDirectory(directoryPage) != GestureStatus.COMPLETED)
+                        return finishUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED")
+                    awaitPage(closeBoundary) { it.windowId == albumWindow && ImageAlbumPage.selector(it) != null }
+                    val cancelBoundary = currentChange()
+                    if (click { if (it.windowId == albumWindow) ImageAlbumPage.cancel(it) else null } != GestureStatus.COMPLETED)
+                        return finishUnavailable("IMAGE_ALBUM_CANCEL_FAILED")
+                    val returned = awaitPage(cancelBoundary, ::original)
+                    return handBack(returned, PrivateFollowUpResult(
+                        PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"))
+                }
+                val freedomAction = ActionStep()
+                val freedomStatus = try {
+                    gestureTool.tap(service, directoryPage, freedomTarget, freedomAction, ::directory)
+                } finally {
+                    gestureTool.retire(freedomAction)
+                    releaseRoots()
+                }
+                if (freedomStatus != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_FREEDOM_NO_PROGRESS")
-                val freedom = readRoot(ImageAlbumPage::freedom)
-                    ?: return finishUnavailable("FREEDOM_UNCONFIRMED")
+                val freedom = awaitPage(freedomBoundary, ImageAlbumPage::freedom)
                 albumWindow = freedom.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.select(it, false) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_SELECT_NO_PROGRESS")
@@ -217,7 +321,9 @@ internal class ImageSendTransaction(
                 if (!reserveImage(saved)) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
                 val action = ActionStep()
                 sendAttempt = action
-                if (gestureTool.tap(service, page, target, action, locate) == GestureStatus.NOT_DISPATCHED) {
+                val sendBoundary = currentChange()
+                val sendStatus = gestureTool.tap(service, page, target, action, locate)
+                if (sendStatus == GestureStatus.NOT_DISPATCHED) {
                     if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
                     return finishUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
                 }
@@ -227,6 +333,7 @@ internal class ImageSendTransaction(
                     return finishUnavailable("SEND_DISPATCH_UNCONFIRMED")
                 }
                 releaseRoots()
+                if (sendStatus == GestureStatus.COMPLETED) awaitPage(sendBoundary, ::original)
             }
             while (active()) {
                 val attempt = sendAttempt
@@ -270,13 +377,15 @@ internal class ImageSendTransaction(
                 if (proof(retryPage)?.status == ImageSendEvidence.Status.SUCCESS) break
                 val target = locate(retryPage) ?: return handBackUnknown(retryPage,
                     if (ImageSendEvidence.offline(retryPage)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
+                val dialogBoundary = currentChange()
                 if (click(locate) != GestureStatus.COMPLETED)
                     return finishUnavailable("RETRY_NOT_COMPLETED")
-                val dialog = readRoot { ImageSendEvidence.retryConfirm(it) != null }
-                    ?: return finishUnavailable("RETRY_DIALOG_UNCONFIRMED")
+                val dialog = awaitPage(dialogBoundary) { ImageSendEvidence.retryConfirm(it) != null }
                 val retryWindow = dialog.windowId
+                val retryBoundary = currentChange()
                 if (click { if (it.windowId == retryWindow) ImageSendEvidence.retryConfirm(it) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("RETRY_CONFIRM_NOT_COMPLETED")
+                awaitPage(retryBoundary, ::original)
             }
             if (!active())
                 return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
@@ -317,6 +426,16 @@ internal object ImageAlbumPage {
             .firstOrNull { it.isClickable } ?: return@use null
         val entry = if (control == title.node) title else Entry(control, title.parents.takeWhile { it != control })
         control.bounds.takeIf { tree.usable(entry) && it.contains(title.node.bounds) }
+    }
+
+    fun directoryPresent(page: AccessibilityNodeInfo): Boolean = PageTree.read(page)?.use {
+        unique(it, "recycler_view", "RecyclerView") != null &&
+            it.find("diretory_name")?.any { entry -> entry.kind == "TextView" && it.usable(entry) } == true
+    } == true
+
+    fun cancel(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use {
+        unique(it, "tv_navigation", "TextView")
+            ?.takeIf { entry -> entry.node.isClickable && entry.label() == "取消" }?.node?.bounds
     }
 
     fun directory(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->

@@ -56,6 +56,30 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
+    private val nativeChange = Object()
+    private var changeMarker = 0L
+    private var connected = false
+
+    private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
+
+    /** A notification is not a page or action result. No nodes are held by this monitor. */
+    private fun awaitChange(after: Long, timeoutMs: Long? = null): Boolean {
+        require(timeoutMs == null || timeoutMs >= 0)
+        val start = android.os.SystemClock.elapsedRealtime()
+        synchronized(nativeChange) {
+            while (connected && changeMarker == after) {
+                if (timeoutMs == null) {
+                    nativeChange.wait()
+                } else {
+                    val remaining = timeoutMs - (android.os.SystemClock.elapsedRealtime() - start)
+                    if (remaining <= 0) return false
+                    nativeChange.wait(remaining)
+                }
+            }
+            return connected && changeMarker != after
+        }
+    }
+
     private var businessThread: ExecutorService? = null
     private var gesture: GestureApi? = null
     private var observation: Observation? = null
@@ -100,39 +124,61 @@ class FreedomAccessibilityService : AccessibilityService() {
                 val origin = RoundOrigin("private-messages", round, null)
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive, origin)
-                    }, observation = archive, observationOrigin = origin)
+                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive, origin, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    }, observation = archive, observationOrigin = origin, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { round, target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target, archive,
                     "direct/private-messages/$round")
-            }, observation = archive, followUps = data)
+            }, observation = archive, followUps = data, currentChange = ::currentChange, awaitChange = ::awaitChange)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createConversation = { round, entry ->
                 val origin = RoundOrigin("received-greetings", round, null)
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive, origin)
-                    }, observation = archive, observationOrigin = origin)
+                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive, origin, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    }, observation = archive, observationOrigin = origin, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { round, target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target, archive,
                     "direct/received-greetings/$round")
-            }, observation = archive)
+            }, observation = archive, currentChange = ::currentChange, awaitChange = ::awaitChange)
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
-            createProfile = { round, source, threshold, locate ->
+            createProfile = { round, source, locate ->
                 val origin = RoundOrigin("nearby-browse", round, null)
                 createProfileVisitTransaction(this, gestures, source, locate,
                     createDetail = { parent, regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions, archive, origin)
-                    }, dynamicCountThreshold = threshold, observation = archive, observationOrigin = origin)
-            }, observation = archive)
+                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions, archive, origin, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    }, observation = archive, observationOrigin = origin, currentChange = ::currentChange, awaitChange = ::awaitChange)
+            }, observation = archive, currentChange = ::currentChange, awaitChange = ::awaitChange)
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures, observation = archive,
+            currentChange = ::currentChange, awaitChange = { after, timeout -> awaitChange(after, timeout) },
             createDetail = { round, source, locate ->
                 createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive,
-                    RoundOrigin("dynamic-browsing", round, null))
+                    RoundOrigin("dynamic-browsing", round, null), currentChange = ::currentChange, awaitChange = ::awaitChange)
             })
-        businessThread = Executors.newSingleThreadExecutor()
+        val initial = synchronized(nativeChange) {
+            connected = true
+            changeMarker
+        }
+        businessThread = Executors.newSingleThreadExecutor().also { worker ->
+            worker.execute {
+                var boundary = initial
+                try {
+                    while (awaitChange(boundary)) {
+                        boundary = currentChange()
+                        privateMessages?.execute()
+                        receivedGreetings?.execute()
+                        nearbyBrowse?.execute()
+                        dynamicBrowsing?.execute()
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (failure: RuntimeException) {
+                    Log.e(TAG, "business worker stopped", failure)
+                }
+            }
+        }
         Log.i(TAG, "connected target=$targetPackage events=$EVENTS")
     }
 
@@ -148,11 +194,11 @@ class FreedomAccessibilityService : AccessibilityService() {
         try {
             if (root.packageName?.toString() != targetPackage) return
             Log.d(TAG, "event type=${event.eventType}")
-            businessThread?.execute {
-                privateMessages?.execute()
-                receivedGreetings?.execute()
-                nearbyBrowse?.execute()
-                dynamicBrowsing?.execute()
+            synchronized(nativeChange) {
+                if (connected) {
+                    changeMarker++
+                    nativeChange.notifyAll()
+                }
             }
         } finally {
             @Suppress("DEPRECATION")
@@ -166,6 +212,10 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private fun disconnect() {
+        synchronized(nativeChange) {
+            connected = false
+            nativeChange.notifyAll()
+        }
         if (nativeService === this) {
             nativeService = null
             observation?.bindNativeService(null)

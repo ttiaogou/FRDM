@@ -355,7 +355,6 @@ internal class MessageTransactionImpl(
     private val data: ConversationReplies,
     private val ocr: OcrRecognition,
     private val target: MessageTarget,
-    private val samplingPause: (Long) -> Unit = { Thread.sleep(it) },
     private val observation: Observation? = null,
     diagnosticRoundScope: String? = null
 ) : MessageTransaction {
@@ -366,8 +365,6 @@ internal class MessageTransactionImpl(
 
 
 
-    // Keep the computed outcome while the caller supplies valid parent-page evidence; never send again.
-    @Volatile private var completed: MessageResult? = null
 
     private class Frame(
         val page: AccessibilityNodeInfo,
@@ -489,9 +486,6 @@ internal class MessageTransactionImpl(
         }
     }
 
-    private fun pause() {
-        samplingPause(Random.nextLong(500, 701))
-    }
 
     /** The admitted, stored message context no longer needs a live page for generation.
      * The business selects the conversation and editor before input and send. */
@@ -575,10 +569,10 @@ internal class MessageTransactionImpl(
         } else null
         // Each actual input/send/receipt boundary consumes fresh native evidence.
         // Reuse only detached recognition/alignment results, never stale node references.
-        var recognitionSource = previous?.observation
-        var admitted = previous?.latest.takeIf { receiptSample == null }
-        repeat(3) { attempt ->
-            val number = attempt + 1
+        val recognitionSource = previous?.observation
+        val admitted = previous?.latest.takeIf { receiptSample == null }
+        run {
+            val number = 1
             if (!active()) {
                 fact?.invoke("FRAME_AUTH_NOT_CURRENT", number, null, null)
                 return null
@@ -595,11 +589,6 @@ internal class MessageTransactionImpl(
                 val observed = observeMessages(current, recognitionSource,
                     fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row) } },
                     receiptSample != null, receiptBoundary) ?: return@attemptResult "FRAME_STALE_AFTER_PARSE"
-                if (observed.ocrStatus !in setOf(OcrBatchStatus.STALE, OcrBatchStatus.FAILED) &&
-                    observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
-                ) {
-                    recognitionSource = observed
-                }
                 if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
                 var bindRejection = "FRAME_BIND_REJECTED"
                 val raw = bindObservation(
@@ -617,10 +606,6 @@ internal class MessageTransactionImpl(
                     replyRequested = replyRequested, admitted = admitted,
                     replyTaskId = taskId.takeIf { replyRequested })
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
-                // A saved result remains data even when its page is subsequently
-                // invalidated. Do not reuse reply selection or receipt evidence
-                // as an independent confirmation of another sample.
-                if (!replyRequested && receiptSample == null) admitted = evidence
                 fact?.invoke(when {
                     evidence.reused -> "FRAME_MESSAGES_REUSED"
                     evidence.rows.any { it.stableMessageId == null } || evidence.rows.isEmpty() -> "FRAME_CURRENT_ONLY"
@@ -632,7 +617,6 @@ internal class MessageTransactionImpl(
             }
             fact?.invoke(rejection, number, page, null)
             releaseRoot()
-            if (attempt < 2) pause()
         }
         return null
     }
@@ -648,10 +632,6 @@ internal class MessageTransactionImpl(
     }
 
     private fun executeWorker(request: MessageRequest): MessageResult {
-        completed?.let { saved ->
-            return try { confirmReturn(saved).also { completed = it } }
-            finally { releaseRoot() }
-        }
         if (!active()) {
             runCatching {
                 publishFact {
@@ -659,7 +639,7 @@ internal class MessageTransactionImpl(
                          messageHash(id), diagnosticScope)
                 }
             }
-            return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD").also { completed = it }
+            return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD")
         }
         var claim: String? = null
         var taskId = request.taskId
@@ -1097,8 +1077,7 @@ internal class MessageTransactionImpl(
                          messageHash(id), diagnosticScope)
                 }
             }
-            completed = result
-            return confirmReturn(result).also { completed = it }
+            return confirmReturn(result)
         } finally {
             releaseRoot()
         }
@@ -1111,13 +1090,11 @@ internal class MessageTransactionImpl(
     ): Pair<Frame, SendReceipt>? {
         val baseline = ticket.baseline ?: return null
         val oldIds = baseline.rows.mapTo(HashSet()) { it.messageId }
-        var prior: MessageEvidence? = null
-        var recognition = previous
-        repeat(3) { attempt ->
+        run {
             if (!active()) return null
             // The fixed pre-dispatch boundary, never the preceding receipt
             // sample, delimits old rows eligible for exact-pixel reuse.
-            val fresh = frame(ticket.taskId, phase, previous = recognition, receiptSample = attempt + 1,
+            val fresh = frame(ticket.taskId, phase, previous = previous, receiptSample = 1,
                 receiptBoundary = previous?.observation)
             val possible = fresh?.rows?.filter { it.direction == Direction.OUTGOING && it.stableMessageId !in oldIds }
                 ?.singleOrNull()
@@ -1131,18 +1108,12 @@ internal class MessageTransactionImpl(
             val candidate = if (fresh != null && possible != null && emptyEditor &&
                 fresh.independentlyObserved(possible)
             ) newOutgoing(baseline, fresh.rows, ticket.textHash, wrapped) else null
-            if (candidate != null && fresh != null &&
-                prior?.stableMessageId == candidate.stableMessageId &&
-                prior?.contentRevision == candidate.contentRevision
-            ) {
+            if (candidate != null && fresh != null) {
                 val text = candidate.rawText?.takeIf { messageHash(it) == ticket.textHash }
                     ?: checkNotNull(wrapped[candidate.rowIndex])
                 return fresh to SendReceipt(ticket.dispatchId, checkNotNull(candidate.stableMessageId),
                     candidate.contentRevision, text)
             }
-            prior = candidate
-            recognition = fresh ?: recognition
-            if (attempt < 2) pause()
         }
         return null
     }

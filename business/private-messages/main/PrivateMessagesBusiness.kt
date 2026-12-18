@@ -48,7 +48,9 @@ class PrivateMessagesBusiness(
     private val createConversation: (String, ConversationEntry) -> ConversationTransaction,
     private val createMessage: (String, MessageTarget) -> MessageTransaction,
     private val observation: Observation?,
-    private val followUps: PrivateReplyFollowUps
+    private val followUps: PrivateReplyFollowUps,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 ) {
     private val configuration = PrivateReplyConfiguration(service)
 
@@ -207,8 +209,8 @@ class PrivateMessagesBusiness(
                 val origin = RoundOrigin(id, checkNotNull(roundIdentity), null)
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
-                    target::parentMatches, observation, origin)
-                else InterceptionTransaction(service, gesture, target::parentMatches, observation, origin)
+                    target::parentMatches, observation, origin, currentChange, awaitChange)
+                else InterceptionTransaction(service, gesture, target::parentMatches, observation, origin, currentChange, awaitChange)
                 next
             }
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
