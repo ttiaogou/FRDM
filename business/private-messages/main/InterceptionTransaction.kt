@@ -119,15 +119,8 @@ internal class InterceptionTransaction(
         val result = PrivateFollowUpResult(
             if (step.status == GestureStatus.COMPLETED) PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN,
             parentMatches(page), "INTERCEPTION_" + phase + "_NO_PROGRESS")
-        if (result.returnedToParent || InterceptionPage.back(page) == null) return handBack(page, result)
-        nextAction()
-        val parent = returnToComponent(step,
-            { page ->
-                val from = InterceptionPage.settings(page) != null
-                val to = parentMatches(page)
-                if (from == to) null else to
-            }, control = InterceptionPage::back).owned()
-        return handBack(parent, result.copy(returnedToParent = parent != null))
+        return if (result.returnedToParent) handBack(page, result)
+        else finishUnavailable(result.reason, result.status)
     }
 
     private fun handBack(page: AccessibilityNodeInfo?,
@@ -156,17 +149,42 @@ internal class InterceptionTransaction(
         } }
     }
 
-    /** The existing bounded read/return failed. No new action follows this terminal decision. */
+    /** Return from the actual interception page after a failed business action. */
     private fun finishUnavailable(reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        val page = readRoot(accept = parentMatches).owned()
+        var page = readRoot()
         // A completed physical return with no confirmed parent is a concrete local
         // failure, not merely an unavailable sample. Preserve the terminal fault
         // record while leaving transient reads as UNKNOWN.
         val terminalStatus = if (status == PrivateFollowUpResult.Status.UNKNOWN &&
             step.status == GestureStatus.COMPLETED && reason.contains("UNCONFIRMED"))
             PrivateFollowUpResult.Status.FAILED else status
-        return handBack(page, PrivateFollowUpResult(terminalStatus, page != null, reason))
+        if (page != null && !parentMatches(page) &&
+            (!step.submitted || step.status != null) &&
+            reason != "INTERCEPTION_RETURN_UNCONFIRMED" &&
+            reason != "INTERCEPTION_DISMISS_UNCONFIRMED") {
+            if (InterceptionPage.checked(page) != null) {
+                nextAction()
+                page = returnToComponent(step, { fresh ->
+                    when {
+                        parentMatches(fresh) || InterceptionPage.settings(fresh) != null -> true
+                        InterceptionPage.checked(fresh) != null -> false
+                        else -> null
+                    }
+                }, control = InterceptionPage::dismissFailure)
+            }
+            if (page != null && !parentMatches(page) && InterceptionPage.back(page) != null) {
+                nextAction()
+                page = returnToComponent(step, { fresh ->
+                    when {
+                        parentMatches(fresh) -> true
+                        InterceptionPage.settings(fresh) != null -> false
+                        else -> null
+                    }
+                }, control = InterceptionPage::back)
+            }
+        }
+        return handBack(page, PrivateFollowUpResult(terminalStatus, page?.let(parentMatches) == true, reason))
     }
 
     override fun executeWorker(): PrivateFollowUpResult {
@@ -276,8 +294,13 @@ internal object InterceptionPage {
         switch(it)?.takeIf { e -> !e.node.isChecked }?.node?.bounds
     }
 
-    fun dismiss(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
-        if (switch(tree)?.node?.isChecked != true) return@use null
+    fun dismiss(page: AccessibilityNodeInfo): Rect? = dismissControl(page, true)
+
+    fun dismissFailure(page: AccessibilityNodeInfo): Rect? = dismissControl(page, false)
+
+    private fun dismissControl(page: AccessibilityNodeInfo, requireChecked: Boolean): Rect? = PageTree.read(page)?.use { tree ->
+        val control = switch(tree) ?: return@use null
+        if (requireChecked && !control.node.isChecked) return@use null
         val title = unique(tree, "tv_title", "TextView") ?: return@use null
         val root = page.bounds
         Rect(root.left, root.top, root.right, title.node.bounds.top)
