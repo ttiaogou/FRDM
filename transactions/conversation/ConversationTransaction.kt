@@ -247,14 +247,12 @@ internal class ConversationTransactionImpl(
         val entered = profile.enterProfile()
         val identity = if (entered) profile.captureIdentity() else null
         val dynamics = if (identity?.contactId != null) profile.browsePersonalDynamics(selected.dynamicCountThreshold) else null
-        val boundary = currentChange()
         val returned = entered && dynamics?.returnedToParent != false && profile.returnFromProfile()
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
             report("PROFILE_RETURN_UNCONFIRMED", "FAULT")
             return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_RETURN_UNCONFIRMED", finished = true)
         }
-        awaitPage(boundary, source)
         if (bindingFailed) {
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
         }
