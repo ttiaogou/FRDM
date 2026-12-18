@@ -64,7 +64,6 @@ internal data class ObservationStats(
     val recentEvents: Int,
     val recentBytes: Int,
     val historyEvictions: Long = 0,
-    val normalCycleRetired: Long = 0,
     val attachmentFailures: Long = 0,
     val sceneProcessingDrops: Long = 0,
     val normalLogRetired: Long = 0,

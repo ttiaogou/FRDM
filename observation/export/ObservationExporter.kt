@@ -461,7 +461,7 @@ internal class ObservationExporter(
                 "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
-                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops",
+                    "storageDrops", "historyEvictions", "legacyReserved", "attachmentFailures", "sceneProcessingDrops",
                     "normalLogRetired", "normalHistoryRetired"
                 ),
                 "lossCheckpointSemantics" to mapOf(

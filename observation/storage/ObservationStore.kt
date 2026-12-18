@@ -192,7 +192,7 @@ internal class ObservationStore(private val rootPath: File) {
     private val attachmentFailures = AtomicLong()
     private var lastLossCheckpoint: String? = null
 
-    fun retentionLosses(): Triple<Long, Long, Long> = Triple(historyEvictions.get(), 0L, attachmentFailures.get())
+    fun retentionLosses(): Pair<Long, Long> = historyEvictions.get() to attachmentFailures.get()
 
     fun normalHistoryRetiredCount(): Long = normalHistoryRetired.get()
 
@@ -376,7 +376,7 @@ internal class ObservationStore(private val rootPath: File) {
             if (newPart && partCount >= MAX_PARTS) return rejected()
             FileOutputStream(segment.file, true).use { output ->
                 output.write(bytes)
-                // Per-record sync for important/cycle completion, otherwise each segment every 32 records.
+                // Per-record sync for important records, otherwise each segment every 32 records.
                 if (!ordinaryEvent || !normal ||
                     event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
             }
@@ -475,7 +475,7 @@ internal class ObservationStore(private val rootPath: File) {
         val directory = current ?: return
         val payload = listOf(
             stats.queueDrops, stats.invalidInputs, stats.internalFailures, stats.persistenceFailures,
-            stats.storageDrops, stats.historyEvictions, stats.normalCycleRetired, stats.attachmentFailures,
+            stats.storageDrops, stats.historyEvictions, 0L, stats.attachmentFailures,
             stats.sceneProcessingDrops, stats.normalLogRetired, stats.normalHistoryRetired
         ).joinToString(",") + "\n"
         if (lastLossCheckpoint == payload) return

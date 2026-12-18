@@ -261,12 +261,12 @@ internal class ObservationPipeline(
 
     fun stats() =
         lock.withLock {
-            val (evictions, retired, attachmentFailures) = store.retentionLosses()
+            val (evictions, attachmentFailures) = store.retentionLosses()
             val normalHistoryRetired = store.normalHistoryRetiredCount()
             val state = admission.get()
             ObservationStats(
                 state.accepted, processed, state.queue.size, state.queueHighWater, state.queueDrops, invalidInputs.get(), internalFailures.get(),
-                persistenceFailures, storageDrops, recent.size, recentBytes, evictions, retired, attachmentFailures,
+                persistenceFailures, storageDrops, recent.size, recentBytes, evictions, attachmentFailures,
                 sceneProcessingDrops.get(), normalLogRetired, normalHistoryRetired, sessionId,
                 queuedAttachmentBytes = state.payloadBytes, eventQueueCapacity = eventCapacity + 1
             )
