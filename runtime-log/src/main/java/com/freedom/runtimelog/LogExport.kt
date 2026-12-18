@@ -4,6 +4,8 @@ import android.content.ContentResolver
 import android.net.Uri
 import java.io.File
 import java.io.IOException
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import org.json.JSONObject
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -35,8 +37,9 @@ internal object LogExport {
             }.toList()
             val output = resolver.openOutputStream(destination, "wt")
                 ?: throw IOException("Cannot open export destination")
+            val writtenDigest = MessageDigest.getInstance("SHA-256")
             output.use { stream ->
-                ZipOutputStream(stream).use { zip ->
+                ZipOutputStream(DigestOutputStream(stream, writtenDigest)).use { zip ->
                     if (exported.isNotEmpty()) {
                         zip.putNextEntry(ZipEntry("runtime.jsonl"))
                         for (line in exported) zip.write((line + "\n").toByteArray(Charsets.UTF_8))
@@ -48,6 +51,20 @@ internal object LogExport {
                         zip.closeEntry()
                     }
                 }
+            }
+            val savedDigest = MessageDigest.getInstance("SHA-256")
+            val saved = resolver.openInputStream(destination)
+                ?: throw IOException("Cannot read saved export")
+            saved.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) savedDigest.update(buffer, 0, count)
+                }
+            }
+            if (!MessageDigest.isEqual(writtenDigest.digest(), savedDigest.digest())) {
+                throw IOException("Saved export differs from written archive")
             }
         } catch (failure: Exception) {
             return ExportResult(false, false, failure.toString())
