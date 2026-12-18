@@ -73,7 +73,6 @@ class DynamicBrowsingBusiness(
             var region = if (preferSwipe) home.scrollRegion() else null
             if (region == null) {
                 val feed = home.read() ?: return ListStep.Waiting
-                if (feed.loading) return ListStep.Waiting
                 if (feed.cards.isNotEmpty()) {
                     val card = feed.cards.random(random)
                     RuntimeLog.normal("动态首页", "详情目标", "卡片已选中")
