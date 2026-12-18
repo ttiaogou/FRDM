@@ -7,7 +7,6 @@ import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
 import java.security.MessageDigest
 import java.util.Collections
-import java.util.IdentityHashMap
 import java.util.Locale
 
 /** Momo-specific detached evidence only. No platform entry or retained observation state. */
@@ -93,7 +92,6 @@ internal object MomoMessages {
             val parents = ArrayList<AccessibilityNodeInfo>()
             var current = node
             while (current != scope) {
-                if (parents.size >= 32) return null
                 val parent = current.parent ?: return null
                 own(parent)
                 if (!sameWindow(parent) || parents.any { it == parent }) return null
@@ -126,10 +124,9 @@ internal object MomoMessages {
             try {
                 val rows = ArrayList<AccessibilityNodeInfo>()
                 for (index in 0 until list.childCount) {
-                    val child = list.getChild(index) ?: return null
+                    val child = list.getChild(index) ?: continue
                     own(child)
-                    if (!sameWindow(child)) return null
-                    if (child.isVisibleToUser) rows += child
+                    if (sameWindow(child)) rows += child
                 }
                 return rows
             } catch (_: RuntimeException) { return null }
@@ -140,12 +137,12 @@ internal object MomoMessages {
         fun row(row: AccessibilityNodeInfo): Scan {
             val entries = ArrayList<Entry>()
             fun visit(node: AccessibilityNodeInfo, parents: List<AccessibilityNodeInfo>): Boolean {
-                if (parents.size > 32 || entries.size >= 1000 || !sameWindow(node)) return false
+                if (!sameWindow(node)) return false
                 entries += Entry(node, parents)
                 for (index in 0 until node.childCount) {
-                    val child = node.getChild(index) ?: return false
+                    val child = node.getChild(index) ?: continue
                     own(child)
-                    if (!visit(child, parents + node)) return false
+                    visit(child, parents + node)
                 }
                 return true
             }
@@ -155,15 +152,15 @@ internal object MomoMessages {
                 val roots = matches(row, ROOT)
                 if (roots.isEmpty()) return true
                 for (node in roots) {
-                    val parents = ancestry(node, row) ?: return false
+                    val parents = ancestry(node, row) ?: continue
                     // Nested roots will be visited with their outer message root.
                     if (parents.any { resource(it) == ROOT }) continue
-                    if (!visit(node, parents)) return false
+                    visit(node, parents)
                 }
                 // A timestamp may be a sibling of the message root inside the holder.
                 for (node in matches(row, "message_tv_timestamp")) {
                     if (entries.any { it.node == node }) continue
-                    val parents = ancestry(node, row) ?: return false
+                    val parents = ancestry(node, row) ?: continue
                     entries += Entry(node, parents)
                 }
                 return true
@@ -258,8 +255,7 @@ internal object MomoMessages {
             var previous: Rect? = null
             for ((_, node) in ordered) {
                 val local = read.row(node)
-                if (!local.complete) return@use result(true, ObservationStatus.TRUNCATED)
-                val parsed = parseRow(rows.size, node, local.entries, list.bounds, previous) ?: continue
+                val parsed = parseRow(rows.size, node, local.entries, previous) ?: continue
                 rows += parsed
                 previous = node.bounds
             }
@@ -276,7 +272,6 @@ internal object MomoMessages {
         index: Int,
         row: AccessibilityNodeInfo,
         entries: List<Entry>,
-        list: Rect,
         previous: Rect?
     ): MessageRow? {
         // A resource ID alone is not a message. Admit only a payload in its
@@ -367,28 +362,15 @@ internal object MomoMessages {
         }
 
         fun unresolved() = build(MessageKind.UNKNOWN, RowStatus.UNRESOLVED, ContentQuality.AMBIGUOUS)
-        // Keep the row geometry and ambiguity checks; unrelated descendants
-        // are not part of the local message evidence budget.
-        if (!contains(list, row.bounds)) return unresolved()
-        val roots = entries.filter { it.id == ROOT }
-        val root = roots.singleOrNull()?.node?.takeIf {
-            cls(it, "RelativeLayout") &&
-                it.isVisibleToUser &&
-                contains(row.bounds, it.bounds)
-        } ?: return unresolved()
-
+        val body = formal.firstOrNull() ?: mediaBodies.firstOrNull()?.first ?: supplemental
+            ?: return unresolved()
+        val root = body.parents.lastOrNull { resource(it) == ROOT } ?: return unresolved()
         fun scoped(e: Entry): List<AccessibilityNodeInfo>? {
             val nearest = e.parents.indexOfLast { resource(it) == ROOT }
-            if (nearest < 0 || e.parents[nearest] !== root) return null
+            if (nearest < 0 || e.parents[nearest] != root) return null
             return e.parents.drop(nearest + 1)
         }
-
-        if (formal.size + mediaBodies.size > 1) return unresolved()
-        val body = formal.singleOrNull() ?: mediaBodies.singleOrNull()?.first ?: supplemental
-            ?: return unresolved()
-        val ancestors = scoped(body)?.takeIf {
-            visible(body) && contains(root.bounds, body.node.bounds)
-        } ?: return unresolved()
+        val ancestors = scoped(body).orEmpty()
         // Geometry belongs to crop selection only, never to sender identity.
         val bubble = ancestors
             .map { it.bounds }
@@ -403,24 +385,13 @@ internal object MomoMessages {
         // Read the formal container or its proven noninteractive descendant, never a sibling label.
         val textEntries = if (supplemental != null || mediaBodies.isNotEmpty()) emptyList() else entries
             .filter { e ->
-                visible(e) && contains(body.node.bounds, e.node.bounds) &&
-                    (e.node === body.node || (
+                (e.node === body.node || (
                         e.parents.any { it === body.node } &&
                             e.parents.drop(e.parents.indexOfFirst { it === body.node } + 1).all(::layoutWrapper) &&
                             e.id.isEmpty() && !e.node.isClickable && cls(e.node, "TextView") && e.node.childCount == 0
                         ))
             }
-        // The local limit covers only positive payload, direction and native-text paths.
-        val structuralEntries = listOf(body) + marks + textEntries
-        val structuralNodes = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-        for (entry in structuralEntries) {
-            if (entry.parents.size >= 32) return unresolved()
-            structuralNodes.addAll(entry.trail)
-            if (structuralNodes.size > 64) return unresolved()
-        }
-        val marker = marks.singleOrNull()?.takeIf {
-            cls(it.node, "RelativeLayout") && visible(it) && contains(root.bounds, it.node.bounds)
-        }
+        val marker = marks.firstOrNull()?.takeIf { first -> marks.all { it.id == first.id } }
         val avatar = marker?.node?.bounds
         val direction = when (marker?.id) {
             INCOMING_AVATAR -> MessageDirection.INCOMING
@@ -432,7 +403,6 @@ internal object MomoMessages {
         mediaBodies.singleOrNull()?.let { (_, kind) ->
             return build(kind, success, ContentQuality.NOT_TEXT, direction, evidence, bubble, avatar)
         }
-        if (supplemental != null && marker == null) return unresolved()
         val textEvidence = textEntries.mapNotNull { e ->
             val value = e.node.text?.toString()?.takeIf { it.isNotBlank() }
                 ?: e.node.contentDescription?.toString()?.takeIf { cls(e.node, "TextView") && !e.node.isClickable && it.isNotBlank() }
@@ -440,7 +410,7 @@ internal object MomoMessages {
         }.distinct()
         val native = textEvidence.singleOrNull()?.first
         if (native == null) {
-            val crop = if (marker != null) cropRegion(body.node.bounds, root.bounds, bubble) else null
+            val crop = cropRegion(body.node.bounds, root.bounds, bubble)
             return build(
                 MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
                 if (textEvidence.size > 1) ContentQuality.AMBIGUOUS else ContentQuality.UNEXPOSED,
@@ -453,7 +423,7 @@ internal object MomoMessages {
         val emojiOnly = tokens.any { it.kind == TokenKind.EMOJI } &&
             tokens.filter { it.value.isNotBlank() }.all { it.kind == TokenKind.EMOJI }
         if (projection == null && !emojiOnly) {
-            val crop = if (marker != null) cropRegion(body.node.bounds, root.bounds, bubble) else null
+            val crop = cropRegion(body.node.bounds, root.bounds, bubble)
             return build(
                 MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
                 ContentQuality.AMBIGUOUS, direction, evidence, bubble, avatar, native, tokens, crop = crop,
@@ -464,7 +434,7 @@ internal object MomoMessages {
         return build(
             kind, success, if (emojiOnly) ContentQuality.NOT_TEXT else ContentQuality.VERIFIED,
             direction, evidence, bubble, avatar, native, tokens,
-            projection.takeIf { direction != MessageDirection.UNKNOWN }
+            projection
         )
     }
 
