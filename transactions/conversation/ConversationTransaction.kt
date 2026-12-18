@@ -237,7 +237,6 @@ internal class ConversationTransactionImpl(
             service, gestureTool, source, avatar, selected.expectedContactId,
             createDetail,
 
-            currentChange = currentChange, awaitChange = awaitChange,
             onCapturedIdentity = { captured ->
                 contactId = captured
                 try { selected.onCapturedIdentity(captured); RuntimeLog.normal("会话", "身份绑定", "contactId=$captured") }
