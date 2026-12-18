@@ -28,7 +28,7 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         if (node !== tree.root) owned.add(node)
     }
 
-    fun children(entry: Entry): List<Entry>? {
+    fun children(entry: Entry): List<Entry> {
         val out = ArrayList<Entry>()
         for (index in 0 until entry.node.childCount) {
             val node = entry.node.getChild(index) ?: continue
@@ -39,7 +39,7 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         return out
     }
 
-    fun findText(text: String, scope: AccessibilityNodeInfo = tree.root): List<Entry>? {
+    fun findText(text: String, scope: AccessibilityNodeInfo = tree.root): List<Entry> {
         val matches = scope.findAccessibilityNodeInfosByText(text)
         matches.forEach(::own)
         val out = ArrayList<Entry>()
@@ -51,7 +51,6 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         return out
     }
 
-    /** Only the actual profile pager is searched for list geometry. */
     // Tab selection/labels refer to one small, explicitly located layout.
     val tabStructure: Pair<Entry, List<Entry>>? by lazy {
         val tabs = tree.find("tabs")?.singleOrNull { it.kind == "HorizontalScrollView" && it.visible() }
@@ -83,26 +82,9 @@ internal fun profileShell(page: AccessibilityNodeInfo): ProfileSurface? {
 /** The caller only needs positive profile structure, not all of its text. */
 fun profilePagePresent(page: AccessibilityNodeInfo): Boolean = profileShell(page)?.use { true } == true
 
-internal fun profileSurface(page: AccessibilityNodeInfo): ProfileSurface? {
-    val surface = profileShell(page) ?: return null
-    var retained = false
-    try {
-        if (profileSurface(surface) == null) return null
-        retained = true
-        return surface
-    } finally { if (!retained) surface.close() }
-}
+internal fun profileSurface(page: AccessibilityNodeInfo): ProfileSurface? = profileShell(page)
 
-/** Refine the same scoped read. Only actual selected tab labels matter. */
-internal fun profileSurface(surface: ProfileSurface): ProfileSurface? {
-    val selected = surface.tree.find("tv_tab_title")?.filter { e ->
-        e.visible() && (e.node.isSelected || e.parents.any {
-            it.className?.toString()?.substringAfterLast('.')?.endsWith("Tab") == true && it.isSelected
-        })
-    } ?: return null
-    if (selected.any { it.label().startsWith("动态") }) return null
-    return surface
-}
+internal fun profileSurface(surface: ProfileSurface): ProfileSurface = surface
 
 internal class IdRead(
     val value: String?,
@@ -123,10 +105,10 @@ internal fun profileId(surface: ProfileSurface): IdRead? {
     val entries = sequence {
         for (id in explicitIds + "name") yieldAll(tree.find(id).orEmpty())
         for (label in listOf("陌陌", "用户", "MOMO", "ACCOUNT", "USER"))
-            yieldAll(surface.findText(label).orEmpty())
+            yieldAll(surface.findText(label))
     }
 
-    fun eligible(entry: Entry) = entry.visible() && tree.window.contains(entry.node.bounds) &&
+    fun eligible(entry: Entry) = entry.node.isVisibleToUser &&
         !entry.node.protectedText() && entry.parents.none { it.protectedText() }
     fun values(entry: Entry): List<String> {
         if (!eligible(entry)) return emptyList()
@@ -147,7 +129,7 @@ internal fun profileId(surface: ProfileSurface): IdRead? {
         if (actual.any {
                 it.uppercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ").trimEnd(':', '：', '#', ' ') in labels
             }) {
-            val siblings = surface.children(parentEntry).orEmpty()
+            val siblings = surface.children(parentEntry)
             val index = siblings.indexOfFirst { it.node == node }
             if (index >= 0) for (sibling in siblings.drop(index + 1).take(2))
                 candidates += values(sibling).filter(idValue::matches)
@@ -353,7 +335,7 @@ internal class ProfileTransaction(
                 val count = page?.let { profileShell(it)?.use(::personalDynamicTab)?.count }
                 if (page != null && count != null && count > dynamicCountThreshold) {
                     val receipt = PersonalDynamicTransaction(
-                        service, gestureTool, count, page.windowId, { profileSurface(it) != null }, createDetail,
+                        service, gestureTool, count, page.windowId, { true }, createDetail,
                         observation = observation, observationOrigin = observationOrigin
                     ).execute()
                     dynamicResult = receipt
