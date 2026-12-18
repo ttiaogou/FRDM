@@ -153,8 +153,6 @@ class MessageEvidence(
         stableMessageId?.let(::requireId)
         requireId(directionEvidence)
         require(rowIndex >= 0 && observedAtMillis > 0 && (messageAtMillis == null || messageAtMillis > 0))
-        require(rawText == null || rawText.length <= 4000)
-        require(textProjection == null || textProjection.length <= 4000)
         require(projectionConfidence == null || projectionConfidence.isFinite() && projectionConfidence in 0f..1f)
         require(projectionCoverage == ProjectionCoverage.NONE || !textProjection.isNullOrBlank())
         require(projectionCoverage != ProjectionCoverage.NONE || projectionConfidence == null)
