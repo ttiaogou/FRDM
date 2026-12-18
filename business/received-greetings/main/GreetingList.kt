@@ -124,8 +124,6 @@ internal class GreetingList(
     val loading: Boolean,
     val unresolvedRows: Boolean
 ) {
-    val position = rows.map { it.rowKey to it.bounds }
-
     companion object {
         @Suppress("DEPRECATION")
         private fun <T> workspace(page: AccessibilityNodeInfo, onExcluded: () -> Unit = {},

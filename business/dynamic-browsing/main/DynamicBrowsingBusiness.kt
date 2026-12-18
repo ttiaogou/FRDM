@@ -2,6 +2,7 @@ package com.freedom.business.dynamicbrowsing
 
 import com.freedom.runtimelog.RuntimeLog
 
+
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
@@ -28,6 +29,7 @@ private const val LIST_CLICK_MS = 1000L
 internal sealed interface ListStep {
     data class Selected(val card: DynamicCard, val shape: FeedShape) : ListStep
     data object Scrolling : ListStep
+    data object ActionUnconfirmed : ListStep
     data object Finishing : ListStep
     data object Waiting : ListStep
     data class PlannedWait(val millis: Long) : ListStep
@@ -39,75 +41,29 @@ class DynamicBrowsingBusiness(
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) }
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean,
+    private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
+        { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate, currentChange = currentChange, awaitChange = awaitChange) }
 ) {
+    private var roundIdentity: String? = null
+
+    private fun report(reason: String, nature: String = "NORMAL") {
+        if (nature == "FAULT") RuntimeLog.fault("动态", "业务结果", reason, service)
+        else RuntimeLog.normal("动态", "业务结果", reason)
+    }
+
     private var plan: ListReadingPlan? = null
     private var started = 0L
     private var index = 0
-    @Volatile private var ending = false
-    private val exitStep = ActionStep()
-
-    private var pending: ActionStep? = null
 
     fun admissionRejection(page: AccessibilityNodeInfo): String? =
         if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
 
-    /** Dynamic browsing owns feed evidence and decides whether its round has returned. */
-    @Suppress("DEPRECATION")
-    private fun returnToFeed(): AccessibilityNodeInfo? {
-        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
-            val page = service.rootInActiveWindow ?: return null
-            var retained = false
-            try {
-                if (!nativeActive(page)) return null
-                val source = DynamicFeed.matches(page)
-                val destination = DynamicFeed.nearbySelected(page)
-                if (source == destination) return null
-                retained = true
-                return page to destination
-            } finally {
-                if (!retained) page.recycle()
-            }
-        }
-        val observation = readSide() ?: return null
-        var next: AccessibilityNodeInfo? = null
-        var returned: AccessibilityNodeInfo? = null
-        try {
-            if (exitStep.submitted || observation.second) {
-                if (observation.second) {
-                    gesture.clearActionStep(exitStep)
-                    returned = observation.first
-                    return returned
-                }
-                if (exitStep.status == null) return null
-                gesture.clearActionStep(exitStep)
-            }
-            val current = observation.first
-            val target = DynamicFeed.nearbyControl(current) ?: return null
-            RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
-            val status = gesture.tap(service, current, target, exitStep) { fresh ->
-                if (!DynamicFeed.nearbySelected(fresh)) DynamicFeed.nearbyControl(fresh) else null
-            }
-            if (status == GestureStatus.NOT_DISPATCHED) return null
-            val arrived = readSide() ?: return null
-            next = arrived.first
-            if (!arrived.second) return null
-            gesture.clearActionStep(exitStep)
-            returned = next
-            return returned
-        } finally {
-            if (observation.first !== returned) observation.first.recycle()
-            if (next != null && next !== returned && next !== observation.first) next.recycle()
-        }
-    }
-
-    private fun finishTask() {
-        pending?.let(gesture::retire)
-        pending = null
-        gesture.clearActionStep(exitStep)
+    private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
+        if (plan != null) report(reason, nature)
+        roundIdentity = null
         plan = null
-        ending = false
     }
 
     internal fun advance(page: AccessibilityNodeInfo): ListStep {
@@ -117,21 +73,13 @@ class DynamicBrowsingBusiness(
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
-                RuntimeLog.normal("动态首页", "业务准入", "首页阅读任务已开始")
+                roundIdentity = UUID.randomUUID().toString()
+                report("ROUND_STARTED")
             }
             val current = checkNotNull(plan)
-            pending?.let { action ->
-                val status = action.status ?: return ListStep.Waiting
-                // A settled, dispatched action occupies its scheduled slot, not a successful
-                // reading result. The next decision uses the current page, without requiring
-                // movement or a second stable viewport observation of the previous action.
-                if (status != GestureStatus.NOT_DISPATCHED) index++
-                pending = null
-            }
             val elapsed = (clock() - started).coerceAtLeast(0L)
             // The root budget includes detail visits. No new reading action starts at expiry.
             if (elapsed >= current.totalMs) {
-                ending = true
                 return ListStep.Finishing
             }
             while (index + 1 < current.actions.size &&
@@ -150,7 +98,6 @@ class DynamicBrowsingBusiness(
                 if (feed.loading) return ListStep.Waiting
                 if (feed.cards.isNotEmpty()) {
                     val card = feed.cards.random(random)
-                    RuntimeLog.normal("动态首页", "详情目标", "卡片已选中")
                     return ListStep.Selected(card, feed.shape)
                 }
                 region = feed.scrollRegion?.takeIf { remaining >= LIST_SWIPE_MS }
@@ -159,41 +106,91 @@ class DynamicBrowsingBusiness(
             }
             val target = region ?: return ListStep.Waiting
             val coordinates = gesture.coordinates() ?: return ListStep.Waiting
-            RuntimeLog.normal("动态首页", "列表滑动目标", "滑动区域已识别")
             val actionId = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
-            pending = checkpoint
             val request = GestureIntentRequest(
                 actionId,
                 GestureIntent.VerticalSwipe(ScreenRect(target.left, target.top, target.right, target.bottom),
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = gesture.submitDirect(service, page, request, checkpoint) { fresh ->
-                DynamicFeed.scrollRegion(fresh)
+            val result = try {
+                gesture.submitDirect(service, page, request, checkpoint) { fresh ->
+                    DynamicFeed.scrollRegion(fresh)
+                }
+            } catch (interrupted: InterruptedException) {
+                gesture.retire(checkpoint)
+                throw interrupted
             }
-            if (result == GestureStatus.NOT_DISPATCHED) {
-                pending = null
-                return ListStep.Waiting
+            if (result == GestureStatus.NOT_DISPATCHED) return ListStep.Waiting
+            if (result != GestureStatus.COMPLETED) {
+                report("DYNAMIC_SCROLL_RESULT_UNCONFIRMED", "FAULT")
+                return ListStep.ActionUnconfirmed
             }
+            index++
             return ListStep.Scrolling
         }
     }
 
+    /** One exit action; only actual destination evidence completes the round. */
+    @Suppress("DEPRECATION")
     private fun finish() {
-        val arrived = returnToFeed()
+        val page = service.rootInActiveWindow ?: run {
+            finishTask("ROUND_DEFERRED")
+            return
+        }
+        val step = ActionStep()
+        var boundary = currentChange()
         try {
-            if (arrived != null) {
-                RuntimeLog.normal("动态首页", "轮次结束", "附近目的页已识别")
-                finishTask()
+            if (!nativeActive(page)) {
+                finishTask("ROUND_DEFERRED")
+                return
             }
-        } finally { arrived?.recycle() }
+            if (DynamicFeed.nearbySelected(page)) {
+                finishTask("ROUND_COMPLETE")
+                return
+            }
+            val target = DynamicFeed.nearbyControl(page)
+            if (!DynamicFeed.matches(page) || target == null) {
+                finishTask("ROUND_DEFERRED")
+                return
+            }
+            val status = gesture.tap(service, page, target, step) { fresh ->
+                if (DynamicFeed.matches(fresh)) DynamicFeed.nearbyControl(fresh) else null
+            }
+            if (status != GestureStatus.COMPLETED) {
+                finishTask("DYNAMIC_EXIT_ACTION_UNCONFIRMED", "FAULT")
+                return
+            }
+        } catch (interrupted: InterruptedException) {
+            gesture.retire(step)
+            throw interrupted
+        } finally {
+            page.recycle()
+        }
+        while (!Thread.currentThread().isInterrupted) {
+            val observed = currentChange()
+            val arrived = service.rootInActiveWindow
+            try {
+                if (arrived != null && nativeActive(arrived) && DynamicFeed.nearbySelected(arrived)) {
+                    finishTask("ROUND_COMPLETE")
+                    return
+                }
+            } finally { arrived?.recycle() }
+            if (observed != boundary) {
+                boundary = observed
+                continue
+            }
+            if (!awaitChange(boundary, null)) break
+            boundary = currentChange()
+        }
+        finishTask("ROUND_DEFERRED")
     }
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
     internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
         if (!nativeActive(page)) return false
-        if (DynamicFeed.nearbySelected(page)) return !ending
+        if (DynamicFeed.nearbySelected(page)) return true
         return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true ||
             DynamicFeed.otherCategorySelected(page)
     }
@@ -207,17 +204,17 @@ class DynamicBrowsingBusiness(
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
                 if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
-                    if (plan != null) finishTask()
+                    if (plan != null) finishTask("ROUND_DEFERRED")
                     return
                 }
-                if (ending) return finish()
                 return when (val next = advance(entry)) {
-                    ListStep.Scrolling -> {
-                        if (pending?.status != null) continue
-                        Unit
-                    }
+                    ListStep.Scrolling -> continue
+                    ListStep.ActionUnconfirmed -> finishTask("ROUND_DEFERRED")
                     ListStep.Finishing -> finish()
-                    ListStep.Waiting -> Unit
+                    ListStep.Waiting -> {
+                        if (plan != null && clock() - started >= checkNotNull(plan).totalMs) finish()
+                        else Unit
+                    }
                     is ListStep.PlannedWait -> {
                         owned?.recycle()
                         owned = null
@@ -225,33 +222,18 @@ class DynamicBrowsingBusiness(
                         continue
                     }
                     is ListStep.Selected -> {
-                        val child = createDetail(DynamicFeed::matches) { page ->
+                        val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
                         val result = child.execute() ?: run {
-                            RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
-                            finishTask()
+                            finishTask("ROUND_DEFERRED")
                             return
                         }
                         if (!result.returnedToParent) {
-                            RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交还首页", service)
-                            finishTask()
+                            finishTask("ROUND_DEFERRED")
                             return
                         }
-                        val returned = service.rootInActiveWindow ?: run {
-                            RuntimeLog.fault("动态首页", "恢复首页", "活动窗口不可用", service)
-                            finishTask()
-                            return
-                        }
-                        try {
-                            if (!DynamicFeed.matches(returned)) {
-                                RuntimeLog.fault("动态首页", "恢复首页", "首页未确认", service)
-                                finishTask()
-                                return
-                            }
-                            RuntimeLog.normal("动态首页", "恢复首页", "首页已识别")
-                            index++
-                        } finally { returned.recycle() }
+                        index++
                         continue
                     }
                 }

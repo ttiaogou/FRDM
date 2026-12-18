@@ -2,6 +2,7 @@ package com.freedom.business.nearbybrowse
 
 import com.freedom.runtimelog.RuntimeLog
 
+
 import com.freedom.gesture.api.*
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
@@ -23,31 +24,32 @@ import kotlin.random.Random
 class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val createProfile: ((AccessibilityNodeInfo) -> Boolean, Int?, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
+    private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 ) {
-    @Volatile private var roundActive = false
+    private var roundIdentity: String? = null
 
     private fun current(page: AccessibilityNodeInfo) =
         nativeActive(page)
 
+    private fun report(reason: String, nature: String = "NORMAL") {
+        if (nature == "FAULT") RuntimeLog.fault("附近", "业务结果", reason, service)
+        else RuntimeLog.normal("附近", "业务结果", reason)
+    }
+
     private var deadline = 0L
-    @Volatile private var endingAction: ActionStep? = null
-    private var closing: ActionStep? = null
     private var closeAttempted = false
-    private var swipe: ActionStep? = null
     private var preferProfile = false
 
     fun admissionRejection(page: AccessibilityNodeInfo): String? =
         if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
 
-    private fun stopRound() {
-        roundActive = false
-        listOfNotNull(endingAction, closing, swipe).forEach(gesture::retire)
-        endingAction = null
-        closing = null
-        swipe = null
+    private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
+        if (roundIdentity != null) report(reason, nature)
+        roundIdentity = null
         preferProfile = false
         closeAttempted = false
     }
@@ -55,7 +57,7 @@ class NearbyBrowseBusiness(
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
     internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
         if (!nativeActive(page)) return false
-        if (NearbyPage.dynamicSelected(page)) return endingAction == null
+        if (NearbyPage.dynamicSelected(page)) return true
         return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true || NearbyPage.otherCategorySelected(page)
     }
 
@@ -68,32 +70,25 @@ class NearbyBrowseBusiness(
                 val root = service.rootInActiveWindow ?: return
                 owned = root
                 if (root.packageName?.toString() != "com.immomo.momo" ||
-                    roundActive && departureConfirmed(root)) {
-                    if (roundActive) stopRound()
+                    roundIdentity != null && departureConfirmed(root)) {
+                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
                     return
                 }
                 if (!nativeActive(root)) return
-                if (!roundActive) {
+                if (roundIdentity == null) {
                     if (admissionRejection(root) != null) return
-                    roundActive = true
-                    RuntimeLog.normal("附近", "业务准入", "附近列表已识别")
+                    roundIdentity = UUID.randomUUID().toString()
+                    report("ROUND_STARTED")
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
                 }
-                val previousSwipe = swipe
-                val previousClose = closing
-                val previousEnding = endingAction
-                val profileReturned = drive(root)
-                if (!roundActive) return
-                if (
-                    swipe?.let { it !== previousSwipe && it.status != null && it.status != GestureStatus.NOT_DISPATCHED } == true ||
-                    closing?.let { it !== previousClose && it.status != null } == true ||
-                    endingAction?.let { it !== previousEnding && it.status != null &&
-                        it.status != GestureStatus.NOT_DISPATCHED } == true) continue
-                if (profileReturned) continue
-                return
+                if (!drive(root)) return
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 stopRound()
+                return
+            } catch (_: RuntimeException) {
+                report("NEARBY_EXECUTION_EXCEPTION", "FAULT")
+                stopRound("ROUND_DEFERRED")
                 return
             } finally {
                 owned?.recycle()
@@ -102,36 +97,16 @@ class NearbyBrowseBusiness(
     }
 
     private fun drive(first: AccessibilityNodeInfo?): Boolean {
-        if (endingAction != null) {
-            finish(first)
-            return false
-        }
         val supplied = first?.takeIf { current(it) }
         val page = supplied ?: return false
         val scope = NearbyPage.listScope(page) ?: run {
             if (departureConfirmed(page)) {
-                stopRound()
+                stopRound("ROUND_DEFERRED")
             }
             return false
         }
         scope.use {
-            swipe?.let { action ->
-                if (action.status == null) return false
-                swipe = null
-                // The attempt is settled, not necessarily dispatched or successful.
-                // Re-evaluate current targets; no historical swipe result grants or denies a visit.
-                preferProfile = true
-            }
-
             val ad = scope.advertisement()
-            closing?.let { action ->
-                if (action.status == null) return false
-                closing = null
-                if (ad == null) RuntimeLog.normal("附近", "广告关闭结果", "当前列表未见原广告组件")
-                else if (action.status == GestureStatus.COMPLETED) RuntimeLog.normal("附近", "广告关闭观察", "物理动作完成，当前仍见广告组件")
-                // The current complete page no longer contains the known component.
-                // Its observed absence is not a successful physical receipt.
-            }
             if (ad == null) closeAttempted = false
 
             // Only an unresolved physical action or an active child delays the original deadline.
@@ -147,13 +122,17 @@ class NearbyBrowseBusiness(
                 val actionId = UUID.randomUUID().toString()
                 val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
                 closeAttempted = true
-                RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
                 val checkpoint = ActionStep()
-                closing = checkpoint
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                     GestureExecutionContext(coordinates), "nearby-ad-close")
-                gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
-                return false
+                val status = try {
+                    gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
+                } catch (e: InterruptedException) {
+                    gesture.retire(checkpoint)
+                    throw e
+                }
+                if (status != GestureStatus.COMPLETED) report("NEARBY_AD_CLOSE_" + status.name, "FAULT")
+                return status == GestureStatus.COMPLETED
             }
 
             val region = scope.scrollRegion(ad)
@@ -161,15 +140,13 @@ class NearbyBrowseBusiness(
                 scope.read(ad)?.targets()?.randomOrNull(random)
             else null
             if (target != null) {
-                RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
-                val child = createProfile(NearbyPage::matches, 10) { fresh ->
+                val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
-                val result = child.execute()
+                val returned = child.enterProfile() && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
                 preferProfile = false
-                if (!result.returnedToParent) {
-                    RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false; 附近轮次停止", service)
-                    stopRound()
+                if (!returned) {
+                    stopRound("ROUND_DEFERRED")
                     return false
                 }
                 return true
@@ -177,65 +154,63 @@ class NearbyBrowseBusiness(
 
             if (region == null) return false
             val coordinates = gesture.coordinates() ?: return false
-            RuntimeLog.normal("附近", "列表滑动目标", "滑动区域已识别")
             val id = UUID.randomUUID().toString()
             val checkpoint = ActionStep()
-            swipe = checkpoint
             val request = GestureIntentRequest(
                 id, GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "nearby-list-scroll"
             )
-            val submitted = gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.scrollRegion(fresh) }
-            if (submitted == GestureStatus.NOT_DISPATCHED) {
-                preferProfile = true
-                swipe = null
+            val submitted = try {
+                gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.scrollRegion(fresh) }
+            } catch (e: InterruptedException) {
+                gesture.retire(checkpoint)
+                throw e
             }
-            return false
+            preferProfile = true
+            if (submitted != GestureStatus.COMPLETED && submitted != GestureStatus.NOT_DISPATCHED)
+                report("NEARBY_SCROLL_" + submitted.name, "FAULT")
+            return submitted == GestureStatus.COMPLETED
         }
     }
 
     private fun finish(supplied: AccessibilityNodeInfo?) {
         val current = supplied?.takeIf { current(it) }
         val page = current ?: return
-        endingAction?.let { action ->
-            val status = action.status ?: return
-            if (status == GestureStatus.COMPLETED && NearbyPage.dynamicSelected(page)) {
-                RuntimeLog.normal("附近", "切换动态", "动态页面已识别")
-                endingAction = null
-                stopRound()
-                return
-            }
-            if (status != GestureStatus.COMPLETED && status != GestureStatus.NOT_DISPATCHED) {
-                // Failure or unknown is not a successful arrival; never replay it.
-                stopRound()
-                return
-            }
-            if (status == GestureStatus.COMPLETED || !NearbyPage.matches(page)) {
-                // Do not infer arrival or departure from missing partial evidence.
-                val selected = NearbyPage.dynamicSelected(page)
-                if (selected || NearbyPage.matches(page) || departureConfirmed(page)) {
-                    if (selected) RuntimeLog.normal("附近", "切换动态", "动态页面已识别; physical=$status")
-                    else RuntimeLog.fault("附近", "切换动态", "目的页未识别; physical=$status", service)
-                    stopRound()
-                }
-                return
-            }
-            // Only a definite non-dispatch on the still-valid nearby page permits another attempt.
-            endingAction = null
-        }
         val target = NearbyPage.dynamicControl(page) ?: return
         val coordinate = gesture.coordinates() ?: return
-        RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
         val actionId = UUID.randomUUID().toString()
         val checkpoint = ActionStep()
-        endingAction = checkpoint
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        val status = gesture.submitDirect(service, page, request, checkpoint, locateTarget = NearbyPage::dynamicControl)
-        if (status == GestureStatus.NOT_DISPATCHED) endingAction = null
-        return
+        var boundary = currentChange()
+        val status = try {
+            gesture.submitDirect(service, page, request, checkpoint, locateTarget = NearbyPage::dynamicControl)
+        } catch (e: InterruptedException) {
+            gesture.retire(checkpoint)
+            throw e
+        }
+        if (status != GestureStatus.COMPLETED) {
+            stopRound("NEARBY_RETURN_" + status.name, "FAULT")
+            return
+        }
+        while (!Thread.currentThread().isInterrupted) {
+            val observed = currentChange()
+            val root = service.rootInActiveWindow
+            try {
+                if (root != null && nativeActive(root) && NearbyPage.dynamicSelected(root)) {
+                    stopRound("ROUND_COMPLETE")
+                    return
+                }
+            } finally { root?.recycle() }
+            if (observed != boundary) {
+                boundary = observed
+                continue
+            }
+            if (!awaitChange(boundary, null)) break
+            boundary = currentChange()
+        }
+        stopRound("ROUND_DEFERRED")
     }
-
 }

@@ -2,6 +2,7 @@ package com.freedom.business.receivedgreetings
 
 import com.freedom.runtimelog.RuntimeLog
 
+
 import com.freedom.conversation.api.VisitRounds
 import com.freedom.conversation.api.VisitRoundCheckpoint
 import com.freedom.conversation.api.Unread
@@ -153,81 +154,34 @@ class ReceivedGreetingsBusiness(
     private val gesture: GestureApi,
     private val visits: VisitRounds,
     private val configuration: () -> GreetingSettings?,
-    private val createConversation: (ConversationEntry) -> ConversationTransaction,
-    private val createMessage: (MessageTarget) -> MessageTransaction,
+    private val createConversation: (String, ConversationEntry) -> ConversationTransaction,
+    private val createMessage: (String, MessageTarget) -> MessageTransaction,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean,
 ) {
     private val id = "received-greetings"
-    @Volatile private var round: GreetingRound? = null
-    private val returnStep = ActionStep()
+    private var round: GreetingRound? = null
 
     private fun current(page: AccessibilityNodeInfo) =
         nativeActive(page)
 
-    @Volatile private var ending = false
-
-    private class Flight(
-        val row: GreetingRow,
-        val visit: VisitCheckpoint,
-        val child: ConversationTransaction,
-        val request: MessageRequest,
-        val binding: Binding
-    ) {
-        var receipt: Boolean? = null
-        var message: MessageTransaction? = null
-        var outcome: MessageOutcome? = null
+    private fun report(reason: String, nature: String = "NORMAL") {
+        if (nature == "FAULT") RuntimeLog.fault("招呼", "业务结果", reason, service)
+        else RuntimeLog.normal("招呼", "业务结果", reason)
     }
 
     private class Binding {
         var contact: String? = null
     }
 
-    private fun advanceVisit(visit: Flight): Boolean {
-        visit.receipt = visitConversation(visit) == true
-        return true
-    }
-
-    private fun visitConversation(visit: Flight): Boolean? {
-        val child = visit.child
-        if (visit.outcome != null) return false
-        val message = visit.message ?: run {
-            val (target, failure) = child.enter()
-            if (failure != null) {
-                visit.outcome = MessageOutcome.valueOf(failure.outcome.name)
-                return failure.returnedToParent
-            }
-            createMessage(target ?: return null).also { visit.message = it }
-        }
-        val result = message.execute(visit.request)
-        visit.outcome = result.outcome
-        visit.message = null
-        if (!result.returnedToParent) return false
-        return child.returnToList()
-    }
-
-    private var flight: Flight? = null
-
-    private class Scroll(
-        val position: List<Pair<String, Rect>>
-    ) {
-        val action = ActionStep()
-        val status: GestureStatus? get() = action.status
-    }
-
-    @Volatile private var scroll: Scroll? = null
-
     fun admissionRejection(page: AccessibilityNodeInfo): String? = when {
         GreetingList.matches(page) -> null
         else -> "GREETINGS_LIST_UNCONFIRMED"
     }
 
-    private fun stopRound() {
+    private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
+        if (round != null) report(reason, nature)
         round = null
-        flight = null
-        scroll?.let { gesture.retire(it.action) }
-        scroll = null
-        // Cancel only this navigation's local request. Durable checkpoint is retained.
-        gesture.clearActionStep(returnStep)
-        ending = false
     }
 
     private fun begin(first: AccessibilityNodeInfo): Boolean {
@@ -238,21 +192,12 @@ class ReceivedGreetingsBusiness(
             else {
                 val settings = configuration() ?: return false
                 val initial = GreetingRound.start(id, "com.immomo.momo", settings)
-                if (!visits.commitRound(null, initial.checkpoint)) {
-                    RuntimeLog.fault("收到的招呼", "轮次准入", "初始轮次提交未确认", service)
-                    return false
-                }
+                if (!visits.commitRound(null, initial.checkpoint)) return false
                 initial
             }
-        }.getOrNull() ?: run {
-            RuntimeLog.fault("收到的招呼", "轮次准入", "轮次读取或恢复失败", service)
-            return false
-        }
+        }.getOrNull() ?: return false
         round = work
-        RuntimeLog.normal("收到的招呼", "轮次准入", "已建立或恢复轮次")
-        ending = false
-        flight = null
-        scroll = null
+        report("ROUND_STARTED")
         return true
     }
 
@@ -280,67 +225,52 @@ class ReceivedGreetingsBusiness(
                 if (!delivered) page.recycle()
             }
         }
-        fun awaitingDrain() = returnStep.submitted &&
-            (returnStep.status == null || returnStep.resultNotBeforeMillis < 0L)
-        var page: AccessibilityNodeInfo? = null
-        try {
-            if (awaitingDrain()) return null
-            var observed = readSide() ?: return null
-            page = observed.first
-            if (!observed.second && !returnStep.submitted && returnStep.status != GestureStatus.NOT_DISPATCHED) {
-                val sourcePage = observed.first
-                val target = GreetingList.backControl(sourcePage) ?: run {
-                    RuntimeLog.fault("收到的招呼", "返回目标", "返回控件未找到", service)
-                    stopRound()
-                    return null
-                }
-                val status = gesture.tap(service, sourcePage, target, returnStep) { fresh ->
-                    val destination = messageInboxWorkspace(fresh, requireRows = false) { _, _ -> true } == true && GreetingList.excludes(fresh)
-                    if (!destination) GreetingList.backControl(fresh) else null
-                }
-                if (status == GestureStatus.NOT_DISPATCHED) {
-                    stopRound()
-                    return null
-                }
-                if (awaitingDrain()) return null
-                page.recycle()
-                page = null
-                observed = readSide() ?: return null
-                page = observed.first
+        val initial = readSide() ?: return null
+        if (initial.second) return initial.first
+        val source = initial.first
+        val boundary = currentChange()
+        val action = ActionStep()
+        val status = try {
+            val target = GreetingList.backControl(source) ?: return null
+            gesture.tap(service, source, target, action) { fresh ->
+                if (GreetingList.matches(fresh)) GreetingList.backControl(fresh) else null
             }
-            if (!nativeActive(observed.first)) return null
-            if (!observed.second) {
-                RuntimeLog.fault("收到的招呼", "返回页面", "目标收件箱未确认", service)
-                stopRound()
-                return null
-            }
-            if (returnStep.submitted) RuntimeLog.normal("收到的招呼", "返回页面", "目标收件箱已识别")
-            gesture.clearActionStep(returnStep)
-            val result = page
-            page = null
-            return result
         } finally {
-            page?.recycle()
+            gesture.retire(action)
+            source.recycle()
         }
+        if (status != GestureStatus.COMPLETED) {
+            report("GREETINGS_RETURN_NO_PROGRESS", "FAULT")
+            stopRound("ROUND_DEFERRED")
+            return null
+        }
+        var after = boundary
+        while (!Thread.currentThread().isInterrupted) {
+            val observed = currentChange()
+            val side = readSide()
+            if (side != null) {
+                if (side.second) return side.first
+                side.first.recycle()
+            }
+            if (observed != after) {
+                after = observed
+                continue
+            }
+            if (!awaitChange(after, null)) break
+        }
+        return null
     }
 
     private fun finish(work: GreetingRound) {
-        if (!ending) {
+        run {
             if (work.closing == null) {
-                val outstanding = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull() ?: run {
-                    RuntimeLog.fault("收到的招呼", "轮次结束", "未完成访问读取失败", service)
-                    return
-                }
+                val outstanding = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull() ?: return
                 val outcome = if (work.deferred || outstanding.isNotEmpty())
                     GreetingRoundOutcome.DEFERRED else GreetingRoundOutcome.COMPLETE
                 val checkpoint = work.closingCheckpoint(outcome)
-                if (!runCatching { visits.commitRound(work.checkpoint, checkpoint) }.getOrDefault(false)) {
-                    RuntimeLog.fault("收到的招呼", "轮次提交", "结束检查点未确认", service)
-                    return
-                }
+                if (!runCatching { visits.commitRound(work.checkpoint, checkpoint) }.getOrDefault(false)) return
                 work.adopt(checkpoint)
             }
-            ending = true
         }
         val arrived = returnToInbox()
         try {
@@ -348,50 +278,29 @@ class ReceivedGreetingsBusiness(
                 val closingRound = checkNotNull(round)
                 val outcome = checkNotNull(closingRound.closing)
                 if (runCatching { visits.commitRound(closingRound.checkpoint, null) }.getOrDefault(false)) {
-                    RuntimeLog.normal("收到的招呼", "轮次结束", "outcome=$outcome")
+                    report("ROUND_" + outcome.name)
                     round = null
-                    ending = false
-                    scroll = null
-                } else {
-                    RuntimeLog.fault("收到的招呼", "轮次结束", "结束轮次清理未确认", service)
-                }
+                                        }
             }
         } finally { arrived?.recycle() }
         return
-    }
-
-    private fun settleScroll(list: GreetingList): Boolean {
-        val pending = scroll ?: return true
-        if (pending.status == null || (pending.status != GestureStatus.NOT_DISPATCHED &&
-                pending.action.resultNotBeforeMillis < 0L) || list.loading) return false
-        if (pending.status == GestureStatus.NOT_DISPATCHED || list.forward == false ||
-            pending.position != list.position) {
-            scroll = null
-            return true
-        }
-        // Never infer bottom from a failed/unchanged swipe. Use actual post-action
-        // viewport evidence after the physical channel drains, without another sample.
-        scroll = null
-        return false
     }
 
     private fun submitScroll(page: AccessibilityNodeInfo, list: GreetingList): Boolean {
         fun scrollTarget(candidate: GreetingList) =
             candidate.scrollRegion?.takeIf { candidate.forward == true && !candidate.loading }
         val region = scrollTarget(list) ?: return false
-        if (!current(page) || scroll != null) return false
+        if (!current(page)) return false
         val coordinates = gesture.coordinates() ?: return false
-        val action = UUID.randomUUID().toString()
-        val pending = Scroll(list.position)
-        scroll = pending
-        val request = GestureIntentRequest(action,
+        val action = ActionStep()
+        val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        val status = gesture.submitDirect(service, page, request, pending.action) { fresh ->
-            GreetingList.read(fresh)?.let(::scrollTarget)
-        }
-        if (status == GestureStatus.NOT_DISPATCHED) scroll = null
-        return scroll === pending && pending.status != null && pending.status != GestureStatus.NOT_DISPATCHED
+        return try {
+            gesture.submitDirect(service, page, request, action) { fresh ->
+                GreetingList.read(fresh)?.let(::scrollTarget)
+            } == GestureStatus.COMPLETED
+        } finally { gesture.retire(action) }
     }
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
@@ -399,7 +308,7 @@ class ReceivedGreetingsBusiness(
         if (!nativeActive(page)) return false
         if (GreetingList.matches(page)) return false
         val inbox = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true
-        if (inbox) return !ending
+        if (inbox) return round?.closing == null
         return selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
     }
 
@@ -413,7 +322,7 @@ class ReceivedGreetingsBusiness(
                 page = root
                 if (root.packageName?.toString() != "com.immomo.momo" ||
                     round != null && departureConfirmed(root)) {
-                    if (round != null) stopRound()
+                    if (round != null) stopRound("ROUND_DEFERRED")
                     return
                 }
                 if (!nativeActive(root)) return
@@ -430,62 +339,9 @@ class ReceivedGreetingsBusiness(
 
     private fun drive(first: AccessibilityNodeInfo? = null): Boolean {
         val work = checkNotNull(round)
-        val active = flight
-        if (active != null) {
-            if (active.receipt == null) return advanceVisit(active)
-            val returned = checkNotNull(active.receipt)
-            val recorded = run {
-                val outcome = active.outcome
-                val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-                if (successful) {
-                    val contact = active.binding.contact ?: return@run false
-                    val saved = runCatching {
-                        visits.pendingVisits(id, "com.immomo.momo").singleOrNull { it.taskId == active.visit.taskId }
-                    }
-                    if (saved.isFailure) return@run false
-                    val actual = saved.getOrNull()
-                    if (outcome == MessageOutcome.NO_REPLY) {
-                        // A normal visit without sending owns no reply task or count.
-                        // Keep the original completed-send CAS gate unchanged.
-                        if (actual != null && (actual.contactId != contact ||
-                                !runCatching { visits.clearVisit(actual, completed = true) }.getOrDefault(false))) return@run false
-                        RuntimeLog.normal("收到的招呼", "访问结果提交", "NO_REPLY; 无回复计数")
-                    } else if (actual == null) {
-                        // A commit may have succeeded on disk even when its acknowledgement was lost.
-                        val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()
-                            ?: return@run false
-                        if (persisted.roundId != work.checkpoint.roundId) return@run false
-                        work.adopt(persisted)
-                        RuntimeLog.normal("收到的招呼", "访问结果恢复", "原有轮次检查点已采用; outcome=$outcome")
-                    } else {
-                        if (actual.contactId != contact) return@run false
-                        val countable = outcome == MessageOutcome.SENT || actual.ownsReplyTask
-                        val next = work.completedCheckpoint(active.visit.taskId, contact, countable)
-                        if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
-                            return@run false
-                        work.adopt(next)
-                        RuntimeLog.normal("收到的招呼", "访问结果提交", "outcome=$outcome; countable=$countable")
-                    }
-                } else {
-                    work.defer()
-                }
-                true
-            }
-            if (!recorded) {
-                RuntimeLog.fault("收到的招呼", "访问结果提交", "访问记录或轮次计数未确认", service)
-                work.defer()
-            }
-            if (!returned) {
-                stopRound()
-                return false
-            }
-            work.attempted(active.row, active.visit)
-            flight = null
-            return true
-        }
         if ((work.closing != null || work.reachedLimit) &&
             first?.let(::departureConfirmed) == true) {
-            stopRound()
+            stopRound("ROUND_DEFERRED")
             return false
         }
         if (work.closing != null || work.reachedLimit) {
@@ -495,20 +351,18 @@ class ReceivedGreetingsBusiness(
         val page = first?.takeIf { current(it) } ?: return false
         val list = GreetingList.read(page) ?: run {
             if (departureConfirmed(page)) {
-                stopRound()
+                stopRound("ROUND_DEFERRED")
             }
             return false
         }
-        if (!settleScroll(list) || list.loading) return false
+        if (list.loading) return false
         if (work.capacityReached) {
             work.defer()
+            report("GREETINGS_ROUND_CAPACITY")
             return false
         }
         val pending = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull()
-            ?: run {
-                RuntimeLog.fault("收到的招呼", "访问记录读取", "待处理访问读取失败", service)
-                return false
-            }
+            ?: return false
         val selected = work.select(list, pending)
         if (selected == null) {
             if (list.forward == false) {
@@ -520,14 +374,10 @@ class ReceivedGreetingsBusiness(
         }
         val row = selected.row
         val existing = selected.visit
-        RuntimeLog.normal("收到的招呼", "目标已选中", "rowKey=${row.rowKey}; historical=${existing != null}")
         val visit = existing ?: runCatching {
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
                 row.nameKey, row.rowKey))
-        }.getOrNull() ?: run {
-            RuntimeLog.fault("收到的招呼", "访问记录", "目标访问记录未取得", service)
-            return false
-        }
+        }.getOrNull() ?: return false
         val binding = Binding()
         val changed = existing != null && existing.rowKey != row.rowKey
         val settings = work.settings
@@ -545,16 +395,69 @@ class ReceivedGreetingsBusiness(
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             MessageMode.Generated(includeHistory = false),
             resumeOnly = changed)
-        val child = createConversation(entry)
+        val child = createConversation(checkNotNull(round).checkpoint.roundId, entry)
         if (!current(page)) {
             // No child has been invoked; preserve the original never-opened intent rule.
-            if (existing == null && !runCatching { visits.clearVisit(visit) }.getOrDefault(false)) {
-                RuntimeLog.fault("收到的招呼", "访问清理", "未打开访问清理未确认", service)
-            }
+            if (existing == null) runCatching { visits.clearVisit(visit) }
             return false
         }
-        val started = Flight(row, visit, child, request, binding)
-        flight = started
-        return advanceVisit(started)
+        val (target, failure) = child.enter()
+        val outcome: MessageOutcome
+        val returned: Boolean
+        if (failure != null) {
+            outcome = MessageOutcome.valueOf(failure.outcome.name)
+            returned = failure.returnedToParent
+        } else if (target != null) {
+            val result = createMessage(work.checkpoint.roundId, target).execute(request)
+            outcome = result.outcome
+            returned = result.returnedToParent && child.returnToList() == true
+        } else {
+            outcome = MessageOutcome.FAILED
+            returned = false
+        }
+        val recorded = run {
+            val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
+            if (successful) {
+                val contact = binding.contact ?: return@run false
+                val saved = runCatching {
+                    visits.pendingVisits(id, "com.immomo.momo").singleOrNull { it.taskId == visit.taskId }
+                }
+                if (saved.isFailure) return@run false
+                val actual = saved.getOrNull()
+                if (outcome == MessageOutcome.NO_REPLY) {
+                    // A normal visit without sending owns no reply task or count.
+                    // Keep the original completed-send CAS gate unchanged.
+                    if (actual != null && (actual.contactId != contact ||
+                            !runCatching { visits.clearVisit(actual, completed = true) }.getOrDefault(false))) return@run false
+                } else if (actual == null) {
+                    // A commit may have succeeded on disk even when its acknowledgement was lost.
+                    val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()
+                        ?: return@run false
+                    if (persisted.roundId != work.checkpoint.roundId) return@run false
+                    work.adopt(persisted)
+                } else {
+                    if (actual.contactId != contact) return@run false
+                    val countable = outcome == MessageOutcome.SENT || actual.ownsReplyTask
+                    val next = work.completedCheckpoint(visit.taskId, contact, countable)
+                    if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
+                        return@run false
+                    work.adopt(next)
+                }
+            } else {
+                work.defer()
+            }
+            true
+        }
+        if (!recorded) {
+            work.defer()
+            report("GREETINGS_VISIT_RECORD_UNCONFIRMED", "FAULT")
+        }
+        if (!returned) {
+            report("GREETINGS_CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
+            stopRound("ROUND_DEFERRED")
+            return false
+        }
+        work.attempted(row, visit)
+        return true
     }
 }
