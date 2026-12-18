@@ -311,6 +311,8 @@ internal class ProfileTransaction(
                         report("PROFILE_ID_SCROLL_FAILED", "FAULT")
                         return@withRoots ProfileResult(ProfileOutcome.MISSING)
                     }
+                    roots.remove(current)
+                    current.recycle()
                     report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
                     found = awaitControl { profileShell(it)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }.second
                 }
@@ -336,8 +338,11 @@ internal class ProfileTransaction(
                 val (page, count) = awaitControl { profileShell(it)?.use(::personalDynamicTab)?.count }
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {
+                    val windowId = page.windowId
+                    roots.remove(page)
+                    page.recycle()
                     val receipt = PersonalDynamicTransaction(
-                        service, gestureTool, count, page.windowId, { true }, createDetail,
+                        service, gestureTool, count, windowId, { true }, createDetail,
                         currentChange = currentChange, awaitChange = awaitChange
                     ).execute()
                     when (receipt?.status) {

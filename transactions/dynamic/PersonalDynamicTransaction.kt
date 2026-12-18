@@ -227,7 +227,8 @@ internal class PersonalDynamicTransaction(
 
     private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Long? {
         if (interrupted()) return null
-        if (plan == null) {
+        val entering = plan == null
+        if (entering) {
             val (page, tab) = awaitControl { root ->
                 parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
             }
@@ -240,6 +241,8 @@ internal class PersonalDynamicTransaction(
             } finally {
                 gestureTool.retire(step)
             }
+            roots.remove(page)
+            page.recycle()
             if (status != GestureStatus.COMPLETED) {
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_" + status.name
                 return null
@@ -249,15 +252,16 @@ internal class PersonalDynamicTransaction(
         }
         val (page, surface) = awaitControl { root ->
             scopedSurface(root)?.let { candidate ->
-                if (profileTabSelection(candidate) == true) candidate
+                if (profileTabSelection(candidate) == true || (!entering && profileTabSelection(candidate) == false && origin(candidate))) candidate
                 else { candidate.close(); null }
             }
         }
+        var surfaceReleased = false
         try {
             val selectedTab = profileTabSelection(surface)
-            if (page == null || surface == null || selectedTab != true) {
+            if (selectedTab != true) {
                 time.pause(clock())
-                if (page != null && surface != null && selectedTab == false && origin(surface)) {
+                if (selectedTab == false && origin(surface)) {
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
                     if (!interrupted()) {
@@ -277,6 +281,10 @@ internal class PersonalDynamicTransaction(
             val list = PersonalFeed.readConfirmed(surface)
             if (elapsed >= current.totalMs || list?.end == true) {
                 time.pause(clock())
+                surface.close()
+                surfaceReleased = true
+                roots.remove(page)
+                page.recycle()
                 finish()?.let { done(it) }
                 return null
             }
@@ -322,29 +330,21 @@ internal class PersonalDynamicTransaction(
                 return 0L
             }
             failureReason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
+            surface.close()
+            surfaceReleased = true
+            roots.remove(page)
+            page.recycle()
             finish()?.let { done(it) }
-        } finally { surface?.close() }
+        } finally { if (!surfaceReleased) surface.close() }
         return null
     }
 
     private fun finish(): ProfileVisitTransaction.VisitResult? {
         if (interrupted()) throw InterruptedException()
-        val current = readRoot() ?: return null
-        val surface = scopedSurface(current) ?: return null
-        val target = surface.use {
-            when (profileTabSelection(it)) {
-                false -> if (origin(it)) {
-                    val reason = failureReason
-                    val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
-                    RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_CONFIRMED")
-                    return ProfileVisitTransaction.VisitResult(status, true, reason)
-                } else null
-                true -> profileAboutTab(it)
-                null -> null
+        val (current, target) = awaitControl { root ->
+            scopedSurface(root)?.use {
+                if (profileTabSelection(it) == true) profileAboutTab(it) else null
             }
-        } ?: run {
-            report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
-            return null
         }
         val step = ActionStep()
         val status = try {
