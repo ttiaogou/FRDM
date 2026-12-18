@@ -7,8 +7,6 @@ import org.json.JSONObject
 internal class LogStorage(internal val directory: File) {
     private val capacity = 100_000_000L
     private val log = File(directory, "runtime.jsonl")
-    // Owned exclusively by the existing file writer; not a business state.
-    internal val pendingEvidence = HashSet<String>()
 
     fun append(record: LogRecord) {
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
@@ -57,7 +55,6 @@ internal class LogStorage(internal val directory: File) {
         replaceLines(lines.filterIndexed { index, _ -> index !in removed })
         for (folder in retired) {
             if (!folder.deleteRecursively()) throw IOException("Cannot remove fault evidence")
-            pendingEvidence.remove("faults/" + folder.name)
         }
     }
 

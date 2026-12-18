@@ -7,7 +7,6 @@ import java.io.File
 import java.io.IOException
 import java.security.DigestOutputStream
 import java.security.MessageDigest
-import org.json.JSONObject
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -23,19 +22,10 @@ internal object LogExport {
         val directory = storage.directory
         val log = File(directory, "runtime.jsonl")
         val files: List<File>
-        val retained: List<String>
         val exported: List<String>
         try {
-            val lines = if (log.isFile) log.readLines(Charsets.UTF_8) else emptyList()
-            val pending = storage.pendingEvidence.toSet()
-            val partition = lines.partition { line ->
-                runCatching { JSONObject(line).optString("evidence") in pending }.getOrDefault(false)
-            }
-            retained = partition.first
-            exported = partition.second
-            files = directory.walkTopDown().filter { file ->
-                file.isFile && file != log && pending.none { file.relativeTo(directory).invariantSeparatorsPath.startsWith("$it/") }
-            }.toList()
+            exported = if (log.isFile) log.readLines(Charsets.UTF_8) else emptyList()
+            files = directory.walkTopDown().filter { it.isFile && it != log }.toList()
             val output = resolver.openOutputStream(destination, "wt")
                 ?: throw IOException("Cannot open export destination")
             val writtenDigest = MessageDigest.getInstance("SHA-256")
@@ -73,16 +63,18 @@ internal object LogExport {
             return ExportResult(false, false, "${failure}; $detail")
         }
 
-        // Clear only the exported snapshot; pending evidence remains writable.
+        // The serial writer exports and clears all content present at this point.
         return try {
-            if (log.isFile) storage.replaceLines(retained)
+            if (log.isFile) storage.replaceLines(emptyList())
             for (file in files) {
                 if (file.exists() && !file.delete()) {
                     throw IOException("Cannot clear exported file: " + file.name)
                 }
             }
             File(directory, "faults").listFiles()?.forEach { folder ->
-                if ("faults/" + folder.name !in storage.pendingEvidence && folder.isDirectory && folder.list()?.isEmpty() == true) folder.delete()
+                if (folder.isDirectory && folder.list()?.isEmpty() == true && !folder.delete()) {
+                    throw IOException("Cannot clear fault evidence directory: " + folder.name)
+                }
             }
             ExportResult(true, true)
         } catch (failure: Exception) {
