@@ -218,7 +218,6 @@ internal class InterceptionTransaction(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             val result = PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-            reportTerminal(result)
             return result
         } finally {
             try {

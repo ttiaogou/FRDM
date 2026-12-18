@@ -823,7 +823,7 @@ internal class MessageTransactionImpl(
                             else {
                                 val sample = if (boundary.nativeObservation.structurallyProvenSuffix.any {
                                         it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null
-                                    }) observeMessages(fresh, boundary, null, false, null, reuseOnly = true)
+                                    }) observeMessages(fresh, boundary, false, null, reuseOnly = true)
                                     else MessageParser.parse(fresh)
                                 if (sample == null || !sendBoundaryCurrent(boundary, sample, targetRows)) null
                                 else MomoComposer.resolve(fresh)?.use { it.send }

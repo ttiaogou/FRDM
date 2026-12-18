@@ -344,10 +344,7 @@ internal class PersonalDynamicTransaction(
                 index++
                 return 0L
             }
-            val region = scrollRegion ?: run {
-                if (remaining >= LIST_SWIPE_MS && list.scroll == null && list.regions.isEmpty())
-                return null
-            }
+            val region = scrollRegion ?: return null
             val step = ActionStep()
             val status = gestureTool.swipeUp(service, page, region, step, "personal-dynamic-list-scroll") { fresh ->
                 feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
