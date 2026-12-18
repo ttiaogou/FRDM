@@ -331,7 +331,11 @@ internal class ProfileTransaction(
                     val receipt = PersonalDynamicTransaction(
                         service, gestureTool, count, page.windowId, { true }, createDetail
                     ).execute()
-                    report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to (receipt?.status?.name ?: "UNAVAILABLE")))
+                    when (receipt?.status) {
+                        ProfileVisitTransaction.Status.COMPLETED, ProfileVisitTransaction.Status.CANCELLED ->
+                            report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to receipt.status.name))
+                        else -> report("PROFILE_DYNAMIC_RESULT_${receipt?.status?.name ?: "UNAVAILABLE"}", "FAULT")
+                    }
                     return@withRoots receipt ?: ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false)
                 } else if (count == null) {
                     report("PROFILE_DYNAMIC_COUNT_UNAVAILABLE", "FAULT")
