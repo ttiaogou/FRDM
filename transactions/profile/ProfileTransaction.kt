@@ -22,7 +22,6 @@ private fun Entry.visible() = node.isVisibleToUser && node.bounds.valid()
 @Suppress("DEPRECATION")
 internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
     private val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-    val pager: Entry? by lazy { tree.find("pagertabcontent")?.singleOrNull { it.kind == "ViewPager" && it.visible() } }
 
     private fun own(node: AccessibilityNodeInfo) {
         if (node !== tree.root) owned.add(node)
@@ -143,12 +142,6 @@ internal fun profileId(surface: ProfileSurface): IdRead {
     return IdRead(null, false)
 }
 
-internal fun profileViewport(surface: ProfileSurface): Rect? {
-    val pager = surface.pager ?: return null
-    val bounds = Rect(pager.node.bounds)
-    if (!bounds.intersect(surface.tree.window)) return null
-    return bounds.takeIf { it.valid() }
-}
 
 internal typealias ProfileOutcome = ProfileVisitTransaction.Outcome
 internal typealias ProfileResult = ProfileVisitTransaction.Result
@@ -298,19 +291,25 @@ internal class ProfileTransaction(
                 return returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back)
             }
             val current = readRoot() ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
-            val initial = profileShell(current)?.use { surface ->
-                val identity = profileId(surface)
-                identity to if (identity.value == null && !identity.conflict) profileViewport(surface) else null
-            } ?: return returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back)
-            var found = initial.first
+            var found = profileShell(current)?.use(::profileId)
+                ?: return returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back)
             if (found.value == null && !found.conflict) {
-                val viewport = initial.second
-                if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "FAULT")
-                else if (gestureTool.swipeUp(service, current, viewport, scroll) { fresh ->
-                        profileShell(fresh)?.use(::profileViewport)
-                    } == GestureStatus.COMPLETED) {
-                    found = readRoot()?.let { fresh -> profileShell(fresh)?.use(::profileId) } ?: found
-                } else report("PROFILE_ID_SCROLL_FAILED", "FAULT")
+                val coordinates = gestureTool.coordinates()
+                if (coordinates == null) {
+                    report("PROFILE_ID_SCROLL_FAILED", "FAULT")
+                    return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                }
+                val viewport = Rect(
+                    (coordinates.widthPixels * .05f).toInt(),
+                    (coordinates.heightPixels * .10f).toInt(),
+                    (coordinates.widthPixels * .95f).toInt(),
+                    (coordinates.heightPixels * .85f).toInt()
+                )
+                if (gestureTool.swipeUp(service, current, viewport, scroll) { viewport } != GestureStatus.COMPLETED) {
+                    report("PROFILE_ID_SCROLL_FAILED", "FAULT")
+                    return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                }
+                found = readRoot()?.let { fresh -> profileShell(fresh)?.use(::profileId) } ?: found
             }
             val captured = when {
                 found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
