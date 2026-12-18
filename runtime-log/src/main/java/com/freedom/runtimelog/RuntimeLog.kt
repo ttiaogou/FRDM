@@ -30,7 +30,7 @@ object RuntimeLog {
         }
         val resolver = context.applicationContext.contentResolver
         enqueue {
-            completed(LogExport.save(target.directory, resolver, destination))
+            completed(LogExport.save(target, resolver, destination))
         }
     }
 
@@ -46,6 +46,7 @@ object RuntimeLog {
         val record = LogRecord(System.currentTimeMillis(), source, action, result, true,
             "faults/" + UUID.randomUUID())
         enqueue {
+            target.pendingEvidence.add(requireNotNull(record.evidence))
             try {
                 target.prepareEvidence(requireNotNull(record.evidence))
             } catch (failure: Exception) {
@@ -53,7 +54,9 @@ object RuntimeLog {
             }
             target.append(record)
         }
-        FaultEvidence.capture(service, target, requireNotNull(record.evidence), ::enqueue)
+        FaultEvidence.capture(service, target, requireNotNull(record.evidence), ::enqueue) {
+            enqueue { target.pendingEvidence.remove(record.evidence) }
+        }
     }
 
     private fun record(source: String, action: String, result: String, fault: Boolean) {

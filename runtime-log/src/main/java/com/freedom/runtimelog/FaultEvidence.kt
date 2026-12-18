@@ -10,14 +10,18 @@ import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 
 internal object FaultEvidence {
     fun capture(
         service: AccessibilityService?,
         storage: LogStorage,
         directory: String,
-        enqueue: (() -> Unit) -> Unit
+        enqueue: (() -> Unit) -> Unit,
+        completed: () -> Unit
     ) {
+        val remaining = AtomicInteger(2)
+        fun done() { if (remaining.decrementAndGet() == 0) completed() }
         fun failure(name: String, reason: String) {
             enqueue {
                 try {
@@ -30,6 +34,8 @@ internal object FaultEvidence {
         if (service == null) {
             failure("screenshot-error.txt", "Accessibility service unavailable")
             failure("nodes-error.txt", "Accessibility service unavailable")
+            done()
+            done()
             return
         }
         if (Build.VERSION.SDK_INT >= 30) {
@@ -70,21 +76,22 @@ internal object FaultEvidence {
                                 try {
                                     copy?.recycle()
                                 } finally {
-                                    buffer.close()
+                                    try { buffer.close() } finally { done() }
                                 }
                             }
                         }
 
                         override fun onFailure(errorCode: Int) {
-                            failure("screenshot-error.txt", "Android screenshot error: $errorCode")
+                            try { failure("screenshot-error.txt", "Android screenshot error: $errorCode") } finally { done() }
                         }
                     })
             } catch (e: Exception) {
-                failure("screenshot-error.txt", e.toString())
+                try { failure("screenshot-error.txt", e.toString()) } finally { done() }
             }
         } else {
-            failure("screenshot-error.txt", "Screenshot requires Android 11")
+            try { failure("screenshot-error.txt", "Screenshot requires Android 11") } finally { done() }
         }
+        try {
         val nodes = StringBuilder()
         try {
             val root = service.rootInActiveWindow ?: error("Active window root unavailable")
@@ -101,6 +108,7 @@ internal object FaultEvidence {
                 }
             }
         }
+        } finally { done() }
     }
 
     @Suppress("DEPRECATION")

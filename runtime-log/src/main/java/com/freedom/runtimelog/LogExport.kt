@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import java.io.File
 import java.io.IOException
+import org.json.JSONObject
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -15,14 +16,32 @@ data class ExportResult(
 
 internal object LogExport {
     // Runs on the same serial file writer as append and evidence writes.
-    fun save(directory: File, resolver: ContentResolver, destination: Uri): ExportResult {
+    fun save(storage: LogStorage, resolver: ContentResolver, destination: Uri): ExportResult {
+        val directory = storage.directory
+        val log = File(directory, "runtime.jsonl")
         val files: List<File>
+        val retained: List<String>
+        val exported: List<String>
         try {
-            files = directory.walkTopDown().filter { it.isFile }.toList()
+            val lines = if (log.isFile) log.readLines(Charsets.UTF_8) else emptyList()
+            val pending = storage.pendingEvidence.toSet()
+            val partition = lines.partition { line ->
+                runCatching { JSONObject(line).optString("evidence") in pending }.getOrDefault(false)
+            }
+            retained = partition.first
+            exported = partition.second
+            files = directory.walkTopDown().filter { file ->
+                file.isFile && file != log && pending.none { file.relativeTo(directory).invariantSeparatorsPath.startsWith("$it/") }
+            }.toList()
             val output = resolver.openOutputStream(destination, "wt")
                 ?: throw IOException("Cannot open export destination")
             output.use { stream ->
                 ZipOutputStream(stream).use { zip ->
+                    if (exported.isNotEmpty()) {
+                        zip.putNextEntry(ZipEntry("runtime.jsonl"))
+                        for (line in exported) zip.write((line + "\n").toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
                     for (file in files) {
                         zip.putNextEntry(ZipEntry(file.relativeTo(directory).invariantSeparatorsPath))
                         file.inputStream().use { it.copyTo(zip) }
@@ -34,17 +53,16 @@ internal object LogExport {
             return ExportResult(false, false, failure.toString())
         }
 
-        // Remove evidence directories as well as their contents so late callbacks
-        // cannot recreate exported evidence. No new writes run during this operation.
+        // Clear only the exported snapshot; pending evidence remains writable.
         return try {
-            val faults = File(directory, "faults")
-            if (faults.exists() && !faults.deleteRecursively()) {
-                throw IOException("Cannot clear exported fault evidence")
-            }
+            if (log.isFile) storage.replaceLines(retained)
             for (file in files) {
                 if (file.exists() && !file.delete()) {
                     throw IOException("Cannot clear exported file: " + file.name)
                 }
+            }
+            File(directory, "faults").listFiles()?.forEach { folder ->
+                if ("faults/" + folder.name !in storage.pendingEvidence && folder.isDirectory && folder.list()?.isEmpty() == true) folder.delete()
             }
             ExportResult(true, true)
         } catch (failure: Exception) {

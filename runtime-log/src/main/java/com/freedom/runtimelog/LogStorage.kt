@@ -7,6 +7,8 @@ import org.json.JSONObject
 internal class LogStorage(internal val directory: File) {
     private val capacity = 100_000_000L
     private val log = File(directory, "runtime.jsonl")
+    // Owned exclusively by the existing file writer; not a business state.
+    internal val pendingEvidence = HashSet<String>()
 
     fun append(record: LogRecord) {
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
@@ -38,6 +40,7 @@ internal class LogStorage(internal val directory: File) {
             runCatching { JSONObject(lines[it]).getLong("timestamp") }.getOrDefault(Long.MIN_VALUE)
         }.thenBy { it })
         val removed = HashSet<Int>()
+        val retired = ArrayList<File>()
         for (index in oldest) {
             if (used <= capacity) break
             val line = lines[index]
@@ -45,20 +48,26 @@ internal class LogStorage(internal val directory: File) {
             if (relative.startsWith("faults/") && relative.removePrefix("faults/").matches(Regex("[a-f0-9-]{36}"))) {
                 val folder = File(directory, relative)
                 val bytes = folder.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                if (!folder.deleteRecursively()) throw IOException("Cannot remove fault evidence")
+                retired.add(folder)
                 used -= bytes
             }
             removed.add(index)
             used -= line.toByteArray(Charsets.UTF_8).size + 1L
         }
+        replaceLines(lines.filterIndexed { index, _ -> index !in removed })
+        for (folder in retired) {
+            if (!folder.deleteRecursively()) throw IOException("Cannot remove fault evidence")
+            pendingEvidence.remove("faults/" + folder.name)
+        }
+    }
+
+    internal fun replaceLines(lines: List<String>) {
         val temporary = File(directory, "runtime.jsonl.tmp")
         try {
             temporary.bufferedWriter(Charsets.UTF_8).use { writer ->
-                lines.forEachIndexed { index, line ->
-                    if (index !in removed) {
-                        writer.write(line)
-                        writer.newLine()
-                    }
+                lines.forEach { line ->
+                    writer.write(line)
+                    writer.newLine()
                 }
             }
             if (!temporary.renameTo(log)) throw IOException("Cannot replace runtime log")
