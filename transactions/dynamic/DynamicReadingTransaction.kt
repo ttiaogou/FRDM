@@ -179,6 +179,11 @@ internal class DynamicReadingTransaction(
                 if (delay == null) {
                     val reason = failureReason ?: unconfirmedReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
                     report(reason, "FAULT")
+                    if (!returnRequested && !back.submitted && pending?.action?.let { it.status == null } != true) {
+                        failureReason = reason
+                        finish()
+                        completed?.let { return it }
+                    }
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
                 if (delay > 0L) navigationPause(delay)
