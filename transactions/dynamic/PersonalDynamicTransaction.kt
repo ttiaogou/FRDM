@@ -49,9 +49,10 @@ internal class PersonalFeed(
 
         fun matches(page: AccessibilityNodeInfo): Boolean = source(page)?.use { true } == true
 
-        fun read(page: AccessibilityNodeInfo): PersonalFeed? = source(page)?.use(::readConfirmed)
+        fun read(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
+            source(page)?.use { readConfirmed(it, preferSwipe) }
 
-        fun readConfirmed(surface: ProfileSurface): PersonalFeed? {
+        fun readConfirmed(surface: ProfileSurface, preferSwipe: Boolean): PersonalFeed? {
             val tree = surface.tree
             val pager = tree.find("pagertabcontent")?.singleOrNull {
                 it.kind == "ViewPager" && it.node.isVisibleToUser && it.node.bounds.valid()
@@ -81,12 +82,14 @@ internal class PersonalFeed(
                         }
                         if (end) return@use PersonalFeed(emptyList(), null, true)
                     }
+                    val scroll = visible.maxByOrNull { it.width().toLong() * it.height() }
+                    if (preferSwipe && scroll != null) return@use PersonalFeed(emptyList(), scroll, false)
                     val regions = nodes.children(list).filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
                         dynamicContentRegions(row).flatMap { region ->
                             visible.mapNotNull { it.intersection(region)?.intersection(row.bounds) }
                         }
                     }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-                    PersonalFeed(regions, visible.maxByOrNull { it.width().toLong() * it.height() }, end)
+                    PersonalFeed(regions, scroll, end)
                 }
             } catch (_: DynamicNodes.Unavailable) { null }
         }
@@ -189,8 +192,8 @@ internal class PersonalDynamicTransaction(
     private fun sourceMatches(page: AccessibilityNodeInfo): Boolean =
         page.windowId == windowId && PersonalFeed.matches(page)
 
-    private fun feed(page: AccessibilityNodeInfo): PersonalFeed? =
-        if (page.windowId == windowId) PersonalFeed.read(page) else null
+    private fun feed(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
+        if (page.windowId == windowId) PersonalFeed.read(page, preferSwipe) else null
 
     fun execute(): ProfileVisitTransaction.VisitResult? {
         try {
@@ -280,8 +283,14 @@ internal class PersonalDynamicTransaction(
             time.resume(clock())
             val total = checkNotNull(readingDurationMs)
             val elapsed = time.elapsed(clock())
-            val list = PersonalFeed.readConfirmed(surface)
-            if (elapsed >= total || list?.end == true) {
+            if (elapsed >= total) {
+                time.pause(clock())
+                finish()?.let { done(it) }
+                return false
+            }
+            val preferSwipe = random.nextInt(100) < 70
+            val list = PersonalFeed.readConfirmed(surface, preferSwipe)
+            if (list?.end == true) {
                 time.pause(clock())
                 finish()?.let { done(it) }
                 return false
@@ -292,7 +301,7 @@ internal class PersonalDynamicTransaction(
             }
             val scrollRegion = list.scroll
             val canClick = list.regions.isNotEmpty()
-            if (canClick && (random.nextInt(100) >= 70 || scrollRegion == null)) {
+            if (canClick && (!preferSwipe || scrollRegion == null)) {
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
@@ -313,7 +322,7 @@ internal class PersonalDynamicTransaction(
             val step = ActionStep()
             val status = try {
                 gestureTool.swipeUp(service, page, region, step, "personal-dynamic-list-scroll") { fresh ->
-                    feed(fresh)?.takeUnless { it.end }?.scroll
+                    feed(fresh, preferSwipe = true)?.takeUnless { it.end }?.scroll
                 }
             } catch (e: InterruptedException) {
                 gestureTool.retire(step)
