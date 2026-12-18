@@ -227,9 +227,8 @@ internal class PersonalDynamicTransaction(
                 gestureTool.tap(service, page, tab.bounds, step) { fresh ->
                     parentSurface(fresh)?.use(::personalDynamicTab)?.takeUnless { it.selected }?.bounds
                 }
-            } catch (e: InterruptedException) {
+            } finally {
                 gestureTool.retire(step)
-                throw e
             }
             if (status != GestureStatus.COMPLETED) {
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_" + status.name
@@ -248,7 +247,7 @@ internal class PersonalDynamicTransaction(
                     // A verified return to the original profile is an interrupted visit,
                     // not an unknown page or a successful reading round.
                     if (!interrupted()) {
-                        RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_CONFIRMED")
+                        report("PERSONAL_DYNAMIC_UNEXPECTED_PARENT", "FAULT")
                         done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
                             "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
                     }
@@ -301,9 +300,8 @@ internal class PersonalDynamicTransaction(
                 gestureTool.swipeUp(service, page, region, step, "personal-dynamic-list-scroll") { fresh ->
                     feed(fresh)?.takeUnless { it.loading || it.end }?.scroll
                 }
-            } catch (e: InterruptedException) {
+            } finally {
                 gestureTool.retire(step)
-                throw e
             }
             if (status == GestureStatus.COMPLETED) {
                 index++
