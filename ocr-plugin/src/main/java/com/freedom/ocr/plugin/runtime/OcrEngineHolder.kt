@@ -2,7 +2,6 @@ package com.freedom.ocr.plugin.runtime
 
 import android.content.Context
 import android.os.Bundle
-import android.os.SystemClock
 import android.util.Log
 import com.freedom.ocr.plugin.model.OcrModelManager
 import com.paddle.ocr.engine.OcrNativeCleanupFailure
@@ -36,7 +35,6 @@ internal class OcrEngineHolder(
     internal data class Acquisition(
         val engine: PaddleOCR,
         val detMaxSideLimit: Int,
-        val cacheHit: Boolean,
         val creationCount: Long,
     )
 
@@ -63,58 +61,31 @@ internal class OcrEngineHolder(
             if (releaseFailed) throw OcrNativeCleanupFailure("ENGINE_STATE", IllegalStateException("Engine health is unknown after failed native release"))
             cachedEngine?.let {
                 if (cachedKey == key) {
-                    Log
-                        .i(LOG_TAG, "OCR_ENGINE_CACHE_HIT modelId=${files.modelId};version=${files.version};creationCount=$engineCreateCount;requestMaxSide=$requestLimit")
-                    return Acquisition(it, requestLimit, true, engineCreateCount)
+                    return Acquisition(it, requestLimit, engineCreateCount)
                 }
             }
-            Log
-                .i(LOG_TAG, "OCR_ENGINE_CACHE_MISS modelId=${files.modelId};version=${files.version};reason=${if (cachedEngine == null) "NOT_LOADED" else "ENGINE_KEY_CHANGED"}")
             releaseLocked("ENGINE_KEY_CHANGED")
-            val openCvStartedAt = SystemClock.elapsedRealtime()
-            Log
-                .i(LOG_TAG, "OCR_ENGINE_STAGE stage=OPENCV_INIT_START;modelId=${files.modelId};pid=${android.os.Process.myPid()};thread=${Thread.currentThread().name}")
             try {
                 OpenCVUtils.init(appContext)
             } catch (failure: Throwable) {
-                Log.e(
-                    LOG_TAG,
-                    "OCR_ENGINE_STAGE stage=OPENCV_INIT_FAILED;durationMs=${SystemClock.elapsedRealtime() - openCvStartedAt};" +
-                        "abi=${android.os.Build.SUPPORTED_ABIS.joinToString(",")};" +
-                        "nativeLibraryDir=${appContext.applicationInfo.nativeLibraryDir};" +
-                        "type=${failure.javaClass.name};message=${failure.message}",
-                    failure,
-                )
                 throw IllegalStateException(
                     "OCR 插件 OpenCV 初始化失败：${failure.javaClass.simpleName}: ${failure.message}",
                     failure,
                 )
             }
-            Log
-                .i(LOG_TAG, "OCR_ENGINE_STAGE stage=OPENCV_INIT_END;success=true;durationMs=${SystemClock.elapsedRealtime() - openCvStartedAt}")
-            val createStartedAt = SystemClock.elapsedRealtime()
-            Log
-                .i(LOG_TAG, "OCR_ENGINE_STAGE stage=PADDLE_CREATE_START;modelId=${files.modelId};version=${files.version};threads=${key.threads}")
-            val created = try {
-                runBlocking(Dispatchers.IO) {
-                    PaddleOCR.create(
-                        config = key.config,
-                        engineConfig = EngineConfig(numThreads = key.threads),
-                        detModel = files.detectionModel,
-                        recModel = files.recognitionModel,
-                        recConfig = files.recognitionConfig,
-                    )
-                }
-            } catch (failure: Throwable) {
-                Log
-                    .e(LOG_TAG, "OCR_ENGINE_STAGE stage=PADDLE_CREATE_FAILED;durationMs=${SystemClock.elapsedRealtime() - createStartedAt};type=${failure.javaClass.simpleName};message=${failure.message}", failure)
-                throw failure
+            val created = runBlocking(Dispatchers.IO) {
+                PaddleOCR.create(
+                    config = key.config,
+                    engineConfig = EngineConfig(numThreads = key.threads),
+                    detModel = files.detectionModel,
+                    recModel = files.recognitionModel,
+                    recConfig = files.recognitionConfig,
+                )
             }
             cachedKey = key
             cachedEngine = created
             engineCreateCount++
-            Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=PADDLE_CREATE_SUCCESS;durationMs=${SystemClock.elapsedRealtime() - createStartedAt}")
-            return Acquisition(created, requestLimit, false, engineCreateCount)
+            return Acquisition(created, requestLimit, engineCreateCount)
         }
     }
 
@@ -134,18 +105,11 @@ internal class OcrEngineHolder(
     private fun releaseLocked(reason: String) {
         val old = cachedEngine
         if (old != null) {
-            val startedAt = SystemClock.elapsedRealtime()
-            runCatching {
-                Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_START;reason=$reason;creationCount=$engineCreateCount;thread=${Thread.currentThread().name}")
-            }
             // Detach immediately before the real close so an unknown native state is never retried.
             cachedEngine = null
             cachedKey = null
             val released = runCatching { runBlocking(Dispatchers.IO) { old.release() } }
             if (released.isFailure) releaseFailed = true
-            runCatching {
-                Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_END;reason=$reason;success=${released.isSuccess};durationMs=${SystemClock.elapsedRealtime() - startedAt}")
-            }
             released.exceptionOrNull()?.let { failure ->
                 runCatching {
                     Log.e(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_FAILED;reason=$reason;state=QUARANTINED", failure)

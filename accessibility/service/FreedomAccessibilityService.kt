@@ -113,7 +113,6 @@ class FreedomAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         try {
             if (root.packageName?.toString() != targetPackage) return
-            Log.d(TAG, "event type=${event.eventType}")
             businessThread?.execute {
                 privateMessages?.execute()
                 receivedGreetings?.execute()

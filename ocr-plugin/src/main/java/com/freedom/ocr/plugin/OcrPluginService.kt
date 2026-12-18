@@ -103,21 +103,12 @@ class OcrPluginService : Service() {
             }
             try {
                 val requestId = nextRequestId("aidl")
-                val requestStartedAt = SystemClock.elapsedRealtime()
-                logStage(requestId, "REQUEST_RECEIVED", "cpuThreads=${options.cpuThreadNum};detLongSize=${options.detLongSize}")
-                val bitmap = traceStage(
-                    requestId,
-                    "IMAGE_DECODE",
-                    "raw=${options.extras?.getBoolean(com.freedom.ocr.api.PaddleOcrOptionExtraKeys.RAW_IMAGE, false) == true}",
-                ) { OcrImageFdDecoder.decode(imageFd, options.extras) }
+                val bitmap = OcrImageFdDecoder.decode(imageFd, options.extras)
                 val results = try {
-                    logStage(requestId, "IMAGE_DECODED", "width=${bitmap.width};height=${bitmap.height};config=${bitmap.config};byteCount=${bitmap.byteCount}")
                     val runResult = recognizeBitmap(bitmap, options, requestId, epoch)
-                    val recognized = runResult.results.map { it.toPluginResult() }.toMutableList()
-                    logStage(requestId, "REQUEST_SUCCESS", "results=${recognized.size};totalTimeMs=${runResult.totalTimeMs}")
-                    recognized
+                    runResult.results.map { it.toPluginResult() }.toMutableList()
                 } catch (failure: Throwable) {
-                    logFailure(requestId, "REQUEST", failure, SystemClock.elapsedRealtime() - requestStartedAt)
+                    logFailure(requestId, "REQUEST", failure)
                     when {
                         failure is OcrInferenceTimeout ->
                             throw IllegalStateException(failure.message ?: OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)
@@ -129,7 +120,6 @@ class OcrPluginService : Service() {
                     }
                 } finally {
                     if (!bitmap.isRecycled) bitmap.recycle()
-                    logStage(requestId, "BITMAP_RELEASED")
                 }
                 resetProcessExitBudgetAfterSuccess(requestId)
                 return results
@@ -168,11 +158,9 @@ class OcrPluginService : Service() {
             try {
                 synchronized(engineLock) {
                     if (!lifecycle.isCurrent(token)) {
-                        logStage(requestId, "ENGINE_RELEASE_SKIPPED", "reason=$reason;cause=STALE_LIFECYCLE")
                         return@synchronized
                     }
                     if (ENGINE_FAILURE.get() != null) {
-                        logStage(requestId, "ENGINE_RELEASE_SKIPPED", "reason=$reason;cause=UNSAFE_ENGINE_STATE")
                         return@synchronized
                     }
                     releaseEngineWithRecovery(reason)
@@ -232,8 +220,6 @@ class OcrPluginService : Service() {
         if (hostDeadlineElapsedMs - requestNow <=
             OcrInferenceDeadline.EXIT_GRACE_MS
         ) throw OcrInferenceTimeout(OcrInferenceTimeoutKind.HOST_REQUEST)
-        val lockWaitStartedAt = SystemClock.elapsedRealtime()
-        logStage(requestId, "ENGINE_LOCK_WAIT_START")
         synchronized(engineLock) {
             // A request decoded before unbind must not load or reuse an engine after retirement.
             if (!lifecycle.isCurrent(epoch)) throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)
@@ -241,20 +227,12 @@ class OcrPluginService : Service() {
                 throw IllegalStateException(recoveryFailureSignal(failure.reason))
             }
             if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) throw OcrInferenceTimeout(OcrInferenceTimeoutKind.HOST_REQUEST)
-            val lockWaitMs = SystemClock.elapsedRealtime() - lockWaitStartedAt
-            logStage(requestId, "ENGINE_LOCK_ACQUIRED", "waitMs=$lockWaitMs")
             val acquisition = withColdLoadRecovery(requestId, retireLateResult = { acquired ->
-                retireTimedOutAcquisition(requestId, acquired, "COLD_LOAD_TIMEOUT")
+                retireTimedOutAcquisition(acquired, "COLD_LOAD_TIMEOUT")
             }) {
-                val files = traceStage(requestId, "MODEL_PREPARE", "modelId=${OcrModelManager.MODEL_ID}") {
-                    modelManager.ensureInstalled()
-                }
-                val acquired = traceStage(requestId, "ENGINE_ACQUIRE", "modelId=${files.modelId};version=${files.version}") {
-                    engineHolder.get(files, options)
-                }
-                acquired
+                val files = modelManager.ensureInstalled()
+                engineHolder.get(files, options)
             }
-            logStage(requestId, "ENGINE_REUSE", "cacheHit=${acquisition.cacheHit};creationCount=${acquisition.creationCount};detMaxSideLimit=${acquisition.detMaxSideLimit}")
             val inferenceStartedAt = SystemClock.elapsedRealtime()
             if (hostDeadlineElapsedMs - inferenceStartedAt <=
                 OcrInferenceDeadline.EXIT_GRACE_MS
@@ -270,20 +248,18 @@ class OcrPluginService : Service() {
             )
             var retireAfterHardExit: (() -> Boolean)? = null
             try {
-                return traceStage(requestId, "INFERENCE", "image=${bitmap.width}x${bitmap.height}") {
-                    runBlocking(Dispatchers.IO) {
-                        acquisition.engine.recognizeWithDeadline(bitmap, acquisition.detMaxSideLimit, requestId, inferenceDeadline)
-                    }.also {
-                        // The native pipeline and its cancellation/cleanup have returned.
-                        retireAfterHardExit = { retireTimedOutAcquisition(requestId, acquisition, "INFERENCE_TIMEOUT") }
-                    }
+                return runBlocking(Dispatchers.IO) {
+                    acquisition.engine.recognizeWithDeadline(bitmap, acquisition.detMaxSideLimit, requestId, inferenceDeadline)
+                }.also {
+                    // The native pipeline and its cancellation/cleanup have returned.
+                    retireAfterHardExit = { retireTimedOutAcquisition(acquisition, "INFERENCE_TIMEOUT") }
                 }
             } catch (cleanup: OcrNativeCleanupFailure) {
                 // A failed Native close leaves ownership uncertain. Do not retry closing
                 // those objects or let this engine serve a subsequent request.
                 retireAfterHardExit = null
                 try {
-                    logStage(requestId, "ENGINE_CLEANUP_FAILED", "resource=${cleanup.resource};nextAction=ENGINE_ISOLATED")
+                    Log.e(LOG_TAG, "ENGINE_CLEANUP_FAILED;requestId=$requestId;resource=${cleanup.resource};nextAction=ENGINE_ISOLATED")
                 } finally {
                     recovery.escalateReleaseFailure()
                 }
@@ -292,29 +268,24 @@ class OcrPluginService : Service() {
                 // The synchronous engine call has returned (including its RunOptions cleanup).
                 // Keep engineLock and the hard watchdog until the unhealthy engine is retired.
                 retireAfterHardExit = null
-                val released = retireTimedOutAcquisition(requestId, acquisition, "INFERENCE_TIMEOUT")
+                val released = retireTimedOutAcquisition(acquisition, "INFERENCE_TIMEOUT")
                 if (released) retireAfterHardExit = { true } else recovery.escalateReleaseFailure()
                 throw timeout
             } finally {
-                finishRecovery(requestId, recovery, hardWatchdog, retireAfterHardExit)
+                finishRecovery(recovery, hardWatchdog, retireAfterHardExit)
             }
         }
     }
 
     private fun retireTimedOutAcquisition(
-        requestId: String,
         acquisition: OcrEngineHolder.Acquisition,
         reason: String,
     ): Boolean {
-        logStage(requestId, "ENGINE_ISOLATION_START", "reason=$reason;creationCount=${acquisition.creationCount}")
-        val released = runCatching { engineHolder.retireTimedOutAcquisition(acquisition, reason) }.getOrDefault(false)
-        logStage(requestId, "ENGINE_ISOLATION_END", "released=$released")
-        return released
+        return runCatching { engineHolder.retireTimedOutAcquisition(acquisition, reason) }.getOrDefault(false)
     }
 
     /** The original request still fails after hard escalation, even when the next request is safe. */
     private fun finishRecovery(
-        requestId: String,
         recovery: OcrEngineRecoveryGuard,
         watchdog: java.util.concurrent.ScheduledFuture<*>,
         retireAfterHardExit: (() -> Boolean)?,
@@ -325,9 +296,6 @@ class OcrPluginService : Service() {
             watchdog.cancel(false)
         }
         if (!safeExit) {
-            if (ENGINE_FAILURE.get() == null) {
-                logStage(requestId, "ENGINE_RECOVERY_READY", "reason=${recovery.failureReason()};nextAction=REBUILD_ON_FRESH_REQUEST")
-            }
             throw IllegalStateException(recoveryFailureSignal(recovery.failureReason()))
         }
     }
@@ -346,19 +314,18 @@ class OcrPluginService : Service() {
         )
         var retireAfterHardExit: (() -> Boolean)? = null
         try {
-            logStage(requestId, "COLD_LOAD_GUARD_ARMED", "budgetMs=${OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS}")
             return acquire().also { acquired ->
                 retireAfterHardExit = { retireLateResult(acquired) }
             }
         } catch (cleanup: OcrNativeCleanupFailure) {
             try {
-                logStage(requestId, "ENGINE_CLEANUP_FAILED", "resource=${cleanup.resource};nextAction=ENGINE_ISOLATED")
+                Log.e(LOG_TAG, "ENGINE_CLEANUP_FAILED;requestId=$requestId;resource=${cleanup.resource};nextAction=ENGINE_ISOLATED")
             } finally {
                 recovery.escalateReleaseFailure()
             }
             throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
         } finally {
-            finishRecovery(requestId, recovery, coldWatchdog, retireAfterHardExit)
+            finishRecovery(recovery, coldWatchdog, retireAfterHardExit)
         }
     }
 
@@ -370,11 +337,9 @@ class OcrPluginService : Service() {
     ): Pair<OcrEngineRecoveryGuard, java.util.concurrent.ScheduledFuture<*>> {
         val budgetMs = if (phase == OcrEngineRecoveryGuard.Phase.COLD_LOAD)
             OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS else OcrEngineRecoveryGuard.HARD_EXIT_BUDGET_MS
-        val armedElapsed = SystemClock.elapsedRealtime()
-        val armedUptime = SystemClock.uptimeMillis()
         val dueAt = inferenceDeadline?.hardDeadlineAtMs() ?: (startedAt + budgetMs)
         val recovery = OcrEngineRecoveryGuard(ENGINE_FAILURE, startedAt, SystemClock::elapsedRealtime, { reason ->
-            reportEngineFailure(requestId, reason, phase, inferenceDeadline?.snapshot()?.hardDeadlineAtMs ?: dueAt, armedElapsed, armedUptime)
+            reportEngineFailure(requestId, reason, phase)
         }, phase, inferenceDeadline, onQuarantined = { fault ->
             scheduleQuarantinedProcessExit(requestId, fault)
         })
@@ -392,16 +357,7 @@ class OcrPluginService : Service() {
             recovery.escalateWatchdogFailure("WATCHDOG_SCHEDULE_FAILED_${failure.javaClass.simpleName}")
             throw IllegalStateException(OcrPluginContract.WATCHDOG_FAILURE_SIGNAL)
         }
-        return try {
-            logStage(
-                requestId, "RECOVERY_WATCHDOG_ARMED",
-                "guardPhase=$phase;budgetMs=$budgetMs;dueElapsedMs=$dueAt;armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime"
-            )
-            recovery to watchdog
-        } catch (failure: Throwable) {
-            watchdog.cancel(false)
-            throw failure
-        }
+        return recovery to watchdog
     }
 
     // One attempt per continuous failure episode, persisted in plugin-private storage.
@@ -415,7 +371,7 @@ class OcrPluginService : Service() {
                 if (ENGINE_FAILURE.get() == null && marker.exists()) marker.delete() else true
             }
         }.getOrDefault(false)
-        if (!reset) logStage(requestId, "PROCESS_EXIT_BUDGET_RESET_FAILED")
+        if (!reset) Log.e(LOG_TAG, "PROCESS_EXIT_BUDGET_RESET_FAILED;requestId=$requestId")
     }
 
     private fun scheduleQuarantinedProcessExit(requestId: String, fault: OcrEngineRecoveryGuard.Failure) {
@@ -425,7 +381,7 @@ class OcrPluginService : Service() {
                 OcrEngineRecoveryGuard.PROCESS_EXIT_GRACE_MS, TimeUnit.MILLISECONDS,
             )
         } catch (failure: RuntimeException) {
-            logStage(requestId, "PROCESS_EXIT_SKIPPED", "reason=RECOVERY_SCHEDULING_FAILED")
+            Log.e(LOG_TAG, "PROCESS_EXIT_SKIPPED;requestId=$requestId;reason=RECOVERY_SCHEDULING_FAILED")
         }
     }
 
@@ -434,7 +390,7 @@ class OcrPluginService : Service() {
         val claimed = synchronized(processExitBudgetLock) {
             OcrEngineRecoveryGuard.claimProcessExit(ENGINE_FAILURE, fault, releaseUnusedExit = {
                 if (!runCatching { processExitMarker().delete() }.getOrDefault(false)) {
-                    logStage(requestId, "PROCESS_EXIT_BUDGET_RESET_FAILED", "reason=UNUSED_RESERVATION")
+                    Log.e(LOG_TAG, "PROCESS_EXIT_BUDGET_RESET_FAILED;requestId=$requestId;reason=UNUSED_RESERVATION")
                 }
             }) {
                 // Atomic creation survives process recreation. Any storage failure denies exit.
@@ -443,16 +399,12 @@ class OcrPluginService : Service() {
         }
         if (!claimed) {
             if (ENGINE_FAILURE.get() === fault) {
-                logStage(requestId, "PROCESS_EXIT_SKIPPED", "reason=EXIT_BUDGET_UNAVAILABLE")
+                Log.e(LOG_TAG, "PROCESS_EXIT_SKIPPED;requestId=$requestId;reason=EXIT_BUDGET_UNAVAILABLE")
             }
             return
         }
         // Preserve the original failure reason; actual death is observed by Binder, not inferred.
-        try {
-            logStage(requestId, "PROCESS_EXIT_CLAIMED", "reason=${fault.reason}")
-        } finally {
-            android.os.Process.killProcess(android.os.Process.myPid())
-        }
+        android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     private fun recoveryFailureSignal(reason: String?): String =
@@ -468,60 +420,20 @@ class OcrPluginService : Service() {
         requestId: String,
         reason: String,
         guardPhase: OcrEngineRecoveryGuard.Phase,
-        dueAt: Long,
-        armedElapsed: Long,
-        armedUptime: Long,
     ) {
-        // The guard has already published process quarantine before reporting.
-        // A separate bounded exit decision may act only on the same unresolved fault.
-        val actualElapsed = SystemClock.elapsedRealtime()
-        val actualUptime = SystemClock.uptimeMillis()
-        Log.e(LOG_TAG, "OCR_ENGINE_RECOVERY requestId=$requestId;phase=ENGINE_ISOLATED;reason=$reason;pid=${android.os.Process.myPid()};guardPhase=$guardPhase;dueElapsedMs=$dueAt;actualElapsedMs=$actualElapsed;lateMs=${(actualElapsed - dueAt).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;actualUptimeMs=$actualUptime;thread=${Thread.currentThread().name}")
-    }
-
-    private inline fun <T> traceStage(
-        requestId: String,
-        stage: String,
-        details: String = "",
-        block: () -> T,
-    ): T {
-        val startedAt = SystemClock.elapsedRealtime()
-        logStage(requestId, "${stage}_START", details)
-        return try {
-            block().also {
-                logStage(requestId, "${stage}_SUCCESS", "durationMs=${SystemClock.elapsedRealtime() - startedAt};$details")
-            }
-        } catch (failure: Throwable) {
-            logFailure(requestId, stage, failure, SystemClock.elapsedRealtime() - startedAt)
-            throw failure
-        }
+        Log.e(LOG_TAG, "OCR_ENGINE_RECOVERY requestId=$requestId;reason=$reason;guardPhase=$guardPhase")
     }
 
     private fun nextRequestId(source: String): String = "$source-${android.os.Process.myPid()}-${requestSequence.incrementAndGet()}"
-
-    private fun logStage(
-        requestId: String,
-        stage: String,
-        details: String = ""
-    ) {
-        Log.i(
-            LOG_TAG,
-            "OCR_STAGE stage=$stage;requestId=$requestId;pid=${android.os.Process.myPid()};" +
-                "thread=${Thread.currentThread().name};$details",
-        )
-    }
 
     private fun logFailure(
         requestId: String,
         stage: String,
         failure: Throwable,
-        durationMs: Long? = null
     ) {
-        val duration = durationMs?.let { ";durationMs=$it" }.orEmpty()
         Log.e(
             LOG_TAG,
-            "OCR_STAGE stage=${stage}_FAILED;requestId=$requestId;pid=${android.os.Process.myPid()};" +
-                "thread=${Thread.currentThread().name}$duration;type=${failure.javaClass.simpleName};" +
+            "OCR_FAILURE stage=$stage;requestId=$requestId;type=${failure.javaClass.simpleName};" +
                 "message=${failure.message ?: "无异常消息"}",
             failure,
         )
