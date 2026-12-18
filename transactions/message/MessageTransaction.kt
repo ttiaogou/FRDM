@@ -405,7 +405,7 @@ internal class MessageTransactionImpl(
     @Suppress("DEPRECATION")
     private fun observeMessages(
         page: AccessibilityNodeInfo, previous: MessageObservation?,
-        onRecognition: ((Int, String) -> Unit)?, reuseIncomingOnly: Boolean,
+        reuseIncomingOnly: Boolean,
         receiptBoundary: MessageObservation?,
         reuseOnly: Boolean = false
     ): MessageObservation? {
@@ -480,22 +480,21 @@ internal class MessageTransactionImpl(
         val recognitionSource = previous?.observation
         val admitted = previous?.latest.takeIf { receiptSample == null }
         run {
-            val number = 1
+
             if (!active()) {
 
                 return null
             }
-            var page: AccessibilityNodeInfo? = null
+
             val rejection = run attemptResult@{
                 val current = readRoot() ?: return@attemptResult "FRAME_READ_UNAVAILABLE"
-                page = current
+
                 val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
                 if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
                 if (proof.scope != scope) return@attemptResult "BIND_SCOPE_MISMATCH"
                 if (!proof.directChat) return@attemptResult "BIND_NOT_DIRECT_CHAT"
                 if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
                 val observed = observeMessages(current, recognitionSource,
-                    null,
                     receiptSample != null, receiptBoundary) ?: return@attemptResult "FRAME_STALE_AFTER_PARSE"
                 if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
                 var bindRejection = "FRAME_BIND_REJECTED"
@@ -863,7 +862,7 @@ internal class MessageTransactionImpl(
                             else {
                                 val sample = if (boundary.nativeObservation.structurallyProvenSuffix.any {
                                         it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null
-                                    }) observeMessages(fresh, boundary, null, false, null, reuseOnly = true)
+                                    }) observeMessages(fresh, boundary, false, null, reuseOnly = true)
                                     else MessageParser.parse(fresh)
                                 if (sample == null || !sendBoundaryCurrent(boundary, sample, targetRows)) null
                                 else MomoComposer.resolve(fresh)?.use { it.send }

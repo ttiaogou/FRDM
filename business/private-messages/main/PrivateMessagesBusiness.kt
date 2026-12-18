@@ -42,8 +42,8 @@ class PrivateMessagesBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val data: ConversationVisits,
-    private val createConversation: (String, ConversationEntry) -> ConversationTransaction,
-    private val createMessage: (String, MessageTarget) -> MessageTransaction,
+    private val createConversation: (ConversationEntry) -> ConversationTransaction,
+    private val createMessage: (MessageTarget) -> MessageTransaction,
     private val followUps: PrivateReplyFollowUps,
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
@@ -71,7 +71,7 @@ class PrivateMessagesBusiness(
         else progress
     }
     private val id = "private-messages"
-    private var roundIdentity: String? = null
+
 
     internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean =
         selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
@@ -85,7 +85,7 @@ class PrivateMessagesBusiness(
                 nativeActive(root) && admissionRejection(root) == null
         } finally { root.recycle() }
         if (!admitted) return
-        roundIdentity = UUID.randomUUID().toString()
+
         report("ROUND_STARTED")
         var complete = false
         try {
@@ -120,7 +120,7 @@ class PrivateMessagesBusiness(
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
         } finally {
             report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
-            roundIdentity = null
+
         }
     }
 
@@ -261,7 +261,7 @@ class PrivateMessagesBusiness(
                 if (settings != null && settings.interception > 0) return returnToList(MessageOutcome.RETRYABLE)
             PrivateReplyFollowUps.Status.NOT_DUE -> Unit
         }
-        val result = createMessage(checkNotNull(roundIdentity), target).execute(request)
+        val result = createMessage(target).execute(request)
         if (!result.returnedToParent) return result.outcome to false
         if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
             val latest = configuration.read()
@@ -349,7 +349,7 @@ class PrivateMessagesBusiness(
                     },
                     matchedContactId = matched
                 )
-                createConversation(checkNotNull(roundIdentity), entry)
+                createConversation(entry)
             } catch (_: RuntimeException) {
                 return false
             }

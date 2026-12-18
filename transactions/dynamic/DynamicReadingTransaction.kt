@@ -138,7 +138,7 @@ internal class DynamicReadingTransaction(
         return false
     }
 
-    private fun report(reason: String, nature: String, actionId: String? = null) {
+    private fun report(reason: String, nature: String) {
         if (nature == "FAULT") RuntimeLog.fault("动态详情", "事务结果", reason, service)
         else RuntimeLog.normal("动态详情", "事务结果", reason)
     }
@@ -424,7 +424,7 @@ internal class DynamicReadingTransaction(
         }
         if (status != GestureStatus.COMPLETED) {
             failureReason = "DYNAMIC_VERTICAL_" + status.name
-            report(checkNotNull(failureReason), "FAULT", request.id)
+            report(checkNotNull(failureReason), "FAULT")
             return null
         }
         index++

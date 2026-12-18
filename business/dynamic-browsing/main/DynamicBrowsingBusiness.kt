@@ -43,10 +43,10 @@ class DynamicBrowsingBusiness(
     private val random: Random = Random.Default,
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean,
-    private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate, currentChange = currentChange, awaitChange = awaitChange) }
+    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
+        { source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate, currentChange = currentChange, awaitChange = awaitChange) }
 ) {
-    private var roundIdentity: String? = null
+
 
     private fun report(reason: String, nature: String = "NORMAL") {
         if (nature == "FAULT") RuntimeLog.fault("动态", "业务结果", reason, service)
@@ -62,7 +62,7 @@ class DynamicBrowsingBusiness(
 
     private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (plan != null) report(reason, nature)
-        roundIdentity = null
+
         plan = null
     }
 
@@ -73,7 +73,7 @@ class DynamicBrowsingBusiness(
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
-                roundIdentity = UUID.randomUUID().toString()
+
                 report("ROUND_STARTED")
             }
             val current = checkNotNull(plan)
@@ -225,7 +225,7 @@ class DynamicBrowsingBusiness(
                         continue
                     }
                     is ListStep.Selected -> {
-                        val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
+                        val child = createDetail(DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
                         val result = child.execute() ?: run {

@@ -154,8 +154,8 @@ class ReceivedGreetingsBusiness(
     private val gesture: GestureApi,
     private val visits: VisitRounds,
     private val configuration: () -> GreetingSettings?,
-    private val createConversation: (String, ConversationEntry) -> ConversationTransaction,
-    private val createMessage: (String, MessageTarget) -> MessageTransaction,
+    private val createConversation: (ConversationEntry) -> ConversationTransaction,
+    private val createMessage: (MessageTarget) -> MessageTransaction,
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean,
 ) {
@@ -396,7 +396,7 @@ class ReceivedGreetingsBusiness(
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             MessageMode.Generated(includeHistory = false),
             resumeOnly = changed)
-        val child = createConversation(checkNotNull(round).checkpoint.roundId, entry)
+        val child = createConversation(entry)
         if (!current(page)) {
             // No child has been invoked; preserve the original never-opened intent rule.
             if (existing == null) runCatching { visits.clearVisit(visit) }
@@ -409,7 +409,7 @@ class ReceivedGreetingsBusiness(
             outcome = MessageOutcome.valueOf(failure.outcome.name)
             returned = failure.returnedToParent
         } else if (target != null) {
-            val result = createMessage(work.checkpoint.roundId, target).execute(request)
+            val result = createMessage(target).execute(request)
             outcome = result.outcome
             returned = result.returnedToParent && child.returnToList() == true
         } else {

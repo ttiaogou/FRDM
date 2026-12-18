@@ -24,13 +24,13 @@ import kotlin.random.Random
 class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
+    private val createProfile: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) {
-    private var roundIdentity: String? = null
+    private var roundActive = false
 
     private fun current(page: AccessibilityNodeInfo) =
         nativeActive(page)
@@ -48,8 +48,8 @@ class NearbyBrowseBusiness(
         if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (roundIdentity != null) report(reason, nature)
-        roundIdentity = null
+        if (roundActive) report(reason, nature)
+        roundActive = false
         preferProfile = false
         closeAttempted = false
     }
@@ -70,14 +70,14 @@ class NearbyBrowseBusiness(
                 val root = service.rootInActiveWindow ?: return
                 owned = root
                 if (root.packageName?.toString() != "com.immomo.momo" ||
-                    roundIdentity != null && departureConfirmed(root)) {
-                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+                    roundActive && departureConfirmed(root)) {
+                    if (roundActive) stopRound("ROUND_DEFERRED")
                     return
                 }
                 if (!nativeActive(root)) return
-                if (roundIdentity == null) {
+                if (!roundActive) {
                     if (admissionRejection(root) != null) return
-                    roundIdentity = UUID.randomUUID().toString()
+                    roundActive = true
                     report("ROUND_STARTED")
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
                 }
@@ -142,7 +142,7 @@ class NearbyBrowseBusiness(
             else null
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
-                val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches) { fresh ->
+                val child = createProfile(NearbyPage::matches) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
                 val returned = child.enterProfile() && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()

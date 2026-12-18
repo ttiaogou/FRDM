@@ -91,27 +91,27 @@ class FreedomAccessibilityService : AccessibilityService() {
         val ocr = OcrManager.shared(this)
         val greetings = GreetingConfiguration(this)
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
-            createConversation = { round, entry ->
+            createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
                         createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
-            createMessage = { round, target ->
+            createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, followUps = data, currentChange = ::currentChange, awaitChange = ::awaitChange)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
-            createConversation = { round, entry ->
+            createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
                         createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
-            createMessage = { round, target ->
+            createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, currentChange = ::currentChange, awaitChange = ::awaitChange)
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
-            createProfile = { round, source, locate ->
+            createProfile = { source, locate ->
                 createProfileVisitTransaction(this, gestures, source, locate,
                     createDetail = { parent, regions ->
                         createDynamicDetailTransaction(this, gestures, ocr, parent, regions, currentChange = ::currentChange, awaitChange = ::awaitChange)
@@ -119,7 +119,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             }, currentChange = ::currentChange, awaitChange = ::awaitChange)
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = { after, timeout -> awaitChange(after, timeout) },
-            createDetail = { round, source, locate ->
+            createDetail = { source, locate ->
                 createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
             })
         val initial = synchronized(nativeChange) {
