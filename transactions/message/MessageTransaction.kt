@@ -180,11 +180,10 @@ internal fun sendBoundaryCurrent(
 ): Boolean {
     fun usable(sample: MessageObservation) = sample.ocrStatus != OcrBatchStatus.STALE &&
         sample.chatCandidate && sample.listBounds != null &&
-        sample.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) &&
-        (sample.rows.isEmpty() || sample.structurallyProvenSuffix.isNotEmpty())
+        sample.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
     if (!usable(ready) || !usable(fresh)) return false
-    val old = ready.structurallyProvenSuffix
-    val current = fresh.structurallyProvenSuffix
+    val old = ready.rows
+    val current = fresh.rows
     fun facts(row: MessageRow) = listOf(row.direction, row.directionEvidence, row.kind,
         row.contentRevision, row.rawText, row.status, row.quality, row.structureConfirmed,
         row.ocrRegion != null, row.projectionStatus, row.textProjection)
@@ -231,9 +230,7 @@ internal fun sendBoundaryCurrent(
     } && targetRows.all { index -> retained.any { it.rowIndex == index } }
 }
 
-/** Map the parser's positively admitted message rows.
- * A row-local unknown direction cuts off earlier history, but not a proven later suffix.
- * Whole-page truncation, stale snapshots and unproven structures are still rejected. */
+/** Map collected message rows without truncating their ordered evidence. */
 internal fun bindObservation(
     observed: MessageObservation,
     proof: ConversationProof,
@@ -259,12 +256,7 @@ internal fun bindObservation(
         onRejection(rejection)
         return null
     }
-    val suffix = observed.structurallyProvenSuffix
-    if (observed.rows.isNotEmpty() && suffix.isEmpty()) {
-        onRejection("BIND_UNPROVEN_SUFFIX")
-        return null
-    }
-    return suffix.map { row ->
+    return observed.rows.map { row ->
         MessageEvidence(
             batch, row.rowIndex, row.visualIdentity, row.contentRevision, null,
             Direction.valueOf(row.direction.name), row.directionEvidence.name, Kind.valueOf(row.kind.name),
@@ -409,7 +401,7 @@ internal class MessageTransactionImpl(
         reuseOnly: Boolean = false
     ): MessageObservation? {
         val native = MessageParser.parse(page)
-        if (native.structurallyProvenSuffix.none { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null } ||
+        if (native.rows.none { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null } ||
             native.status !in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED))
             return native
         val windowBounds = activeBounds(page) ?: return null
@@ -859,7 +851,7 @@ internal class MessageTransactionImpl(
                             val proof = target.prove(fresh)
                             if (proof == null || proof.scope != scope || !proof.directChat || !proof.atLatest) null
                             else {
-                                val sample = if (boundary.nativeObservation.structurallyProvenSuffix.any {
+                                val sample = if (boundary.nativeObservation.rows.any {
                                         it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null
                                     }) observeMessages(fresh, boundary, false, null, reuseOnly = true)
                                     else MessageParser.parse(fresh)
