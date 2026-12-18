@@ -60,7 +60,9 @@ internal class PersonalFeed(
 
         fun readConfirmed(surface: ProfileSurface): PersonalFeed? {
             val tree = surface.tree
-            val pager = surface.pager ?: return null
+            val pager = tree.find("pagertabcontent")?.singleOrNull {
+                it.kind == "ViewPager" && it.node.isVisibleToUser && it.node.bounds.valid()
+            } ?: return null
             return try {
                 DynamicNodes(tree.root).use { nodes ->
                     fun AccessibilityNodeInfo.kind() = className?.toString()?.substringAfterLast('.')
