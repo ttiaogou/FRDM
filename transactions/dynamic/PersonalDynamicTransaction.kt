@@ -222,6 +222,12 @@ internal class PersonalDynamicTransaction(
                 if (wait == null) {
                     val reason = failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
                     report(reason, "FAULT")
+                    if (!ending && !back.submitted && entry.status != null &&
+                        scroll?.let { it.submitted && it.status == null } != true) {
+                        failureReason = reason
+                        finish()
+                        completed?.let { return it }
+                    }
                     return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false, reason)
                 }
                 roots.forEach { it.recycle() }

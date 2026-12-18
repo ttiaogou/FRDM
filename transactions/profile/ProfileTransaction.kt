@@ -295,13 +295,13 @@ internal class ProfileTransaction(
                     avatar(fresh)
                 } != GestureStatus.COMPLETED) {
                 report("PROFILE_ENTRY_NO_PROGRESS", "FAULT")
-                return ProfileResult(ProfileOutcome.MISSING, finished = true)
+                return returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back)
             }
             val current = readRoot() ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
             val initial = profileShell(current)?.use { surface ->
                 val identity = profileId(surface)
                 identity to if (identity.value == null && !identity.conflict) profileViewport(surface) else null
-            } ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
+            } ?: return returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back)
             var found = initial.first
             if (found.value == null && !found.conflict) {
                 val viewport = initial.second
@@ -338,31 +338,15 @@ internal class ProfileTransaction(
             val result = captured.copy(dynamicResult = dynamicResult)
             if (result.outcome == ProfileOutcome.CONFLICT) report("PROFILE_ID_CONFLICT", "FAULT")
             if (interrupted()) return cancel()
-            val page = readRoot() ?: return result.copy(finished = true)
-            val backTarget = PageTree.read(page)?.use(::profileBackControl) ?: run {
-                report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
-                return result.copy(finished = true)
-            }
-            if (gestureTool.tap(service, page, backTarget, back) { fresh ->
-                    PageTree.read(fresh)?.use(::profileBackControl)
-                } != GestureStatus.COMPLETED) {
-                report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
-                return result.copy(finished = true)
-            }
-            observation?.let { archive -> runCatching {
-                archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                    "PROFILE_RETURN_ACTION_COMPLETED", false, result = ObservationResult.SUCCESS)
-                    .copy(attributes = mapOf("identity_outcome" to result.outcome.name) +
-                        (result.dynamicResult?.let { mapOf("visit_status" to it.status.name) } ?: emptyMap())),
-                    occurredAtNanos = System.nanoTime())
-            } }
-            return result.copy(returnedToParent = true, finished = true)
+            return returnFromProfile(result, back)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return cancel()
         } catch (_: RuntimeException) {
             runCatching { report("PROFILE_EXECUTION_EXCEPTION", "FAULT") }
-            return ProfileResult(ProfileOutcome.MISSING, finished = true)
+            return if (back.submitted) ProfileResult(ProfileOutcome.MISSING, finished = true)
+            else runCatching { returnFromProfile(ProfileResult(ProfileOutcome.MISSING), back) }
+                .getOrElse { ProfileResult(ProfileOutcome.MISSING, finished = true) }
         } finally {
             gestureTool.retire(entry)
             gestureTool.retire(scroll)
@@ -370,5 +354,35 @@ internal class ProfileTransaction(
             roots.forEach { it.recycle() }
             roots.clear()
         }
+    }
+
+    private fun returnFromProfile(result: ProfileResult, back: ActionStep): ProfileResult {
+        val page = readRoot() ?: run {
+        report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
+        return result.copy(finished = true)
+        }
+        if (origin(page)) return result.copy(returnedToParent = true, finished = true)
+        if (!profilePagePresent(page)) {
+        report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
+        return result.copy(finished = true)
+        }
+        val backTarget = PageTree.read(page)?.use(::profileBackControl) ?: run {
+            report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+            return result.copy(finished = true)
+        }
+        if (gestureTool.tap(service, page, backTarget, back) { fresh ->
+                if (profilePagePresent(fresh)) PageTree.read(fresh)?.use(::profileBackControl) else null
+            } != GestureStatus.COMPLETED) {
+            report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
+            return result.copy(finished = true)
+        }
+        observation?.let { archive -> runCatching {
+            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
+                "PROFILE_RETURN_ACTION_COMPLETED", false, result = ObservationResult.SUCCESS)
+                .copy(attributes = mapOf("identity_outcome" to result.outcome.name) +
+                    (result.dynamicResult?.let { mapOf("visit_status" to it.status.name) } ?: emptyMap())),
+                occurredAtNanos = System.nanoTime())
+        } }
+        return result.copy(returnedToParent = true, finished = true)
     }
 }
