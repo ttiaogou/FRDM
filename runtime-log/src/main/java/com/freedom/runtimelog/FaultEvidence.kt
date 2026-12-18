@@ -18,7 +18,10 @@ internal object FaultEvidence {
         enqueue: (() -> Unit) -> Unit
     ) {
         fun failure(name: String, reason: String) {
-            enqueue { storage.evidenceFile(directory, name).writeText(reason) }
+            enqueue {
+                storage.evidenceFile(directory, name)?.writeText(reason)
+                storage.trim()
+            }
         }
         if (service == null) {
             failure("screenshot-error.txt", "Accessibility service unavailable")
@@ -44,14 +47,16 @@ internal object FaultEvidence {
                                 val image = requireNotNull(copy)
                                 enqueue {
                                     try {
-                                        storage.evidenceFile(directory, "screenshot.png").outputStream().use {
+                                        val file = storage.evidenceFile(directory, "screenshot.png")
+                                        if (file != null) file.outputStream().use {
                                             check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
                                         }
                                     } catch (e: Exception) {
-                                        storage.evidenceFile(directory, "screenshot.png").delete()
-                                        storage.evidenceFile(directory, "screenshot-error.txt").writeText(e.toString())
+                                        storage.evidenceFile(directory, "screenshot.png")?.delete()
+                                        storage.evidenceFile(directory, "screenshot-error.txt")?.writeText(e.toString())
                                     } finally {
                                         image.recycle()
+                                        storage.trim()
                                     }
                                 }
                                 copy = null
@@ -81,7 +86,10 @@ internal object FaultEvidence {
             failure("nodes-error.txt", e.toString())
         }
         if (nodes.isNotEmpty()) {
-            enqueue { storage.evidenceFile(directory, "nodes.txt").writeText(nodes.toString()) }
+            enqueue {
+                storage.evidenceFile(directory, "nodes.txt")?.writeText(nodes.toString())
+                storage.trim()
+            }
         }
     }
 

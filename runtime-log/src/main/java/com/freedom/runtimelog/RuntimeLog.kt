@@ -32,7 +32,10 @@ object RuntimeLog {
         }
         val record = LogRecord(System.currentTimeMillis(), source, action, result, true,
             "faults/" + UUID.randomUUID())
-        enqueue { target.append(record) }
+        enqueue {
+            target.prepareEvidence(requireNotNull(record.evidence))
+            target.append(record)
+        }
         FaultEvidence.capture(service, target, requireNotNull(record.evidence), ::enqueue)
     }
 
