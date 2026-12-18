@@ -26,9 +26,7 @@ class NearbyBrowseBusiness(
     private val gesture: GestureApi,
     private val createProfile: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private var roundActive = false
 
@@ -189,7 +187,6 @@ class NearbyBrowseBusiness(
         val checkpoint = ActionStep()
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        var boundary = currentChange()
         val status = try {
             gesture.submitDirect(service, page, request, checkpoint, locateTarget = NearbyPage::dynamicControl)
         } catch (e: InterruptedException) {
@@ -200,22 +197,6 @@ class NearbyBrowseBusiness(
             stopRound("NEARBY_RETURN_" + status.name, "FAULT")
             return
         }
-        while (!Thread.currentThread().isInterrupted) {
-            val observed = currentChange()
-            val root = service.rootInActiveWindow
-            try {
-                if (root != null && nativeActive(root) && NearbyPage.dynamicSelected(root)) {
-                    stopRound("ROUND_COMPLETE")
-                    return
-                }
-            } finally { root?.recycle() }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!awaitChange(boundary, null)) break
-            boundary = currentChange()
-        }
-        stopRound("ROUND_DEFERRED")
+        stopRound("ROUND_EXIT_ACTION_COMPLETED")
     }
 }

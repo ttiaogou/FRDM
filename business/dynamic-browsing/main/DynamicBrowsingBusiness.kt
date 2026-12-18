@@ -111,7 +111,7 @@ class DynamicBrowsingBusiness(
         }
     }
 
-    /** One exit action; only actual destination evidence completes the round. */
+    /** One exit action; the destination business owns its own admission. */
     @Suppress("DEPRECATION")
     private fun finish() {
         val page = service.rootInActiveWindow ?: run {
@@ -119,7 +119,6 @@ class DynamicBrowsingBusiness(
             return
         }
         val step = ActionStep()
-        var boundary = currentChange()
         try {
             if (!nativeActive(page)) {
                 finishTask("ROUND_DEFERRED")
@@ -148,23 +147,7 @@ class DynamicBrowsingBusiness(
         } finally {
             page.recycle()
         }
-        while (!Thread.currentThread().isInterrupted) {
-            val observed = currentChange()
-            val arrived = service.rootInActiveWindow
-            try {
-                if (arrived != null && nativeActive(arrived) && DynamicFeed.nearbySelected(arrived)) {
-                    finishTask("ROUND_COMPLETE")
-                    return
-                }
-            } finally { arrived?.recycle() }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!awaitChange(boundary, null)) break
-            boundary = currentChange()
-        }
-        finishTask("ROUND_DEFERRED")
+        finishTask("ROUND_EXIT_ACTION_COMPLETED")
     }
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */

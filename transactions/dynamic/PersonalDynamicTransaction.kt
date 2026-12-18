@@ -282,8 +282,12 @@ internal class PersonalDynamicTransaction(
             if (list == null || (list.scroll == null && list.regions.isEmpty())) {
                 roots.remove(page)
                 page.recycle()
-                if (!awaitChange(observed, null)) throw InterruptedException()
-                return true
+                val remaining = (total - time.elapsed(clock())).coerceAtLeast(0L)
+                if (remaining > 0L && awaitChange(observed, remaining)) return true
+                if (interrupted() || time.elapsed(clock()) < total) throw InterruptedException()
+                time.pause(clock())
+                finish()?.let { done(it) }
+                return false
             }
             val scrollRegion = list.scroll
             val canClick = list.regions.isNotEmpty()
