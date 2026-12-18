@@ -23,10 +23,8 @@ internal object MessageVisualOcr {
 
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
-    /** Do not recognize rows outside the same contiguous evidence range the
-     * transaction can bind. An uncertain body alone does not cut that range. */
     internal fun recognitionCandidates(native: MessageObservation): List<MessageRow> =
-        native.structurallyProvenSuffix.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
+        native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
 
     fun complete(
         native: MessageObservation,
@@ -176,11 +174,10 @@ internal object MessageVisualOcr {
         val old = boundary?.nativeObservation ?: return emptySet()
         if (current.recognitionScope == null || old.recognitionScope !== current.recognitionScope ||
             old.id.windowId != current.id.windowId || old.id === current.id ||
-            old.id.capturedAtMillis > current.id.capturedAtMillis ||
-            !old.structureComplete && old.structurallyProvenSuffix.isEmpty())
+            old.id.capturedAtMillis > current.id.capturedAtMillis)
             return emptySet()
-        val prior = old.structurallyProvenSuffix
-        val rows = current.structurallyProvenSuffix
+        val prior = old.rows
+        val rows = current.rows
         fun key(row: MessageRow): List<Any?> = listOf(row.direction, row.directionEvidence, row.kind,
             row.contentRevision, row.rawText)
         val priorKeys = prior.groupingBy(::key).eachCount()
