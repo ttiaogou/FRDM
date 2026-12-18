@@ -93,12 +93,7 @@ internal class Traversal {
         return Decision.Select
     }
 
-    fun returned(hint: RowHint): Boolean {
-        val current = selection ?: return false
-        if (current.hint != hint) return false
-        selection = null
-        return true
-    }
+    fun clearSelection() { selection = null }
 
     fun next(
         inbox: Inbox,
@@ -163,7 +158,10 @@ internal class Traversal {
                     (v.rowKey == row.hint.rowKey || v.contactId != null)
             }
             if (matches.size > 1) return Decision.Deferred("VISIT_HINT_AMBIGUOUS")
-            val v = matches.singleOrNull() ?: continue
+            val v = matches.singleOrNull() ?: run {
+                if (remaining.any { it.nameKey == row.hint.nameKey }) return Decision.Deferred("HISTORY_IDENTITY_UNCONFIRMED")
+                null
+            } ?: continue
             // Same-name fallback is allowed only for an already verified contact. The
             // detail transaction captures and compares that contact ID from the list avatar before entry.
             val candidates = inbox.rows.filter { r ->
@@ -219,14 +217,8 @@ class PrivateMessagesBusiness(
     private val id = "private-messages"
     @Volatile private var roundIdentity: String? = null
 
-    /** Positive departure, not absence of an entry or a child-page fingerprint. */
-    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
-        if (!nativeActive(page)) return false
-        if (selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true) return true
-        var reason = ""
-        Inbox.matches(page) { reason = it }
-        return reason == "INBOX_OTHER_TAB_CONFIRMED"
-    }
+    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean =
+        selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
 
 
     /** Read at the actual local decision. */
@@ -562,11 +554,7 @@ class PrivateMessagesBusiness(
                     val actual = visits().singleOrNull { it.taskId == taskId }
                     actual == null || data.clearVisit(actual, completed = true)
                 }.getOrDefault(false)
-                if (!cleared) {
-                    stopRound("ROUND_DEFERRED")
-                    return false
-                }
-                if (!nativeActive(page) || !traversal.returned(visiting.selection.hint)) return false
+                traversal.clearSelection()
                 if (visiting.selection.historical) observation?.let { archive -> runCatching {
                     archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
                         "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
@@ -578,6 +566,10 @@ class PrivateMessagesBusiness(
                             "recovery_outcome" to (visiting.outcome?.name ?: "CANCELLED"))), occurredAtNanos = System.nanoTime())
                 } }
                 flight = null
+                if (!cleared) {
+                    stopRound("ROUND_DEFERRED")
+                    return false
+                }
                 return true
             }
 
