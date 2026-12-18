@@ -325,17 +325,16 @@ class DispatchTicket internal constructor(
     val baseline: SendBaseline? = null
 )
 
-/** Evidence from the authorized sending transaction, not a gesture callback. The observedMessageId
- * is a proven durable message identity, never a temporary screen fingerprint. */
+/** Actual send evidence; historical occurrence identity is optional. */
 class SendReceipt(
     val receiptId: String,
-    val observedMessageId: String,
+    val observedMessageId: String?,
     val observedRevision: String,
     val confirmedText: String
 ) {
     init {
         requireId(receiptId);
-        requireId(observedMessageId);
+        observedMessageId?.let(::requireId);
         requireHash(observedRevision)
         require(confirmedText.isNotBlank() && confirmedText.length <= 2000)
     }

@@ -1139,11 +1139,6 @@ class ConversationData internal constructor(
             val segment = ticketSegment(t, ticket)
             require((continuation == null) == (projection == null))
             projection?.let(::requireHash)
-            if (continuation != null) {
-                val index = continuation.rows.indexOf(BaselineRow(receipt.observedMessageId, receipt.observedRevision))
-                if (index < 0) fail(DataError.INVALID_EVIDENCE)
-
-            }
             if (hashText(receipt.confirmedText) != ticket.textHash ||
                 segment.baseline?.rows?.any { it.messageId == receipt.observedMessageId } == true
             )
@@ -1156,7 +1151,8 @@ class ConversationData internal constructor(
             if (s.tasks.any {
                     it.request.scope == ticket.scope &&
                         it.segments.any { x ->
-                            x.receiptId == receipt.receiptId || x.confirmedMessageId == receipt.observedMessageId
+                            x.receiptId == receipt.receiptId ||
+                                receipt.observedMessageId != null && x.confirmedMessageId == receipt.observedMessageId
                         }
                 }
             ) fail(DataError.CONFLICT)
