@@ -391,52 +391,35 @@ internal class MessageTransactionImpl(
     private fun composerPresent(page: AccessibilityNodeInfo) =
         MomoComposer.resolve(page)?.use { true } == true
 
-    /** The task obtains actual pixels only for a proved OCR requirement.
-     * Match the relevant native message evidence across capture, not a page revision. */
+    /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
     @Suppress("DEPRECATION")
     private fun observeMessages(
         page: AccessibilityNodeInfo, previous: MessageObservation?,
         reuseIncomingOnly: Boolean,
         receiptBoundary: MessageObservation?,
         reuseOnly: Boolean = false
-    ): MessageObservation? {
+    ): MessageObservation {
         val native = MessageParser.parse(page)
         if (native.rows.none { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null } ||
             native.status !in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED))
             return native
-        val windowBounds = activeBounds(page) ?: return null
-        val windowId = page.windowId
-        fun current() = active() && activeBounds(page) == windowBounds
-        fun sameContent(): Boolean {
-            if (!current()) return false
-            val fresh = service.rootInActiveWindow ?: return false
-            return try {
-                val proof = target.prove(fresh)
-                if (fresh.windowId != windowId || activeBounds(fresh) != windowBounds ||
-                    proof == null || proof.scope != scope || !proof.directChat || !proof.atLatest) false
-                else {
-                    val actual = MessageParser.parse(fresh)
-                    fun facts(o: MessageObservation) = o.rows.map {
-                        listOf(it.rowIndex, it.rowBounds, it.bubbleBounds, it.avatarBounds, it.direction,
-                            it.kind, it.status, it.quality, it.contentRevision, it.rawText, it.ocrRegion, it.structureConfirmed)
-                    }
-                    actual.status == native.status && actual.listBounds == native.listBounds &&
-                        facts(actual) == facts(native)
-                }
-            } finally { fresh.recycle() }
-        }
+        val windowBounds = activeBounds(page)
         fun complete(image: Bitmap?, source: Rect, isolated: Boolean) =
             MessageParser.complete(native, image, source, isolated, ocr, this,
-                previous, reuseIncomingOnly, receiptBoundary, reuseOnly, ::current)
+                previous, reuseIncomingOnly, receiptBoundary, reuseOnly)
+        if (windowBounds == null) return complete(null, Rect(), false)
+        val windowId = page.windowId
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds, false)
-        if (!sameContent()) return null
-        return captureNative(service, windowId, windowBounds, ::sameContent,
+        return captureNative(service, windowId, windowBounds,
+            { activeBounds(page) == windowBounds },
             { 2_000L }, { source, isolated -> complete(null, source, isolated) },
-            { null }, { isolated -> if (current()) complete(null, windowBounds, isolated) else null }
+            { complete(null, windowBounds, false) },
+            { isolated -> complete(null, windowBounds, isolated) }
         ) { bitmap, source, isolated ->
             val pixels = if (bitmap.config == Bitmap.Config.HARDWARE)
-                bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative null else bitmap
-            try { complete(pixels, source, isolated).takeIf { sameContent() } }
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: return@captureNative complete(null, source, isolated) else bitmap
+            try { complete(pixels, source, isolated) }
             finally { if (pixels !== bitmap) pixels.recycle() }
         }
     }
@@ -486,8 +469,7 @@ internal class MessageTransactionImpl(
                 if (!proof.directChat) return@attemptResult "BIND_NOT_DIRECT_CHAT"
                 if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
                 val observed = observeMessages(current, recognitionSource,
-                    receiptSample != null, receiptBoundary) ?: return@attemptResult "FRAME_STALE_AFTER_PARSE"
-                if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
+                    receiptSample != null, receiptBoundary)
                 var bindRejection = "FRAME_BIND_REJECTED"
                 val raw = bindObservation(
                     observed, proof, scope,
@@ -495,7 +477,6 @@ internal class MessageTransactionImpl(
                 ) { bindRejection = it } ?: return@attemptResult bindRejection
                 val currentRange = if (freshIntake) currentReplyRange(raw,
                     proof.structure?.atStart == true && raw.size == observed.rows.size) else null
-                if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_BEFORE_ALIGN"
                 // Initial intake and independent receipt samples have no admitted
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.
@@ -505,7 +486,6 @@ internal class MessageTransactionImpl(
                     replyTaskId = taskId.takeIf { replyRequested })
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
 
-                if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
 
                 return Frame(current, evidence, observed, currentRange)
             }
