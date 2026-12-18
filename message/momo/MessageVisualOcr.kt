@@ -34,17 +34,12 @@ internal object MessageVisualOcr {
         sourceBounds: Rect,
         windowIsolated: Boolean,
         ocr: OcrRecognition,
-        diagnosticScope: () -> String,
         previous: MessageObservation?,
         callerCurrent: () -> Boolean,
-        onRecognition: ((Int, String) -> Unit)?,
         reuseIncomingOnly: Boolean = false,
         receiptBoundary: MessageObservation? = null,
         reuseOnly: Boolean = false
     ): MessageObservation {
-        fun fact(row: Int, reason: String) {
-            onRecognition?.let { sink -> runCatching { sink(row, reason) } }
-        }
         val candidates = recognitionCandidates(native)
         val oldPrefix = if (reuseIncomingOnly) oldReceiptPrefix(native, receiptBoundary) else emptySet()
         fun current() =
@@ -98,13 +93,7 @@ internal object MessageVisualOcr {
                         val image = if (rect == full) crop else
                             Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
-                            val correlation = listOf("message", native.id.windowId,
-                                native.id.capturedAtMillis, row.rowIndex).joinToString("-")
-                            fact(row.rowIndex, if (rect == full) "OCR_REQUEST_FULL" else "OCR_REQUEST_REGION")
-                            return ocr.recognize(
-                                image, correlationId = correlation,
-                                requestDeadlineElapsedMs = deadline, diagnosticScope = diagnosticScope
-                            )
+                            return ocr.recognize(image, requestDeadlineElapsedMs = deadline)
                         } finally {
                             if (image !== crop) image.recycle()
                         }
@@ -115,7 +104,6 @@ internal object MessageVisualOcr {
                     val digest = cropDigest(pixels, windowIsolated)
                     fingerprint = digest
                     projectCurrent(native, row, previous, digest,
-                        onFact = onRecognition?.let { { reason: String -> fact(row.rowIndex, reason) } },
                         reuseIncomingOnly = reuseIncomingOnly && row.rowIndex !in oldPrefix,
                         onReuse = { recognitionReused = true }) {
                         if (reuseOnly) ContentSeparation.failed(OcrFailure.STALE)
@@ -222,16 +210,14 @@ internal object MessageVisualOcr {
         row: MessageRow,
         previous: MessageObservation?,
         digest: String,
-        onFact: ((String) -> Unit)?,
         reuseIncomingOnly: Boolean = false,
         onReuse: (() -> Unit)? = null,
         recognize: () -> Projection
     ): Projection {
         val source = previous.takeUnless { reuseIncomingOnly && row.direction != MessageDirection.INCOMING }
-        val reused = reusableProjection(native, row, source, digest, onFact)
+        val reused = reusableProjection(native, row, source, digest)
         if (reused == null) return recognize()
         onReuse?.invoke()
-        onFact?.invoke(if (reused.status == ProjectionStatus.PARTIAL) "OCR_REUSED_PARTIAL" else "OCR_REUSED")
         return reused
     }
 
@@ -246,10 +232,7 @@ internal object MessageVisualOcr {
         digest: String,
         onRejection: ((String) -> Unit)? = null
     ): Projection? {
-        fun rejected(reason: String): Projection? {
-            onRejection?.invoke(reason)
-            return null
-        }
+        fun rejected(reason: String): Projection? = null
         if (previous == null) return rejected("OCR_REUSE_NO_PREVIOUS")
         if (previous.ocrStatus == OcrBatchStatus.STALE) return rejected("OCR_REUSE_PREVIOUS_STALE")
         if (native.recognitionScope == null || previous.recognitionScope !== native.recognitionScope ||

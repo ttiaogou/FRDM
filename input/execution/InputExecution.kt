@@ -3,7 +3,6 @@ package com.freedom.input.execution
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.input.api.InputResult
-import com.freedom.input.api.InputFactNature
 import com.freedom.input.api.InputStatus
 import java.text.BreakIterator
 import java.util.Locale
@@ -82,33 +81,21 @@ internal class InputExecution(
         target: AccessibilityNodeInfo,
         expectedPrefix: String,
         text: String,
-        seed: Long? = null,
-        onStarted: (() -> Unit)? = null,
-        onSegmentConfirmed: ((Int, Int) -> Unit)? = null
+        seed: Long? = null
     ): InputResult {
-        if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY, nature = InputFactNature.NORMAL)
+        if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY)
         try {
             val segments = (
                 if (seed == null) InputSegments.remaining(text, expectedPrefix, chooseChunk)
                 else InputSegments.seededRemaining(text, expectedPrefix, seed)
             )
-                ?: return InputResult(InputStatus.INVALID_REQUEST, nature = InputFactNature.NORMAL)
+                ?: return InputResult(InputStatus.INVALID_REQUEST)
             var confirmed = 0
             var attempted = 0
             var unverified = false
             var expected = expectedPrefix
 
-            fun result(
-                status: InputStatus,
-                explicitFault: Boolean = status == InputStatus.UNKNOWN && unverified
-            ): InputResult {
-                val nature = when {
-                    explicitFault -> InputFactNature.FAULT
-                    status == InputStatus.PARTIAL || status == InputStatus.CONTENT_CONFLICT && unverified -> InputFactNature.FAULT
-                    else -> InputFactNature.NORMAL
-                }
-                return InputResult(status, confirmed, attempted, unverified, nature)
-            }
+            fun result(status: InputStatus): InputResult = InputResult(status, confirmed, attempted, unverified)
 
             fun verify(value: String): InputResult? {
                 if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
@@ -129,7 +116,6 @@ internal class InputExecution(
                 return null
             }
 
-            onStarted?.let { runCatching { it() } }
             verify(expected)?.let { return it }
             for (segment in segments) {
                 if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
@@ -137,12 +123,10 @@ internal class InputExecution(
                 val delay = try {
                     dwellMillis()
                 } catch (_: RuntimeException) {
-                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
-                        explicitFault = true)
+                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
                 }
                 if (delay !in 500L..900L)
-                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
-                        explicitFault = true)
+                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
                 if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
                 attempted++
                 // User edits and conversation changes can occur after the last readback.
@@ -169,8 +153,7 @@ internal class InputExecution(
                 }
                 verify(next)?.let { return it }
                 expected = next
-                // Report the existing readback; never perform an extra read for observation.
-                onSegmentConfirmed?.let { runCatching { it(confirmed, attempted) } }
+                // Reuse the existing readback; never perform an extra platform read.
             }
             return result(if (Thread.currentThread().isInterrupted) InputStatus.CANCELLED else InputStatus.COMPLETE)
         } finally {

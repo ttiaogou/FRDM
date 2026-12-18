@@ -2,10 +2,6 @@ package com.freedom.conversation.api
 
 import android.content.Context
 import com.freedom.conversation.storage.*
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.ObservationCorrelation
-import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.ObservationResult
 import java.util.UUID
 
 /** Main business consumes visit and contact-identity data, not reply task state or dispatch receipts. */
@@ -178,36 +174,21 @@ interface PrivateReplyFollowUps {
  * No autonomous scheduler, page access, model request, or authorization of sending. */
 class ConversationData internal constructor(
     private val storage: ConversationStorage,
-    private val clock: () -> Long,
-    private val observation: Observation? = null
+    private val clock: () -> Long
 ) : VisitRounds, ConversationReplies, PrivateReplyFollowUps {
-    private constructor(context: Context, observation: Observation?) :
-        this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis, observation)
+    private constructor(context: Context) :
+        this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis)
 
     companion object {
         private var processOwner: ConversationData? = null
 
         @Synchronized
-        fun forProcess(context: Context, observation: Observation? = null): ConversationData =
-            processOwner ?: ConversationData(context, observation).also { processOwner = it }
+        fun forProcess(context: Context): ConversationData =
+            processOwner ?: ConversationData(context).also { processOwner = it }
     }
 
     private val lock = Any()
     private var loaded: State? = null
-    private fun fact(
-        value: DataFactKind,
-        taskId: String? = null,
-        dispatchId: String? = null
-    ) {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromStorage(
-                kind = value.name,
-                correlation = ObservationCorrelation(taskId = taskId?.let(::hashText), actionId = dispatchId?.let(::hashText)),
-                faultConfirmed = value == DataFactKind.STORAGE_FAILED
-            ), occurredAtNanos = System.nanoTime())
-        } }
-    }
-
     private fun fail(code: DataError): Nothing = throw ConversationDataException(code)
 
     private fun now() = clock().also { require(it > 0) }
@@ -217,25 +198,22 @@ class ConversationData internal constructor(
         then: Long
     ) = now >= then && now - then >= RETENTION_MS
 
-    private fun persist(next: State, taskId: String? = null) {
+    private fun persist(next: State) {
         if (next.histories.size > MAX_CONVERSATIONS ||
             next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
             next.visits.size > MAX_VISITS || next.rounds.size > MAX_ROUNDS ||
             next.identities.size > MAX_IDENTITIES || next.privateReplies.size > MAX_IDENTITIES
         ) {
-            fact(DataFactKind.CAPACITY_REACHED, taskId);
             fail(DataError.CAPACITY)
         }
         try {
             storage.save(next)
         } catch (e: ConversationDataException) {
             loaded = null
-            fact(if (e.code == DataError.CAPACITY) DataFactKind.CAPACITY_REACHED else DataFactKind.STORAGE_FAILED, taskId)
             throw e
         } catch (_: Exception) {
             loaded = null // outcome may be unknown; reload actual disk on next access
-            fact(DataFactKind.STORAGE_FAILED, taskId);
             fail(DataError.STORAGE_FAILED)
         }
         loaded = next
@@ -246,7 +224,6 @@ class ConversationData internal constructor(
             val restored = try {
                 storage.load()
             } catch (_: Exception) {
-                fact(DataFactKind.STORAGE_FAILED);
                 fail(DataError.STORAGE_FAILED)
             }
             // A crash after a write-ahead reservation leaves SEND_UNKNOWN intact. Only proven
@@ -256,17 +233,6 @@ class ConversationData internal constructor(
             }
             if (recovered.zip(restored.tasks).any { (a, b) -> a !== b }) {
                 persist(restored.copy(tasks = recovered))
-                observation?.let { archive -> runCatching {
-                    recovered.zip(restored.tasks).forEach { (next, prior) ->
-                        if (next !== prior) archive.submit(ObservationRecord.fromStorage("TASK_FAILED",
-                            ObservationCorrelation(taskId = hashText(next.request.taskId)), false).copy(
-                            eventType = "RECOVERY_RESULT", result = ObservationResult.SUCCESS,
-                            reason = "PERSISTED_EXECUTION_RECONCILED", stage = "STORAGE_RELOAD",
-                            attributes = mapOf("original_stage" to prior.state.name, "recovery_target" to "DURABLE_CHECKPOINT",
-                                "checkpoint_state" to next.state.name, "recovery_outcome" to "STATE_RECONCILED")),
-                            occurredAtNanos = System.nanoTime())
-                    }
-                } }
             } else loaded = restored
             checkNotNull(loaded)
         }
@@ -288,11 +254,6 @@ class ConversationData internal constructor(
         }
         if (histories.size != existing.histories.size || tasks.size != existing.tasks.size) {
             persist(existing.copy(histories = histories, tasks = tasks));
-            fact(DataFactKind.HISTORY_EXPIRED)
-            val expired = existing.histories.filter { it !in histories && it.pendingReplyIds.isNotEmpty() }
-            existing.visits.filter { visit -> expired.any {
-                visit.contactId != null && it.scope == ConversationScope(visit.platform, visit.contactId)
-            } }.forEach { fact(DataFactKind.HISTORY_EXPIRED, it.taskId) }
         }
         return checkNotNull(loaded)
     }
@@ -318,7 +279,7 @@ class ConversationData internal constructor(
                 return@synchronized old
             }
             if (visit.contactId != null || visit.replyTaskId != null) fail(DataError.INVALID_EVIDENCE)
-            persist(s.copy(visits = s.visits + visit), visit.taskId)
+            persist(s.copy(visits = s.visits + visit))
             visit
         }
 
@@ -338,7 +299,7 @@ class ConversationData internal constructor(
             ) fail(DataError.CONFLICT)
             if (old.contactId == contactId) return@synchronized old
             val next = old.copy(contactId = contactId)
-            persist(s.copy(visits = s.visits.map { if (it === old) next else it }), visit.taskId)
+            persist(s.copy(visits = s.visits.map { if (it === old) next else it }))
             next
         }
 
@@ -354,7 +315,7 @@ class ConversationData internal constructor(
             if (old.owner == "private-messages" && scope != null &&
                 s.privateReplies.any { it.scope == scope && it.interception == PrivateReplyFollowUps.Status.COMPLETED }) {
                 val closed = retireInterceptedPrivateWork(s, scope, now())
-                if (closed != s) persist(closed, visit.taskId)
+                if (closed != s) persist(closed)
                 return@synchronized closed.visits.none { it.sameKey(old) }
             }
             // A missing list locator is not proof that a write-ahead send
@@ -365,7 +326,7 @@ class ConversationData internal constructor(
             if (task != null && (task.state == TaskState.SEND_UNKNOWN || recoverableDraft(s, task)))
                 return@synchronized false
             if (pendingFor(s, old)) return@synchronized completed
-            persist(s.copy(visits = s.visits.filterNot { it === old }), visit.taskId)
+            persist(s.copy(visits = s.visits.filterNot { it === old }))
             true
         }
 
@@ -428,7 +389,7 @@ class ConversationData internal constructor(
         persist(s.copy(
             rounds = s.rounds.filterNot { it.sameScope(scope) } + listOfNotNull(next),
             visits = if (visit == null || keepVisit) s.visits else s.visits.filterNot { it === visit }
-        ), completedVisit?.taskId)
+        ))
         true
     }
 
@@ -702,7 +663,6 @@ class ConversationData internal constructor(
                 val rows = history.filterNot { it.stableMessageId in linkedIds } + linked
                 val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId, pendingIds)
                 persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
-                fact(DataFactKind.OBSERVATION_SAVED)
             }
             LatestObservation(mapped, context, history.isNotEmpty(), replyRows, replySettled = settled)
         }
@@ -754,7 +714,7 @@ class ConversationData internal constructor(
                             actual.replyTaskId != existing.request.taskId) fail(DataError.CONFLICT)
                         if (actual.replyTaskId != existing.request.taskId) persist(s.copy(
                             visits = s.visits.map { if (it === actual) it.copy(replyTaskId = existing.request.taskId, ownsContinuedReply = false) else it }
-                        ), actual.taskId)
+                        ))
                     }
                 }
                 return@synchronized existing
@@ -770,7 +730,7 @@ class ConversationData internal constructor(
                 visits = s.visits.map {
                     if (it === visit) it.copy(replyTaskId = request.taskId, ownsContinuedReply = true) else it
                 }
-            ), request.taskId)
+            ))
             task
         }
 
@@ -1021,7 +981,6 @@ class ConversationData internal constructor(
         verifyTargets(s, t.request)
         val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
         replace(s, t, next);
-        fact(DataFactKind.TASK_CLAIMED, next.request.taskId)
         return ClaimResult(next, true)
     }
 
@@ -1064,7 +1023,6 @@ class ConversationData internal constructor(
                 baseline = baseline, projection = projection, generation = generation
             )
             replace(s, t, next)
-            fact(DataFactKind.DRAFT_PREPARED, next.request.taskId)
             next
         }
 
@@ -1095,8 +1053,7 @@ class ConversationData internal constructor(
             histories = s.histories.map {
                 if (it === history) it.copy(pendingReplyIds = (it.pendingReplyIds + released).distinct()) else it
             }
-        ), taskId)
-        fact(DataFactKind.TASK_FAILED, taskId)
+        ))
         next
     }
 
@@ -1163,7 +1120,6 @@ class ConversationData internal constructor(
                 }
             )
             replace(s, t, next);
-            fact(DataFactKind.DISPATCH_RESERVED, next.request.taskId, dispatchId)
             DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId, baseline)
         }
 
@@ -1253,10 +1209,7 @@ class ConversationData internal constructor(
                 s.privateReplies.filterNot { it.scope == ticket.scope } + updatedLedger
             } else s.privateReplies
             // Publish count and authoritative send receipt in the same encrypted atomic write.
-            persist(s.copy(tasks = s.tasks.map { if (it === t) next else it }, privateReplies = ledgers),
-                next.request.taskId)
-            fact(DataFactKind.SEND_CONFIRMED, next.request.taskId, ticket.dispatchId)
-            if (status == TaskState.COMPLETED) fact(DataFactKind.TASK_COMPLETED, next.request.taskId)
+            persist(s.copy(tasks = s.tasks.map { if (it === t) next else it }, privateReplies = ledgers))
             next
         }
 
@@ -1317,7 +1270,6 @@ class ConversationData internal constructor(
     ): ReplyTask {
         val next = change(t, TaskState.FAILED, at, cooldown = cooldown, segments = segments)
         replace(s, t, next);
-        fact(DataFactKind.TASK_FAILED, next.request.taskId)
         return next
     }
 
@@ -1389,5 +1341,5 @@ class ConversationData internal constructor(
         s: State,
         old: ReplyTask,
         next: ReplyTask
-    ) = persist(s.copy(tasks = s.tasks.map { if (it === old) next else it }), next.request.taskId)
+    ) = persist(s.copy(tasks = s.tasks.map { if (it === old) next else it }))
 }

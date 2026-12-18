@@ -19,7 +19,6 @@ android {
 
 dependencies {
     implementation(project(":gesture"))
-    implementation(project(":observation"))
     implementation(project(":private-messages"))
     implementation(project(":received-greetings"))
     implementation(project(":nearby-browse"))

@@ -5,7 +5,6 @@ import android.graphics.Rect
 import android.os.SystemClock
 import com.freedom.ocr.ContentSemantics
 import com.freedom.ocr.OcrRecognition
-import com.freedom.ocr.OcrPluginException
 
 /** Read-only OCR interpretation of the actual caller-supplied image.
  * No service, screenshot request, page acquisition or retained image. */
@@ -22,10 +21,7 @@ internal class DynamicText(
         comments: List<ReadingTextSample>,
         deadline: Long,
         native: Pair<Int?, Int?> = nativeCounts(body, comments),
-        current: () -> Boolean,
-        correlationId: String,
-        diagnosticScope: () -> String,
-        onFailure: (String) -> Unit
+        current: () -> Boolean
     ): Pair<Int?, Int?> {
         val recognizer = ocr
         fun eligible() = !Thread.currentThread().isInterrupted && elapsedMs() < deadline && current()
@@ -40,7 +36,6 @@ internal class DynamicText(
             }
             if (samples.none { it.text == null }) return total.takeIf { known }
             if (image == null || recognizer == null) {
-                onFailure(if (image == null) "DYNAMIC_CAPTURE_UNAVAILABLE" else "DYNAMIC_OCR_UNAVAILABLE")
                 return total.takeIf { known }
             }
             if (recognitionFailed || sourceBounds.isEmpty) return total.takeIf { known }
@@ -63,16 +58,9 @@ internal class DynamicText(
                         crop.copy(Bitmap.Config.ARGB_8888, false) ?: continue else crop
                     pixels = input
                     if (!eligible()) break
-                    val lines = recognizer.recognize(input, requestDeadlineElapsedMs = deadline,
-                        correlationId = correlationId, diagnosticScope = diagnosticScope)
+                    val lines = recognizer.recognize(input, requestDeadlineElapsedMs = deadline)
                     if (eligible() && lines.isNotEmpty()) add(lines.sumOf { line -> characters(line.text) })
-                } catch (failure: Exception) {
-                    val reason = when (failure) {
-                        is OcrPluginException -> failure.failureKind.name
-                        is java.util.concurrent.CancellationException -> "REQUEST_CANCELLED"
-                        else -> "UNEXPECTED_EXCEPTION"
-                    }
-                    onFailure("DYNAMIC_OCR_$reason")
+                } catch (_: Exception) {
                     recognitionFailed = true
                     break
                 } finally {

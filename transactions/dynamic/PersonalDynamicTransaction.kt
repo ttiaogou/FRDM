@@ -1,8 +1,5 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
-
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.valid
@@ -28,7 +25,6 @@ import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
 import com.freedom.transactions.profile.profileShell
 import com.freedom.transactions.profile.profileTabSelection
-import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -128,11 +124,8 @@ internal class PersonalDynamicTransaction(
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null
+    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) {
-    private val id = "personal-dynamic-" + UUID.randomUUID()
     private var completed: ProfileVisitTransaction.VisitResult? = null
     private val entry = ActionStep()
     private val back = ActionStep()
@@ -183,13 +176,6 @@ internal class PersonalDynamicTransaction(
         return page
     }
 
-    private fun report(reason: String, nature: String) {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
-    }
-
     private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? =
         if (page.windowId == windowId) profileShell(page) else null
 
@@ -223,7 +209,6 @@ internal class PersonalDynamicTransaction(
                 if (completed != null) return completed
                 if (wait == null) {
                     val reason = failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
-                    report(reason, "FAULT")
                     if (!ending && !back.submitted && entry.status != null &&
                         scroll?.let { it.submitted && it.status == null } != true) {
                         failureReason = reason
@@ -249,10 +234,6 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun cancel(): ProfileVisitTransaction.VisitResult {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
-        } }
         return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "INTERRUPTED")
             .also { completed = it }
     }
@@ -273,7 +254,6 @@ internal class PersonalDynamicTransaction(
                     tab = parentSurface(page)?.use(::personalDynamicTab)
                 }
                 if (tab == null || tab.bounds == null || tab.selected) {
-                    report("PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE", "FAULT")
                     failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
                     ending = true
                     finish(confirmedParent)
@@ -290,8 +270,6 @@ internal class PersonalDynamicTransaction(
             if (parentMatches(arrived)) {
                 val status = entry.status ?: GestureStatus.UNKNOWN
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
-                report("PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS",
-                    if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                 ending = true
                 finish(arrived)
                 return null
@@ -300,7 +278,6 @@ internal class PersonalDynamicTransaction(
             confirmedEntry = arrived
         }
         // A confirmed child return can supply the same current parent evidence.
-        // Post-scroll and other independent observations retain their original contract.
         val page = confirmedEntry?.takeIf { !interrupted() && nativeActive(it) } ?: readRoot()
         val surface = page?.let(::scopedSurface)
         try {
@@ -312,13 +289,6 @@ internal class PersonalDynamicTransaction(
                     // not an unknown page or a successful reading round.
                     val returned = confirmed(::parentMatches).owned() ?: return null
                     if (nativeActive(returned) && !interrupted()) {
-                        observation?.let { archive -> runCatching {
-                            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                                "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
-                                .copy(attributes = mapOf("visit_status" to "FAILED",
-                                    "visit_reason" to "PERSONAL_DYNAMIC_UNEXPECTED_PARENT")),
-                                occurredAtNanos = System.nanoTime())
-                        } }
                         completed = ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
                             "PERSONAL_DYNAMIC_UNEXPECTED_PARENT")
                     }
@@ -376,7 +346,6 @@ internal class PersonalDynamicTransaction(
             }
             val region = scrollRegion ?: run {
                 if (remaining >= LIST_SWIPE_MS && list.scroll == null && list.regions.isEmpty())
-                    report("PERSONAL_DYNAMIC_ACTION_REGION_UNAVAILABLE", "FAULT")
                 return null
             }
             val step = ActionStep()
@@ -414,18 +383,15 @@ internal class PersonalDynamicTransaction(
                 if (back.submitted && back.status == null) return
                 gestureTool.clearActionStep(back)
                 val target = profileShell(current)?.use(::profileAboutTab) ?: run {
-                    report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
                     return
                 }
                 val status = gestureTool.tap(service, current, target, back) { fresh ->
                     if (sourceMatches(fresh)) profileShell(fresh)?.use(::profileAboutTab) else null
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) {
-                    report("PERSONAL_DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
                     return
                 }
                 val arrived = confirmed() { fresh -> parentMatches(fresh) } ?: run {
-                    if (status == GestureStatus.COMPLETED) report("PERSONAL_DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
                     return
                 }
                 if (interrupted()) return
@@ -437,13 +403,6 @@ internal class PersonalDynamicTransaction(
         val reason = failureReason
         val status = if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED
         if (nativeActive(page) && !interrupted()) {
-            observation?.let { archive -> runCatching {
-                archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                    "PERSONAL_DYNAMIC_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
-                    .copy(attributes = mapOf("visit_status" to status.name) +
-                        (reason?.let { mapOf("visit_reason" to it) } ?: emptyMap())),
-                    occurredAtNanos = System.nanoTime())
-            } }
             completed = ProfileVisitTransaction.VisitResult(status, true, reason)
         }
     }

@@ -2,7 +2,7 @@ package com.freedom.ocr.plugin.model
 
 import android.content.Context
 import android.os.SystemClock
-import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log
+import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream

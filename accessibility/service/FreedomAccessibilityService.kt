@@ -4,8 +4,6 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
-import com.freedom.observation.api.Observation
-import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import com.freedom.business.privatemessages.PrivateMessagesBusiness
@@ -21,15 +19,8 @@ import com.freedom.transactions.conversation.createConversationTransaction
 import com.freedom.transactions.message.createMessageTransaction
 import com.freedom.transactions.profile.createProfileVisitTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
-import com.freedom.observation.event.RoundOrigin
-import com.freedom.observation.event.ObservationLevel
-import com.freedom.observation.event.ObservationResult
-import com.freedom.observation.event.ObservationRecord
 import com.freedom.gesture.api.AndroidGestureSystem
 import com.freedom.gesture.api.GestureApi
-import com.freedom.gesture.api.GestureStatus
-import com.freedom.observation.event.ObservationCorrelation
-import com.freedom.observation.event.ObservationFailureClass
 
 /** Native service connection and event configuration. */
 class FreedomAccessibilityService : AccessibilityService() {
@@ -58,7 +49,6 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     private var businessThread: ExecutorService? = null
     private var gesture: GestureApi? = null
-    private var observation: Observation? = null
     private var privateMessages: PrivateMessagesBusiness? = null
     private var receivedGreetings: ReceivedGreetingsBusiness? = null
     private var nearbyBrowse: NearbyBrowseBusiness? = null
@@ -70,67 +60,43 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (nativeService === this) return
         nativeService?.disconnect()
         nativeService = this
-        val archive = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
-        observation = archive
-        archive?.bindNativeService(this)
-        val gestures = AndroidGestureSystem.create(this) { result, late ->
-            archive?.submit(ObservationRecord(
-                if (result.faultConfirmed) ObservationLevel.WARN else ObservationLevel.INFO,
-                "gesture.execution", if (late) "ACTION_LATE_RESULT" else "ACTION_RESULT",
-                when (result.status) {
-                    GestureStatus.COMPLETED -> ObservationResult.SUCCESS
-                    GestureStatus.CANCELLED -> ObservationResult.CANCELLED
-                    GestureStatus.UNKNOWN -> ObservationResult.UNKNOWN
-                    else -> ObservationResult.FAILURE
-                },
-                reason = result.reason,
-                correlation = ObservationCorrelation(actionId = result.id),
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { result.faultConfirmed },
-                nonSensitiveContentConfirmed = true
-            ), sourceService = this)
-        }
+        val gestures = AndroidGestureSystem.create(this)
         gesture = gestures
-        val data = ConversationData.forProcess(this, archive)
-        val input = TextInput(observation = archive)
-        val ai = AiModelSystem.forProcess(this, observation = archive)
-        val ocr = OcrManager.shared(this, observation = archive)
+        val data = ConversationData.forProcess(this)
+        val input = TextInput()
+        val ai = AiModelSystem.forProcess(this)
+        val ocr = OcrManager.shared(this)
         val greetings = GreetingConfiguration(this)
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
-            createConversation = { round, entry ->
-                val origin = RoundOrigin("private-messages", round, null)
+            createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive, origin)
-                    }, observation = archive, observationOrigin = origin)
+                        createDynamicDetailTransaction(this, gestures, ocr, source, locate)
+                    })
             },
-            createMessage = { round, target ->
-                createMessageTransaction(this, gestures, input, ai, data, ocr, target, archive,
-                    "direct/private-messages/$round")
-            }, observation = archive, followUps = data)
+            createMessage = { target ->
+                createMessageTransaction(this, gestures, input, ai, data, ocr, target)
+            }, followUps = data)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
-            createConversation = { round, entry ->
-                val origin = RoundOrigin("received-greetings", round, null)
+            createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive, origin)
-                    }, observation = archive, observationOrigin = origin)
+                        createDynamicDetailTransaction(this, gestures, ocr, source, locate)
+                    })
             },
-            createMessage = { round, target ->
-                createMessageTransaction(this, gestures, input, ai, data, ocr, target, archive,
-                    "direct/received-greetings/$round")
-            }, observation = archive)
+            createMessage = { target ->
+                createMessageTransaction(this, gestures, input, ai, data, ocr, target)
+            })
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
-            createProfile = { round, source, threshold, locate ->
-                val origin = RoundOrigin("nearby-browse", round, null)
+            createProfile = { source, threshold, locate ->
                 createProfileVisitTransaction(this, gestures, source, locate,
                     createDetail = { parent, regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions, archive, origin)
-                    }, dynamicCountThreshold = threshold, observation = archive, observationOrigin = origin)
-            }, observation = archive)
-        dynamicBrowsing = DynamicBrowsingBusiness(this, gestures, observation = archive,
-            createDetail = { round, source, locate ->
-                createDynamicDetailTransaction(this, gestures, ocr, source, locate, archive,
-                    RoundOrigin("dynamic-browsing", round, null))
+                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions)
+                    }, dynamicCountThreshold = threshold)
+            })
+        dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
+            createDetail = { source, locate ->
+                createDynamicDetailTransaction(this, gestures, ocr, source, locate)
             })
         businessThread = Executors.newSingleThreadExecutor()
         Log.i(TAG, "connected target=$targetPackage events=$EVENTS")
@@ -168,7 +134,6 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun disconnect() {
         if (nativeService === this) {
             nativeService = null
-            observation?.bindNativeService(null)
             Log.i(TAG, "disconnected")
         }
         businessThread?.shutdownNow()
@@ -179,7 +144,6 @@ class FreedomAccessibilityService : AccessibilityService() {
         dynamicBrowsing = null
         gesture?.close()
         gesture = null
-        observation = null
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

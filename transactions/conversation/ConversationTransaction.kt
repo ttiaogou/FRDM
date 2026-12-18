@@ -1,8 +1,5 @@
 package com.freedom.transactions.conversation
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
-
 import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -17,7 +14,6 @@ import com.freedom.transactions.profile.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.text.Normalizer
-import java.util.UUID
 
 /** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
  * recognition. The fresh locator supplies the selected row, its owned avatar and entry region
@@ -172,19 +168,14 @@ fun createConversationTransaction(
     selected: ConversationEntry,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
-    observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null
-): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, createDetail, observation, observationOrigin)
+): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, createDetail)
 
 internal class ConversationTransactionImpl(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val selected: ConversationEntry,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null
+    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction
 ) : ConversationTransaction {
-    private val id = "conversation-" + UUID.randomUUID()
 
 
     private fun interrupted() = Thread.currentThread().isInterrupted
@@ -204,13 +195,6 @@ internal class ConversationTransactionImpl(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun report(reason: String, nature: String) {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
-                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
-    }
-
     private var contactId: String? = selected.matchedContactId
 
     private fun sameChat(page: AccessibilityNodeInfo): ChatSurface? {
@@ -219,7 +203,6 @@ internal class ConversationTransactionImpl(
     }
 
     private fun failure(reason: String, outcome: ConversationOutcome = ConversationOutcome.RETRYABLE): ConversationResult {
-        report(reason, "FAULT")
         val page = readRoot()
         val returned = when {
             page == null -> false
@@ -238,8 +221,7 @@ internal class ConversationTransactionImpl(
         var bindingFailed = false
         val result = ProfileTransaction(
             service, gestureTool, source, avatar, selected.expectedContactId,
-            selected.dynamicCountThreshold, createDetail, observation = observation,
-            observationOrigin = observationOrigin,
+            selected.dynamicCountThreshold, createDetail,
             onCapturedIdentity = { captured ->
                 contactId = captured
                 try { selected.onCapturedIdentity(captured) }
@@ -247,29 +229,21 @@ internal class ConversationTransactionImpl(
             }
         ).execute()
         if (interrupted()) return cancel("INTERRUPTED")
-        if (!result.returnedToParent) report("PROFILE_RETURN_UNCONFIRMED", "FAULT")
         if (bindingFailed) {
-            report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
         }
         if (contactId == null) {
-            report("PROFILE_ID_UNCONFIRMED", "FAULT")
             return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
         }
         return null
     }
 
     override fun cancel(reason: String): ConversationResult {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.conversation", observationOrigin, id,
-                reason, false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
-        } }
         return ConversationResult(ConversationOutcome.CANCELLED, reason, finished = true, returnReason = reason)
     }
 
     override fun enter(): Pair<MessageTarget?, ConversationResult?> {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            report("WORKER_REQUIRED", "FAULT")
             return null to ConversationResult(ConversationOutcome.RETRYABLE, "WORKER_REQUIRED", finished = true)
         }
         try {
@@ -292,7 +266,6 @@ internal class ConversationTransactionImpl(
                 }
             } finally { gestureTool.retire(entry) }
             if (status != GestureStatus.COMPLETED) {
-                report("ENTRY_NO_PROGRESS", "FAULT")
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
@@ -335,14 +308,12 @@ internal class ConversationTransactionImpl(
             if (interrupted()) return null
             val returned = returnToParent()
             if (interrupted()) return null
-            if (returned == true) report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
             return returned
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             cancel("INTERRUPTED")
             return false
         } catch (_: RuntimeException) {
-            report("TRANSACTION_EXECUTION_UNCONFIRMED", "FAULT")
             return false
         } finally {
             roots.forEach { it.recycle() }
@@ -353,7 +324,6 @@ internal class ConversationTransactionImpl(
     private fun returnToParent(): Boolean? {
         val page = readRoot() ?: return null
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
-            report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
         }
         val back = ActionStep()
@@ -363,7 +333,6 @@ internal class ConversationTransactionImpl(
             }
         } finally { gestureTool.retire(back) }
         if (status == GestureStatus.COMPLETED) return true
-        report("RETURN_NO_PROGRESS", "FAULT")
         return false
     }
 

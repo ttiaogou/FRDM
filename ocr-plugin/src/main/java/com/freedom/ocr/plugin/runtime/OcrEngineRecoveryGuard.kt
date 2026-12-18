@@ -66,7 +66,7 @@ internal class OcrEngineRecoveryGuard(
         return failure
     }
 
-    // Schedule only the actual current fault, outside the guard lock, before diagnostics.
+    // Schedule only the actual current fault, outside the guard lock, before reporting it.
     private fun notifyFailure(failure: Failure) {
         try {
             if (processFailure.get() === failure) onQuarantined(failure)

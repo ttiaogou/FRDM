@@ -40,10 +40,8 @@ class HomePage(
     private val context: android.content.Context,
     private val onOpenMenu: (() -> Unit)? = null,
     private val onOpenPersonalization: (() -> Unit)? = null,
-    private val onOpenExport: (() -> Unit)? = null,
     private val onImageImport: (() -> Unit)? = null,
-    private val onImageClear: (() -> Unit)? = null,
-    private val onUiEvent: (String, Boolean, String) -> Unit
+    private val onImageClear: (() -> Unit)? = null
 ) : LinearLayout(context) {
     private enum class Field(
         val title: String,
@@ -164,17 +162,6 @@ class HomePage(
                 onOpenMenu?.let { setOnClickListener { it() } }
             }
             addView(title, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-            val export = ImageView(context).apply {
-                setImageResource(R.drawable.ic_floating_export)
-                imageTintList = ColorStateList.valueOf(context.color(UiColors.forest))
-                contentDescription = "综合导出 ZIP，选择保存路径"
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                val horizontalPadding = (trailingWidth - context.dp(24)) / 2
-                setPadding(horizontalPadding, context.dp(12), horizontalPadding, context.dp(12))
-                isClickable = onOpenExport != null
-                onOpenExport?.let { setOnClickListener { it() } }
-            }
-            addView(export, LayoutParams(trailingWidth, context.dp(48)))
         }
 
     private fun targetSection(): View =
@@ -505,21 +492,16 @@ class HomePage(
         val target = selectedPackage
         val launch = context.packageManager.getLaunchIntentForPackage(target)
         if (launch == null) {
-            onUiEvent("target.launch", false, "TARGET_LAUNCH_ENTRY_UNAVAILABLE")
             return
         }
 
         try {
             context.startActivity(launch)
         } catch (_: ActivityNotFoundException) {
-            onUiEvent("target.launch", false, "TARGET_ACTIVITY_UNAVAILABLE")
             return
         } catch (_: SecurityException) {
-            onUiEvent("target.launch", false, "TARGET_LAUNCH_DENIED")
             return
         }
-        // Android accepted the request; actual arrival and admission are not yet proved.
-        onUiEvent("target.launch.request", true, "LAUNCH_REQUEST_SUBMITTED")
     }
 
     private fun chooseTarget() {

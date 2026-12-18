@@ -1,8 +1,5 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
-
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.activeBounds
@@ -56,11 +53,8 @@ fun createDynamicDetailTransaction(
     ocr: com.freedom.ocr.OcrRecognition?,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
     // null = target changed; empty = current target temporarily unavailable.
-    locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
-    observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null,
-    diagnosticRoundScope: String? = null
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, observation = observation, observationOrigin = observationOrigin, diagnosticRoundScope = diagnosticRoundScope)
+    locateRegions: (AccessibilityNodeInfo) -> List<Rect>?
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
@@ -71,13 +65,8 @@ internal class DynamicReadingTransaction(
     private val locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
-    diagnosticRoundScope: String? = null
+    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) : DynamicDetailTransaction {
-    private val id = "dynamic-detail-" + UUID.randomUUID()
-    private val diagnosticScope = diagnosticRoundScope?.let { "$it/$id" } ?: id
     private var completed: DynamicDetailTransaction.Result? = null
 
     private enum class Kind { ENTRY, VERTICAL, HORIZONTAL, COMMENTS }
@@ -145,13 +134,6 @@ internal class DynamicReadingTransaction(
         return page
     }
 
-    private fun report(reason: String, nature: String, actionId: String? = null) {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
-                reason, nature == "FAULT", actionId), occurredAtNanos = System.nanoTime())
-        } }
-    }
-
     private fun owns(surface: ReadingSurface?) =
         surface != null && when (entered) {
             ReadingKind.IMAGE -> surface.kind == ReadingKind.IMAGE || surface.kind == ReadingKind.IMAGE_COMMENTS
@@ -162,10 +144,6 @@ internal class DynamicReadingTransaction(
         try {
             completed = null
             if (interrupted()) {
-                observation?.let { archive -> runCatching {
-                    archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
-                        "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
-                } }
                 return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                     .also { completed = it }
             }
@@ -178,7 +156,6 @@ internal class DynamicReadingTransaction(
                 if (interrupted()) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                 if (delay == null) {
                     val reason = failureReason ?: unconfirmedReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
-                    report(reason, "FAULT")
                     if (!returnRequested && !back.submitted && pending?.action?.let { it.status == null } != true) {
                         failureReason = reason
                         finish()
@@ -190,10 +167,6 @@ internal class DynamicReadingTransaction(
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            observation?.let { archive -> runCatching {
-                archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
-                    "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
-            } }
             return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                 .also { completed = it }
         } finally {
@@ -231,8 +204,6 @@ internal class DynamicReadingTransaction(
                             regions.isEmpty() -> "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"
                             else -> "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
                         }
-                        report(failureReason ?: "DYNAMIC_ENTRY_NO_PROGRESS",
-                            if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
                         retirePending()
                         returnRequested = true
                     }
@@ -243,7 +214,6 @@ internal class DynamicReadingTransaction(
                         retirePending()
                         val reason = "DYNAMIC_${p.kind.name}_UNEXPECTED_SOURCE"
                         failureReason = reason
-                        if (status == GestureStatus.COMPLETED) report(reason, "FAULT", p.id)
                         returnRequested = true
                     } else {
                         val surface = observed?.takeIf(::owns)
@@ -276,7 +246,6 @@ internal class DynamicReadingTransaction(
                             if (settled && status == GestureStatus.COMPLETED && unchanged) {
                                 val reason = "DYNAMIC_${p.kind.name}_NO_PROGRESS"
                                 failureReason = failureReason ?: reason
-                                report(reason, "FAULT", actionId = p.id)
                             } else {
                                 // Missing or unexpected progress is not a confirmed fault,
                                 // but cannot be promoted to a successful detail result.
@@ -306,7 +275,6 @@ internal class DynamicReadingTransaction(
                             // The owned surface is confirmed, but the requested comment
                             // entry is not. Do not read it or wait on the old image index.
                             failureReason = "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"
-                            report("DYNAMIC_COMMENT_ENTRY_UNCONFIRMED", "FAULT", p.id)
                             returnRequested = true
                         }
                     }
@@ -316,7 +284,6 @@ internal class DynamicReadingTransaction(
                         if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null) {
                             val reason = "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS"
                             failureReason = failureReason ?: reason
-                            report(reason, "FAULT")
                         } else if (status != GestureStatus.NOT_DISPATCHED) {
                             unconfirmedReason = unconfirmedReason ?: "DYNAMIC_COMMENT_ENTRY_RESULT_UNCONFIRMED"
                         }
@@ -326,7 +293,6 @@ internal class DynamicReadingTransaction(
                     atSource -> {
                         retirePending()
                         failureReason = "DYNAMIC_COMMENT_UNEXPECTED_SOURCE"
-                        if (status == GestureStatus.COMPLETED) report("DYNAMIC_COMMENT_UNEXPECTED_SOURCE", "FAULT", p.id)
                         returnRequested = true
                     }
                     else -> {
@@ -352,7 +318,6 @@ internal class DynamicReadingTransaction(
             if (regions.isNullOrEmpty()) {
                 failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
                     else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
-                report(checkNotNull(failureReason), "FAULT")
                 returnRequested = true
                 return finish(confirmedParent)
             }
@@ -360,7 +325,6 @@ internal class DynamicReadingTransaction(
         }
         if (atSource) {
             failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
-            report("DYNAMIC_DETAIL_UNEXPECTED_SOURCE", "FAULT")
             returnRequested = true
             return finish(existing = page)
         }
@@ -377,7 +341,6 @@ internal class DynamicReadingTransaction(
             val remaining = deadline - clock()
             if (remaining > 0) return remaining
             unconfirmedReason = unconfirmedReason ?: "DYNAMIC_READING_EVIDENCE_UNAVAILABLE"
-            report("DYNAMIC_READING_EVIDENCE_UNAVAILABLE", "FAULT")
             returnRequested = true
             return finish(existing = page)
         }
@@ -497,7 +460,6 @@ internal class DynamicReadingTransaction(
         } catch (_: CancellationException) {
             return
         } catch (_: ExecutionException) {
-            report("DYNAMIC_OCR_UNEXPECTED_EXCEPTION", "FAULT")
             return
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -530,21 +492,15 @@ internal class DynamicReadingTransaction(
         native: Pair<Int?, Int?>,
         originalDeadline: Long
     ): FutureTask<Pair<Int?, Int?>>? {
-        fun reportFailure(reason: String) = report(reason,
-            if (reason == "DYNAMIC_OCR_REQUEST_CANCELLED" || reason == "DYNAMIC_OCR_BUSY_DEFERRED")
-                "NORMAL" else "FAULT")
         if (clock() >= originalDeadline || interrupted()) return null
         if (!text.available) {
-            reportFailure("DYNAMIC_OCR_UNAVAILABLE")
             return null
         }
         if (Build.VERSION.SDK_INT < 30) {
-            reportFailure("DYNAMIC_CAPTURE_UNAVAILABLE")
             return null
         }
         val windowId = page.windowId
         val windowBounds = activeBounds(page) ?: return null
-        val correlation = id + "-" + UUID.randomUUID()
         fun current() = !interrupted() && clock() < originalDeadline
         fun matchesContent(): Boolean {
             if (!current()) return false
@@ -564,20 +520,18 @@ internal class DynamicReadingTransaction(
             captureNative(service, windowId, windowBounds, ::matchesContent,
                 { minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(0L)) },
                 { _, _ -> native }, { native }, {
-                    if (current()) reportFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
                     native
                 }
             ) { bitmap, source, _ ->
                 text.count(bitmap, source, surface.body, surface.comments,
                     SystemClock.elapsedRealtime() + (originalDeadline - clock()).coerceAtLeast(0L),
-                    native, ::current, correlation, { diagnosticScope }) { if (current()) reportFailure(it) }
+                    native, ::current)
             }
         }
         return try {
             auxiliaryWorker.execute(task)
             task
         } catch (_: RejectedExecutionException) {
-            reportFailure("DYNAMIC_OCR_BUSY_DEFERRED")
             null
         }
     }
@@ -678,18 +632,15 @@ internal class DynamicReadingTransaction(
                 current
             } else {
                 val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: run {
-                    report("DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
                     return null
                 }
                 val status = gestureTool.tap(service, current, target, back) { fresh ->
                     if (!sourceMatches(fresh)) DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close else null
                 }
                 if (status == GestureStatus.NOT_DISPATCHED) {
-                    report("DYNAMIC_RETURN_NOT_DISPATCHED", "FAULT")
                     return null
                 }
                 val arrived = confirmed() { fresh -> sourceMatches(fresh) } ?: run {
-                    if (status == GestureStatus.COMPLETED) report("DYNAMIC_RETURN_UNCONFIRMED", "FAULT")
                     return null
                 }
                 if (interrupted()) return null
@@ -705,20 +656,12 @@ internal class DynamicReadingTransaction(
             else -> DynamicDetailTransaction.Result.Status.COMPLETED
         }
         if (interrupted()) return null
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.dynamic", observationOrigin, id,
-                "DETAIL_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
-                .copy(attributes = mapOf("visit_status" to status.name) +
-                    (reason?.let { mapOf("visit_reason" to it) } ?: emptyMap())),
-                occurredAtNanos = System.nanoTime())
-        } }
         completed = DynamicDetailTransaction.Result(status, true, reason)
         return null
     }
 
     private fun pageUnconfirmed(code: String): Long? {
         failureReason = code
-        report(code, "FAULT")
         return null
     }
 

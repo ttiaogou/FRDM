@@ -104,7 +104,7 @@ jobs:
           fi
           tasks=()
           if [[ "$BUILD_TARGET" != ocr ]]; then
-            tasks+=( :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :received-greetings:assembleDebug :nearby-browse:assembleDebug :app:assembleDebug )
+            tasks+=( :accessibility:assembleDebug :gesture:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :received-greetings:assembleDebug :nearby-browse:assembleDebug :app:assembleDebug )
           fi
           if [[ "$BUILD_TARGET" != app ]]; then
             tasks+=( :ocr-plugin:assembleDebug )

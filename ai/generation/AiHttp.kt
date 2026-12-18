@@ -26,9 +26,7 @@ internal fun interface AiTransport {
     fun call(
         settings: StoredSettings,
         payload: JSONObject,
-        current: () -> Boolean,
-        includeObservationFields: Boolean,
-        observe: ((String, Map<String, String>) -> Unit)?
+        current: () -> Boolean
     ): WireResult
 }
 
@@ -38,20 +36,8 @@ internal class AiHttp(
     override fun call(
         settings: StoredSettings,
         payload: JSONObject,
-        current: () -> Boolean,
-        includeObservationFields: Boolean,
-        observe: ((String, Map<String, String>) -> Unit)?
+        current: () -> Boolean
     ): WireResult {
-        val started = if (observe != null && includeObservationFields) System.nanoTime() else 0L
-        fun stage(code: String, fields: () -> Map<String, String> = { emptyMap() }) {
-            runCatching {
-                observe?.invoke(code, if (includeObservationFields) {
-                    fields() + ("transportElapsedMs" to
-                        ((System.nanoTime() - started).coerceAtLeast(0L) / 1_000_000L).toString())
-                } else emptyMap())
-            }
-        }
-        stage("HTTP_CALL_STARTED")
         val model = settings.model
         if (!current()) return WireResult.Error(AiError.CANCELLED)
         val connection = try {
@@ -74,16 +60,11 @@ internal class AiHttp(
             if (bytes.size > LIMIT) return WireResult.Error(AiError.HTTP_413)
             connection.setFixedLengthStreamingMode(bytes.size)
             if (!current()) return WireResult.Error(AiError.CANCELLED)
-            stage("HTTP_OUTPUT_STREAM_REQUESTED")
             connection.outputStream.use { out ->
-                stage("HTTP_OUTPUT_STREAM_READY")
                 if (!current()) return WireResult.Error(AiError.CANCELLED)
                 out.write(bytes)
             }
-            // Local stream completion is not proof of server receipt.
-            stage("HTTP_REQUEST_BODY_WRITTEN")
             if (!current()) return WireResult.Error(AiError.CANCELLED)
-            stage("HTTP_RESPONSE_HEADERS_REQUESTED")
             val status = connection.responseCode
             val providerId = if (model.provider == AiProvider.DEEPSEEK)
                 connection.getHeaderField("x-request-id")?.takeIf {
@@ -91,16 +72,9 @@ internal class AiHttp(
                         !it.contains(settings.key) &&
                         AiProtocol.redact(it) == it
                 } else null
-            stage("HTTP_RESPONSE_HEADERS_RECEIVED") {
-                buildMap {
-                    put("httpStatus", status.toString())
-                    providerId?.let { put("providerRequestId", it) }
-                }
-            }
             if (status !in 200..299) {
                 val errorBody = try {
                     connection.errorStream?.use {
-                        stage("HTTP_RESPONSE_BODY_READING")
                         readBounded(it, model.timeoutMillis, current)
                     }
                 } catch (
@@ -108,14 +82,11 @@ internal class AiHttp(
                 ) {
                     null
                 }
-                if (errorBody != null) stage("HTTP_RESPONSE_BODY_READ")
                 if (!current()) return WireResult.Error(AiError.CANCELLED)
                 return httpError(status, errorMetadata(model, status, errorBody, providerId))
             }
-            stage("HTTP_RESPONSE_BODY_READING")
             val body = connection.inputStream.use { readBounded(it, model.timeoutMillis, current) }
                 ?: return WireResult.Error(if (current()) AiError.RESPONSE_TOO_LARGE else AiError.CANCELLED)
-            stage("HTTP_RESPONSE_BODY_READ")
             return if (current()) decode(model, body, status, providerId) else WireResult.Error(AiError.CANCELLED)
         } catch (_: SocketTimeoutException) {
             return WireResult.Error(AiError.TIMEOUT, true)

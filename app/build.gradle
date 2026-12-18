@@ -56,7 +56,6 @@ tasks.named('preBuild').configure { dependsOn prepareThirdPartyNotices }
 
 dependencies {
     implementation project(':accessibility')
-    implementation project(':observation')
     implementation project(':input')
     implementation project(':message')
     implementation project(':ai')

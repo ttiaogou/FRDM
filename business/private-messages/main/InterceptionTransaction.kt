@@ -1,8 +1,5 @@
 package com.freedom.business.privatemessages
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
-
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -14,11 +11,8 @@ import com.freedom.transactions.page.*
 internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
-    private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null
+    private val parentMatches: (AccessibilityNodeInfo) -> Boolean
 ) : PrivateFollowUpTransaction {
-    private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
     @Volatile private var step = ActionStep()
 
     private fun active() = !Thread.currentThread().isInterrupted
@@ -130,23 +124,7 @@ internal class InterceptionTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
-        reportTerminal(actual)
         return actual
-    }
-
-    private fun reportTerminal(result: PrivateFollowUpResult) {
-        observation?.let { archive -> runCatching {
-            val fault = result.status != PrivateFollowUpResult.Status.CANCELLED &&
-                (result.status != PrivateFollowUpResult.Status.COMPLETED || !result.returnedToParent)
-            archive.submit(ObservationRecord.fromTransaction("transactions.interception",
-                observationOrigin, actionOrigin, result.reason, fault,
-                result = when (result.status) {
-                    PrivateFollowUpResult.Status.COMPLETED -> if (result.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
-                    PrivateFollowUpResult.Status.FAILED -> ObservationResult.FAILURE
-                    PrivateFollowUpResult.Status.UNKNOWN -> ObservationResult.UNKNOWN
-                    PrivateFollowUpResult.Status.CANCELLED -> ObservationResult.CANCELLED
-                }), occurredAtNanos = System.nanoTime())
-        } }
     }
 
     /** Return from the actual interception page after a failed business action. */

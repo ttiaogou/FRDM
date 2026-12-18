@@ -342,17 +342,3 @@ class SendReceipt(
         require(confirmedText.isNotBlank() && confirmedText.length <= 2000)
     }
 }
-
-enum class DataFactKind {
-    OBSERVATION_SAVED,
-    TASK_CLAIMED,
-    DRAFT_PREPARED,
-    DISPATCH_RESERVED,
-    SEND_CONFIRMED,
-    TASK_FAILED,
-    TASK_COMPLETED,
-    STORAGE_FAILED,
-    CAPACITY_REACHED,
-    HISTORY_EXPIRED
-}
-

@@ -3,7 +3,7 @@ package com.freedom.ocr.plugin.runtime
 import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
-import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log
+import android.util.Log
 import com.freedom.ocr.plugin.model.OcrModelManager
 import com.paddle.ocr.engine.OcrNativeCleanupFailure
 import com.paddle.ocr.EngineConfig
@@ -138,7 +138,7 @@ internal class OcrEngineHolder(
             runCatching {
                 Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_START;reason=$reason;creationCount=$engineCreateCount;thread=${Thread.currentThread().name}")
             }
-            // Detach immediately before the real close, never before fallible diagnostics.
+            // Detach immediately before the real close so an unknown native state is never retried.
             cachedEngine = null
             cachedKey = null
             val released = runCatching { runBlocking(Dispatchers.IO) { old.release() } }

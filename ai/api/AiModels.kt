@@ -207,8 +207,7 @@ class AiRequest(
     val requestId: String,
     val taskId: String,
     messages: List<AiMessage>,
-    replyTargetIndices: Set<Int>,
-    val diagnosticScope: (() -> String)? = null
+    replyTargetIndices: Set<Int>
 ) {
     val messages = java.util.Collections.unmodifiableList(messages.toList())
     val replyTargetIndices = java.util.Collections.unmodifiableSet(replyTargetIndices.toSet())
@@ -276,24 +275,4 @@ sealed interface AiResult {
     ) : AiResult {
         val blockedTargetIndices = java.util.Collections.unmodifiableSet(blockedTargetIndices.toSet())
     }
-}
-
-/** Fixed, redacted facts only. No prompt, response, URL or credential. */
-class AiFact(
-    val requestDigest: String,
-    val taskDigest: String,
-    val provider: AiProvider?,
-    val attempt: Int,
-    val code: String,
-    val attributes: Map<String, String> = emptyMap(),
-    val diagnosticScope: String? = null,
-    val nature: String = AiFactNature.NORMAL,
-    val transportStage: Boolean = false,
-    val normalProgressEvidence: Boolean = false
-)
-
-/** Classification owned by the AI operation that produced the fact. */
-internal object AiFactNature {
-    const val NORMAL = "NORMAL"
-    const val FAULT = "FAULT"
 }

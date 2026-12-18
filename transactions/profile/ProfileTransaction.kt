@@ -1,7 +1,5 @@
 package com.freedom.transactions.profile
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -13,7 +11,6 @@ import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
-import java.util.UUID
 
 private fun Entry.visible() = node.isVisibleToUser && node.bounds.valid()
 
@@ -217,9 +214,7 @@ fun createProfileVisitTransaction(
     locate: (AccessibilityNodeInfo) -> Rect?,
     createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     dynamicCountThreshold: Int?,
-    observation: Observation? = null,
-    observationOrigin: RoundOrigin? = null
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, dynamicCountThreshold = dynamicCountThreshold, createDetail = createDetail, observation = observation, observationOrigin = observationOrigin)
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, dynamicCountThreshold = dynamicCountThreshold, createDetail = createDetail)
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
@@ -232,11 +227,8 @@ internal class ProfileTransaction(
     private val dynamicCountThreshold: Int? = null,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null,
     private val onCapturedIdentity: (String) -> Unit = {}
 ) : ProfileVisitTransaction {
-    private val id = "profile-" + UUID.randomUUID()
 
     private fun interrupted() = Thread.currentThread().isInterrupted
 
@@ -255,18 +247,7 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun report(reason: String, nature: String) {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
-    }
-
     private fun cancel(): ProfileResult {
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "INTERRUPTED", false, result = ObservationResult.CANCELLED), occurredAtNanos = System.nanoTime())
-        } }
         return ProfileResult(ProfileOutcome.CANCELLED)
     }
 
@@ -281,13 +262,11 @@ internal class ProfileTransaction(
             val source = readRoot(accept = origin)
                 ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
             val target = avatar(source) ?: run {
-                report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                 return ProfileResult(ProfileOutcome.MISSING, finished = true)
             }
             if (gestureTool.tap(service, source, target, entry) { fresh ->
                     avatar(fresh)
                 } != GestureStatus.COMPLETED) {
-                report("PROFILE_ENTRY_NO_PROGRESS", "FAULT")
                 return returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back)
             }
             val current = readRoot() ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
@@ -296,7 +275,6 @@ internal class ProfileTransaction(
             if (found.value == null && !found.conflict) {
                 val coordinates = gestureTool.coordinates()
                 if (coordinates == null) {
-                    report("PROFILE_ID_SCROLL_FAILED", "FAULT")
                     return ProfileResult(ProfileOutcome.MISSING, finished = true)
                 }
                 val viewport = Rect(
@@ -306,7 +284,6 @@ internal class ProfileTransaction(
                     (coordinates.heightPixels * .85f).toInt()
                 )
                 if (gestureTool.swipeUp(service, current, viewport, scroll) { viewport } != GestureStatus.COMPLETED) {
-                    report("PROFILE_ID_SCROLL_FAILED", "FAULT")
                     return ProfileResult(ProfileOutcome.MISSING, finished = true)
                 }
                 found = readRoot()?.let { fresh -> profileShell(fresh)?.use(::profileId) } ?: found
@@ -316,7 +293,6 @@ internal class ProfileTransaction(
                     ProfileResult(ProfileOutcome.CONFLICT)
                 found.value != null -> ProfileResult(ProfileOutcome.CAPTURED, found.value)
                 else -> {
-                    report("PROFILE_ID_UNAVAILABLE", "FAULT")
                     ProfileResult(ProfileOutcome.MISSING)
                 }
             }
@@ -328,21 +304,18 @@ internal class ProfileTransaction(
                 if (page != null && count != null && count > dynamicCountThreshold) {
                     val receipt = PersonalDynamicTransaction(
                         service, gestureTool, count, page.windowId, { true }, createDetail,
-                        observation = observation, observationOrigin = observationOrigin
                     ).execute()
                     dynamicResult = receipt
                     if (interrupted()) return cancel()
                 }
             }
             val result = captured.copy(dynamicResult = dynamicResult)
-            if (result.outcome == ProfileOutcome.CONFLICT) report("PROFILE_ID_CONFLICT", "FAULT")
             if (interrupted()) return cancel()
             return returnFromProfile(result, back)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return cancel()
         } catch (_: RuntimeException) {
-            runCatching { report("PROFILE_EXECUTION_EXCEPTION", "FAULT") }
             return if (back.submitted) ProfileResult(ProfileOutcome.MISSING, finished = true)
             else runCatching { returnAfterEntryFailure(ProfileResult(ProfileOutcome.MISSING), back) }
                 .getOrElse { ProfileResult(ProfileOutcome.MISSING, finished = true) }
@@ -359,7 +332,6 @@ internal class ProfileTransaction(
         val page = readRoot() ?: return result.copy(finished = true)
         if (origin(page)) return result.copy(returnedToParent = true, finished = true)
         if (!profilePagePresent(page)) {
-            report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
             return result.copy(finished = true)
         }
         return returnFromProfile(result, back)
@@ -367,26 +339,16 @@ internal class ProfileTransaction(
 
     private fun returnFromProfile(result: ProfileResult, back: ActionStep): ProfileResult {
         val page = readRoot() ?: run {
-        report("PROFILE_RETURN_PAGE_UNAVAILABLE", "FAULT")
         return result.copy(finished = true)
         }
         val backTarget = PageTree.read(page)?.use(::profileBackControl) ?: run {
-            report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return result.copy(finished = true)
         }
         if (gestureTool.tap(service, page, backTarget, back) { fresh ->
                 PageTree.read(fresh)?.use(::profileBackControl)
             } != GestureStatus.COMPLETED) {
-            report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
             return result.copy(finished = true)
         }
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                "PROFILE_RETURN_ACTION_COMPLETED", false, result = ObservationResult.SUCCESS)
-                .copy(attributes = mapOf("identity_outcome" to result.outcome.name) +
-                    (result.dynamicResult?.let { mapOf("visit_status" to it.status.name) } ?: emptyMap())),
-                occurredAtNanos = System.nanoTime())
-        } }
         return result.copy(returnedToParent = true, finished = true)
     }
 }

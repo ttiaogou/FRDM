@@ -25,10 +25,8 @@ import com.freedom.ui.theme.color
 /** Minimal UI mount point; page composition and navigation live here, not in the Activity. */
 class UiHost(
     context: Context,
-    onExport: () -> Unit,
     private val isFloatingEnabled: () -> Boolean,
     private val onFloatingChanged: (Boolean) -> Unit,
-    private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onOcrImagePicker: () -> Boolean,
     private val onOcrSystemInstall: (File, () -> OcrPluginInstallAction) -> OcrPluginInstallAction,
     private val onSystemBarsDark: (Boolean) -> Unit,
@@ -69,10 +67,8 @@ class UiHost(
             context,
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
-            onOpenExport = onExport,
             onImageImport = onImageImport,
-            onImageClear = onImageClear,
-            onUiEvent = onUiEvent
+            onImageClear = onImageClear
         )
         addView(homePage, LayoutParams(-1, -1))
     }
@@ -184,7 +180,6 @@ class UiHost(
         val panelWidth = ((hostWidth - paddingLeft - paddingRight).coerceAtLeast(1) * 0.86f).toInt().coerceAtLeast(1)
         val menu = SettingsMenu(
             context, isFloatingEnabled(), panelWidth,
-            onUiEvent = onUiEvent,
             onHomeOffset = { offset, progress ->
                 homePage.translationX = offset
                 updateSystemBars(progress)

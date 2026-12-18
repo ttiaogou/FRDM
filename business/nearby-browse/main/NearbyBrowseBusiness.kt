@@ -1,10 +1,5 @@
 package com.freedom.business.nearbybrowse
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.RoundOrigin
-import com.freedom.observation.event.ObservationCyclePhase
-
 import com.freedom.gesture.api.*
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
@@ -26,24 +21,14 @@ import kotlin.random.Random
 class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val createProfile: (String, (AccessibilityNodeInfo) -> Boolean, Int?, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
+    private val createProfile: ((AccessibilityNodeInfo) -> Boolean, Int?, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val observation: Observation?
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
-    @Volatile private var roundIdentity: String? = null
+    @Volatile private var roundActive = false
 
     private fun current(page: AccessibilityNodeInfo) =
         nativeActive(page)
-
-    private fun report(reason: String, nature: String = "NORMAL",
-                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
-        val round = roundIdentity
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("nearby-browse", round,
-                reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
-    }
 
     private var deadline = 0L
     @Volatile private var endingAction: ActionStep? = null
@@ -55,13 +40,8 @@ class NearbyBrowseBusiness(
     fun admissionRejection(page: AccessibilityNodeInfo): String? =
         if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
 
-    private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (roundIdentity != null) report(reason, nature, phase = when (reason) {
-            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
-            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
-            else -> ObservationCyclePhase.ABORT
-        })
-        roundIdentity = null
+    private fun stopRound() {
+        roundActive = false
         listOfNotNull(endingAction, closing, swipe).forEach(gesture::retire)
         endingAction = null
         closing = null
@@ -86,22 +66,21 @@ class NearbyBrowseBusiness(
                 val root = service.rootInActiveWindow ?: return
                 owned = root
                 if (root.packageName?.toString() != "com.immomo.momo" ||
-                    roundIdentity != null && departureConfirmed(root)) {
-                    if (roundIdentity != null) stopRound("ROUND_DEFERRED")
+                    roundActive && departureConfirmed(root)) {
+                    if (roundActive) stopRound()
                     return
                 }
                 if (!nativeActive(root)) return
-                if (roundIdentity == null) {
+                if (!roundActive) {
                     if (admissionRejection(root) != null) return
-                    roundIdentity = UUID.randomUUID().toString()
-                    report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+                    roundActive = true
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
                 }
                 val previousSwipe = swipe
                 val previousClose = closing
                 val previousEnding = endingAction
                 val profileReturned = drive(root)
-                if (roundIdentity == null) return
+                if (!roundActive) return
                 if (
                     swipe?.let { it !== previousSwipe && it.status != null && it.status != GestureStatus.NOT_DISPATCHED } == true ||
                     closing?.let { it !== previousClose && it.status != null } == true ||
@@ -128,7 +107,7 @@ class NearbyBrowseBusiness(
         val page = supplied ?: return false
         val scope = NearbyPage.listScope(page) ?: run {
             if (departureConfirmed(page)) {
-                stopRound("ROUND_DEFERRED")
+                stopRound()
             }
             return false
         }
@@ -143,19 +122,10 @@ class NearbyBrowseBusiness(
 
             val ad = scope.advertisement()
             closing?.let { action ->
-                val status = action.status ?: return false
+                if (action.status == null) return false
                 closing = null
-                when {
-                    status == GestureStatus.NOT_DISPATCHED ->
-                        report("NEARBY_AD_CLOSE_NOT_DISPATCHED", "NORMAL")
-                    ad != null && ad.bounds == null ->
-                        report("NEARBY_AD_CLOSE_UNCONFIRMED", if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
-                    ad != null ->
-                        report("NEARBY_AD_STILL_PRESENT_AFTER_CLOSE", if (status == GestureStatus.CANCELLED) "NORMAL" else "FAULT")
-                    // The current complete page no longer contains the known component.
-                    // Its observed absence is not a successful physical receipt.
-                    else -> Unit
-                }
+                // The current complete page no longer contains the known component.
+                // Its observed absence is not a successful physical receipt.
             }
             if (ad == null) closeAttempted = false
 
@@ -185,13 +155,13 @@ class NearbyBrowseBusiness(
                 scope.read(ad)?.targets()?.randomOrNull(random)
             else null
             if (target != null) {
-                val child = createProfile(checkNotNull(roundIdentity), NearbyPage::matches, 10) { fresh ->
+                val child = createProfile(NearbyPage::matches, 10) { fresh ->
                     target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
                 }
                 val result = child.execute()
                 preferProfile = false
                 if (!result.returnedToParent) {
-                    stopRound("ROUND_DEFERRED")
+                    stopRound()
                     return false
                 }
                 return true
@@ -223,20 +193,18 @@ class NearbyBrowseBusiness(
             val status = action.status ?: return
             if (status == GestureStatus.COMPLETED && NearbyPage.dynamicSelected(page)) {
                 endingAction = null
-                stopRound("ROUND_COMPLETE")
+                stopRound()
                 return
             }
             if (status != GestureStatus.COMPLETED && status != GestureStatus.NOT_DISPATCHED) {
                 // Failure or unknown is not a successful arrival; never replay it.
-                stopRound("ROUND_DEFERRED")
+                stopRound()
                 return
             }
             if (status == GestureStatus.COMPLETED || !NearbyPage.matches(page)) {
                 // Do not infer arrival or departure from missing partial evidence.
                 if (NearbyPage.dynamicSelected(page) || NearbyPage.matches(page) || departureConfirmed(page)) {
-                    if (status == GestureStatus.COMPLETED && NearbyPage.matches(page))
-                        stopRound("NEARBY_RETURN_NO_PROGRESS", "FAULT")
-                    else stopRound("ROUND_DEFERRED")
+                    stopRound()
                 }
                 return
             }

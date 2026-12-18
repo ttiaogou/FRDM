@@ -8,7 +8,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log
+import android.util.Log
 import com.freedom.ocr.plugin.model.OcrModelManager
 import com.freedom.ocr.plugin.runtime.OcrEngineHolder
 import com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuard
@@ -28,7 +28,6 @@ import com.freedom.ocr.api.common.PluginInfo
 import com.freedom.ocr.api.IOcrPlugin
 import com.freedom.ocr.api.OcrOptions
 import com.freedom.ocr.api.OcrPluginContract
-import com.freedom.ocr.api.OcrPerformanceDiagnostics
 import com.freedom.ocr.api.OcrResult
 import com.freedom.ocr.api.PaddleOcrPluginCapabilityKeys
 import java.util.concurrent.atomic.AtomicBoolean
@@ -86,84 +85,51 @@ class OcrPluginService : Service() {
             imageFd: ParcelFileDescriptor,
             options: OcrOptions,
         ): MutableList<String> =
-            detectInternal(imageFd, options, includeResultPerformance = false).map { it.text.orEmpty() }.toMutableList()
+            detectInternal(imageFd, options).map { it.text.orEmpty() }.toMutableList()
 
         override fun detect(
             imageFd: ParcelFileDescriptor,
             options: OcrOptions,
-        ): MutableList<OcrResult> = detectInternal(
-            imageFd, options,
-            includeResultPerformance = options.extras?.getBoolean(OcrPluginContract.EXTRA_INCLUDE_RESULT_PERFORMANCE, true) ?: true,
-        )
+        ): MutableList<OcrResult> = detectInternal(imageFd, options)
 
         private fun detectInternal(
             imageFd: ParcelFileDescriptor,
             options: OcrOptions,
-            includeResultPerformance: Boolean,
         ): MutableList<OcrResult> {
             val epoch = lifecycle.requestEpoch()
             if (epoch == null || !requestSlot.tryEnter()) {
                 runCatching { imageFd.close() }
-                Log.closeRejectedRequest(options.extras)
                 throw IllegalStateException(OcrPluginContract.REQUEST_BUSY_SIGNAL)
             }
             try {
-                val requestId = options.extras
-                    ?.getString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID)
-                    ?.takeIf { it.isNotBlank() }
-                    ?: nextRequestId("aidl")
-                val results = Log.withRequest(requestId, options.extras) {
-                    val requestStartedAt = SystemClock.elapsedRealtime()
-                    logStage(requestId, "REQUEST_RECEIVED", "cpuThreads=${options.cpuThreadNum};detLongSize=${options.detLongSize}")
-                    val decodeStartedAt = SystemClock.elapsedRealtime()
-                    val bitmap = traceStage(
-                        requestId,
-                        "IMAGE_DECODE",
-                        "raw=${options.extras?.getBoolean(com.freedom.ocr.api.PaddleOcrOptionExtraKeys.RAW_IMAGE, false) == true}",
-                    ) { OcrImageFdDecoder.decode(imageFd, options.extras) }
-                    try {
-                        val timings = mutableMapOf(
-                            OcrPluginContract.EXTRA_IMAGE_DECODE_TIME_MS to (SystemClock.elapsedRealtime() - decodeStartedAt)
-                        )
-                        logStage(requestId, "IMAGE_DECODED", "width=${bitmap.width};height=${bitmap.height};config=${bitmap.config};byteCount=${bitmap.byteCount}")
-                        val runResult = recognizeBitmap(bitmap, options, requestId, epoch, timings)
-                        val performance = performanceExtras(runResult, timings)
-                        val results = runResult.results
-                            .mapIndexed { index, item ->
-                                item.toPluginResult().apply {
-                                    // Request metrics belong to the first result only; each row retains its own quad.
-                                    if (includeResultPerformance && index == 0) extras?.putAll(performance)
-                                }
-                            }.toMutableList()
-                        // Empty results have no OcrResult.extras carrier; log the same evidence locally.
-                        val requestMs = SystemClock.elapsedRealtime() - requestStartedAt
-                        logStage(
-                            requestId, "REQUEST_PERFORMANCE",
-                            "durationMs=$requestMs;slow=${requestMs >= OcrPerformanceDiagnostics.SLOW_REQUEST_MS};" +
-                                OcrPerformanceDiagnostics.formatFields(
-                                    { key -> performance.takeIf { it.containsKey(key) }?.getLong(key) },
-                                    { key -> performance.getString(key) }
-                                )
-                        )
-                        logStage(requestId, "REQUEST_SUCCESS", "results=${results.size};totalTimeMs=${runResult.totalTimeMs}")
-                        return@withRequest results
-                    } catch (failure: Throwable) {
-                        logFailure(requestId, "REQUEST", failure, SystemClock.elapsedRealtime() - requestStartedAt)
-                        when {
-                            failure is OcrInferenceTimeout -> {
-                                // Stable IllegalStateException signal; the AIDL/Parcelable layout is unchanged.
-                                throw IllegalStateException(failure.message ?: OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)
-                            }
-                            failure is OcrNativeCleanupFailure ->
-                                throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
-                            failure is IllegalArgumentException ->
-                                throw IllegalStateException(OcrPluginContract.INPUT_INVALID_SIGNAL)
-                            else -> throw failure
-                        }
-                    } finally {
-                        if (!bitmap.isRecycled) bitmap.recycle()
-                        logStage(requestId, "BITMAP_RELEASED")
+                val requestId = nextRequestId("aidl")
+                val requestStartedAt = SystemClock.elapsedRealtime()
+                logStage(requestId, "REQUEST_RECEIVED", "cpuThreads=${options.cpuThreadNum};detLongSize=${options.detLongSize}")
+                val bitmap = traceStage(
+                    requestId,
+                    "IMAGE_DECODE",
+                    "raw=${options.extras?.getBoolean(com.freedom.ocr.api.PaddleOcrOptionExtraKeys.RAW_IMAGE, false) == true}",
+                ) { OcrImageFdDecoder.decode(imageFd, options.extras) }
+                val results = try {
+                    logStage(requestId, "IMAGE_DECODED", "width=${bitmap.width};height=${bitmap.height};config=${bitmap.config};byteCount=${bitmap.byteCount}")
+                    val runResult = recognizeBitmap(bitmap, options, requestId, epoch)
+                    val recognized = runResult.results.map { it.toPluginResult() }.toMutableList()
+                    logStage(requestId, "REQUEST_SUCCESS", "results=${recognized.size};totalTimeMs=${runResult.totalTimeMs}")
+                    recognized
+                } catch (failure: Throwable) {
+                    logFailure(requestId, "REQUEST", failure, SystemClock.elapsedRealtime() - requestStartedAt)
+                    when {
+                        failure is OcrInferenceTimeout ->
+                            throw IllegalStateException(failure.message ?: OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)
+                        failure is OcrNativeCleanupFailure ->
+                            throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
+                        failure is IllegalArgumentException ->
+                            throw IllegalStateException(OcrPluginContract.INPUT_INVALID_SIGNAL)
+                        else -> throw failure
                     }
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                    logStage(requestId, "BITMAP_RELEASED")
                 }
                 resetProcessExitBudgetAfterSuccess(requestId)
                 return results
@@ -239,7 +205,6 @@ class OcrPluginService : Service() {
             supportedAbis = Build.SUPPORTED_ABIS
             capabilities = Bundle().apply {
                 putInt(OcrPluginContract.CAPABILITY_PROTOCOL_VERSION, OcrPluginContract.PROTOCOL_VERSION)
-                putBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE, true)
                 putBoolean(PaddleOcrPluginCapabilityKeys.SUPPORTS_RAW_IMAGE, true)
                 putString(PaddleOcrPluginCapabilityKeys.MODEL_PROFILE, "PP-OCRv6 Small")
                 putBoolean(PaddleOcrPluginCapabilityKeys.RECOMMENDED_FOR_MOBILE_DEFAULT, true)
@@ -255,7 +220,6 @@ class OcrPluginService : Service() {
         options: OcrOptions,
         requestId: String,
         epoch: OcrPluginLifecycle.Epoch,
-        timings: MutableMap<String, Long>? = null,
     ): OCRRunResult {
         val requestNow = SystemClock.elapsedRealtime()
         val requestedHostDeadline = options.extras
@@ -277,76 +241,62 @@ class OcrPluginService : Service() {
                 throw IllegalStateException(recoveryFailureSignal(failure.reason))
             }
             if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) throw OcrInferenceTimeout(OcrInferenceTimeoutKind.HOST_REQUEST)
-            return Log.withEngineRequest(requestId) {
-                val lockWaitMs = SystemClock.elapsedRealtime() - lockWaitStartedAt
-                timings?.put(OcrPluginContract.EXTRA_ENGINE_LOCK_WAIT_MS, lockWaitMs)
-                logStage(requestId, "ENGINE_LOCK_ACQUIRED", "waitMs=$lockWaitMs")
-                val acquisition = withColdLoadRecovery(requestId, retireLateResult = { acquired ->
-                    retireTimedOutAcquisition(requestId, acquired, "COLD_LOAD_TIMEOUT")
-                }) {
-                    val modelStartedAt = SystemClock.elapsedRealtime()
-                    val files = traceStage(requestId, "MODEL_PREPARE", "modelId=${OcrModelManager.MODEL_ID}") {
-                        modelManager.ensureInstalled()
-                    }
-                    timings?.put(OcrPluginContract.EXTRA_MODEL_PREPARE_TIME_MS, SystemClock.elapsedRealtime() - modelStartedAt)
-                    val engineStartedAt = SystemClock.elapsedRealtime()
-                    val acquired = traceStage(requestId, "ENGINE_ACQUIRE", "modelId=${files.modelId};version=${files.version}") {
-                        engineHolder.get(files, options)
-                    }
-                    timings?.put(OcrPluginContract.EXTRA_ENGINE_ACQUIRE_TIME_MS, SystemClock.elapsedRealtime() - engineStartedAt)
-                    acquired
+            val lockWaitMs = SystemClock.elapsedRealtime() - lockWaitStartedAt
+            logStage(requestId, "ENGINE_LOCK_ACQUIRED", "waitMs=$lockWaitMs")
+            val acquisition = withColdLoadRecovery(requestId, retireLateResult = { acquired ->
+                retireTimedOutAcquisition(requestId, acquired, "COLD_LOAD_TIMEOUT")
+            }) {
+                val files = traceStage(requestId, "MODEL_PREPARE", "modelId=${OcrModelManager.MODEL_ID}") {
+                    modelManager.ensureInstalled()
                 }
-                timings?.put(OcrPluginContract.EXTRA_ENGINE_CACHE_HIT, if (acquisition.cacheHit) 1L else 0L)
-                timings?.put(OcrPluginContract.EXTRA_ENGINE_CREATE_COUNT, acquisition.creationCount)
-                timings?.put(OcrPluginContract.EXTRA_DET_MAX_SIDE_LIMIT, acquisition.detMaxSideLimit.toLong())
-                logStage(requestId, "ENGINE_REUSE", "cacheHit=${acquisition.cacheHit};creationCount=${acquisition.creationCount};detMaxSideLimit=${acquisition.detMaxSideLimit}")
-                val inferenceStartedAt = SystemClock.elapsedRealtime()
-                if (hostDeadlineElapsedMs - inferenceStartedAt <=
-                    OcrInferenceDeadline.EXIT_GRACE_MS
-                ) throw OcrInferenceTimeout(OcrInferenceTimeoutKind.HOST_REQUEST)
-                val inferenceDeadline = OcrInferenceDeadline(
-                    SystemClock::elapsedRealtime,
-                    startedAtMs = inferenceStartedAt,
-                    hostDeadlineElapsedMs = hostDeadlineElapsedMs,
-                )
-                // The hard guard observes the same state as the ONNX watchdog.
-                val (recovery, hardWatchdog) = armRecoveryWatchdog(
-                    requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.INFERENCE, inferenceDeadline,
-                )
-                var retireAfterHardExit: (() -> Boolean)? = null
+                val acquired = traceStage(requestId, "ENGINE_ACQUIRE", "modelId=${files.modelId};version=${files.version}") {
+                    engineHolder.get(files, options)
+                }
+                acquired
+            }
+            logStage(requestId, "ENGINE_REUSE", "cacheHit=${acquisition.cacheHit};creationCount=${acquisition.creationCount};detMaxSideLimit=${acquisition.detMaxSideLimit}")
+            val inferenceStartedAt = SystemClock.elapsedRealtime()
+            if (hostDeadlineElapsedMs - inferenceStartedAt <=
+                OcrInferenceDeadline.EXIT_GRACE_MS
+            ) throw OcrInferenceTimeout(OcrInferenceTimeoutKind.HOST_REQUEST)
+            val inferenceDeadline = OcrInferenceDeadline(
+                SystemClock::elapsedRealtime,
+                startedAtMs = inferenceStartedAt,
+                hostDeadlineElapsedMs = hostDeadlineElapsedMs,
+            )
+            // The hard guard observes the same state as the ONNX watchdog.
+            val (recovery, hardWatchdog) = armRecoveryWatchdog(
+                requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.INFERENCE, inferenceDeadline,
+            )
+            var retireAfterHardExit: (() -> Boolean)? = null
+            try {
+                return traceStage(requestId, "INFERENCE", "image=${bitmap.width}x${bitmap.height}") {
+                    runBlocking(Dispatchers.IO) {
+                        acquisition.engine.recognizeWithDeadline(bitmap, acquisition.detMaxSideLimit, requestId, inferenceDeadline)
+                    }.also {
+                        // The native pipeline and its cancellation/cleanup have returned.
+                        retireAfterHardExit = { retireTimedOutAcquisition(requestId, acquisition, "INFERENCE_TIMEOUT") }
+                    }
+                }
+            } catch (cleanup: OcrNativeCleanupFailure) {
+                // A failed Native close leaves ownership uncertain. Do not retry closing
+                // those objects or let this engine serve a subsequent request.
+                retireAfterHardExit = null
                 try {
-                    return@withEngineRequest traceStage(requestId, "INFERENCE", "image=${bitmap.width}x${bitmap.height}") {
-                        runBlocking(Dispatchers.IO) {
-                            acquisition.engine.recognizeWithDeadline(bitmap, acquisition.detMaxSideLimit, requestId, inferenceDeadline)
-                        }.also {
-                            // The native pipeline and its cancellation/cleanup have returned.
-                            retireAfterHardExit = { retireTimedOutAcquisition(requestId, acquisition, "INFERENCE_TIMEOUT") }
-                        }
-                    }.let { result ->
-                        timings?.put(OcrPluginContract.EXTRA_INFERENCE_WALL_TIME_MS, SystemClock.elapsedRealtime() - inferenceStartedAt)
-                        // SDK coldLoadTimeMs is the engine's lifetime initial load time, not per-request.
-                        result.copy(coldLoadTimeMs = if (acquisition.cacheHit) 0L else result.coldLoadTimeMs)
-                    }
-                } catch (cleanup: OcrNativeCleanupFailure) {
-                    // A failed Native close leaves ownership uncertain. Do not retry closing
-                    // those objects or let this engine serve a subsequent request.
-                    retireAfterHardExit = null
-                    try {
-                        logStage(requestId, "ENGINE_CLEANUP_FAILED", "resource=${cleanup.resource};nextAction=ENGINE_ISOLATED")
-                    } finally {
-                        recovery.escalateReleaseFailure()
-                    }
-                    throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
-                } catch (timeout: OcrInferenceTimeout) {
-                    // The synchronous engine call has returned (including its RunOptions cleanup).
-                    // Keep engineLock and the hard watchdog until the unhealthy engine is retired.
-                    retireAfterHardExit = null
-                    val released = retireTimedOutAcquisition(requestId, acquisition, "INFERENCE_TIMEOUT")
-                    if (released) retireAfterHardExit = { true } else recovery.escalateReleaseFailure()
-                    throw timeout
+                    logStage(requestId, "ENGINE_CLEANUP_FAILED", "resource=${cleanup.resource};nextAction=ENGINE_ISOLATED")
                 } finally {
-                    finishRecovery(requestId, recovery, hardWatchdog, retireAfterHardExit)
+                    recovery.escalateReleaseFailure()
                 }
+                throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
+            } catch (timeout: OcrInferenceTimeout) {
+                // The synchronous engine call has returned (including its RunOptions cleanup).
+                // Keep engineLock and the hard watchdog until the unhealthy engine is retired.
+                retireAfterHardExit = null
+                val released = retireTimedOutAcquisition(requestId, acquisition, "INFERENCE_TIMEOUT")
+                if (released) retireAfterHardExit = { true } else recovery.escalateReleaseFailure()
+                throw timeout
+            } finally {
+                finishRecovery(requestId, recovery, hardWatchdog, retireAfterHardExit)
             }
         }
     }
@@ -576,39 +526,6 @@ class OcrPluginService : Service() {
             failure,
         )
     }
-
-    /** Copy existing SDK measurements only; never inspect recognized text for diagnostics. */
-    private fun performanceExtras(
-        runResult: OCRRunResult,
-        timings: Map<String, Long>
-    ): Bundle =
-        Bundle().apply {
-            timings.forEach { (key, value) -> putLong(key, value) }
-            putLong(OcrPluginContract.EXTRA_DETECTION_TIME_MS, runResult.detectionTimeMs)
-            putLong(OcrPluginContract.EXTRA_RECOGNITION_TIME_MS, runResult.recognitionTimeMs)
-            putLong(OcrPluginContract.EXTRA_TOTAL_TIME_MS, runResult.totalTimeMs)
-            putLong(OcrPluginContract.EXTRA_COLD_LOAD_TIME_MS, runResult.coldLoadTimeMs)
-            putLong(OcrPluginContract.EXTRA_DET_PREPROCESS_MS, runResult.detPreprocessMs)
-            putLong(OcrPluginContract.EXTRA_DET_INFERENCE_MS, runResult.detInferenceMs)
-            putLong(OcrPluginContract.EXTRA_DET_POSTPROCESS_MS, runResult.detPostprocessMs)
-            putLong(OcrPluginContract.EXTRA_REC_PREPROCESS_MS, runResult.recPreprocessMs)
-            putLong(OcrPluginContract.EXTRA_REC_INFERENCE_MS, runResult.recInferenceMs)
-            putLong(OcrPluginContract.EXTRA_REC_POSTPROCESS_MS, runResult.recPostprocessMs)
-            putLong(OcrPluginContract.EXTRA_PIPELINE_OVERHEAD_MS, runResult.pipelineOverheadMs)
-            putLong(OcrPluginContract.EXTRA_LINE_COUNT, runResult.lineCount.toLong())
-            putString(
-                OcrPluginContract.EXTRA_DET_INPUT_SHAPE,
-                OcrPerformanceDiagnostics.formatShape(runResult.detInputShape)
-            )
-            putString(
-                OcrPluginContract.EXTRA_REC_INPUT_SHAPES,
-                OcrPerformanceDiagnostics.formatShapes(runResult.recInputShapes)
-            )
-            putString(
-                OcrPluginContract.EXTRA_PER_LINE_REC_MS,
-                OcrPerformanceDiagnostics.formatLineTimes(runResult.perLineRecMs)
-            )
-        }
 
     private fun PaddleResult.toPluginResult(): OcrResult {
         val xs = box.points.map { it.x }

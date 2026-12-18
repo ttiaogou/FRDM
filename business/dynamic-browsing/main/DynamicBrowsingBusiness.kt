@@ -1,10 +1,5 @@
 package com.freedom.business.dynamicbrowsing
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.RoundOrigin
-import com.freedom.observation.event.ObservationCyclePhase
-
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
@@ -42,21 +37,9 @@ class DynamicBrowsingBusiness(
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val observation: Observation?,
-    private val createDetail: (String?, (AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
-        { _, source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) }
+    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
+        { source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) }
 ) {
-    @Volatile private var roundIdentity: String? = null
-
-    private fun report(reason: String, nature: String = "NORMAL",
-                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
-        val round = roundIdentity
-        observation?.let { archive -> runCatching {
-            archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", round,
-                reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
-        } }
-    }
-
     private var plan: ListReadingPlan? = null
     private var started = 0L
     private var index = 0
@@ -116,13 +99,7 @@ class DynamicBrowsingBusiness(
         }
     }
 
-    private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (plan != null) report(reason, nature, phase = when (reason) {
-            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
-            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
-            else -> ObservationCyclePhase.ABORT
-        })
-        roundIdentity = null
+    private fun finishTask() {
         pending?.let(gesture::retire)
         pending = null
         gesture.clearActionStep(exitStep)
@@ -137,8 +114,6 @@ class DynamicBrowsingBusiness(
                 plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
                 started = clock()
                 index = 0
-                roundIdentity = UUID.randomUUID().toString()
-                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
             }
             val current = checkNotNull(plan)
             pending?.let { action ->
@@ -203,7 +178,7 @@ class DynamicBrowsingBusiness(
         val arrived = returnToFeed()
         try {
             if (arrived != null) {
-                finishTask("ROUND_COMPLETE")
+                finishTask()
             }
         } finally { arrived?.recycle() }
     }
@@ -225,7 +200,7 @@ class DynamicBrowsingBusiness(
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
                 if (entry.packageName?.toString() != "com.immomo.momo" || plan != null && departureConfirmed(entry)) {
-                    if (plan != null) finishTask("ROUND_DEFERRED")
+                    if (plan != null) finishTask()
                     return
                 }
                 if (ending) return finish()
@@ -243,24 +218,24 @@ class DynamicBrowsingBusiness(
                         continue
                     }
                     is ListStep.Selected -> {
-                        val child = createDetail(roundIdentity, DynamicFeed::matches) { page ->
+                        val child = createDetail(DynamicFeed::matches) { page ->
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
                         val result = child.execute() ?: run {
-                            finishTask("ROUND_DEFERRED")
+                            finishTask()
                             return
                         }
                         if (!result.returnedToParent) {
-                            finishTask("ROUND_DEFERRED")
+                            finishTask()
                             return
                         }
                         val returned = service.rootInActiveWindow ?: run {
-                            finishTask("ROUND_DEFERRED")
+                            finishTask()
                             return
                         }
                         try {
                             if (!DynamicFeed.matches(returned)) {
-                                finishTask("ROUND_DEFERRED")
+                                finishTask()
                                 return
                             }
                             index++

@@ -1,8 +1,5 @@
 package com.freedom.business.privatemessages
 
-import com.freedom.observation.api.Observation
-import com.freedom.observation.event.*
-
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.graphics.Bitmap
@@ -37,9 +34,7 @@ internal class ImageSendTransaction(
     private val restoredCheckpoint: String?,
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
-    private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null
+    private val parentMatches: (AccessibilityNodeInfo) -> Boolean
 ) : PrivateFollowUpTransaction {
     private val id = UUID.randomUUID().toString()
     private var sendAttempt: ActionStep? = null
@@ -141,23 +136,7 @@ internal class ImageSendTransaction(
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
             else result
-        reportTerminal(actual)
         return actual
-    }
-
-    private fun reportTerminal(result: PrivateFollowUpResult) {
-        observation?.let { archive -> runCatching {
-            val fault = result.status != PrivateFollowUpResult.Status.CANCELLED &&
-                (result.status != PrivateFollowUpResult.Status.COMPLETED || !result.returnedToParent)
-            archive.submit(ObservationRecord.fromTransaction("transactions.image",
-                observationOrigin, "image-send-$id", result.reason, fault,
-                result = when (result.status) {
-                    PrivateFollowUpResult.Status.COMPLETED -> if (result.returnedToParent) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
-                    PrivateFollowUpResult.Status.FAILED -> ObservationResult.FAILURE
-                    PrivateFollowUpResult.Status.UNKNOWN -> ObservationResult.UNKNOWN
-                    PrivateFollowUpResult.Status.CANCELLED -> ObservationResult.CANCELLED
-                }), occurredAtNanos = System.nanoTime())
-        } }
     }
 
     /** The existing bounded read/return failed. No new action follows this terminal decision. */
