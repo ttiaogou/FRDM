@@ -89,7 +89,7 @@ internal fun messageHash(text: String) =
         .joinToString("") { "%02x".format(it) }
 
 /** A unique new outgoing occurrence must extend the admitted old tail.
- * Positively identified incoming occurrences may precede or follow it. */
+ * Other incoming or unresolved-direction occurrences do not prove or negate it. */
 internal fun newOutgoing(
     baseline: SendBaseline,
     after: List<MessageEvidence>,
@@ -120,7 +120,6 @@ internal fun newOutgoing(
     }
     if (added.any { it.stableMessageId in oldIds }) return null
     val sent = added.filter { it.direction == Direction.OUTGOING }.singleOrNull() ?: return null
-    if (added.any { it !== sent && it.direction != Direction.INCOMING }) return null
     val raw = sent.rawText ?: return null
     if (sent.kind !in setOf(Kind.TEXT, Kind.EMOJI) ||
         sent.quality != Quality.VERIFIED ||

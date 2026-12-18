@@ -1157,7 +1157,7 @@ class ConversationData internal constructor(
                         actual.zip(continuation.rows).any { (row, ref) ->
                             row.stableMessageId != ref.messageId || row.contentRevision != ref.revision
                         } || actual[index].direction != Direction.OUTGOING ||
-                        actual.drop(index + 1).any { it.direction != Direction.INCOMING }
+                        actual.drop(index + 1).any { it.direction == Direction.OUTGOING }
                     ) fail(DataError.INVALID_EVIDENCE)
                 }
             }
