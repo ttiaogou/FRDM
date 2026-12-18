@@ -82,10 +82,6 @@ internal fun profileShell(page: AccessibilityNodeInfo): ProfileSurface? {
 /** The caller only needs positive profile structure, not all of its text. */
 fun profilePagePresent(page: AccessibilityNodeInfo): Boolean = profileShell(page)?.use { true } == true
 
-internal fun profileSurface(page: AccessibilityNodeInfo): ProfileSurface? = profileShell(page)
-
-internal fun profileSurface(surface: ProfileSurface): ProfileSurface = surface
-
 internal class IdRead(
     val value: String?,
     val conflict: Boolean
@@ -99,7 +95,7 @@ private val explicitIds = setOf("user_id", "tv_user_id", "momo_id", "tv_momo_id"
 private val labels = setOf("陌陌号", "陌陌ID", "用户ID", "用户号", "MOMO ID", "USER ID", "ACCOUNT ID")
 
 /** All original ID evidence routes remain; missing unrelated text is not a gate. */
-internal fun profileId(surface: ProfileSurface): IdRead? {
+internal fun profileId(surface: ProfileSurface): IdRead {
     val candidates = linkedSetOf<String>()
     val tree = surface.tree
     val entries = sequence {
@@ -137,7 +133,7 @@ internal fun profileId(surface: ProfileSurface): IdRead? {
         if (entry.id == "name" && entry.kind == "TextView" &&
             parent.className?.toString()?.substringAfterLast('.') == "LinearLayout" &&
             parent.isClickable && parent.isLongClickable && actual.any(numeric::matches)) {
-            val siblings = surface.children(parentEntry).orEmpty()
+            val siblings = surface.children(parentEntry)
             if (siblings.any { it.node != node && it.node.isVisibleToUser &&
                     it.node.viewIdResourceName == "$MOMO:id/icon" && it.node.className == "android.widget.ImageView" })
                 candidates += actual.filter(numeric::matches)
@@ -251,8 +247,6 @@ internal class ProfileTransaction(
 ) : ProfileVisitTransaction {
     private val id = "profile-" + UUID.randomUUID()
 
-
-
     private fun interrupted() = Thread.currentThread().isInterrupted
 
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
@@ -264,7 +258,7 @@ internal class ProfileTransaction(
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (interrupted() || !nativeActive(root) || !accept(root) || interrupted()) return null
+            if (!nativeActive(root) || !accept(root)) return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }
@@ -306,8 +300,8 @@ internal class ProfileTransaction(
                 return ProfileResult(ProfileOutcome.MISSING, finished = true)
             }
             val current = readRoot() ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
-            val initial = profileSurface(current)?.use { surface ->
-                val identity = profileId(surface) ?: return@use null
+            val initial = profileShell(current)?.use { surface ->
+                val identity = profileId(surface)
                 identity to if (identity.value == null && !identity.conflict) profileViewport(surface) else null
             } ?: return ProfileResult(ProfileOutcome.MISSING, finished = true)
             var found = initial.first
@@ -315,9 +309,9 @@ internal class ProfileTransaction(
                 val viewport = initial.second
                 if (viewport == null) report("PROFILE_VIEWPORT_UNAVAILABLE", "FAULT")
                 else if (gestureTool.swipeUp(service, current, viewport, scroll) { fresh ->
-                        profileSurface(fresh)?.use(::profileViewport)
+                        profileShell(fresh)?.use(::profileViewport)
                     } == GestureStatus.COMPLETED) {
-                    found = readRoot()?.let { fresh -> profileSurface(fresh)?.use(::profileId) } ?: found
+                    found = readRoot()?.let { fresh -> profileShell(fresh)?.use(::profileId) } ?: found
                 } else report("PROFILE_ID_SCROLL_FAILED", "FAULT")
             }
             val captured = when {
