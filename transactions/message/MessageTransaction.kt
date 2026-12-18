@@ -824,7 +824,7 @@ internal class MessageTransactionImpl(
                                     "checkpoint_state" to checkpointState, "recovery_outcome" to outcome,
                                     "confirmed_segments" to confirmedCount.toString()),
                                 nonSensitiveContentConfirmed = true
-                            ).withRoundOrigin(parseRoundScope(diagnosticScope, transaction)).copy(cycle = null),
+                            ).withRoundOrigin(parseRoundScope(diagnosticScope, transaction)),
                                 occurredAtNanos = System.nanoTime())
                         } }
                     }
@@ -1165,7 +1165,7 @@ internal class MessageTransactionImpl(
                         "checkpoint_state" to checkpoint, "recovery_outcome" to result.outcome.name,
                         "confirmed_segments" to result.confirmedSegments.toString()),
                     nonSensitiveContentConfirmed = true
-                ).withRoundOrigin(parseRoundScope(diagnosticScope, transaction)).copy(cycle = null),
+                ).withRoundOrigin(parseRoundScope(diagnosticScope, transaction)),
                     occurredAtNanos = System.nanoTime())
             } }
             return result
