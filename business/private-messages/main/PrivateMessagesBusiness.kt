@@ -187,7 +187,7 @@ class PrivateMessagesBusiness(
         return if (Inbox.matches(page) { reason = it }) null else reason
     }
 
-    private fun executeFollowUps(target: MessageTarget, settings: PrivateReplyConfiguration.Settings?): PrivateFollowUpResult? {
+    private fun executeFollowUps(target: MessageTarget, settings: PrivateReplyConfiguration.Settings?): Pair<PrivateFollowUpResult, Boolean>? {
         val scope = target.scope
         val store = followUps
         repeat(2) {
@@ -198,7 +198,7 @@ class PrivateMessagesBusiness(
                 if (image) {
                     if (settings.image == 0 && progress.imageAttempt == null) return null
                     if (progress.imageAttempt == null && settings.resources.size != 1)
-                        return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "IMAGE_RESOURCE_COUNT_UNAVAILABLE")
+                        return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "IMAGE_RESOURCE_COUNT_UNAVAILABLE") to true
                 } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
                     settings.interception == 0) return null
                 val page = service.rootInActiveWindow
@@ -206,7 +206,7 @@ class PrivateMessagesBusiness(
                     page != null && nativeActive(page) && target.parentMatches(page)
                 } finally { page?.recycle() }
                 if (!confirmed)
-                    return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED")
+                    return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED") to image
                 val origin = RoundOrigin(id, checkNotNull(roundIdentity), null)
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
@@ -217,10 +217,10 @@ class PrivateMessagesBusiness(
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
                 val status = if ((child as? ImageSendTransaction)?.checkpoint != null)
                     PrivateFollowUpResult.Status.UNKNOWN else PrivateFollowUpResult.Status.FAILED
-                return PrivateFollowUpResult(status, false, "FOLLOW_UP_DATA_${failure.code}")
+                return PrivateFollowUpResult(status, false, "FOLLOW_UP_DATA_${failure.code}") to (child is ImageSendTransaction)
             }
-            if (!receipt.finished) return receipt
             val image = child is ImageSendTransaction
+            if (!receipt.finished) return receipt to image
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
                 if (image && (settings == null || settings.interception > 0) &&
@@ -228,16 +228,16 @@ class PrivateMessagesBusiness(
                     try {
                         store.withdrawPrivateFollowUps(scope, image = false, interception = true)
                     } catch (_: ConversationDataException) {
-                        return receipt.copy(reason = "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED")
+                        return receipt.copy(reason = "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED") to image
                     }
                 }
-                return receipt
+                return receipt to image
             }
             val recorded = try {
                 store.completePrivateFollowUp(scope, image, checkpoint)
             } catch (_: ConversationDataException) { false }
             if (!recorded)
-                return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "FOLLOW_UP_RECORD_UNCONFIRMED")
+                return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "FOLLOW_UP_RECORD_UNCONFIRMED") to image
         }
         return null
     }
@@ -253,14 +253,15 @@ class PrivateMessagesBusiness(
             if (!returned) report("CONVERSATION_RETURN_UNCONFIRMED", FactNature.FAULT)
             return outcome to returned
         }
-        fun followUpFailure(result: PrivateFollowUpResult): Pair<MessageOutcome, Boolean> {
+        fun followUpFailure(failure: Pair<PrivateFollowUpResult, Boolean>): Pair<MessageOutcome, Boolean> {
+            val (result, image) = failure
             report(result.reason, FactNature.FAULT)
             val outcome = when (result.status) {
                 PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
                 PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
                 else -> MessageOutcome.FAILED
             }
-            if (!result.returnedToParent) return outcome to false
+            if (image || !result.returnedToParent) return outcome to false
             return returnToList(outcome)
         }
         val settings = configuration.read()
