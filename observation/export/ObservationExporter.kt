@@ -252,7 +252,7 @@ internal class ObservationExporter(
                                         checkActive(cancelled)
                                         val bytes = store.readAttachment(decoded, item.attachmentId)
                                         if (bytes == null) {
-                                            payloadOmitted = true
+                                            if (store.hasAttachment(decoded, item)) payloadOmitted = true
                                             item.copy(availability = AttachmentAvailability.CORRUPT,
                                                 missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
                                         } else {

@@ -556,6 +556,9 @@ internal class ObservationStore(private val rootPath: File) {
     }
 
     /** Only the existing exporter may resolve actual attachment bytes. */
+    @Synchronized fun hasAttachment(event: ObservationEvent, item: ObservationAttachment): Boolean =
+        findAttachmentFile(event, item) != null
+
     fun readAttachment(
         event: ObservationEvent,
         id: String
