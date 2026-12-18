@@ -265,23 +265,11 @@ class PrivateMessagesBusiness(
 
     private var traversal: Traversal? = null
 
-    private class Flight(
-        val selection: SessionSelection,
-        val child: ConversationTransaction,
-        var request: MessageRequest
-    ) {
-        var receipt: Boolean? = null
-        var message: MessageTransaction? = null
-        var outcome: MessageOutcome? = null
-        var followUp: PrivateFollowUpTransaction? = null
-        var target: MessageTarget? = null
-    }
-
-    private fun executeFollowUps(visit: Flight, target: MessageTarget, settings: PrivateReplyConfiguration.Settings?): PrivateFollowUpResult? {
+    private fun executeFollowUps(target: MessageTarget, settings: PrivateReplyConfiguration.Settings?): PrivateFollowUpResult? {
         val scope = target.scope
         val store = followUps
         repeat(2) {
-            val child = visit.followUp ?: run {
+            val child = run {
                 if (settings == null) return null
                 val progress = reconcileFollowUps(scope, settings)
                 val image = progress.image == PrivateReplyFollowUps.Status.PENDING
@@ -302,11 +290,14 @@ class PrivateMessagesBusiness(
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
                     target::parentMatches, observation, origin)
                 else InterceptionTransaction(service, gesture, target::parentMatches, observation, origin)
-                next.also { visit.followUp = it }
+                next
             }
-            val receipt = child.executeWorker()
+            val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
+                val status = if ((child as? ImageSendTransaction)?.checkpoint != null)
+                    PrivateFollowUpResult.Status.UNKNOWN else PrivateFollowUpResult.Status.FAILED
+                return PrivateFollowUpResult(status, false, "FOLLOW_UP_DATA_${failure.code}")
+            }
             if (!receipt.finished) return receipt
-            visit.followUp = null
             val image = child is ImageSendTransaction
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
@@ -329,105 +320,56 @@ class PrivateMessagesBusiness(
         return null
     }
 
-    private fun finishFollowUpFailure(visit: Flight, result: PrivateFollowUpResult): Boolean? {
-        if (!result.finished) return null
-        visit.outcome = when (result.status) {
-            PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
-            PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
-            else -> MessageOutcome.FAILED
+    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest): Pair<MessageOutcome, Boolean>? {
+        val (target, failure) = child.enter()
+        if (failure != null) {
+            if (!failure.finished) return null
+            return MessageOutcome.valueOf(failure.outcome.name) to failure.returnedToParent
         }
-        report(result.reason, FactNature.FAULT)
-        if (!result.returnedToParent) {
-            val page = service.rootInActiveWindow
-            val returned = try {
-                page != null && nativeActive(page) &&
-                    (visit.target?.parentMatches(page) == true || Inbox.matches(page))
-            } finally { page?.recycle() }
-            if (!returned) {
-                report("FOLLOW_UP_RETURN_UNCONFIRMED", FactNature.FAULT)
-                return false
+        target ?: return null
+        fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean>? {
+            val returned = child.returnToList() ?: return null
+            if (!returned) report("CONVERSATION_RETURN_UNCONFIRMED", FactNature.FAULT)
+            return outcome to returned
+        }
+        fun followUpFailure(result: PrivateFollowUpResult): Pair<MessageOutcome, Boolean>? {
+            if (!result.finished) return null
+            report(result.reason, FactNature.FAULT)
+            val outcome = when (result.status) {
+                PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
+                PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
+                else -> MessageOutcome.FAILED
             }
+            if (!result.returnedToParent) return outcome to false
+            return returnToList(outcome)
         }
-        return finishMessageVisit(visit)
-    }
-
-    private fun finishMessageVisit(visit: Flight): Boolean? {
-        val target = visit.target
-        if (target != null && visit.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
-            val settings = configuration.read()
-            if (settings == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
-            val result = executeFollowUps(visit, target, settings)
-            if (result != null) return finishFollowUpFailure(visit, result)
-            if (settings != null && settings.interception > 0 &&
+        val settings = configuration.read()
+        executeFollowUps(target, settings)?.let { return followUpFailure(it) }
+        val progress = followUps.privateReplyProgress(target.scope)
+        var request = initialRequest
+        when (progress.interception) {
+            PrivateReplyFollowUps.Status.COMPLETED -> {
+                if (request.taskId in progress.unresolvedTextTaskIds)
+                    request = MessageRequest(request.taskId, request.mode, resumeOnly = true, readOnlyRecovery = true)
+                else return returnToList(MessageOutcome.NO_REPLY)
+            }
+            PrivateReplyFollowUps.Status.PENDING ->
+                if (settings != null && settings.interception > 0) return null
+            PrivateReplyFollowUps.Status.NOT_DUE -> Unit
+        }
+        val result = createMessage(checkNotNull(roundIdentity), target).execute(request)
+        if (!result.finished) return null
+        if (!result.returnedToParent) return result.outcome to false
+        if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
+            val latest = configuration.read()
+            if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
+            executeFollowUps(target, latest)?.let { return followUpFailure(it) }
+            if (latest != null && latest.interception > 0 &&
                 followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
                 return null
         }
-        // Follow-ups are finished; a pending list return must not re-enter them.
-        visit.target = null
-        val returned = visit.child.returnToList()
-        if (returned == false) report("CONVERSATION_RETURN_UNCONFIRMED", FactNature.FAULT)
-        return returned
+        return returnToList(result.outcome)
     }
-
-    private fun advanceVisit(visit: Flight): Boolean {
-        visit.receipt = visitConversation(visit) ?: return false
-        return true
-    }
-
-    private fun visitConversation(visit: Flight): Boolean? = try {
-        executeVisit(visit)
-    } catch (failure: ConversationDataException) {
-        val image = visit.followUp as? ImageSendTransaction
-        visit.followUp = null
-        val reason = "FOLLOW_UP_DATA_${failure.code}"
-        val status = if (image?.checkpoint != null)
-            PrivateFollowUpResult.Status.UNKNOWN else PrivateFollowUpResult.Status.FAILED
-        finishFollowUpFailure(visit, PrivateFollowUpResult(status, false, reason))
-    }
-
-    private fun executeVisit(visit: Flight): Boolean? {
-        val child = visit.child
-        if (visit.outcome != null)
-            return finishMessageVisit(visit)
-        val message = visit.message ?: run {
-            val target = visit.target ?: run {
-                val (target, failure) = child.enter()
-                if (failure != null) {
-                    if (!failure.finished) return null
-                    visit.outcome = MessageOutcome.valueOf(failure.outcome.name)
-                    return failure.returnedToParent
-                }
-                (target ?: return null).also { visit.target = it }
-            }
-            val settings = configuration.read()
-            val followUp = executeFollowUps(visit, target, settings)
-            if (followUp != null) return finishFollowUpFailure(visit, followUp)
-            val progress = followUps.privateReplyProgress(target.scope)
-            when (progress.interception) {
-                PrivateReplyFollowUps.Status.COMPLETED -> {
-                    if (visit.request.taskId in progress.unresolvedTextTaskIds)
-                        visit.request = MessageRequest(visit.request.taskId, visit.request.mode,
-                            resumeOnly = true, readOnlyRecovery = true)
-                    else {
-                        visit.outcome = MessageOutcome.NO_REPLY
-                        return finishMessageVisit(visit)
-                    }
-                }
-                PrivateReplyFollowUps.Status.PENDING ->
-                    if (settings != null && settings.interception > 0) return null
-                PrivateReplyFollowUps.Status.NOT_DUE -> Unit
-            }
-            createMessage(checkNotNull(roundIdentity), target).also { visit.message = it }
-        }
-        val result = message.execute(visit.request)
-        if (!result.finished) return null
-        visit.outcome = result.outcome
-        visit.message = null
-        if (!result.returnedToParent) return false
-        return finishMessageVisit(visit)
-    }
-
-    private var flight: Flight? = null
 
     private fun list(page: AccessibilityNodeInfo) = Inbox.read(page)
 
@@ -440,7 +382,6 @@ class PrivateMessagesBusiness(
             else -> ObservationCyclePhase.ABORT
         })
         roundIdentity = null
-        flight = null
         traversal = null
     }
 
@@ -496,49 +437,6 @@ class PrivateMessagesBusiness(
     private fun drive(first: AccessibilityNodeInfo? = null): Boolean {
         try {
             val traversal = checkNotNull(this.traversal)
-            val visiting = flight
-            if (visiting != null && first?.let(::departureConfirmed) == true) {
-                stopRound("ROUND_DEFERRED")
-                return false
-            }
-            if (visiting != null) {
-                if (visiting.receipt == null) return advanceVisit(visiting)
-                val receipt = checkNotNull(visiting.receipt)
-                val page = first?.takeIf { nativeActive(it) }
-                if (page == null && receipt) return false
-                if (page == null || !Inbox.matches(page) || !nativeActive(page)) {
-                    if (!receipt || page?.let(::departureConfirmed) == true) {
-                        // No inbox proof: defer this round and retain the durable visit.
-                        stopRound("ROUND_DEFERRED")
-                    }
-                    return false
-                }
-                val taskId = checkNotNull(visiting.selection.visit).taskId
-                val completedVisit = receipt &&
-                    visiting.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-                val cleared = completedVisit && runCatching {
-                    val actual = visits().singleOrNull { it.taskId == taskId }
-                    actual == null || data.clearVisit(actual, completed = true)
-                }.getOrDefault(false)
-                traversal.clearSelection()
-                if (visiting.selection.historical) observation?.let { archive -> runCatching {
-                    archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
-                        "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
-                        eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_VISIT",
-                        correlation = ObservationCorrelation(taskId = roundIdentity, traceId = taskId),
-                        result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
-                        attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
-                            "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",
-                            "recovery_outcome" to (visiting.outcome?.name ?: "CANCELLED"))), occurredAtNanos = System.nanoTime())
-                } }
-                flight = null
-                if (!cleared) {
-                    stopRound("ROUND_DEFERRED")
-                    return false
-                }
-                return true
-            }
-
             val page = first?.takeIf { nativeActive(it) } ?: return false
             val inbox = list(page) ?: run {
                 if (departureConfirmed(page)) {
@@ -634,11 +532,37 @@ class PrivateMessagesBusiness(
                 stopRound("ROUND_DEFERRED")
                 return false
             }
-            val started = Flight(selected, child, request)
-            flight = started
-            return advanceVisit(started)
+            val result = executeVisit(child, request)
+            if (result == null) {
+                stopRound("ROUND_DEFERRED")
+                return false
+            }
+            val (outcome, returned) = result
+            val completedVisit = returned &&
+                outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
+            val cleared = completedVisit && runCatching {
+                val actual = visits().singleOrNull { it.taskId == visit.taskId }
+                actual == null || data.clearVisit(actual, completed = true)
+            }.getOrDefault(false)
+            traversal.clearSelection()
+            if (selected.historical) observation?.let { archive -> runCatching {
+                archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
+                    "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
+                    eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_VISIT",
+                    correlation = ObservationCorrelation(taskId = roundIdentity, traceId = visit.taskId),
+                    result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                    attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
+                        "checkpoint_state" to if (cleared) "CLEARED" else "RETAINED_OR_UNCONFIRMED",
+                        "recovery_outcome" to outcome.name)), occurredAtNanos = System.nanoTime())
+            } }
+            if (!cleared) {
+                stopRound("ROUND_DEFERRED")
+                return false
+            }
+            return true
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
+            stopRound("ROUND_DEFERRED")
             return false
         }
     }
