@@ -268,7 +268,15 @@ internal class ConversationTransactionImpl(
     ): ConversationResult? {
         if (entryFailure == null && contactId == null) {
             val child = ProfileTransaction(
-                    service, gestureTool, source, avatar, selected.expectedContactId, selected.dynamicCountThreshold, createDetail, observation = observation, observationOrigin = observationOrigin
+                    service, gestureTool, source, avatar, selected.expectedContactId, selected.dynamicCountThreshold, createDetail, observation = observation, observationOrigin = observationOrigin,
+                    onCapturedIdentity = { captured ->
+                        contactId = captured
+                        try {
+                            selected.onCapturedIdentity(captured)
+                        } catch (_: RuntimeException) {
+                            entryFailure = retry("IDENTITY_BINDING_UNCONFIRMED")
+                        }
+                    }
                 )
             val result = child.execute()
             if (interrupted()) return cancel("INTERRUPTED")
@@ -277,16 +285,8 @@ internal class ConversationTransactionImpl(
                     finished = true, returnReason = result.dynamicResult?.reason ?: "PROFILE_RETURN_UNCONFIRMED")
                     .also { entryFailure = it }
             }
-            contactId = result.takeIf { it.outcome == ProfileOutcome.CAPTURED }?.contactId
-            val captured = contactId
-            if (captured == null) {
+            if (contactId == null) {
                 entryFailure = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
-            } else {
-                try {
-                    selected.onCapturedIdentity(captured)
-                } catch (_: RuntimeException) {
-                    entryFailure = retry("IDENTITY_BINDING_UNCONFIRMED")
-                }
             }
         }
         return null

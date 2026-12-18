@@ -240,7 +240,8 @@ internal class ProfileTransaction(
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gestureTool, null, source, locate) },
     private val observation: Observation? = null,
-    private val observationOrigin: RoundOrigin? = null
+    private val observationOrigin: RoundOrigin? = null,
+    private val onCapturedIdentity: (String) -> Unit = {}
 ) : ProfileVisitTransaction {
     private val id = "profile-" + UUID.randomUUID()
 
@@ -320,6 +321,7 @@ internal class ProfileTransaction(
                     ProfileResult(ProfileOutcome.MISSING)
                 }
             }
+            captured.contactId?.let(onCapturedIdentity)
             var dynamicResult: ProfileVisitTransaction.VisitResult? = null
             if (dynamicCountThreshold != null && captured.outcome == ProfileOutcome.CAPTURED) {
                 val page = readRoot()
