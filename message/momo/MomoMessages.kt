@@ -192,9 +192,7 @@ internal object MomoMessages {
             if (chatCandidate(read, bounds, titles, lists) != true) return@use null
             val title = titles.filter { visible(it) && contains(bounds, it.node.bounds) }
                 .singleOrNull { cls(it.node, "TextView") }?.node
-            val list = lists.filter(::visible).singleOrNull()?.node?.takeIf {
-                it.className?.toString() == "androidx.recyclerview.widget.RecyclerView" && contains(bounds, it.bounds)
-            }
+            val list = lists.filter(::visible).singleOrNull()?.node
             val atLatest = list?.let { !it.canScrollForward && (it.canScrollBackward || !it.isScrollable) } == true
             val label = title?.let {
                 it.text?.toString()?.trim()?.takeIf { text -> text.isNotBlank() }
@@ -361,7 +359,9 @@ internal object MomoMessages {
         }.distinct()
         val native = textEvidence.map { it.first }.distinct().singleOrNull()
         if (native == null) {
-            val crop = if (textEvidence.size > 1) root.bounds.takeIf(::good)
+            val crop = if (textEvidence.size > 1) Rect(textEvidence.first().second).also { area ->
+                textEvidence.drop(1).forEach { area.union(it.second) }
+            }.takeIf { contains(root.bounds, it) }
                 else body?.let { cropRegion(it.node.bounds, root.bounds, bubble ?: it.node.bounds) }
             return build(
                 MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
