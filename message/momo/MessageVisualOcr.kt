@@ -34,13 +34,12 @@ internal object MessageVisualOcr {
         ocr: OcrRecognition,
         previous: MessageObservation?,
         reuseIncomingOnly: Boolean = false,
-        receiptBoundary: MessageObservation? = null,
-        reuseOnly: Boolean = false
+        receiptBoundary: MessageObservation? = null
     ): MessageObservation {
         val candidates = recognitionCandidates(native)
         val oldPrefix = if (reuseIncomingOnly) oldReceiptPrefix(native, receiptBoundary) else emptySet()
         if (candidates.isEmpty()) return native
-        val deadline = SystemClock.elapsedRealtime() + if (reuseOnly) 2_000L else BATCH_MS
+        val deadline = SystemClock.elapsedRealtime() + BATCH_MS
         if (image == null)
             return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         run {
@@ -93,8 +92,7 @@ internal object MessageVisualOcr {
                     projectCurrent(native, row, previous, digest,
                         reuseIncomingOnly = reuseIncomingOnly && row.rowIndex !in oldPrefix,
                         onReuse = { recognitionReused = true }) {
-                        if (reuseOnly) ContentSeparation.failed(OcrFailure.STALE)
-                        else ContentSeparation.project(pixels, recognize(full), ::recognize)
+                        ContentSeparation.project(pixels, recognize(full), ::recognize)
                     }
                 } catch (
                     _: Exception
