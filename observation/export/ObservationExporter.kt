@@ -232,7 +232,6 @@ internal class ObservationExporter(
                             // Resolve actual parent and process START references against this snapshot.
                             val evidenceReference = when {
                                 decoded.eventType == "PAGE_FAULT_SCENE" -> decoded.correlation.parentEventId
-                                decoded.nature == ObservationNature.FAULT -> decoded.attributes["obs_fault_process"]
                                 else -> null
                             }
                             evidenceReference?.let { id ->
@@ -428,8 +427,7 @@ internal class ObservationExporter(
                     "sceneProcessingDrops" to stats.sceneProcessingDrops
                 ),
                 "retired" to mapOf(
-                    "normalLogRetired" to stats.normalLogRetired, "normalHistoryRetired" to stats.normalHistoryRetired,
-                    "normalCycleRetired" to stats.normalCycleRetired
+                    "normalLogRetired" to stats.normalLogRetired, "normalHistoryRetired" to stats.normalHistoryRetired
                 ),
                 "performanceScope" to "CURRENT_PROCESS_AT_EXPORT_REQUEST",
                 "performanceProcessSessionId" to stats.processSessionId,
@@ -447,15 +445,14 @@ internal class ObservationExporter(
                 "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
-                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops",
+                    "storageDrops", "historyEvictions", "legacyReserved", "attachmentFailures", "sceneProcessingDrops",
                     "normalLogRetired", "normalHistoryRetired"
                 ),
                 "lossCheckpointSemantics" to mapOf(
                     "3" to "LOSS_AND_RETENTION_SEPARATED",
                     "historyEvictions" to "FAULT_AND_RECOVERY_ARCHIVE_EVICTION_LOSS",
                     "normalLogRetired" to "ROLLING_LOG_OCCURRENCES",
-                    "normalHistoryRetired" to "ROLLING_PHYSICAL_PARTS",
-                    "normalCycleRetired" to "NORMAL_SAMPLE_OCCURRENCES"
+                    "normalHistoryRetired" to "ROLLING_PHYSICAL_PARTS"
                 ),
                 "missing" to if (attachmentsMissing > 0) listOf("unavailable_attachment_references") else emptyList<String>()
             )

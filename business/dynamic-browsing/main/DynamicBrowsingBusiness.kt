@@ -3,7 +3,6 @@ package com.freedom.business.dynamicbrowsing
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.RoundOrigin
-import com.freedom.observation.event.ObservationCyclePhase
 
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
@@ -48,12 +47,11 @@ class DynamicBrowsingBusiness(
 ) {
     @Volatile private var roundIdentity: String? = null
 
-    private fun report(reason: String, nature: String = "NORMAL",
-                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+    private fun report(reason: String, nature: String = "NORMAL") {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromBusiness("dynamic-browsing", round,
-                reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
     }
 
@@ -117,11 +115,7 @@ class DynamicBrowsingBusiness(
     }
 
     private fun finishTask(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (plan != null) report(reason, nature, phase = when (reason) {
-            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
-            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
-            else -> ObservationCyclePhase.ABORT
-        })
+        if (plan != null) report(reason, nature)
         roundIdentity = null
         pending?.let(gesture::retire)
         pending = null
@@ -138,7 +132,7 @@ class DynamicBrowsingBusiness(
                 started = clock()
                 index = 0
                 roundIdentity = UUID.randomUUID().toString()
-                report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+                report("ROUND_STARTED")
             }
             val current = checkNotNull(plan)
             pending?.let { action ->

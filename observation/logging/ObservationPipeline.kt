@@ -14,9 +14,7 @@ import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.observation.event.ObservationResult
-import com.freedom.observation.event.ObservationCycle
 import com.freedom.observation.event.detached
 import com.freedom.observation.event.requiresEvidenceRetention
 import com.freedom.observation.storage.ObservationStore
@@ -51,8 +49,7 @@ internal class ObservationPipeline(
     }
 
     private data class Pending(val event: ObservationEvent, val normal: Boolean,
-        val contents: Map<String, ByteArray>,
-        val rejectedCycleEnds: List<Pair<String, String>>)
+        val contents: Map<String, ByteArray>)
 
     private val normalCapacity: Int
     private val eventCapacity: Int
@@ -60,9 +57,6 @@ internal class ObservationPipeline(
     private val lock = ReentrantLock()
     private val available = Semaphore(0)
     private val recent = ArrayDeque<Pair<ObservationEvent, Int>>()
-    // Admission evidence only, not a second business lifecycle or storage owner.
-    // Same root kind/id and capacity as the existing persisted cycle tracker.
-    private enum class CycleAdmission { CLEAN, LOSS, REJECTED_END, UNTRACKED }
     /**
      * The bounded event queue, sequence and retention admissions have one atomic
      * publication point. Snapshots share immutable
@@ -73,7 +67,6 @@ internal class ObservationPipeline(
         val accepting: Boolean = true,
         val queue: List<Pending> = emptyList(),
         val inFlight: Pending? = null,
-        val cycles: Map<Pair<String, String>, CycleAdmission> = emptyMap(),
         val payloadBytes: Long = 0L,
         val normalQueued: Int = 0,
         val sequence: Long = 0L,
@@ -190,18 +183,12 @@ internal class ObservationPipeline(
                     record.attributes["scene_state"] == "REQUESTED" ||
                     record.attachments.any { it.requiresEvidenceRetention() } ||
                     record.eventType == "PAGE_FAULT_SCENE"
-                // A rejected terminal cannot occupy an event slot. Transfer its exact
-                // identity on the next admitted log entry, in original queue order.
-                val rejectedEnds = state.cycles.filterValues {
-                    it == CycleAdmission.REJECTED_END
-                }.keys.toList()
-                val cycleAdmission = record.cycle?.let { cycleAdmission(state, it, rejectedEnds.size) }
                 val nextSequence = state.sequence + 1
                 if (state.queue.size >= eventCapacity + (if (fatal) 1 else 0) ||
                     (!highPriority && state.normalQueued >= normalCapacity) ||
                     state.payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES
                 ) {
-                    val rejected = state.rejectCycle(record.cycle).copy(queueDrops = state.queueDrops + 1)
+                     val rejected = state.copy(queueDrops = state.queueDrops + 1)
                     if (!admission.compareAndSet(state, rejected)) continue
                     return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
                 }
@@ -210,32 +197,21 @@ internal class ObservationPipeline(
                     sequence = nextSequence,
                     elapsedTimeNanos = (now - sessionStartNanos).coerceAtLeast(0),
                     level = record.level, result = record.result,
-                    attributes = (
-                        record.attributes + (
-                            record.cycle?.let {
-                                mapOf(
-                                    "obs_cycle_kind" to it.kind, "obs_cycle_id" to it.id, "obs_cycle_phase" to it.phase.name,
-                                    "obs_cycle_admission" to requireNotNull(cycleAdmission).name
-                                )
-                            } ?: emptyMap()
-                        )
-                    ).toSortedMap(),
+                     attributes = record.attributes.toSortedMap(),
                     attachments = if (record === detached) baseEvent.attachments else record.attachments,
                     nature = nature
                 )
                 if (ObservationCodec.encodedSizeBound(event) > ObservationCodec.MAX_EVENT_BYTES &&
                     ObservationCodec.encodeLine(event).size - 1 > ObservationCodec.MAX_EVENT_BYTES) {
-                    if (!admission.compareAndSet(state, state.rejectCycle(record.cycle))) continue
+                     if (admission.get() !== state) continue
                     invalidInputs.incrementAndGet()
                     return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
                 }
                 val normal = !highPriority
-                val pending = Pending(event, normal, record.attachmentContents, rejectedEnds)
+                 val pending = Pending(event, normal, record.attachmentContents)
                 val queued = state.queue + pending
-                val cycles = if (rejectedEnds.isEmpty()) state.cycles else state.cycles - rejectedEnds.toSet()
                 val next = state.copy(
                     queue = queued,
-                    cycles = record.cycle?.let { acceptCycle(cycles, it, requireNotNull(cycleAdmission)) } ?: cycles,
                     payloadBytes = state.payloadBytes + contentSize,
                     sequence = nextSequence,
                     normalQueued = state.normalQueued + if (normal) 1 else 0,
@@ -251,55 +227,15 @@ internal class ObservationPipeline(
             ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         } catch (_: Exception) {
             internalFailures.incrementAndGet()
-            updateAdmission { state -> state.rejectCycle(record.cycle) to Unit }
             ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         }
     }
 
     fun rejectInvalid(record: ObservationRecord, reason: ObservationRejectReason = ObservationRejectReason.INVALID_INPUT): ObservationSubmission.Rejected {
-        updateAdmission { state -> state.rejectCycle(record.cycle) to Unit }
         invalidInputs.incrementAndGet()
         return ObservationSubmission.Rejected(reason)
     }
 
-    // Only the explicit producer cycle identifies ownership. Unscoped records,
-    // unrelated failures and auxiliary rolling nodes never taint the current root.
-    private fun AdmissionState.rejectCycle(cycle: ObservationCycle?): AdmissionState {
-        if (cycle == null) return this
-        val key = cycle.kind to cycle.id
-        val current = cycles[key] ?: return this
-        if (current == CycleAdmission.REJECTED_END) return this
-        val value = when (cycle.phase) {
-            ObservationCyclePhase.START, ObservationCyclePhase.STEP -> CycleAdmission.LOSS
-            else -> CycleAdmission.REJECTED_END
-        }
-        return copy(cycles = cycles + (key to value))
-    }
-
-    private fun cycleAdmission(state: AdmissionState, cycle: ObservationCycle, retiring: Int): CycleAdmission {
-        val existing = state.cycles[cycle.kind to cycle.id]
-        if (cycle.phase == ObservationCyclePhase.START) {
-            if (existing != null) return CycleAdmission.LOSS
-            return if (state.cycles.size - retiring < ObservationStore.MAX_ACTIVE_CYCLES)
-                CycleAdmission.CLEAN else CycleAdmission.UNTRACKED
-        }
-        return when (existing) {
-            CycleAdmission.CLEAN -> CycleAdmission.CLEAN
-            CycleAdmission.LOSS, CycleAdmission.REJECTED_END -> CycleAdmission.LOSS
-            else -> CycleAdmission.UNTRACKED
-        }
-    }
-
-    private fun acceptCycle(cycles: Map<Pair<String, String>, CycleAdmission>, cycle: ObservationCycle,
-                            admission: CycleAdmission): Map<Pair<String, String>, CycleAdmission> {
-        val key = cycle.kind to cycle.id
-        return when (cycle.phase) {
-            ObservationCyclePhase.START -> if (admission == CycleAdmission.CLEAN ||
-                (admission == CycleAdmission.LOSS && key in cycles)) cycles + (key to admission) else cycles
-            ObservationCyclePhase.STEP -> cycles
-            else -> cycles - key
-        }
-    }
 
     /** Take one consistent snapshot of published event values; ordering and
      * consumer-side copying do not need to hold the admission monitor. */
@@ -325,12 +261,12 @@ internal class ObservationPipeline(
 
     fun stats() =
         lock.withLock {
-            val (evictions, retired, attachmentFailures) = store.retentionLosses()
+            val (evictions, attachmentFailures) = store.retentionLosses()
             val normalHistoryRetired = store.normalHistoryRetiredCount()
             val state = admission.get()
             ObservationStats(
                 state.accepted, processed, state.queue.size, state.queueHighWater, state.queueDrops, invalidInputs.get(), internalFailures.get(),
-                persistenceFailures, storageDrops, recent.size, recentBytes, evictions, retired, attachmentFailures,
+                persistenceFailures, storageDrops, recent.size, recentBytes, evictions, attachmentFailures,
                 sceneProcessingDrops.get(), normalLogRetired, normalHistoryRetired, sessionId,
                 queuedAttachmentBytes = state.payloadBytes, eventQueueCapacity = eventCapacity + 1
             )
@@ -398,17 +334,11 @@ internal class ObservationPipeline(
                 }
                 if (pending == null) {
                     if (admission.get().let { it.accepting || it.queue.isNotEmpty() }) continue
-                    val rejectedEnds = updateAdmission { state ->
-                        state.copy(cycles = emptyMap()) to
-                            state.cycles.filterValues { it == CycleAdmission.REJECTED_END }.keys.toList()
-                    }
-                    rejectedEnds.forEach(::retireRejectedCycle)
                     runCatching { store.checkpointLosses(stats()) }.onFailure { lock.withLock { persistenceFailures++ } }
                     // The shutdown wake-up was consumed. Do not wait for another permit.
                     drainedNormally = true
                     break
                 }
-                pending.rejectedCycleEnds.forEach(::retireRejectedCycle)
                 persistEvent(pending.event, pending.normal, pending.contents)
                 updateAdmission { state ->
                     state.copy(payloadBytes = state.payloadBytes - pending.contents.values.sumOf { it.size.toLong() },
@@ -438,7 +368,7 @@ internal class ObservationPipeline(
             lock.withLock {
                 val unfinished = updateAdmission { state ->
                     state.copy(accepting = false,
-                        queue = emptyList(), cycles = emptyMap(), payloadBytes = 0L, inFlight = null,
+                         queue = emptyList(), payloadBytes = 0L, inFlight = null,
                         normalQueued = 0) to (state.queue + listOfNotNull(state.inFlight))
                 }
                 if (!drainedNormally) storageDrops += unfinished.sumOf {
@@ -449,10 +379,6 @@ internal class ObservationPipeline(
         }
     }
 
-    private fun retireRejectedCycle(key: Pair<String, String>) {
-        runCatching { store.retireIncompleteCycle(key) }
-            .onFailure { lock.withLock { persistenceFailures++ } }
-    }
 
     private fun persistEvent(
         pendingEvent: ObservationEvent,
@@ -469,7 +395,6 @@ internal class ObservationPipeline(
                 event.result == ObservationResult.SUCCESS && event.attachments.any {
                     it.availability != AttachmentAvailability.AVAILABLE
                 }) event = event.copy(level = ObservationLevel.WARN, result = ObservationResult.UNKNOWN)
-            event = store.prepareCycle(event)
             if (event != encodedEvent) {
                 encoded = ObservationCodec.encodeLine(event)
                 encodedEvent = event
@@ -479,12 +404,10 @@ internal class ObservationPipeline(
             if (!written) {
                 event = notPersisted(event, contents.isNotEmpty())
             }
-            store.noteCycle(event, written)
             accountAppend(result, event)
         } catch (_: Exception) {
             lock.withLock { persistenceFailures += event.repeat?.count?.toLong() ?: 1L }
             event = notPersisted(event, contents.isNotEmpty())
-            runCatching { store.noteCycle(event, false) }
         }
         val bytes = (if (event == encodedEvent) encoded.size else ObservationCodec.encodeLine(event).size) - 1
         lock.withLock {
@@ -525,9 +448,7 @@ internal class ObservationPipeline(
             attachments = if (!hasContents) event.attachments else event.attachments.map { a ->
                 if (a.availability == AttachmentAvailability.AVAILABLE)
                     a.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EVENT_NOT_PERSISTED") else a
-            },
-            attributes = if (event.attributes["obs_cycle_commit"] == "VALID")
-                event.attributes + ("obs_cycle_commit" to "NOT_PERSISTED") else event.attributes
+            }
         )
     }
 
@@ -541,7 +462,7 @@ internal class ObservationPipeline(
             updateAdmission { state ->
                 val next = state.copy(accepting = false)
                 (if (worker == null) next.copy(queue = emptyList(), payloadBytes = 0L,
-                    normalQueued = 0, cycles = emptyMap()) else next) to state.accepting
+                     normalQueued = 0) else next) to state.accepting
             }
         }
         exporter.cancel()

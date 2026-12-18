@@ -76,14 +76,7 @@ data class ObservationAttachment(
 internal fun ObservationAttachment.requiresEvidenceRetention() =
     availability != AttachmentAvailability.NOT_AVAILABLE || missingReason != "NOT_IN_SCOPE"
 
-enum class ObservationCyclePhase { START, STEP, COMPLETE, ABORT, DEFERRED }
 
-/** An explicit producer-confirmed retention boundary, not a business state machine. */
-data class ObservationCycle(
-    val kind: String,
-    val id: String,
-    val phase: ObservationCyclePhase
-)
 
 /** Caller-supplied facts only. Free text is a short, non-sensitive diagnostic summary. */
 data class ObservationRecord(
@@ -101,7 +94,6 @@ data class ObservationRecord(
     val attachments: List<ObservationAttachment> = emptyList(),
     val nonSensitiveContentConfirmed: Boolean = false,
     val attachmentContents: Map<String, ByteArray> = emptyMap(),
-    val cycle: ObservationCycle? = null,
     /** Non-null is a source-owned fault declaration; UNKNOWN is a reported fault with unknown classification. */
     val faultClass: ObservationFailureClass? = null,
     /** Source classification for a non-fault fact; never declares a fault. */
@@ -111,17 +103,15 @@ data class ObservationRecord(
         get() = if (faultClass != null) ObservationNature.FAULT else ObservationNature.NORMAL
 
     /** Project a host-validated origin; this layer never parses or infers its source identity. */
-    fun inRound(roundCorrelation: ObservationCorrelation?, roundCycle: ObservationCycle?): ObservationRecord {
-        if (roundCorrelation?.taskId == null || roundCycle == null ||
-            roundCycle.id != roundCorrelation.taskId ||
+    fun inRound(roundCorrelation: ObservationCorrelation?): ObservationRecord {
+        if (roundCorrelation?.taskId == null ||
             roundCorrelation.transactionId?.let { transactionId ->
                 correlation.transactionId?.let { it != transactionId }
             } == true) return this
         return copy(
             correlation = correlation.copy(taskId = roundCorrelation.taskId,
                 transactionId = roundCorrelation.transactionId ?: correlation.transactionId,
-                traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != roundCorrelation.taskId }),
-            cycle = roundCycle
+                traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != roundCorrelation.taskId })
         )
     }
 
@@ -129,19 +119,14 @@ data class ObservationRecord(
         /** Encode the business's explicit retention boundary and fault declaration; no runtime decision. */
         fun fromBusiness(
             business: String, round: String?, reason: String,
-            phase: ObservationCyclePhase, fault: Boolean
+            fault: Boolean
         ): ObservationRecord = ObservationRecord(
             level = if (fault) ObservationLevel.WARN else ObservationLevel.INFO,
             component = "business.$business",
-            eventType = if (phase != ObservationCyclePhase.STEP) reason else if (fault) "PAGE_ISSUE" else "COMPONENT_FACT",
-            result = when (phase) {
-                ObservationCyclePhase.START, ObservationCyclePhase.COMPLETE -> ObservationResult.SUCCESS
-                ObservationCyclePhase.ABORT -> if (fault) ObservationResult.FAILURE else ObservationResult.CANCELLED
-                else -> ObservationResult.UNKNOWN
-            },
+            eventType = reason,
+            result = if (fault) ObservationResult.FAILURE else ObservationResult.UNKNOWN,
             reason = reason,
             correlation = ObservationCorrelation(taskId = round),
-            cycle = round?.let { ObservationCycle(business, it, phase) },
             nonSensitiveContentConfirmed = true,
             faultClass = ObservationFailureClass.UNKNOWN.takeIf { fault },
             nonFaultNature = ObservationNature.NORMAL.takeUnless { fault }
@@ -157,7 +142,7 @@ data class ObservationRecord(
                 reason = reason,
                 correlation = (origin?.correlation ?: ObservationCorrelation()).copy(
                     transactionId = transactionId, actionId = actionId),
-                cycle = origin?.cycle, nonSensitiveContentConfirmed = true,
+                nonSensitiveContentConfirmed = true,
                 faultClass = ObservationFailureClass.UNKNOWN.takeIf { fault },
                 nonFaultNature = ObservationNature.NORMAL.takeUnless { fault }
             )
@@ -167,7 +152,7 @@ data class ObservationRecord(
 
         /** Split only at the existing event attribute boundary; every group retains the same origin. */
         fun groupedObservationFields(record: ObservationRecord, fields: List<Pair<String, String>>): List<ObservationRecord> {
-            val limit = if (record.cycle == null) 16 else 11
+            val limit = 16
             if (record.attributes.size + fields.size <= limit)
                 return listOf(record.copy(attributes = record.attributes + fields.toMap()))
             val base = if (record.attributes.size <= limit - 2) record.attributes else
@@ -199,7 +184,6 @@ data class ObservationRecord(
             diagnosticScoped: Boolean,
             messageOrigin: ObservationCorrelation?,
             roundCorrelation: ObservationCorrelation?,
-            roundCycle: ObservationCycle?,
             nature: ObservationNature,
             waitLimitMs: Long?,
             performanceFields: Map<String, String>,
@@ -247,7 +231,7 @@ data class ObservationRecord(
                     ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
                 attributes = attributes,
                 nonSensitiveContentConfirmed = true,
-            ).inRound(roundCorrelation, roundCycle)
+            ).inRound(roundCorrelation)
             // UI/management calls have no transaction. Keep the actual budget without
             // attributing it to an unrelated live business.
             val withWait = if (record.correlation.transactionId == null || requestId == null) {
@@ -494,12 +478,11 @@ data class RoundOrigin(
     val transactionId: String?
 ) {
     val correlation get() = ObservationCorrelation(taskId = taskId, transactionId = transactionId)
-    val cycle get() = taskId?.let { ObservationCycle(businessId, it, ObservationCyclePhase.STEP) }
 }
 
 fun ObservationRecord.withRoundOrigin(origin: RoundOrigin?): ObservationRecord =
     if (origin == null) this
-    else if (origin.cycle != null) inRound(origin.correlation, origin.cycle)
+    else if (origin.taskId != null) inRound(origin.correlation)
     else if (correlation.transactionId?.let { it != origin.transactionId } == true) this
     else copy(correlation = correlation.copy(transactionId = origin.transactionId))
 
