@@ -151,17 +151,11 @@ internal class Inbox(
                     .map { it to badge(it.text?.toString()) } +
                     inside.filter { it.id("chatlist_item_iv_status_point") }
                         .map { it to Badge(Unread.UNREAD) }
-                fun markerKind(node: AccessibilityNodeInfo) =
-                    if (node.id("chatlist_item_iv_status_point")) node.kind("ImageView")
-                    else node.kind("TextView")
-                // Inspect the existing owned badge before checking click eligibility.
-                // Known system rows do not participate; incomplete rows can still show unread.
-                if (!nonUser && badges.any { (node, state) ->
-                        markerKind(node) && node.isVisibleToUser && node.isEnabled &&
-                            !node.isPassword && !node.isEditable && node.bounds.intersects(item.bounds) &&
-                            node.bounds.intersects(list.bounds) && state.status == Unread.UNREAD
-                    }
-                ) hasPrivateUnread = true
+                val visibleBadges = badges.filter { (node, _) ->
+                    node.isVisibleToUser && node.bounds.intersects(list.bounds)
+                }
+                val unread = visibleBadges.firstOrNull { (_, state) -> state.status == Unread.UNREAD }?.second
+                if (!nonUser && unread != null) hasPrivateUnread = true
                 val name = field("chatlist_item_tv_name")
                 val preview = field("chatlist_item_tv_content")
                 val timestamp = field("chatlist_item_tv_timestamp")
@@ -204,14 +198,10 @@ internal class Inbox(
                     name.visibleIn(item.bounds) &&
                     preview.visibleIn(item.bounds) &&
                     (timeOk || fireOk)
-                val state = when {
-                    badges.size > 1 -> unknown
-                    badges.isEmpty() -> if (full) read else unknown
-                    !markerKind(badges[0].first) || !badges[0].first.visibleIn(item.bounds) ||
-                        !badges[0].first.visibleIn(list.bounds) -> unknown
-                    // Keep incomplete rows UNKNOWN for selection and coverage, not direction.
-                    !full && badges[0].first.text.isNullOrBlank() -> unknown
-                    else -> badges[0].second
+                val state = unread ?: when {
+                    visibleBadges.isEmpty() -> if (full && badges.isEmpty()) read else unknown
+                    visibleBadges.any { (_, state) -> state.status == Unread.UNKNOWN } -> unknown
+                    else -> read
                 }
                 val row = InboxRow(
                     RowHint(n, p, if (timeOk) t else "fire"), item.bounds, item.bounds.takeIf { full }, full, fireOk, state
