@@ -127,11 +127,7 @@ internal class PersonalDynamicTransaction(
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
-
-
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) {
     private val time = ListActiveTime()
     private var plan: ListReadingPlan? = null
