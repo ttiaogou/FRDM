@@ -64,8 +64,7 @@ internal data class DynamicFeed(
     val viewport: Rect,
     val scrollRegion: Rect?,
     val cards: List<DynamicCard>,
-    val shape: FeedShape,
-    val loading: Boolean
+    val shape: FeedShape
 ) {
     /** Reconfirm only the selected row in this viewport. Never match a different slot
      * or reuse old touch geometry, and never turn this evidence into content history. */
@@ -76,7 +75,7 @@ internal data class DynamicFeed(
         if (shape.rows.getOrNull(slot) != previousRow ||
             shape.projection.getOrNull(slot) != previousProjection
         ) {
-            return if (loading) emptyList() else null
+            return null
         }
         return cards.singleOrNull { it.slot == slot }?.safeRegions.orEmpty()
     }
@@ -91,10 +90,10 @@ internal data class DynamicFeed(
     ) : AutoCloseable {
         fun read(): DynamicFeed? = try { DynamicFeed.read(page, bounds, reader, pager) }
             catch (_: HomeRead.Unavailable) { null }
-        /** A swipe needs geometry, actual obstructions and loading evidence, not card text. */
+        /** A swipe needs geometry, actual obstructions, not card text. */
         fun scrollRegion(): Rect? = try {
             withList(page, bounds, reader, pager) { list, viewport, outside ->
-                if (list.isEnabled && !loading(reader, list))
+                if (list.isEnabled)
                     uncovered(viewport, outside).maxByOrNull { it.width().toLong() * it.height() }
                 else null
             }
@@ -171,9 +170,6 @@ internal data class DynamicFeed(
         private fun uncovered(rect: Rect, outside: List<Rect>): List<Rect> =
             outside.fold(listOf(rect)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
 
-        private fun loading(read: HomeRead, list: AccessibilityNodeInfo) =
-            read.walk(list).any { it.kind("ProgressBar") && it.visibleRegion() }
-
         private fun <T> withList(page: AccessibilityNodeInfo, w: Rect, read: HomeRead,
                                  pager: AccessibilityNodeInfo,
                                  consume: (AccessibilityNodeInfo, Rect, List<Rect>) -> T): T? {
@@ -212,8 +208,7 @@ internal data class DynamicFeed(
             }
             val scroll = if (list.isEnabled)
                 uncovered(viewport, outside).maxByOrNull { it.width().toLong() * it.height() } else null
-            DynamicFeed(viewport, scroll, cards, FeedShape(viewport, rows.map { it.bounds }, projections),
-                loading(read, list))
+            DynamicFeed(viewport, scroll, cards, FeedShape(viewport, rows.map { it.bounds }, projections))
         }
     }
 }
