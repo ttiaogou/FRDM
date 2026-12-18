@@ -233,29 +233,9 @@ internal fun sendBoundaryCurrent(
 /** Map collected message rows without truncating their ordered evidence. */
 internal fun bindObservation(
     observed: MessageObservation,
-    proof: ConversationProof,
-    scope: ConversationScope,
     batch: String,
-    at: Long,
-    onRejection: (String) -> Unit = {}
-): List<MessageEvidence>? {
-    val rejection = when {
-        proof.scope != scope -> "BIND_SCOPE_MISMATCH"
-        !proof.directChat -> "BIND_NOT_DIRECT_CHAT"
-        !proof.atLatest -> "BIND_NOT_LATEST"
-        !observed.chatCandidate -> "BIND_NOT_CHAT"
-        observed.listBounds == null -> "BIND_NO_LIST"
-        observed.status !in setOf(
-            ObservationStatus.COMPLETE,
-            ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED
-        ) -> "BIND_" + observed.status.name
-        observed.ocrStatus == OcrBatchStatus.STALE -> "BIND_OCR_STALE"
-        else -> null
-    }
-    if (rejection != null) {
-        onRejection(rejection)
-        return null
-    }
+    at: Long
+): List<MessageEvidence> {
     return observed.rows.map { row ->
         MessageEvidence(
             batch, row.rowIndex, row.visualIdentity, row.contentRevision, null,
@@ -400,8 +380,7 @@ internal class MessageTransactionImpl(
         reuseOnly: Boolean = false
     ): MessageObservation {
         val native = MessageParser.parse(page)
-        if (native.rows.none { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null } ||
-            native.status !in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED))
+        if (native.rows.none { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null })
             return native
         val windowBounds = activeBounds(page)
         fun complete(image: Bitmap?, source: Rect, isolated: Boolean) =
@@ -463,20 +442,17 @@ internal class MessageTransactionImpl(
             val rejection = run attemptResult@{
                 val current = readRoot() ?: return@attemptResult "FRAME_READ_UNAVAILABLE"
 
-                val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
-                if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
-                if (proof.scope != scope) return@attemptResult "BIND_SCOPE_MISMATCH"
-                if (!proof.directChat) return@attemptResult "BIND_NOT_DIRECT_CHAT"
-                if (!pageCurrent(current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
                 val observed = observeMessages(current, recognitionSource,
                     receiptSample != null, receiptBoundary)
-                var bindRejection = "FRAME_BIND_REJECTED"
-                val raw = bindObservation(
-                    observed, proof, scope,
-                    UUID.randomUUID().toString(), System.currentTimeMillis()
-                ) { bindRejection = it } ?: return@attemptResult bindRejection
+                val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
+                // Conversation association belongs to the data consumer, not collection.
+                val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
+                if (proof.scope != scope || !proof.directChat) return@attemptResult "FRAME_TARGET_UNPROVEN"
+                if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
+                if (!observed.chatCandidate || observed.listBounds == null)
+                    return@attemptResult "FRAME_MESSAGE_LIST_UNAVAILABLE"
                 val currentRange = if (freshIntake) currentReplyRange(raw,
-                    proof.structure?.atStart == true && raw.size == observed.rows.size) else null
+                    proof.structure?.atStart == true) else null
                 // Initial intake and independent receipt samples have no admitted
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.
@@ -529,10 +505,6 @@ internal class MessageTransactionImpl(
         }
         try {
             result = run execution@{
-                val initialProof = readRoot()?.let { target.prove(it) }
-                if (initialProof == null || initialProof.scope != scope ||
-                    !initialProof.directChat || !initialProof.atLatest)
-                    return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_POSITION_UNCONFIRMED")
                 var existing = data.task(scope, taskId)
                 if (request.readOnlyRecovery) {
                     if (existing?.state != TaskState.SEND_UNKNOWN)
@@ -587,7 +559,7 @@ internal class MessageTransactionImpl(
                 val initial = frame(taskId,
                     if (existing?.state == TaskState.FAILED) "DRAFT_RECOVERY" else "INITIAL",
                     freshIntake = freshIntake, replyRequested = generated != null)
-                    ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
+                    ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "MESSAGE_FRAME_UNAVAILABLE")
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
@@ -613,10 +585,6 @@ internal class MessageTransactionImpl(
                         is MessageMode.Fixed -> emptyList()
                         is MessageMode.Generated -> {
                             val selected = replyTargets(initial.replyRows)
-                            if (selected.isEmpty() &&
-                                initial.currentRange?.any { it.qualifiedText() != null } == true &&
-                                initial.rows.any { it.stableMessageId == null })
-                                return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
                             if (selected.isEmpty())
                                 return@execution MessageResult(MessageOutcome.RETRYABLE, when {
                                     freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
@@ -909,7 +877,7 @@ internal class MessageTransactionImpl(
                 "CURRENT_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
                 "READ_ONLY_RECOVERY_UNCONFIRMED" -> "NORMAL"
                 "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
-                "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED" ->
+                "MESSAGE_FRAME_UNAVAILABLE", "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED" ->
                     if (active()) "FAULT" else "NORMAL"
                 else -> null
             }
