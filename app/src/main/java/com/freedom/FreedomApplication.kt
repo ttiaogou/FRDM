@@ -2,6 +2,7 @@ package com.freedom
 
 import android.app.Activity
 import android.app.Application
+import com.freedom.runtimelog.RuntimeLog
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
 import com.freedom.ocr.OcrManager
@@ -9,6 +10,11 @@ import com.freedom.ocr.OcrManagement
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
 class FreedomApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        RuntimeLog.initialize(this)
+    }
+
     /** Process-owned OCR manager; no Activity lifetime coupling. */
     internal val ocrManager: OcrManagement get() = ocrOwner
 

@@ -55,6 +55,7 @@ android.sourceSets.main.assets.srcDir(thirdPartyNoticeAssets)
 tasks.named('preBuild').configure { dependsOn prepareThirdPartyNotices }
 
 dependencies {
+    implementation project(':runtime-log')
     implementation project(':accessibility')
     implementation project(':input')
     implementation project(':message')

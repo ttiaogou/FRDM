@@ -17,6 +17,7 @@ import com.freedom.ui.UiHost
 import com.freedom.ui.ocr.INSTALL_REQUEST_CODE
 import com.freedom.ocr.OcrPluginInstallAction
 import java.io.File
+import com.freedom.runtimelog.RuntimeLog
 
 class MainActivity : Activity() {
     private val privateReplyConfiguration by lazy { PrivateReplyConfiguration(applicationContext) }
@@ -44,6 +45,7 @@ class MainActivity : Activity() {
             onSystemBarsDark = ::setSystemBarIcons,
             onImageImport = ::launchPrivateImagePicker,
             onImageClear = ::clearPrivateImages,
+            onExport = ::launchLogExport,
         )
         setContentView(requireNotNull(uiHost))
         uiHost?.requestApplyInsets()
@@ -178,6 +180,24 @@ class MainActivity : Activity() {
         data: android.content.Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == LOG_EXPORT_REQUEST) {
+            val destination = if (resultCode == RESULT_OK) data?.data else null
+            if (destination != null) {
+                RuntimeLog.export(applicationContext, destination) { result ->
+                    runOnUiThread {
+                        if (!destroyed) {
+                            val message = when {
+                                result.saved && result.cleared -> "日志已导出并清理"
+                                result.saved -> "日志已导出，但清理未完成"
+                                else -> "日志导出失败，原始记录已保留"
+                            }
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            return
+        }
         if (requestCode == PRIVATE_IMAGE_REQUEST) {
             if (resultCode == RESULT_OK && data != null) {
                 val uris = data.clipData?.let { clip ->
@@ -196,6 +216,21 @@ class MainActivity : Activity() {
             pendingOcrInstallApk = null
         }
         uiHost?.onOcrSystemPackageResult(requestCode, resultCode, data)
+    }
+
+    private fun launchLogExport() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE, "freedom-runtime-log_" +
+                    java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT)
+                        .format(java.util.Date()) + ".zip")
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }, LOG_EXPORT_REQUEST)
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法打开日志保存入口", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun launchPrivateImagePicker() {
@@ -266,6 +301,7 @@ class MainActivity : Activity() {
         }
 
     companion object {
+        private const val LOG_EXPORT_REQUEST = 7304
         private const val OCR_IMAGE_REQUEST = 7302
         private const val PRIVATE_IMAGE_REQUEST = 7303
         private val imagePoolBusy = java.util.concurrent.atomic.AtomicBoolean(false)

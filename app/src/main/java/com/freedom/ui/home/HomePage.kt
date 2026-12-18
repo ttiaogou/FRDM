@@ -41,7 +41,8 @@ class HomePage(
     private val onOpenMenu: (() -> Unit)? = null,
     private val onOpenPersonalization: (() -> Unit)? = null,
     private val onImageImport: (() -> Unit)? = null,
-    private val onImageClear: (() -> Unit)? = null
+    private val onImageClear: (() -> Unit)? = null,
+    private val onOpenExport: (() -> Unit)? = null
 ) : LinearLayout(context) {
     private enum class Field(
         val title: String,
@@ -162,6 +163,17 @@ class HomePage(
                 onOpenMenu?.let { setOnClickListener { it() } }
             }
             addView(title, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            val export = ImageView(context).apply {
+                setImageResource(R.drawable.ic_floating_export)
+                imageTintList = ColorStateList.valueOf(context.color(UiColors.forest))
+                contentDescription = "日志导出 ZIP，选择保存路径"
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                val horizontalPadding = (trailingWidth - context.dp(24)) / 2
+                setPadding(horizontalPadding, context.dp(12), horizontalPadding, context.dp(12))
+                isClickable = onOpenExport != null
+                onOpenExport?.let { setOnClickListener { it() } }
+            }
+            addView(export, LayoutParams(trailingWidth, context.dp(48)))
         }
 
     private fun targetSection(): View =

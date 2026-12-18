@@ -32,6 +32,7 @@ class UiHost(
     private val onSystemBarsDark: (Boolean) -> Unit,
     onImageImport: (() -> Unit)? = null,
     onImageClear: (() -> Unit)? = null,
+    onExport: (() -> Unit)? = null,
 ) : FrameLayout(context) {
     private lateinit var homePage: HomePage
     private var ocrScreens: OcrPreviewScreens? = null
@@ -68,7 +69,8 @@ class UiHost(
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
             onImageImport = onImageImport,
-            onImageClear = onImageClear
+            onImageClear = onImageClear,
+            onOpenExport = onExport
         )
         addView(homePage, LayoutParams(-1, -1))
     }
