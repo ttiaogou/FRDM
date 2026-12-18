@@ -21,7 +21,7 @@ import java.util.UUID
 import kotlin.random.Random
 
 internal sealed interface ListStep {
-    data class Selected(val card: DynamicCard, val shape: FeedShape) : ListStep
+    data class Selected(val card: DynamicCard) : ListStep
     data object Scrolling : ListStep
     data object ActionUnconfirmed : ListStep
     data object Finishing : ListStep
@@ -75,11 +75,11 @@ class DynamicBrowsingBusiness(
             val preferSwipe = random.nextInt(100) < 70
             var region = if (preferSwipe) home.scrollRegion() else null
             if (region == null) {
-                val feed = home.read() ?: return ListStep.Waiting
-                if (feed.cards.isNotEmpty()) {
-                    val card = feed.cards.random(random)
+                val feed = home.read(random) ?: return ListStep.Waiting
+                val card = feed.card
+                if (card != null) {
                     RuntimeLog.normal("动态首页", "详情目标", "卡片已选中")
-                    return ListStep.Selected(card, feed.shape)
+                    return ListStep.Selected(card)
                 }
                 region = feed.scrollRegion
             }
@@ -197,7 +197,7 @@ class DynamicBrowsingBusiness(
                     }
                     is ListStep.Selected -> {
                         val child = createDetail(DynamicFeed::matches) { page ->
-                            DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
+                            DynamicFeed.regionsFor(page, next.card)
                         }
                         val result = child.execute() ?: run {
                             RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
