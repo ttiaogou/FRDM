@@ -65,7 +65,6 @@ internal object LogExport {
 
         // The serial writer exports and clears all content present at this point.
         return try {
-            if (log.isFile) storage.replaceLines(emptyList())
             for (file in files) {
                 if (file.exists() && !file.delete()) {
                     throw IOException("Cannot clear exported file: " + file.name)
@@ -76,6 +75,7 @@ internal object LogExport {
                     throw IOException("Cannot clear fault evidence directory: " + folder.name)
                 }
             }
+            if (log.isFile) storage.replaceLines(emptyList())
             ExportResult(true, true)
         } catch (failure: Exception) {
             ExportResult(true, false, failure.toString())
