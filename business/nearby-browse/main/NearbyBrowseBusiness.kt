@@ -143,9 +143,9 @@ class NearbyBrowseBusiness(
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
                 val child = createProfile(NearbyPage::matches) { fresh ->
-                    target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
+                    NearbyPage.targetRegion(fresh, target.bounds)
                 }
-                val returned = child.enterProfile() && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
+                val returned = child.enterProfile(page, target.bounds) && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
                 preferProfile = false
                 if (!returned) {
                     RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false", service)
