@@ -942,11 +942,9 @@ internal class MessageTransactionImpl(
                     if (active()) "FAULT" else "NORMAL"
                 else -> null
             }
-            if (pageNature != null) {
-                runCatching { reportFact(result.reason, pageNature) }
-            }
-            // Report the actual result before the parent consumes it; handoff is a separate fact.
-            RuntimeLog.normal("消息", "任务结果", "${result.outcome}; ${result.reason}")
+            val fact = "${result.outcome}; ${result.reason}"
+            if (pageNature == "FAULT") RuntimeLog.fault("消息", "任务结果", fact, service)
+            else RuntimeLog.normal("消息", "任务结果", fact)
             return confirmReturn(result)
         } finally {
             releaseRoot()

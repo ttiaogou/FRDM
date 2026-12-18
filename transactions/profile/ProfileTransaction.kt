@@ -296,12 +296,14 @@ internal class ProfileTransaction(
                         (coordinates.widthPixels * .95f).toInt(),
                         (coordinates.heightPixels * .85f).toInt()
                     )
+                    val boundary = currentChange()
                     if (gestureTool.swipeUp(service, current, viewport, scroll) { viewport } != GestureStatus.COMPLETED) {
                         report("PROFILE_ID_SCROLL_FAILED", "FAULT")
                         return@withRoots ProfileResult(ProfileOutcome.MISSING)
                     }
                     report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
-                    val next = readRoot(accept = ::profilePagePresent)?.let { fresh -> profileShell(fresh)?.use(::profileId) }
+                    if (!awaitChange(boundary, null)) return@withRoots ProfileResult(ProfileOutcome.MISSING)
+                    val next = awaitPage(boundary, ::profilePagePresent).let { fresh -> profileShell(fresh)?.use(::profileId) }
 
                     found = next ?: found
                 }
