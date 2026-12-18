@@ -1088,7 +1088,7 @@ internal class MessageTransactionImpl(
                 else -> null
             }
             if (pageNature != null) {
-                reportFact(taskId, result.reason, pageNature)
+                runCatching { reportFact(taskId, result.reason, pageNature) }
             }
             // Report the actual result before the parent consumes it; handoff is a separate fact.
             runCatching {
@@ -1206,7 +1206,7 @@ internal class MessageTransactionImpl(
 
     /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
     private fun confirmReturn(result: MessageResult): MessageResult {
-        if (result.finished || !active()) return result
+        if (result.returnedToParent || !active()) return result
         val page = readRoot()
         // An unproved destination is not a successful or final handoff.
         if (page == null || !target.parentMatches(page)) {
