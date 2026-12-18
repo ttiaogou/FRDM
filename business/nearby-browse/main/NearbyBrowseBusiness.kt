@@ -138,14 +138,14 @@ class NearbyBrowseBusiness(
 
             val region = scope.scrollRegion(ad)
             val target = if (preferProfile || region == null)
-                scope.read(ad)?.targets()?.randomOrNull(random)
+                scope.read(ad)?.people?.randomOrNull(random)
             else null
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
                 val child = createProfile(NearbyPage::matches) { fresh ->
-                    NearbyPage.targetRegion(fresh, target.bounds)
+                    NearbyPage.targetRegion(fresh, target)
                 }
-                val returned = child.enterProfile(page, target.bounds) && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
+                val returned = child.enterProfile(page, target) && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
                 preferProfile = false
                 if (!returned) {
                     RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false", service)

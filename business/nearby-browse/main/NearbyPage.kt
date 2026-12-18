@@ -104,36 +104,8 @@ internal object NearbyPage {
     private fun unobstructed(region: Rect, ad: Advertisement?) =
         ad == null || ad.bounds?.let { region.intersection(it) == null } == true
 
-    /** Current list geometry, not a retained page cache. Labels are read only for chosen targets. */
-    internal class ListContent(
-        val viewport: Rect,
-        val people: List<Rect>,
-        val advertisement: Advertisement?,
-        val scrollRegion: Rect?,
-        private val list: AccessibilityNodeInfo,
-        private val reader: NearbyRead
-    ) {
-        fun targets(only: Rect? = null): List<Target> = try {
-            val candidates = if (only == null) people else people.filter { it == only }
-            if (candidates.isEmpty()) emptyList() else {
-                val bodies = reader.children(list).mapNotNull {
-                    if (candidates.none { candidate -> it.bounds.contains(candidate) }) return@mapNotNull null
-                    val shell = reader.children(it).singleOrNull() ?: return@mapNotNull null
-                    reader.children(shell).singleOrNull()
-                }.groupBy { it.bounds }
-                candidates.mapNotNull { bounds ->
-                    val body = bodies[bounds]?.singleOrNull() ?: return@mapNotNull null
-                    val info = reader.children(body).getOrNull(1) ?: return@mapNotNull null
-                    val fields = reader.walk(info).filter {
-                        it.kind("TextView") && it.isVisibleToUser && !it.protected()
-                    }.toList()
-                    if (fields.any { (it.text?.length ?: 0) > 4096 }) return@mapNotNull null
-                    val labels = fields.mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }
-                    Target(bounds).takeIf { labels.isNotEmpty() }
-                }
-            }
-        } catch (_: NearbyRead.Unavailable) { emptyList() }
-    }
+    /** Current list geometry, not a retained page cache. */
+    internal class ListContent(val people: List<Rect>)
 
     /** Borrow the page only for this actual list read. The caller closes the scope. */
     internal class ListScope(
@@ -214,7 +186,6 @@ internal object NearbyPage {
         return Advertisement(close?.bounds, bounds)
     }
 
-    internal data class Target(val bounds: Rect)
     fun targetRegion(page: AccessibilityNodeInfo, bounds: Rect): Rect? =
         listScope(page)?.use { it.read(only = bounds)?.people?.singleOrNull() }
 
@@ -253,6 +224,6 @@ internal object NearbyPage {
                 return@mapNotNull null
             body.bounds.takeIf { unobstructed(it, ad) }
         }
-        return ListContent(viewport, people, ad, scrollRegion(window, list, ad), list, read)
+        return ListContent(people)
     }
 }
