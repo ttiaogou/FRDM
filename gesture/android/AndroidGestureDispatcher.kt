@@ -7,7 +7,6 @@ import android.os.HandlerThread
 import com.freedom.core.accessibility.api.GestureCompletion
 import com.freedom.core.accessibility.api.GestureExecutionPort
 import com.freedom.gesture.api.GestureDispatchGuard
-import com.freedom.gesture.api.GestureStatus
 import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GestureResultListener
 import com.freedom.core.accessibility.api.GestureSpec
@@ -33,17 +32,6 @@ internal class AndroidGestureDispatcher(
         guard: GestureDispatchGuard,
         onPlatformDispatch: () -> Unit
     ): GestureSubmission {
-        val observer = listener.onSegment
-        val gestureStartedAtNanos = observer?.let { System.nanoTime() }
-        fun elapsedMs(): Long = ((System.nanoTime() - checkNotNull(gestureStartedAtNanos)) /
-            1_000_000L).coerceAtLeast(0L)
-
-        fun segmentFact(index: Int, status: GestureStatus? = null, releaseReason: String? = null,
-                        elapsed: Long? = null) {
-            if (observer == null) return
-            runCatching { observer(index, elapsed ?: elapsedMs(), status, releaseReason) }
-        }
-
         var dispatchTimestampReported = false
 
         fun reportPlatformDispatch() {
@@ -109,7 +97,6 @@ internal class AndroidGestureDispatcher(
             val description = runCatching { builder.build() }.getOrNull() ?: run {
                 return GestureSubmission.DEFERRED_NOT_READY
             }
-            var dispatchedAt: Long? = null
             val accepted = runCatching {
                 guard.dispatchIfAllowed(0) {
                     reportPlatformDispatch()
@@ -117,22 +104,18 @@ internal class AndroidGestureDispatcher(
                         description,
                         object : AccessibilityService.GestureResultCallback() {
                             override fun onCompleted(gestureDescription: GestureDescription?) {
-                                segmentFact(0, GestureStatus.COMPLETED)
                                 finish(true)
                             }
 
                             override fun onCancelled(gestureDescription: GestureDescription?) {
-                                segmentFact(0, GestureStatus.CANCELLED)
                                 finish(false)
                             }
                         },
                         callbackHandler
                     )
-                    if (result && observer != null) dispatchedAt = elapsedMs()
                     result
                 }
             }.getOrDefault(false)
-            if (accepted) dispatchedAt?.let { segmentFact(0, elapsed = it) }
             return if (accepted) GestureSubmission.ACCEPTED else if (dispatchTimestampReported)
                 GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
         }
@@ -160,39 +143,26 @@ internal class AndroidGestureDispatcher(
             }
             if (releasePath == null || !previousStroke.willContinue()) {
                 // Cannot establish a terminal platform receipt for the retained pointer.
-                segmentFact(previousStrokeIndex, GestureStatus.NOT_DISPATCHED,
-                    if (releasePath == null) "POINTER_RELEASE_PATH_UNAVAILABLE" else "POINTER_RELEASE_NOT_CONTINUABLE")
                 return
             }
             val releaseDescription = runCatching {
                 val releaseStroke = previousStroke.continueStroke(releasePath, 0L, 1L, false)
                 GestureDescription.Builder().addStroke(releaseStroke).build()
-            }.getOrElse {
-                segmentFact(previousStrokeIndex, GestureStatus.NOT_DISPATCHED, "POINTER_RELEASE_PREPARATION_FAILED")
-                return
-            }
-            val release = runCatching {
+            }.getOrNull() ?: return
+            runCatching {
                 service.dispatchGesture(
                     releaseDescription,
                     object : AccessibilityService.GestureResultCallback() {
                         override fun onCompleted(gestureDescription: GestureDescription?) {
-                            segmentFact(previousStrokeIndex, GestureStatus.COMPLETED, "POINTER_RELEASE_COMPLETED")
                             finish(false)
                         }
 
                         override fun onCancelled(gestureDescription: GestureDescription?) {
-                            segmentFact(previousStrokeIndex, GestureStatus.CANCELLED, "POINTER_RELEASE_CANCELLED")
                             finish(false)
                         }
                     },
                     callbackHandler
                 )
-            }
-            when {
-                release.isFailure -> segmentFact(previousStrokeIndex,
-                    GestureStatus.UNKNOWN, "POINTER_RELEASE_DISPATCH_EXCEPTION")
-                release.getOrThrow() -> segmentFact(previousStrokeIndex, releaseReason = "POINTER_RELEASE_ACCEPTED")
-                else -> segmentFact(previousStrokeIndex, GestureStatus.NOT_DISPATCHED, "POINTER_RELEASE_REFUSED")
             }
             // A refused/unknown release does not establish termination: the original
             // engine timeout and physical slot remain unchanged; no release retry.
@@ -233,7 +203,6 @@ internal class AndroidGestureDispatcher(
             // preceding segment. If a pointer is retained, close it in place without moving
             // it; never submit the next segment after the guard fails.
             var receiptDelivered = false
-            var dispatchedAt: Long? = null
             val accepted = runCatching {
                 guard.dispatchIfAllowed(index) {
                     if (index == 0) reportPlatformDispatch()
@@ -243,7 +212,6 @@ internal class AndroidGestureDispatcher(
                             override fun onCompleted(gestureDescription: GestureDescription?) {
                                 if (terminalDelivered || receiptDelivered) return
                                 receiptDelivered = true
-                                segmentFact(index, GestureStatus.COMPLETED)
                                 if (index == strokes.lastIndex) {
                                     finish(true)
                                 } else {
@@ -254,17 +222,14 @@ internal class AndroidGestureDispatcher(
                             override fun onCancelled(gestureDescription: GestureDescription?) {
                                 if (terminalDelivered || receiptDelivered) return
                                 receiptDelivered = true
-                                segmentFact(index, GestureStatus.CANCELLED)
                                 finish(false)
                             }
                         },
                         callbackHandler
                     )
-                    if (result && observer != null) dispatchedAt = elapsedMs()
                     result
                 }
             }.getOrDefault(false)
-            if (accepted) dispatchedAt?.let { segmentFact(index, elapsed = it) }
             if (!accepted && previousStroke != null) {
                 releaseContinuedPointer(previousStroke, index - 1)
             }
