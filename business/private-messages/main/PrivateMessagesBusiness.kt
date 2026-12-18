@@ -69,11 +69,8 @@ private fun scrollDecision(
     inbox: Inbox,
     direction: VerticalSwipeDirection
 ): Decision {
-    val available = if (direction == VerticalSwipeDirection.UP) inbox.forward
-    else inbox.backward
     val b = inbox.scrollRegion ?: return Decision.Deferred("SCROLL_REGION_UNAVAILABLE")
-    return if (available != false) Decision.Scroll(direction, b)
-    else Decision.Deferred("SCROLL_CAPABILITY_UNCONFIRMED")
+    return Decision.Scroll(direction, b)
 }
 
 internal class Traversal {
@@ -236,7 +233,6 @@ class PrivateMessagesBusiness(
                 }
                 if (!nativeActive(root)) return
                 if (roundIdentity == null) {
-                    pending = null
                     val rejection = admissionRejection(root)
                     if (rejection != null) return
                     traversal = Traversal()
@@ -437,26 +433,6 @@ class PrivateMessagesBusiness(
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
-    /** Existing scroll checkpoint: physical receipt and fresh viewport evidence are separate. */
-    internal class Pending(
-        val position: List<Pair<RowHint, Rect>>,
-        val direction: VerticalSwipeDirection
-    ) {
-        val action = ActionStep()
-        val status: GestureStatus? get() = action.status
-        /** Called after the exact physical request drains and a fresh page is read. */
-        fun check(inbox: Inbox): Decision.Deferred? {
-            val edge = if (direction == VerticalSwipeDirection.UP) inbox.bottom else inbox.top
-            if (status == GestureStatus.NOT_DISPATCHED || position != inbox.position || edge) return null
-            // The drained action and actual post-action viewport show no progress.
-            // End this round without calling the action successful or replaying it.
-            return Decision.Deferred("SCROLL_NO_PROGRESS",
-                nature = if (status == GestureStatus.CANCELLED) FactNature.NORMAL else FactNature.FAULT)
-        }
-    }
-
-    @Volatile private var pending: Pending? = null
-
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: FactNature = FactNature.NORMAL) {
         if (roundIdentity != null) report(reason, nature, phase = when (reason) {
             "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
@@ -465,39 +441,29 @@ class PrivateMessagesBusiness(
         })
         roundIdentity = null
         flight = null
-        try {
-            pending?.let { gesture.retire(it.action) }
-        } finally {
-            pending = null
-            traversal = null
-        }
-    }
-
-    private fun settleScroll(inbox: Inbox): Decision? {
-        val p = pending ?: return null
-        if (p.status == null || (p.status != GestureStatus.NOT_DISPATCHED &&
-                p.action.resultNotBeforeMillis < 0L)) return Decision.Wait("SCROLL_RECEIPT_PENDING")
-        val result = p.check(inbox)
-        pending = null
-        return result
+        traversal = null
     }
 
     private fun submitScroll(inbox: Inbox, next: Decision.Scroll): Boolean {
-        val page = inbox.page
-        if (!nativeActive(page) || pending != null) return false
         val coordinates = gesture.coordinates() ?: return false
         val b = next.bounds
-        val action = UUID.randomUUID().toString()
-        val p = Pending(inbox.position, next.direction)
-        pending = p
-        val request = GestureIntentRequest(action,
+        val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), next.direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
-        val status = gesture.submitDirect(service, page, request, p.action) { fresh ->
-            list(fresh)?.let { scrollDecision(it, next.direction) as? Decision.Scroll }?.bounds
+        val step = ActionStep()
+        val status = try {
+            gesture.submitDirect(service, inbox.page, request, step) { fresh ->
+                list(fresh)?.scrollRegion
+            }
+        } finally {
+            gesture.retire(step)
         }
-        if (status == GestureStatus.NOT_DISPATCHED) pending = null
-        return pending === p && p.status != null && p.status != GestureStatus.NOT_DISPATCHED
+        if (status != GestureStatus.COMPLETED) {
+            report("SCROLL_ACTION_${status.name}", FactNature.FAULT)
+            return false
+        }
+        report("SCROLL_ACTION_COMPLETED")
+        return true
     }
 
     /** Do not retain old nodes/coordinates. Reuse the already parsed current snapshot. */
@@ -579,11 +545,6 @@ class PrivateMessagesBusiness(
                     stopRound("ROUND_DEFERRED")
                 }
                 return false
-            }
-            when (val settled = settleScroll(inbox)) {
-                is Decision.Wait -> return false
-                is Decision.Deferred -> return finishRound(inbox, settled.reason, settled.nature)
-                else -> Unit
             }
             val history = try { visits() } catch (_: RuntimeException) {
                 return finishRound(inbox, "VISITS_UNAVAILABLE")
