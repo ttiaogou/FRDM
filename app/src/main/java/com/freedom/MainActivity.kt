@@ -210,9 +210,7 @@ class MainActivity : Activity() {
     }
 
     private fun exportObservation() {
-        uiEvent("export.clicked", true, "Comprehensive export requested")
         if (choosingExportPath || exportHandle != null || exportDestination != null || saving) {
-            uiEvent("export.picker", false, "Export already in progress")
             Toast.makeText(this, "导出正在进行，请稍后重试", Toast.LENGTH_SHORT).show()
             return
         }
@@ -226,10 +224,8 @@ class MainActivity : Activity() {
                 },
                 EXPORT_REQUEST
             )
-            uiEvent("export.picker", true, "System save picker launched")
         } catch (_: Exception) {
             choosingExportPath = false
-            uiEvent("export.picker", false, "System save picker unavailable")
             Toast.makeText(this, "无法打开系统保存位置选择器", Toast.LENGTH_LONG).show()
         }
     }
@@ -242,7 +238,6 @@ class MainActivity : Activity() {
             failExport(uri, null, "Observation unavailable")
             return
         }
-        uiEvent("export.generate", true, "Archive generation requested")
         try {
             exportHandle = source.export { result ->
                 android.os.Handler(android.os.Looper.getMainLooper()).post { onExportReady(result) }
@@ -262,10 +257,6 @@ class MainActivity : Activity() {
 
     private fun deleteIncompleteDestination(uri: Uri): Boolean {
         val cleaned = runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
-        uiEvent(
-            "export.cleanup", cleaned,
-            if (cleaned) "Incomplete destination removed" else "Incomplete destination may remain"
-        )
         return cleaned
     }
 
@@ -285,7 +276,6 @@ class MainActivity : Activity() {
         }
         val archive = result.file
         if (result.status == ObservationExportStatus.SUCCESS && archive != null) {
-            uiEvent("export.generated", true, "Verified archive generated")
             saveExport(result, archive, uri)
         } else {
             failExport(
@@ -302,7 +292,6 @@ class MainActivity : Activity() {
         detail: String,
         cancelled: Boolean = false
     ) {
-        uiEvent("export.generated", false, detail, cancelled)
         saving = true
         Thread({
             archive?.delete()
@@ -365,11 +354,9 @@ class MainActivity : Activity() {
         choosingExportPath = false
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) {
-            uiEvent("export.path", false, "No destination selected", cancelled = true)
             Toast.makeText(this, "导出已取消，原始观测数据已保留", Toast.LENGTH_SHORT).show()
             return
         }
-        uiEvent("export.path", true, "Destination selected")
         generateExport(uri)
     }
 
@@ -385,15 +372,6 @@ class MainActivity : Activity() {
             // ACTION_CREATE_DOCUMENT creates a new user-selected document; remove incomplete output if possible.
             val cleaned = succeeded || deleteIncompleteDestination(uri)
             val temporaryRemoved = archive.delete() || !archive.exists()
-            uiEvent(
-                "export.saved", succeeded,
-                when {
-                    succeeded && purged && temporaryRemoved -> "ZIP saved, verified and exported source records cleared"
-                    succeeded -> "ZIP saved and verified; source cleanup incomplete"
-                    cleaned -> "Save or verification failed; incomplete destination removed"
-                    else -> "Save or verification failed; incomplete destination may remain"
-                }
-            )
             runOnUiThread {
                 saving = false
                 if (!destroyed) Toast

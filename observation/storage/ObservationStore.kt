@@ -93,7 +93,6 @@ internal class ObservationStore(private val rootPath: File) {
         val sessionId: String,
         private val parts: List<Part>,
         val sealed: Boolean,
-        val losses: List<Long>?,
         private val release: () -> Unit
     ) : java.io.Closeable {
         private val closed = AtomicBoolean(false)
@@ -190,7 +189,6 @@ internal class ObservationStore(private val rootPath: File) {
 
 
     private val attachmentFailures = AtomicLong()
-    private var lastLossCheckpoint: String? = null
 
     fun retentionLosses(): Pair<Long, Long> = historyEvictions.get() to attachmentFailures.get()
 
@@ -310,7 +308,6 @@ internal class ObservationStore(private val rootPath: File) {
             ordinary.addLast(Segment(file, count = countPart(file), bytes = file.length()))
         }
         refreshUsage()
-        lastLossCheckpoint = null
         writeMarker(File(directory, FORMAT), FORMAT_VERSION)
         writeMarker(File(directory, OPEN), "open\n")
         pruneEmptySessions()
@@ -471,22 +468,6 @@ internal class ObservationStore(private val rootPath: File) {
             partCount + (if (newPart) 1 else 0) <= MAX_PARTS
     }
 
-    @Synchronized fun checkpointLosses(stats: ObservationStats) {
-        val directory = current ?: return
-        val payload = listOf(
-            stats.queueDrops, stats.invalidInputs, stats.internalFailures, stats.persistenceFailures,
-            stats.storageDrops, stats.historyEvictions, 0L, stats.attachmentFailures,
-            stats.sceneProcessingDrops, stats.normalLogRetired, stats.normalHistoryRetired
-        ).joinToString(",") + "\n"
-        if (lastLossCheckpoint == payload) return
-        val file = checkedFile(directory, File(directory, "losses.csv"))
-        val size = file.length()
-        if (!makeRoom(payload.toByteArray(Charsets.UTF_8).size.toLong())) return
-        writeMarker(file, payload)
-        historyBytes += file.length() - size
-        lastLossCheckpoint = payload
-    }
-
     // Attachment paths derive only from generated event IDs and hashes, not caller filenames.
     private fun attachmentFile(
         directory: File,
@@ -614,6 +595,8 @@ internal class ObservationStore(private val rootPath: File) {
                 val cleaned = runCatching { purgePart(directory, file, cutoff, removedIds) }.getOrDefault(false)
                 if (!cleaned) complete = false
             }
+            val legacyLosses = checkedFile(directory, File(directory, "losses.csv"))
+            if (legacyLosses.exists() && !legacyLosses.delete()) complete = false
             // A historical directory with no remaining events owns no new records.
             if (directory != current && eventFiles(directory).isEmpty()) {
                 val children = directory.listFiles().orEmpty()
@@ -745,17 +728,8 @@ internal class ObservationStore(private val rootPath: File) {
                 require(safe.isFile)
                 parts += Part(safe, safe.length())
             }
-            val loss = checkedFile(directory, File(directory, "losses.csv"))
-            val losses = if (loss.isFile && loss.length() <= 512) runCatching {
-                loss
-                    .readText()
-                    .trim()
-                    .split(',')
-                    .map { it.toLong() }
-                    .takeIf { it.size == 11 && it.all { n -> n >= 0 } }
-            }.getOrNull() else null
             snapshotPins[id] = (snapshotPins[id] ?: 0) + 1
-            return SnapshotFile(id, parts, File(directory, SEALED).isFile, losses) {
+            return SnapshotFile(id, parts, File(directory, SEALED).isFile) {
                 synchronized(this) {
                     val count = (snapshotPins[id] ?: 1) - 1
                     if (count > 0) snapshotPins[id] = count else snapshotPins.remove(id)

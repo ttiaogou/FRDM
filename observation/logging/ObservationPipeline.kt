@@ -317,7 +317,6 @@ internal class ObservationPipeline(
                 }
                 if (pending == null) {
                     if (admission.get().let { it.accepting || it.queue.isNotEmpty() }) continue
-                    runCatching { store.checkpointLosses(stats()) }.onFailure { lock.withLock { persistenceFailures++ } }
                     // The shutdown wake-up was consumed. Do not wait for another permit.
                     drainedNormally = true
                     break
@@ -396,10 +395,6 @@ internal class ObservationPipeline(
         lock.withLock {
             rememberEventLocked(event, bytes)
             processed += event.repeat?.count?.toLong() ?: 1L
-        }
-        // Writer-only periodic checkpoint; ordinary callers never perform disk I/O.
-        if (event.sequence % 32L == 0L || !normal) {
-            runCatching { store.checkpointLosses(stats()) }.onFailure { lock.withLock { persistenceFailures++ } }
         }
     }
 

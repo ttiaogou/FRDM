@@ -395,9 +395,7 @@ internal class ObservationExporter(
                         "sessionId" to snapshot.sessionId, "sealed" to snapshot.sealed, "snapshotBytes" to snapshot.byteLimit,
                         "firstSequence" to range.first, "lastSequence" to range.last, "firstWallTimeMillis" to range.firstWall,
                         "lastWallTimeMillis" to range.lastWall, "eventCount" to range.count,
-                        "occurrenceCount" to range.occurrenceCount, "lossCheckpoint" to snapshot.losses,
-                        "lossCheckpointScope" to "SESSION_CUMULATIVE_AT_LAST_CHECKPOINT",
-                        "lossCheckpointVersion" to snapshot.losses?.let { 3 }
+                        "occurrenceCount" to range.occurrenceCount
                     )
                 },
                 "startupRecovery" to recovery.map { report ->
@@ -413,20 +411,6 @@ internal class ObservationExporter(
                     listOfNotNull("SCREENSHOT".takeIf { bits and 1 != 0 }, "NODES".takeIf { bits and 2 != 0 })
                 },
                 "missingSceneParentIds" to missingSceneParentIds.sorted(),
-                // The live counters describe only the process which requested
-                // this export, not a sum over historical sessions in the ZIP.
-                "lostScope" to "CURRENT_PROCESS_AT_EXPORT_REQUEST",
-                "lostProcessSessionId" to stats.processSessionId,
-                "lost" to mapOf(
-                    "queueDrops" to stats.queueDrops, "storageDrops" to stats.storageDrops,
-                    "persistenceFailures" to stats.persistenceFailures, "internalFailures" to stats.internalFailures,
-                    "invalidInputs" to stats.invalidInputs, "historyEvictions" to stats.historyEvictions,
-                    "attachmentFailures" to stats.attachmentFailures,
-                    "sceneProcessingDrops" to stats.sceneProcessingDrops
-                ),
-                "retired" to mapOf(
-                    "normalLogRetired" to stats.normalLogRetired, "normalHistoryRetired" to stats.normalHistoryRetired
-                ),
                 "performanceScope" to "CURRENT_PROCESS_AT_EXPORT_REQUEST",
                 "performanceProcessSessionId" to stats.processSessionId,
                 "performance" to mapOf(
@@ -441,17 +425,6 @@ internal class ObservationExporter(
                 "storageUsageScope" to "ARCHIVE_CAPACITY_ACCOUNTING_AT_MANIFEST_CREATION",
                 "storageUsage" to store.storageUsage(),
                 "unavailableAttachments" to attachmentsMissing,
-                "lossCheckpointColumns" to listOf(
-                    "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
-                    "storageDrops", "historyEvictions", "legacyReserved", "attachmentFailures", "sceneProcessingDrops",
-                    "normalLogRetired", "normalHistoryRetired"
-                ),
-                "lossCheckpointSemantics" to mapOf(
-                    "3" to "LOSS_AND_RETENTION_SEPARATED",
-                    "historyEvictions" to "FAULT_AND_RECOVERY_ARCHIVE_EVICTION_LOSS",
-                    "normalLogRetired" to "ROLLING_LOG_OCCURRENCES",
-                    "normalHistoryRetired" to "ROLLING_PHYSICAL_PARTS"
-                ),
                 "missing" to if (attachmentsMissing > 0) listOf("unavailable_attachment_references") else emptyList<String>()
             )
         ) + "\n"
