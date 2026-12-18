@@ -360,7 +360,6 @@ internal class ProfileTransaction(
     private val back = ActionStep()
     private var readout: ProfileResult? = null
     @Volatile private var profileWindow: Int? = null
-    private var dynamic: PersonalDynamicTransaction? = null
     private var dynamicResult: ProfileVisitTransaction.VisitResult? = null
     private var dynamicDone = false
 
@@ -445,32 +444,23 @@ internal class ProfileTransaction(
             if (dynamicCountThreshold != null && !dynamicDone && readout?.outcome == ProfileOutcome.CAPTURED) {
                 fun sameProfile(surface: ProfileSurface): Boolean =
                     profileSurface(surface) != null
-                if (dynamic == null) {
-                    val page = readRoot() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    val surface = profileShell(page) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    val count = surface.use { personalDynamicTab(it)?.count }
-                    if (count == null || count <= dynamicCountThreshold) {
-                        dynamicDone = true
-                    } else {
-                        val child = PersonalDynamicTransaction(
-                            service, gestureTool, count, profileWindow!!, ::sameProfile, createDetail, observation = observation, observationOrigin = observationOrigin
-                        )
-                        dynamic = child
-                    }
-                }
-                val child = dynamic
-                if (child != null) {
-                    if (dynamicResult == null) dynamicResult = child.execute()
-                    val receipt = dynamicResult ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                val page = readRoot() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                val surface = profileShell(page) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                val count = surface.use { personalDynamicTab(it)?.count }
+                if (count != null && count > dynamicCountThreshold) {
+                    val receipt = PersonalDynamicTransaction(
+                        service, gestureTool, count, profileWindow!!, ::sameProfile, createDetail,
+                        observation = observation, observationOrigin = observationOrigin
+                    ).execute() ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    dynamicResult = receipt
                     if (interrupted()) return cancel()
                     if (!receipt.returnedToParent) {
                         val captured = checkNotNull(readout)
                         return ProfileResult(captured.outcome, captured.contactId,
                             dynamicResult = receipt, finished = true).also { completed = it }
                     }
-                    dynamic = null
-                    dynamicDone = true
                 }
+                dynamicDone = true
             }
             val captured = checkNotNull(readout)
             val result = ProfileResult(captured.outcome, captured.contactId, dynamicResult = dynamicResult)
