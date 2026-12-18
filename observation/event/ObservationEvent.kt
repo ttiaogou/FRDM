@@ -76,7 +76,6 @@ data class ObservationAttachment(
 internal fun ObservationAttachment.requiresEvidenceRetention() =
     availability != AttachmentAvailability.NOT_AVAILABLE || missingReason != "NOT_IN_SCOPE"
 
-enum class ObservationCyclePhase { START, STEP, COMPLETE, ABORT, DEFERRED }
 
 
 /** Caller-supplied facts only. Free text is a short, non-sensitive diagnostic summary. */
@@ -120,16 +119,12 @@ data class ObservationRecord(
         /** Encode the business's explicit retention boundary and fault declaration; no runtime decision. */
         fun fromBusiness(
             business: String, round: String?, reason: String,
-            phase: ObservationCyclePhase, fault: Boolean
+            fault: Boolean
         ): ObservationRecord = ObservationRecord(
             level = if (fault) ObservationLevel.WARN else ObservationLevel.INFO,
             component = "business.$business",
-            eventType = if (phase != ObservationCyclePhase.STEP) reason else if (fault) "PAGE_ISSUE" else "COMPONENT_FACT",
-            result = when (phase) {
-                ObservationCyclePhase.START, ObservationCyclePhase.COMPLETE -> ObservationResult.SUCCESS
-                ObservationCyclePhase.ABORT -> if (fault) ObservationResult.FAILURE else ObservationResult.CANCELLED
-                else -> ObservationResult.UNKNOWN
-            },
+            eventType = reason,
+            result = if (fault) ObservationResult.FAILURE else ObservationResult.UNKNOWN,
             reason = reason,
             correlation = ObservationCorrelation(taskId = round),
             nonSensitiveContentConfirmed = true,

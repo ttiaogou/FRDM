@@ -3,7 +3,6 @@ package com.freedom.business.receivedgreetings
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.RoundOrigin
-import com.freedom.observation.event.ObservationCyclePhase
 
 import com.freedom.conversation.api.VisitRounds
 import com.freedom.conversation.api.VisitRoundCheckpoint
@@ -167,12 +166,11 @@ class ReceivedGreetingsBusiness(
     private fun current(page: AccessibilityNodeInfo) =
         nativeActive(page)
 
-    private fun report(reason: String, nature: String = "NORMAL",
-                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+    private fun report(reason: String, nature: String = "NORMAL") {
         val roundId = round?.checkpoint?.roundId
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromBusiness("received-greetings", roundId,
-                reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
     }
 
@@ -234,11 +232,7 @@ class ReceivedGreetingsBusiness(
     }
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (round != null) report(reason, nature, phase = when (reason) {
-            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
-            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
-            else -> ObservationCyclePhase.ABORT
-        })
+        if (round != null) report(reason, nature)
         round = null
         flight = null
         scroll?.let { gesture.retire(it.action) }
@@ -261,7 +255,7 @@ class ReceivedGreetingsBusiness(
             }
         }.getOrNull() ?: return false
         round = work
-        report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+        report("ROUND_STARTED")
         ending = false
         flight = null
         scroll = null
@@ -356,8 +350,7 @@ class ReceivedGreetingsBusiness(
                 val closingRound = checkNotNull(round)
                 val outcome = checkNotNull(closingRound.closing)
                 if (runCatching { visits.commitRound(closingRound.checkpoint, null) }.getOrDefault(false)) {
-                    report("ROUND_" + outcome.name, phase =
-                        if (outcome == GreetingRoundOutcome.COMPLETE) ObservationCyclePhase.COMPLETE else ObservationCyclePhase.DEFERRED)
+                    report("ROUND_" + outcome.name)
                     round = null
                     ending = false
                     scroll = null

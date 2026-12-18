@@ -5,7 +5,6 @@ import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.RoundOrigin
-import com.freedom.observation.event.ObservationCyclePhase
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
@@ -89,7 +88,7 @@ class PrivateMessagesBusiness(
         } finally { root.recycle() }
         if (!admitted) return
         roundIdentity = UUID.randomUUID().toString()
-        report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+        report("ROUND_STARTED")
         var complete = false
         try {
             while (withInbox { inbox ->
@@ -122,8 +121,7 @@ class PrivateMessagesBusiness(
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
         } finally {
-            report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED",
-                phase = if (complete) ObservationCyclePhase.COMPLETE else ObservationCyclePhase.DEFERRED)
+            report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
             roundIdentity = null
         }
     }
@@ -161,8 +159,8 @@ class PrivateMessagesBusiness(
             val cleared = runCatching { data.clearVisit(visit) }.getOrDefault(false)
             observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
-                    "HISTORICAL_VISIT_ABSENT", ObservationCyclePhase.STEP, false).copy(
-                    eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_DOWN",
+                    "HISTORICAL_VISIT_ABSENT", false).copy(
+                    eventType = "RECOVERY_RESULT", stage = "HISTORY_DOWN",
                     correlation = ObservationCorrelation(taskId = roundIdentity, traceId = visit.taskId),
                     result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
                     attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",
@@ -173,12 +171,11 @@ class PrivateMessagesBusiness(
         return false
     }
 
-    private fun report(reason: String, nature: FactNature = FactNature.NORMAL,
-                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+    private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromBusiness("private-messages", round,
-                reason, phase, nature == FactNature.FAULT), occurredAtNanos = System.nanoTime())
+                reason, nature == FactNature.FAULT), occurredAtNanos = System.nanoTime())
         } }
     }
 
@@ -382,8 +379,8 @@ class PrivateMessagesBusiness(
             if (!returned) report("VISIT_RETURN_UNCONFIRMED", FactNature.FAULT)
             if (selected.historical) observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromBusiness(id, roundIdentity,
-                    "HISTORICAL_VISIT_RECHECKED", ObservationCyclePhase.STEP, false).copy(
-                    eventType = "RECOVERY_RESULT", cycle = null, stage = "HISTORY_VISIT",
+                    "HISTORICAL_VISIT_RECHECKED", false).copy(
+                    eventType = "RECOVERY_RESULT", stage = "HISTORY_VISIT",
                     correlation = ObservationCorrelation(taskId = roundIdentity, traceId = visit.taskId),
                     result = if (cleared) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
                     attributes = mapOf("original_stage" to "VISIT_INCOMPLETE", "recovery_target" to "HISTORICAL_VISIT",

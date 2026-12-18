@@ -3,7 +3,6 @@ package com.freedom.business.nearbybrowse
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.RoundOrigin
-import com.freedom.observation.event.ObservationCyclePhase
 
 import com.freedom.gesture.api.*
 import com.freedom.gesture.api.ActionStep
@@ -36,12 +35,11 @@ class NearbyBrowseBusiness(
     private fun current(page: AccessibilityNodeInfo) =
         nativeActive(page)
 
-    private fun report(reason: String, nature: String = "NORMAL",
-                       phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+    private fun report(reason: String, nature: String = "NORMAL") {
         val round = roundIdentity
         observation?.let { archive -> runCatching {
             archive.submit(ObservationRecord.fromBusiness("nearby-browse", round,
-                reason, phase, nature == "FAULT"), occurredAtNanos = System.nanoTime())
+                reason, nature == "FAULT"), occurredAtNanos = System.nanoTime())
         } }
     }
 
@@ -56,11 +54,7 @@ class NearbyBrowseBusiness(
         if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (roundIdentity != null) report(reason, nature, phase = when (reason) {
-            "ROUND_COMPLETE" -> ObservationCyclePhase.COMPLETE
-            "ROUND_DEFERRED" -> ObservationCyclePhase.DEFERRED
-            else -> ObservationCyclePhase.ABORT
-        })
+        if (roundIdentity != null) report(reason, nature)
         roundIdentity = null
         listOfNotNull(endingAction, closing, swipe).forEach(gesture::retire)
         endingAction = null
@@ -94,7 +88,7 @@ class NearbyBrowseBusiness(
                 if (roundIdentity == null) {
                     if (admissionRejection(root) != null) return
                     roundIdentity = UUID.randomUUID().toString()
-                    report("ROUND_STARTED", phase = ObservationCyclePhase.START)
+                    report("ROUND_STARTED")
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
                 }
                 val previousSwipe = swipe
