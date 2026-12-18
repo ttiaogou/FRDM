@@ -155,10 +155,6 @@ class MessageObservation internal constructor(
         ocrStatus != OcrBatchStatus.STALE &&
         rows.all { it.structureConfirmed }
 
-    /** Latest contiguous rows with proven structure and direction; not history
-     * identity or proof of complete text. Keep all original rows in the observation. */
-    val structurallyProvenSuffix: List<MessageRow> get() =
-        rows.drop(rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed } + 1)
 }
 
 /** Read-only chat structure; no live node is retained. */
