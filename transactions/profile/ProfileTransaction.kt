@@ -351,7 +351,7 @@ internal class ProfileTransaction(
                         observation = observation, observationOrigin = observationOrigin
                     ).execute()
                     dynamicResult = receipt
-                    report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to receipt.status.name))
+                    report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to (receipt?.status?.name ?: "UNAVAILABLE")))
                     if (interrupted()) return cancel()
                 } else {
                     report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")
