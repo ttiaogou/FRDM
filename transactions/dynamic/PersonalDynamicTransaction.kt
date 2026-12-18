@@ -28,7 +28,6 @@ import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
 import com.freedom.transactions.profile.profileShell
 import com.freedom.transactions.profile.profileTabSelection
-import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -134,7 +133,6 @@ internal class PersonalDynamicTransaction(
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) {
-    private val id = "personal-dynamic-" + UUID.randomUUID()
     private val time = ListActiveTime()
     private var plan: ListReadingPlan? = null
     private var index = 0

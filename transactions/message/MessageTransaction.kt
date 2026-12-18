@@ -324,7 +324,6 @@ internal class MessageTransactionImpl(
     private val ocr: OcrRecognition,
     private val target: MessageTarget
 ) : MessageTransaction {
-    val id = "message-" + UUID.randomUUID()
     private val scope = target.scope
 
 

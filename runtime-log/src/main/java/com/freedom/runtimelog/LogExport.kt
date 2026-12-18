@@ -2,6 +2,7 @@ package com.freedom.runtimelog
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.provider.DocumentsContract
 import java.io.File
 import java.io.IOException
 import java.security.DigestOutputStream
@@ -67,7 +68,9 @@ internal object LogExport {
                 throw IOException("Saved export differs from written archive")
             }
         } catch (failure: Exception) {
-            return ExportResult(false, false, failure.toString())
+            val removed = runCatching { DocumentsContract.deleteDocument(resolver, destination) }.getOrDefault(false)
+            val detail = if (removed) "incomplete destination removed" else "incomplete destination may remain"
+            return ExportResult(false, false, "${failure}; $detail")
         }
 
         // Clear only the exported snapshot; pending evidence remains writable.

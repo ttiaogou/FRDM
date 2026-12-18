@@ -226,7 +226,7 @@ class MainActivity : Activity() {
                 putExtra(Intent.EXTRA_TITLE, "freedom-runtime-log_" +
                     java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT)
                         .format(java.util.Date()) + ".zip")
-                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }, LOG_EXPORT_REQUEST)
         } catch (_: Exception) {
             Toast.makeText(this, "无法打开日志保存入口", Toast.LENGTH_SHORT).show()

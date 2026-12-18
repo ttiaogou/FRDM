@@ -362,7 +362,7 @@ class ReceivedGreetingsBusiness(
             return false
         }
         val pending = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull()
-            ?: return false
+            ?: run { RuntimeLog.fault("招呼", "访问记录读取", "待处理访问读取失败", service); return false }
         val selected = work.select(list, pending)
         if (selected == null) {
             if (list.forward == false) {
@@ -378,7 +378,7 @@ class ReceivedGreetingsBusiness(
         val visit = existing ?: runCatching {
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
                 row.nameKey, row.rowKey))
-        }.getOrNull() ?: return false
+        }.getOrNull() ?: run { RuntimeLog.fault("招呼", "访问记录", "目标访问记录未取得", service); return false }
         val binding = Binding()
         val changed = existing != null && existing.rowKey != row.rowKey
         val settings = work.settings
@@ -430,6 +430,7 @@ class ReceivedGreetingsBusiness(
                     // Keep the original completed-send CAS gate unchanged.
                     if (actual != null && (actual.contactId != contact ||
                             !runCatching { visits.clearVisit(actual, completed = true) }.getOrDefault(false))) return@run false
+                    RuntimeLog.normal("招呼", "访问结果提交", "NO_REPLY; 无回复计数")
                 } else if (actual == null) {
                     // A commit may have succeeded on disk even when its acknowledgement was lost.
                     val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()

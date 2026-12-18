@@ -319,7 +319,8 @@ class PrivateMessagesBusiness(
                 selected.visit ?: data.rememberVisit(
                     VisitCheckpoint(id, "com.immomo.momo", selected.taskId, selected.hint.nameKey, selected.hint.rowKey)
                 )
-            } catch (_: RuntimeException) {
+            } catch (failure: RuntimeException) {
+                RuntimeLog.fault("私聊", "访问记录", failure.javaClass.simpleName, service)
                 return false
             }
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
@@ -350,7 +351,8 @@ class PrivateMessagesBusiness(
                     matchedContactId = matched
                 )
                 createConversation(entry)
-            } catch (_: RuntimeException) {
+            } catch (failure: RuntimeException) {
+                RuntimeLog.fault("私聊", "会话事务准备", failure.javaClass.simpleName, service)
                 return false
             }
             val (outcome, returned) = executeVisit(child, request)
@@ -366,7 +368,7 @@ class PrivateMessagesBusiness(
             } else false
             if (!returned) report("VISIT_RETURN_UNCONFIRMED", FactNature.FAULT)
             else RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=true")
-            if (selected.historical) if (cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true") else RuntimeLog.fault("私聊", "历史任务清理", "cleared=false", service)
+            if (selected.historical && cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true")
             return returned
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)

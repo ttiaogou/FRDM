@@ -16,7 +16,6 @@ import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import java.text.Normalizer
-import java.util.UUID
 
 /** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
  * recognition. The fresh locator supplies the selected row, its owned avatar and entry region
@@ -186,7 +185,6 @@ internal class ConversationTransactionImpl(
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) : ConversationTransaction {
-    private val id = "conversation-" + UUID.randomUUID()
 
 
     private fun interrupted() = Thread.currentThread().isInterrupted

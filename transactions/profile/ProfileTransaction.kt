@@ -12,7 +12,6 @@ import com.freedom.transactions.page.*
 import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
-import java.util.UUID
 
 private fun Entry.visible() = node.isVisibleToUser && node.bounds.valid()
 
@@ -223,7 +222,6 @@ internal class ProfileTransaction(
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) : ProfileVisitTransaction {
-    private val id = "profile-" + UUID.randomUUID()
 
     private fun interrupted() = Thread.currentThread().isInterrupted
 

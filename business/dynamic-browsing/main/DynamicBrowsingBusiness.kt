@@ -229,10 +229,12 @@ class DynamicBrowsingBusiness(
                             DynamicFeed.read(page)?.regionsFor(next.card, next.shape).orEmpty()
                         }
                         val result = child.execute() ?: run {
+                            RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
                             finishTask("ROUND_DEFERRED")
                             return
                         }
                         if (!result.returnedToParent) {
+                            if (result.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交还首页; reason=${result.reason}", service)
                             finishTask("ROUND_DEFERRED")
                             return
                         }

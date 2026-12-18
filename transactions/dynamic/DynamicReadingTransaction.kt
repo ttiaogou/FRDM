@@ -78,7 +78,6 @@ internal class DynamicReadingTransaction(
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean
 ) : DynamicDetailTransaction {
-    private val id = "dynamic-detail-" + UUID.randomUUID()
 
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private var entered: ReadingKind? = null
