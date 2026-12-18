@@ -220,7 +220,14 @@ internal class ConversationTransactionImpl(
 
     private fun failure(reason: String, outcome: ConversationOutcome = ConversationOutcome.RETRYABLE): ConversationResult {
         report(reason, "FAULT")
-        return ConversationResult(outcome, reason, returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
+        val page = readRoot()
+        val returned = when {
+            page == null -> false
+            selected.sourceMatches(page) -> true
+            sameChat(page) != null -> returnToList() == true
+            else -> false
+        }
+        return ConversationResult(outcome, reason, returnedToParent = returned, finished = true)
     }
 
     private fun captureIdentity(
@@ -241,8 +248,14 @@ internal class ConversationTransactionImpl(
         ).execute()
         if (interrupted()) return cancel("INTERRUPTED")
         if (!result.returnedToParent) report("PROFILE_RETURN_UNCONFIRMED", "FAULT")
-        if (bindingFailed) return failure("IDENTITY_BINDING_UNCONFIRMED")
-        if (contactId == null) return failure("PROFILE_ID_UNCONFIRMED", ConversationOutcome.IDENTITY_UNAVAILABLE)
+        if (bindingFailed) {
+            report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
+            return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
+        }
+        if (contactId == null) {
+            report("PROFILE_ID_UNCONFIRMED", "FAULT")
+            return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
+        }
         return null
     }
 
@@ -262,7 +275,10 @@ internal class ConversationTransactionImpl(
         try {
             if (interrupted()) return null to cancel("INTERRUPTED")
             if (selected.captureListAvatar) {
-                captureIdentity(selected.sourceMatches, selected::avatarBounds)?.let { return null to it }
+                captureIdentity(selected.sourceMatches, selected::avatarBounds)?.let {
+                    if (it.outcome == ConversationOutcome.CANCELLED) return null to it
+                    return null to failure(it.reason, it.outcome)
+                }
             }
             val page = readRoot(selected.sourceMatches) ?: return null to failure("SOURCE_NOT_CONFIRMED")
             val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
@@ -275,20 +291,20 @@ internal class ConversationTransactionImpl(
                     else null
                 }
             } finally { gestureTool.retire(entry) }
-            if (status != GestureStatus.COMPLETED) return null to failure("ENTRY_NO_PROGRESS")
+            if (status != GestureStatus.COMPLETED) {
+                report("ENTRY_NO_PROGRESS", "FAULT")
+                return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
+                    returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
+            }
             if (readRoot()?.let(::sameChat) == null) return null to failure("CHAT_ARRIVAL_UNCONFIRMED")
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
-                    val returned = if (sameChat(readRoot() ?: return null to it) != null) returnToList() else false
-                    return null to ConversationResult(it.outcome, it.reason, returnedToParent = returned == true, finished = true)
+                    if (it.outcome == ConversationOutcome.CANCELLED) return null to it
+                    return null to failure(it.reason, it.outcome)
                 }
             }
             val current = readRoot()?.let(::sameChat) ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
-            val contact = contactId ?: run {
-                report("CONVERSATION_TARGET_UNCONFIRMED", "FAULT")
-                return null to ConversationResult(ConversationOutcome.RETRYABLE, "CONVERSATION_TARGET_UNCONFIRMED",
-                    returnedToParent = returnToList() == true, finished = true)
-            }
+            val contact = contactId ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
             val window = current.windowId
             val conversationScope = ConversationScope(MOMO, contact)
             val target = object : MessageTarget {
