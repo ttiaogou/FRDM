@@ -4,7 +4,7 @@ import java.io.File
 import java.io.IOException
 import org.json.JSONObject
 
-internal class LogStorage(private val directory: File) {
+internal class LogStorage(internal val directory: File) {
     private val capacity = 100_000_000L
     private val log = File(directory, "runtime.jsonl")
 
