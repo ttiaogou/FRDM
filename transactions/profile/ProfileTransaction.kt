@@ -476,48 +476,25 @@ internal class ProfileTransaction(
             val result = ProfileResult(captured.outcome, captured.contactId, dynamicResult = dynamicResult)
             if (result.outcome == ProfileOutcome.CONFLICT)
                 runCatching { report("PROFILE_ID_CONFLICT", "FAULT") }
-            val returned = run {
-                if (interrupted() || awaitingDrain(back)) return result
+            if (interrupted()) return cancel()
+            if (!back.submitted) {
                 val page = readRoot() ?: return result
-                val from = page.windowId == profileWindow && profileSurface(page)?.use { true } == true
-                val to = origin(page)
-                if (from == to) {
-                    roots.remove(page)
-                    page.recycle()
-                    return result
-                }
-                if (to) {
-                    gestureTool.clearActionStep(back)
-                    return@run page
-                }
-                if (back.submitted) {
-                    if (gestureTool.clearActionStep(back) == GestureStatus.COMPLETED)
-                        report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
-                }
                 val target = PageTree.read(page)?.use(::profileBackControl) ?: run {
                     report("PROFILE_RETURN_CONTROL_UNAVAILABLE", "FAULT")
                     return result
                 }
                 if (gestureTool.tap(service, page, target, back) { fresh ->
-                        val from = fresh.windowId == profileWindow &&
-                            profileSurface(fresh)?.use { true } == true
-                        val to = origin(fresh)
-                        if (from && !to) PageTree.read(fresh)?.use(::profileBackControl) else null
+                        PageTree.read(fresh)?.use(::profileBackControl)
                     } == GestureStatus.NOT_DISPATCHED) return result
-                if (awaitingDrain(back)) return result
-                val arrived = readRoot() { fresh ->
-                    origin(fresh) && !(fresh.windowId == profileWindow &&
-                        profileSurface(fresh)?.use { true } == true)
-                } ?: return result
-                if (interrupted()) return result
-                gestureTool.clearActionStep(back)
-                arrived
-            }.owned()
-                ?: return result
-            if (!nativeActive(returned) || interrupted()) return result
+            }
+            if (awaitingDrain(back)) return result
+            if (gestureTool.clearActionStep(back) != GestureStatus.COMPLETED) {
+                report("PROFILE_RETURN_NO_PROGRESS", "FAULT")
+                return result.copy(finished = true).also { completed = it }
+            }
             observation?.let { archive -> runCatching {
                 archive.submit(ObservationRecord.fromTransaction("transactions.profile", observationOrigin, id,
-                    "PROFILE_RETURN_CONFIRMED", false, result = ObservationResult.SUCCESS)
+                    "PROFILE_RETURN_ACTION_COMPLETED", false, result = ObservationResult.SUCCESS)
                     .copy(attributes = mapOf("identity_outcome" to result.outcome.name) +
                         (result.dynamicResult?.let { mapOf("visit_status" to it.status.name) } ?: emptyMap())),
                     occurredAtNanos = System.nanoTime())
