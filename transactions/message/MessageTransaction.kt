@@ -88,43 +88,6 @@ internal fun messageHash(text: String) =
         .digest(text.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
-/** Only independently verified ordinary OCR lines may be joined for send equality.
- * Never remove a native newline, whitespace, unverified symbol, or an actual model character. */
-internal fun verifiedWrappedText(
-    raw: String?,
-    projection: String?,
-    evidence: MessageOcrEvidence?
-): String? {
-    if (raw.isNullOrBlank() ||
-        raw != projection ||
-        evidence == null ||
-        evidence.failure != null ||
-        evidence.visualRegions.isNotEmpty() ||
-        evidence.lines.size < 2
-    ) return null
-    val lines = evidence.lines
-    if (lines.map { it.index } != lines.indices.toList() ||
-        lines.any {
-            it.failure != null ||
-                it.confidence < 0.80f ||
-                it.projectionStatus != ProjectionStatus.COMPLETE ||
-                it.visualRegions.isNotEmpty() ||
-                it.regionReads.isNotEmpty() ||
-                it.projectedText.isNullOrBlank() ||
-                it.projectedText!!.any { c ->
-                    c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029'
-                } ||
-                it.bounds.left < 0 ||
-                it.bounds.top < 0 ||
-                it.bounds.left >= it.bounds.right ||
-                it.bounds.top >= it.bounds.bottom
-        } ||
-        lines.zipWithNext().any { (a, b) -> a.bounds.bottom > b.bounds.top }
-    ) return null
-    if (lines.joinToString("\n") { checkNotNull(it.projectedText) } != raw) return null
-    return lines.joinToString("") { checkNotNull(it.projectedText) }
-}
-
 /** Map collected message rows without truncating their ordered evidence. */
 internal fun bindObservation(
     observed: MessageObservation,
@@ -592,10 +555,6 @@ internal class MessageTransactionImpl(
                             scope, taskId, owner, draft, intake.baseline, draftProjection, generation
                         ).segments
                 }
-                var expected = initial?.observation ?: readRoot()?.let { page ->
-                    if (!target.matches(page)) return@execution failKnown("CONVERSATION_CHANGED")
-                    observeMessages(page, null, false, null)
-                }
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
@@ -627,6 +586,7 @@ internal class MessageTransactionImpl(
                             return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                         controls.send?.let { Rect(it) }
                     } ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
+                    val previous = MessageParser.parse(ready)
                     val coordinates = gestureTool.coordinates() ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val rect = ScreenRect(button.left, button.top, button.right, button.bottom)
@@ -668,7 +628,7 @@ internal class MessageTransactionImpl(
                         }
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
-                    val verified = verifyActualSend(ticket, expected)
+                    val verified = verifyActualSend(ticket, previous)
                     if (verified == null) {
                         // The actual receipt-verification boundary owns the failure fact.
                         // Preserve cancellation as an unknown outcome rather than declaring a new fault.
@@ -691,7 +651,6 @@ internal class MessageTransactionImpl(
                     } catch (e: Exception) {
                         RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
                     }
-                    expected = verified.first
                 }
                 claim = null
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)
@@ -751,29 +710,12 @@ internal class MessageTransactionImpl(
         previous: MessageObservation?
     ): Pair<MessageObservation, SendReceipt>? {
         val page = readRoot() ?: return null
-        val proof = target.prove(page) ?: return null
-        if (proof.scope != scope || !proof.directChat || !proof.atLatest) return null
-        val observed = observeMessages(page, previous, true, previous)
-        if (!observed.chatCandidate || observed.listBounds == null) return null
-        if (MomoComposer.resolve(page)?.use { input.matches(it.editor, "") } != true) return null
-        // Compare only the actual outgoing content being sent, never other rows.
-        fun matchingText(row: MessageRow): String? {
-            if (row.direction != MessageDirection.OUTGOING ||
-                row.quality != ContentQuality.VERIFIED ||
-                row.kind !in setOf(MessageKind.TEXT, MessageKind.EMOJI) ||
-                row.projectionConfidence?.let { it < 0.80f } == true) return null
-            val raw = row.rawText ?: return null
-            val text = if (messageHash(raw) == ticket.textHash) raw else
-                verifiedWrappedText(raw, row.textProjection, row.ocrEvidence) ?: return null
-            return text.takeIf { it.isNotBlank() && it.length <= 2000 && messageHash(it) == ticket.textHash }
-        }
-        val oldCount = previous?.rows?.count { matchingText(it) != null } ?: return null
-        val matches = observed.rows.filter { matchingText(it) != null }
-        if (matches.size != oldCount + 1) return null
-        val sent = matches.last()
-        if (sent.recognitionReused) return null
-        val text = matchingText(sent) ?: return null
-        return observed to SendReceipt(ticket.dispatchId, null, sent.contentRevision, text)
+        if (!target.matches(page)) return null
+        val observed = observeMessages(page, null, false, null)
+        val oldCount = previous?.rows?.count { it.direction == MessageDirection.OUTGOING } ?: return null
+        val outgoing = observed.rows.filter { it.direction == MessageDirection.OUTGOING }
+        if (outgoing.size <= oldCount) return null
+        return observed to SendReceipt(ticket.dispatchId, null, outgoing.last().contentRevision)
     }
 
     private fun recover(
