@@ -382,8 +382,10 @@ internal object ObservationCodec {
     private fun ObservationEvent.asRecord() =
         ObservationRecord(
             level, component, eventType, result, reason, message, correlation,
-            stage, attributes, exception, metric, attachments
-        )
+            stage, attributes, exception, metric, attachments,
+            faultClass = attributes["obs_fault_class"]
+                ?.let { ObservationFailureClass.valueOf(it) }
+        ).also { require(it.nature == nature) }
 
     private fun Map<*, *>.string(key: String) = this[key] as? String ?: error("$key is not text")
 
