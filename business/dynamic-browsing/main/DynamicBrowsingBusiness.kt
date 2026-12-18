@@ -59,7 +59,10 @@ class DynamicBrowsingBusiness(
     }
 
     internal fun advance(page: AccessibilityNodeInfo): ListStep {
-        val home = DynamicFeed.homeScope(page) ?: return ListStep.Waiting
+        val home = DynamicFeed.homeScope(page) ?: run {
+            if (roundDurationMs != null && departureConfirmed(page)) finishTask("ROUND_DEFERRED")
+            return ListStep.Waiting
+        }
         home.use {
             if (roundDurationMs == null) {
                 roundDurationMs = random.nextLong(120_000L, 300_001L)
@@ -127,13 +130,13 @@ class DynamicBrowsingBusiness(
                 return
             }
             val target = DynamicFeed.nearbyControl(page)
-            if (!DynamicFeed.matches(page) || target == null) {
+            if (target == null) {
                 finishTask("ROUND_DEFERRED")
                 return
             }
             RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
             val status = gesture.tap(service, page, target, step) { fresh ->
-                if (DynamicFeed.matches(fresh)) DynamicFeed.nearbyControl(fresh) else null
+                DynamicFeed.nearbyControl(fresh)
             }
             if (status != GestureStatus.COMPLETED) {
                 finishTask("DYNAMIC_EXIT_ACTION_UNCONFIRMED", "FAULT")
@@ -180,7 +183,7 @@ class DynamicBrowsingBusiness(
             try {
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
-                if (entry.packageName?.toString() != "com.immomo.momo" || roundDurationMs != null && departureConfirmed(entry)) {
+                if (entry.packageName?.toString() != "com.immomo.momo") {
                     if (roundDurationMs != null) finishTask("ROUND_DEFERRED")
                     return
                 }
