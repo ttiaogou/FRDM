@@ -232,7 +232,9 @@ internal class DynamicReadingTransaction(
         now = clock()
         if (now >= deadline) {
             retireAuxiliary()
-            val comment = surface.commentControl
+            val comment = if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted)
+                DynamicReadingPage.read(page, imageOnly = true, imageComment = true)?.commentControl
+            else null
             if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
                 commentAttempted = true
                 return enterComments(page, comment)
@@ -251,14 +253,8 @@ internal class DynamicReadingTransaction(
         val next = actions.getOrNull(index) ?: return deadline - now
         val due = started + next.timing.startOffsetMs
         if (now < due) return due - now
-        val viewport = surface.viewport
         if (deadline - now < next.timing.durationMs) {
             // All turns in this detail plan have the same duration.
-            index = actions.size
-            return deadline - now
-        }
-        if (viewport == null) {
-            if (phase != ReadingKind.ORDINARY) return null
             index = actions.size
             return deadline - now
         }
@@ -273,7 +269,15 @@ internal class DynamicReadingTransaction(
                 return deadline - now
             }
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
+            val viewport = DynamicReadingPage.read(page, imageOnly = true, imageViewport = true)
+                ?.takeIf { it.position == pos }?.viewport ?: return null
             return swipeImage(page, viewport, direction, pos.current, pos.total)
+        }
+        val viewport = surface.viewport
+        if (viewport == null) {
+            if (phase != ReadingKind.ORDINARY) return null
+            index = actions.size
+            return deadline - now
         }
         return swipeVertical(page, surface, viewport)
     }
@@ -456,7 +460,7 @@ internal class DynamicReadingTransaction(
             GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
             GestureExecutionContext(coordinates), "dynamic-horizontal")
         val status = gestureTool.submitDirect(service, page, request) { fresh ->
-            DynamicReadingPage.read(fresh, imageOnly = true)?.takeIf {
+            DynamicReadingPage.read(fresh, imageOnly = true, imageViewport = true)?.takeIf {
                 it.kind == ReadingKind.IMAGE && it.position?.current == current && it.position?.total == total
             }?.viewport
         }
@@ -469,7 +473,7 @@ internal class DynamicReadingTransaction(
     private fun enterComments(page: AccessibilityNodeInfo, target: Rect): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, target) { fresh ->
-            DynamicReadingPage.read(fresh, imageOnly = true)?.takeIf { it.kind == ReadingKind.IMAGE }?.commentControl
+            DynamicReadingPage.read(fresh, imageOnly = true, imageComment = true)?.commentControl
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
@@ -486,12 +490,14 @@ internal class DynamicReadingTransaction(
         val current = existing ?: readRoot() ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
         if (activeBounds(current) == null) return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
         if (!sourceMatches(current)) {
-            val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: run {
+            val target = DynamicReadingPage.read(current, imageOnly = phase == ReadingKind.IMAGE,
+                imageClose = phase == ReadingKind.IMAGE)?.takeIf(::owns)?.close ?: run {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
             }
             val boundary = currentChange()
             val status = gestureTool.tap(service, current, target) { fresh ->
-                DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close
+                DynamicReadingPage.read(fresh, imageOnly = phase == ReadingKind.IMAGE,
+                    imageClose = phase == ReadingKind.IMAGE)?.takeIf(::owns)?.close
             }
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }

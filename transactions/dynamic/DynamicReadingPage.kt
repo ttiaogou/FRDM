@@ -47,7 +47,9 @@ internal object DynamicReadingPage {
     private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 
     @Suppress("DEPRECATION")
-    fun read(root: AccessibilityNodeInfo, imageOnly: Boolean = false): ReadingSurface? {
+    fun read(root: AccessibilityNodeInfo, imageOnly: Boolean = false,
+             imageViewport: Boolean = false, imageComment: Boolean = false,
+             imageClose: Boolean = false): ReadingSurface? {
         if (root.packageName?.toString() != "com.immomo.momo") return null
         val window = root.window ?: return null
         val w = try {
@@ -106,7 +108,7 @@ internal object DynamicReadingPage {
             if (pager != null && nodes.find("imagebrowser_iv_switcher", pager).any {
                     it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") }
                 }) {
-                val close = named("include_feed_img_close", "ImageView")?.safe(w)
+                val close = if (!imageOnly || imageClose) named("include_feed_img_close", "ImageView")?.safe(w) else null
                 // Only these image labels supply index/count facts. Other text
                 // does not decide the image identity, close control or viewport.
                 val indexNode = named("include_feed_tv_index")
@@ -121,7 +123,7 @@ internal object DynamicReadingPage {
                     if (it == "评论") 0 else it.toIntOrNull()?.takeIf { n -> n >= 0 }
                 }
                 val like = likeNode?.label()?.toIntOrNull()?.takeIf { it >= 0 }
-                val info = named("image_info_view")
+                val info = if (!imageOnly || imageViewport) named("image_info_view") else null
                 // The comment container also exists while collapsed. Its displayed
                 // panel state, unlike image identity, is a geometric UI-state fact.
                 val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visibleRegion() && it.bounds.intersection(w) != null }
@@ -158,13 +160,14 @@ internal object DynamicReadingPage {
                         comments = commentSamples, images = total, commentCount = headerCount ?: count,
                         likes = like, progress = projection(listNodes, readingRegion))
                 }
-                val top = named("include_feed_top", "FrameLayout")
-                val functions = named("include_feed_function_layout", "LinearLayout")
-                val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
-                val viewport = safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w),
-                    exclusions)
+                val viewport = if (!imageOnly || imageViewport) {
+                    val top = named("include_feed_top", "FrameLayout")
+                    val functions = named("include_feed_function_layout", "LinearLayout")
+                    val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
+                    safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w), exclusions)
+                } else null
                 val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty()
-                val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
+                val comment = if (!imageOnly || imageComment) named("include_feed_comment_container", "LinearLayout")?.safe(w) else null
                 return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment,
                     body = body, images = total, commentCount = count, likes = like)
             }
