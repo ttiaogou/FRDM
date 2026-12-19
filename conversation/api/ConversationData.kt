@@ -347,10 +347,7 @@ class ConversationData internal constructor(
             if (evidence.any { it.stableMessageId != null })
                 return@synchronized null
             val current = evidence.sortedBy { it.rowIndex }
-            val requested = current.filter {
-                it.rowIndex in replyRowIndices.orEmpty() &&
-                    it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM
-            }
+            val requested = current.filter { it.rowIndex in replyRowIndices.orEmpty() }
             if (replyRowIndices != null && !replyRequested) return@synchronized null
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()

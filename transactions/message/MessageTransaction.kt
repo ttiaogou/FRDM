@@ -343,8 +343,7 @@ internal class MessageTransactionImpl(
                             if (selectedTargets.isEmpty()) {
                                 val reason = when {
                                     freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
-                                    initial.currentRange?.any { it.qualifiedText() != null } == true -> "CONTEXT_NOT_CURRENT"
-                                    else -> "CURRENT_TEXT_NOT_PROVEN"
+                                    else -> "NO_REPLY_TARGETS"
                                 }
                                 RuntimeLog.normal("消息", "回复目标", reason)
                                 return@execution MessageResult(MessageOutcome.RETRYABLE, reason)
