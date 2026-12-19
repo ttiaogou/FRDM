@@ -207,18 +207,18 @@ internal class MessageTransactionImpl(
         UUID.randomUUID().toString(), taskId, messages, replyTargetIndices
     )
 
-    private fun reportFact(reason: String, nature: String) {
-        if (nature == "FAULT") RuntimeLog.fault("消息", "事务结果", reason, service)
-        else RuntimeLog.normal("消息", "事务结果", reason)
-    }
-
     private fun frame(
         taskId: String,
         freshIntake: Boolean = false,
         replyRequested: Boolean = false
     ): Frame? {
+        val current = readRoot() ?: run {
+            if (Thread.currentThread().isInterrupted)
+                RuntimeLog.normal("消息", "采集", "INTERRUPTED")
+            else RuntimeLog.fault("消息", "采集", "FRAME_READ_UNAVAILABLE", service)
+            return null
+        }
         val rejection = run attemptResult@{
-            val current = readRoot() ?: return@attemptResult "FRAME_READ_UNAVAILABLE"
 
             val observed = observeMessages(current)
             val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
@@ -237,7 +237,7 @@ internal class MessageTransactionImpl(
 
             return Frame(evidence, observed, currentRange)
         }
-        RuntimeLog.normal("消息", "采集未完成", rejection)
+        RuntimeLog.fault("消息", "采集未完成", rejection, service)
         releaseRoot()
         return null
     }
@@ -430,7 +430,12 @@ internal class MessageTransactionImpl(
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val before = readRoot() ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
+                    val before = readRoot() ?: run {
+                        if (Thread.currentThread().isInterrupted)
+                            RuntimeLog.normal("消息", "节点读取", "INTERRUPTED")
+                        else RuntimeLog.fault("消息", "节点读取", "BEFORE_INPUT_UNAVAILABLE", service)
+                        return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
+                    }
                     val entered = MomoComposer.resolve(before)?.use { controls ->
                         val editor = controls.editor
                         val prefix = text.take(segment.verifiedInputPrefix)
@@ -438,7 +443,10 @@ internal class MessageTransactionImpl(
                         RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
                         input.enter(editor, text, expectedPrefix = prefix,
                             seed = segment.inputSeed)
-                    } ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
+                    } ?: run {
+                        RuntimeLog.fault("消息", "执行目标", "COMPOSER_UNAVAILABLE", service)
+                        return@execution failKnown("COMPOSER_UNAVAILABLE")
+                    }
                     val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"
                     if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
                     else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
@@ -446,13 +454,24 @@ internal class MessageTransactionImpl(
                         data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution failKnown("INPUT_" + entered.status.name)
-                    val ready = readRoot() ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
+                    val ready = readRoot() ?: run {
+                        if (Thread.currentThread().isInterrupted)
+                            RuntimeLog.normal("消息", "节点读取", "INTERRUPTED")
+                        else RuntimeLog.fault("消息", "节点读取", "BEFORE_SEND_UNAVAILABLE", service)
+                        return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
+                    }
                     if (!target.matches(ready)) return@execution failKnown("CONVERSATION_CHANGED")
                     val button = MomoComposer.resolve(ready)?.use { controls ->
                         controls.send?.let { Rect(it) }
-                    } ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
+                    } ?: run {
+                        RuntimeLog.fault("消息", "执行目标", "SEND_CONTROL_UNAVAILABLE", service)
+                        return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
+                    }
                     val previous = MessageParser.outgoingNodeIds(ready)
-                        ?: return@execution failKnown("OUTGOING_NODE_ID_UNAVAILABLE")
+                        ?: run {
+                        RuntimeLog.fault("消息", "执行目标", "OUTGOING_NODE_ID_UNAVAILABLE", service)
+                        return@execution failKnown("OUTGOING_NODE_ID_UNAVAILABLE")
+                    }
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
                     dispatched = true
@@ -471,7 +490,6 @@ internal class MessageTransactionImpl(
                     }
                     val failure = verifyActualSend(previous, boundary)
                     if (failure != null) {
-                        reportFact(failure, if (active()) "FAULT" else "NORMAL")
                         return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, failure, confirmedCount)
                     }
                     RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
@@ -506,7 +524,7 @@ internal class MessageTransactionImpl(
             // exceptions are reported here, before task cleanup or handoff.
             if (e !is ConversationDataException) {
                 runCatching {
-                    reportFact("MESSAGE_EXECUTION_EXCEPTION", "FAULT")
+                    RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
                 }
             }
             result = if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "RESERVATION_OR_SEND_UNCERTAIN", confirmedCount)
@@ -519,21 +537,7 @@ internal class MessageTransactionImpl(
             }
         }
         try {
-            // Local safety refusals and recovery waits are not new faults. Input execution
-            // owns its result and fault declaration; send verification reports at its boundary.
-            val pageNature = when (result.reason) {
-                "CONVERSATION_CHANGED", "CURRENT_REPLY_RANGE_UNPROVEN" -> "NORMAL"
-                "REMAINDER_CHECKPOINT_NOT_PROVEN",
-                "CURRENT_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
-                "READ_ONLY_RECOVERY_UNCONFIRMED" -> "NORMAL"
-                "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
-                "MESSAGE_FRAME_UNAVAILABLE", "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE" ->
-                    if (active()) "FAULT" else "NORMAL"
-                else -> null
-            }
-            val fact = "${result.outcome}; ${result.reason}"
-            if (pageNature == "FAULT") RuntimeLog.fault("消息", "任务结果", fact, service)
-            else RuntimeLog.normal("消息", "任务结果", fact)
+            RuntimeLog.normal("消息", "任务结果", "${result.outcome}; ${result.reason}")
             return result
         } finally {
             releaseRoot()
@@ -549,15 +553,24 @@ internal class MessageTransactionImpl(
         while (active()) {
             val page = readRoot()
             if (page != null) {
-                if (!target.matches(page)) return "SEND_NOT_CONFIRMED"
-                if (MessageParser.newOutgoingSendFailed(page, previous))
+                if (!target.matches(page)) {
+                    RuntimeLog.fault("消息", "发送确认", "SEND_NOT_CONFIRMED", service)
+                    return "SEND_NOT_CONFIRMED"
+                }
+                if (MessageParser.newOutgoingSendFailed(page, previous)) {
+                    RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
                     return "SEND_EXPLICIT_FAILURE"
+                }
                 if (MessageParser.newOutgoingNodeId(page, previous) != null)
                     return null
             }
-            if (!awaitChange(change)) return "SEND_NOT_CONFIRMED"
+            if (!awaitChange(change)) {
+                RuntimeLog.normal("消息", "发送确认", "等待结束; 发送未确认")
+                return "SEND_NOT_CONFIRMED"
+            }
             change = currentChange()
         }
+        RuntimeLog.normal("消息", "发送确认", "INTERRUPTED; 发送未确认")
         return "SEND_NOT_CONFIRMED"
     }
 
