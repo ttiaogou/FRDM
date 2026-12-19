@@ -209,7 +209,6 @@ internal class ConversationTransactionImpl(
     }
 
     private var contactId: String? = selected.matchedContactId
-    private var chatWindow: Int? = null
 
     private fun sameChat(page: AccessibilityNodeInfo): ChatSurface? {
         val surface = chatSurface(page) ?: return null
@@ -306,7 +305,6 @@ internal class ConversationTransactionImpl(
             val current = readRoot()?.let(::sameChat) ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
             val contact = contactId ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
             val window = current.windowId
-            chatWindow = window
             val conversationScope = ConversationScope(MOMO, contact)
             val target = object : MessageTarget {
                 override val scope = conversationScope
@@ -367,11 +365,6 @@ internal class ConversationTransactionImpl(
     private fun returnToParent(): Boolean? {
         val page = readRoot() ?: return null
         if (selected.sourceMatches(page)) return true
-        val window = chatWindow
-        if (window == null || page.windowId != window || sameChat(page) == null) {
-            report("RETURN_SOURCE_UNCONFIRMED", "FAULT")
-            return false
-        }
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
@@ -379,8 +372,7 @@ internal class ConversationTransactionImpl(
         RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, control) { fresh ->
-            if (fresh.windowId == window && sameChat(fresh) != null)
-                PageTree.read(fresh)?.use(::chatBackControl) else null
+            PageTree.read(fresh)?.use(::chatBackControl)
         }
         if (status == GestureStatus.COMPLETED) {
             awaitPage(boundary, selected.sourceMatches)
