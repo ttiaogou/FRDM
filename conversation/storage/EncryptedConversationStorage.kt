@@ -469,9 +469,9 @@ internal object ConversationCodec {
                 ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK ->
                     check(t.segments.isNotEmpty() && t.rejectedTargetIds.isEmpty())
                 ReplyTask.Generation.INPUT_REJECTED ->
-                    check(t.safetyTerminal && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
+                    check(t.state in setOf(TaskState.PENDING, TaskState.FAILED) && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
                 ReplyTask.Generation.SAFETY_REJECTED ->
-                    check(t.safetyTerminal && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
+                    check(t.state in setOf(TaskState.PENDING, TaskState.FAILED) && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
             }
             if (t.state == TaskState.INTERCEPTED) {
                 check(t.segments.none { it.state == SegmentState.SEND_UNKNOWN || it.originalText != null })

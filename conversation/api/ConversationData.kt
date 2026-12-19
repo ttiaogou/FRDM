@@ -352,7 +352,7 @@ class ConversationData internal constructor(
             val reservedIds = reserved.mapTo(HashSet()) { it.messageId }
             val pending = saved?.pendingReplyIds.orEmpty()
             val liveTask = scopedTasks.any {
-                it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN) ||
+                !it.safetyTerminal && it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN) ||
                     it.state == TaskState.FAILED && it.segments.any { segment -> segment.state == SegmentState.PREPARED }
             }
             // A read-only current fact does not require durable occurrence identities.
@@ -476,7 +476,7 @@ class ConversationData internal constructor(
             val trackNew = scopedTasks.any {
                 it.request.replyTargets.isNotEmpty() &&
                     (it.state == TaskState.SEND_UNKNOWN ||
-                        replyRequested && it.request.taskId == replyTaskId && it.state == TaskState.PENDING ||
+                        replyRequested && it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal ||
                         it.state in setOf(TaskState.PENDING, TaskState.FAILED) &&
                         it.segments.any { segment -> segment.state == SegmentState.PREPARED })
             }
@@ -596,7 +596,7 @@ class ConversationData internal constructor(
             matches.singleOrNull()?.let { existing ->
                 if (existing.reservedTargets.mapTo(HashSet()) { it.messageId } != targetIds)
                     fail(DataError.CONFLICT)
-                if (existing.state == TaskState.PENDING &&
+                if (existing.state == TaskState.PENDING && !existing.safetyTerminal &&
                     existing.request.replyTargets.toSet() != request.replyTargets.toSet())
                     fail(DataError.CONFLICT)
                 if (existing.request.taskId != request.taskId) {
@@ -832,7 +832,7 @@ class ConversationData internal constructor(
         val history = s.histories.singleOrNull { it.scope == scope }
         if (released.isNotEmpty() && (history == null ||
                 !history.rows.mapNotNull { it.stableMessageId }.containsAll(released))) fail(DataError.INVALID_EVIDENCE)
-        val next = change(t, TaskState.FAILED, at, generation = generation, rejectedTargetIds = rejectedTargetIds)
+        val next = change(t, TaskState.PENDING, at, generation = generation, rejectedTargetIds = rejectedTargetIds)
         persist(s.copy(
             tasks = s.tasks.map { if (it === t) next else it },
             histories = s.histories.map {

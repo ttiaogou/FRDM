@@ -280,7 +280,7 @@ class ReplyTask internal constructor(
 
     val segments = immutable(segments)
     val rejectedTargetIds = immutable(rejectedTargetIds)
-    val safetyTerminal: Boolean get() = state == TaskState.FAILED &&
+    val safetyTerminal: Boolean get() =
         generation in setOf(Generation.INPUT_REJECTED, Generation.SAFETY_REJECTED)
     internal val reservedTargets: List<BaselineRow> get() =
         if (generation == Generation.INPUT_REJECTED)
