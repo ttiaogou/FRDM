@@ -95,7 +95,6 @@ class DynamicBrowsingBusiness(
             val result = gesture.submitDirect(service, page, request)
             if (result == GestureStatus.NOT_DISPATCHED) return ListStep.Waiting
             if (result != GestureStatus.COMPLETED) {
-                report("DYNAMIC_SCROLL_RESULT_UNCONFIRMED", "FAULT")
                 return ListStep.ActionUnconfirmed
             }
             return ListStep.Scrolling
@@ -126,7 +125,7 @@ class DynamicBrowsingBusiness(
             RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
             val status = gesture.tap(service, page, target)
             if (status != GestureStatus.COMPLETED) {
-                finishTask("DYNAMIC_EXIT_ACTION_UNCONFIRMED", "FAULT")
+                finishTask("DYNAMIC_EXIT_ACTION_UNCONFIRMED")
                 return
             }
         } finally {

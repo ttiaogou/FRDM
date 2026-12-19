@@ -123,7 +123,6 @@ class NearbyBrowseBusiness(
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                     GestureExecutionContext(coordinates), "nearby-ad-close")
                 val status = gesture.submitDirect(service, page, request)
-                if (status != GestureStatus.COMPLETED) report("NEARBY_AD_CLOSE_" + status.name, "FAULT")
                 return status == GestureStatus.COMPLETED
             }
 
@@ -157,8 +156,6 @@ class NearbyBrowseBusiness(
             )
             val submitted = gesture.submitDirect(service, page, request)
             preferProfile = true
-            if (submitted != GestureStatus.COMPLETED && submitted != GestureStatus.NOT_DISPATCHED)
-                report("NEARBY_SCROLL_" + submitted.name, "FAULT")
             return submitted == GestureStatus.COMPLETED
         }
     }
@@ -175,7 +172,7 @@ class NearbyBrowseBusiness(
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
         val status = gesture.submitDirect(service, page, request)
         if (status != GestureStatus.COMPLETED) {
-            stopRound("NEARBY_RETURN_" + status.name, "FAULT")
+            stopRound("NEARBY_RETURN_" + status.name)
             return
         }
         stopRound("ROUND_EXIT_ACTION_COMPLETED")

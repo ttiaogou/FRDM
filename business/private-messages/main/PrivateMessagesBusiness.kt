@@ -285,7 +285,6 @@ class PrivateMessagesBusiness(
             GestureExecutionContext(coordinates), "private-list-scroll")
         val status = gesture.submitDirect(service, inbox.page, request)
         if (status != GestureStatus.COMPLETED) {
-            report("SCROLL_ACTION_${status.name}", FactNature.FAULT)
             return false
         }
         report("SCROLL_ACTION_COMPLETED")

@@ -234,7 +234,6 @@ class ReceivedGreetingsBusiness(
             source.recycle()
         }
         if (status != GestureStatus.COMPLETED) {
-            report("GREETINGS_RETURN_NO_PROGRESS", "FAULT")
             stopRound("ROUND_DEFERRED")
             return null
         }
