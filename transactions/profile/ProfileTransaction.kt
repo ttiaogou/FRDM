@@ -60,9 +60,6 @@ internal fun profileBackControl(tree: PageTree): Rect? {
 internal fun profileShell(page: AccessibilityNodeInfo): ProfileSurface? =
     PageTree.read(page)?.let(::profileShell)
 
-internal fun profileShell(page: AccessibilityNodeInfo, bounds: Rect): ProfileSurface? =
-    profileShell(PageTree.read(page, bounds))
-
 private fun profileShell(tree: PageTree): ProfileSurface? {
     var retained = false
     try {
@@ -338,7 +335,7 @@ internal class ProfileTransaction(
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
                 val (page, count) = awaitControl(::personalDynamicCount)
-                report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
+                report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to count.toString(), "threshold" to threshold.toString()))
                 if (count > threshold) {
                     val windowId = page.windowId
                     roots.remove(page)
@@ -347,12 +344,12 @@ internal class ProfileTransaction(
                         service, gestureTool, count, windowId, createDetail,
                         currentChange = currentChange, awaitChange = awaitChange
                     ).execute()
-                    when (receipt?.status) {
+                    when (receipt.status) {
                         ProfileVisitTransaction.Status.COMPLETED, ProfileVisitTransaction.Status.CANCELLED ->
                             report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to receipt.status.name))
-                        else -> report("PROFILE_DYNAMIC_RESULT_${receipt?.status?.name ?: "UNAVAILABLE"}", "FAULT")
+                        else -> report("PROFILE_DYNAMIC_RESULT_${receipt.status.name}", "FAULT")
                     }
-                    return@withRoots receipt ?: ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false)
+                    return@withRoots receipt
                 } else {
                     report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")
                 }

@@ -34,9 +34,6 @@ internal class PersonalFeed(
     val end: Boolean
 ) {
     companion object {
-        fun matches(page: AccessibilityNodeInfo, bounds: Rect): Boolean =
-            personalDynamicTab(page)?.selected == true
-
         fun matches(page: AccessibilityNodeInfo): Boolean =
             personalDynamicTab(page)?.selected == true
 
@@ -59,7 +56,6 @@ internal class PersonalFeed(
                     val viewport = list.bounds.intersection(pager.node.bounds)?.intersection(tree.window) ?: return@use null
                     val outside = dynamicObstacles(tree.root, list, viewport) ?: return@use null
                     val visible = outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
-                    var end = false
                     for (node in nodes.walk(list)) {
                         if (!node.isVisibleToUser || visible.none { it.intersection(node.bounds) != null }) continue
                         when (node.kind()) {
@@ -67,10 +63,9 @@ internal class PersonalFeed(
                                 val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
                                     ?: node.contentDescription?.toString()?.trim().orEmpty()
                                 if (node.viewIdResourceName == "$MOMO:id/loading_more_text" && label == "已加载全部" ||
-                                    label == "双向关注后可查看更多动态") end = true
+                                    label == "双向关注后可查看更多动态") return@use PersonalFeed(emptyList(), null, true)
                             }
                         }
-                        if (end) return@use PersonalFeed(emptyList(), null, true)
                     }
                     val scroll = visible.maxByOrNull { it.width().toLong() * it.height() }
                     if (preferSwipe && scroll != null) return@use PersonalFeed(emptyList(), scroll, false)
@@ -79,7 +74,7 @@ internal class PersonalFeed(
                             visible.mapNotNull { it.intersection(region)?.intersection(row.bounds) }
                         }
                     }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-                    PersonalFeed(regions, scroll, end)
+                    PersonalFeed(regions, scroll, false)
                 }
             } catch (_: DynamicNodes.Unavailable) { null }
         }
@@ -154,13 +149,13 @@ internal class PersonalDynamicTransaction(
         else RuntimeLog.normal("个人动态", "事务结果", reason)
     }
 
-    private fun sourceMatches(page: AccessibilityNodeInfo, bounds: Rect): Boolean =
-        page.windowId == windowId && PersonalFeed.matches(page, bounds)
+    private fun sourceMatches(page: AccessibilityNodeInfo): Boolean =
+        page.windowId == windowId && PersonalFeed.matches(page)
 
     private fun feed(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
         if (page.windowId == windowId) PersonalFeed.read(page, preferSwipe) else null
 
-    fun execute(): ProfileVisitTransaction.VisitResult? {
+    fun execute(): ProfileVisitTransaction.VisitResult {
         try {
             if (interrupted()) return cancel()
             while (true) {
@@ -253,7 +248,7 @@ internal class PersonalDynamicTransaction(
             val canClick = list.regions.isNotEmpty()
             if (canClick && (!preferSwipe || scrollRegion == null)) {
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
-                val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
+                val detail = createDetail({ root, _ -> sourceMatches(root) }, { feed(it)?.regions.orEmpty() })
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()
@@ -298,10 +293,7 @@ internal class PersonalDynamicTransaction(
             report("PERSONAL_DYNAMIC_RETURN_" + status.name, "FAULT")
             return null
         }
-        val reason = failureReason
         RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_ACTION_COMPLETED")
-        return ProfileVisitTransaction.VisitResult(
-            if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED,
-            true, reason)
+        return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
     }
 }
