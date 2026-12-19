@@ -79,12 +79,10 @@ internal class DynamicReadingTransaction(
 ) : DynamicDetailTransaction {
 
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
-    private var entered: ReadingKind? = null
     private var phase: ReadingKind? = null
     private var started = 0L
     private var deadline = 0L
     private var actions = emptyList<Turn>()
-    private var awaitingImagePosition = false
     private var index = 0
     private var previousImagePosition: com.freedom.reading.ImagePosition? = null
     private var commentWanted = false
@@ -138,12 +136,6 @@ internal class DynamicReadingTransaction(
         else RuntimeLog.normal("动态详情", "事务结果", reason)
     }
 
-    private fun owns(surface: ReadingSurface?) =
-        surface != null && when (entered) {
-            ReadingKind.IMAGE -> surface.kind == ReadingKind.IMAGE || surface.kind == ReadingKind.IMAGE_COMMENTS
-            else -> surface.kind == entered
-        }
-
     override fun execute(): DynamicDetailTransaction.Result? {
         try {
             if (interrupted()) {
@@ -186,7 +178,7 @@ internal class DynamicReadingTransaction(
         val w = activeBounds(page) ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
         val imageReading = phase == ReadingKind.IMAGE
         val atSource = !imageReading && sourceMatches(page, w)
-        if (entered == null) {
+        if (phase == null) {
             if (!atSource) return null
             val regions = locateRegions(page)
             if (regions.isNullOrEmpty()) {
@@ -203,17 +195,12 @@ internal class DynamicReadingTransaction(
             report("DYNAMIC_DETAIL_UNEXPECTED_SOURCE", "FAULT")
             done(finish(page, w, if (imageReading) null else atSource))
         }
-        val initial = if (phase == null) DynamicReadingPage.read(page, w)?.takeIf(::owns)
-            ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED") else null
-        if (phase == ReadingKind.VIDEO || initial?.kind == ReadingKind.VIDEO) done(finish(page, w, if (imageReading) null else atSource))
-        if (initial != null && !plan(page, initial, w)) return null
-        val kind = phase ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
-        val position = if (initial != null) initial.position else if (kind == ReadingKind.IMAGE)
-            DynamicReadingPage.imagePosition(page) else null
-        val motion = if (initial != null) VerticalMotion(initial.viewport, initial.bottom)
-            else if (kind == ReadingKind.ORDINARY || kind == ReadingKind.IMAGE_COMMENTS)
-                DynamicReadingPage.verticalMotion(page, w, kind)
-                    ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
+        val kind = checkNotNull(phase)
+        if (kind == ReadingKind.VIDEO) done(finish(page, w, atSource))
+        val position = if (kind == ReadingKind.IMAGE) DynamicReadingPage.imagePosition(page) else null
+        val motion = if (kind == ReadingKind.ORDINARY || kind == ReadingKind.IMAGE_COMMENTS)
+            DynamicReadingPage.verticalMotion(page, w, kind)
+                ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
             else VerticalMotion(null, false)
         previousImagePosition?.let { previous ->
             val current = position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
@@ -228,7 +215,7 @@ internal class DynamicReadingTransaction(
         if (motion.bottom) index = actions.size
         // Expire superseded slots before any update so none can be replayed.
         while (index + 1 < actions.size && now >= started + actions[index + 1].timing.startOffsetMs) index++
-        if (now < deadline) consumeAuxiliary(position, motion.bottom, now)
+        if (now < deadline) consumeAuxiliary(motion.bottom, now)
         now = clock()
         if (now >= deadline) {
             retireAuxiliary()
@@ -239,15 +226,6 @@ internal class DynamicReadingTransaction(
                 return enterComments(page, comment)
             }
             done(finish(page, w, if (imageReading) null else atSource))
-        }
-        // If the index was absent at plan creation, use the existing image
-        // algorithm when it returns, without extending the approved interval.
-        if (awaitingImagePosition && position != null) {
-            val offset = now - started
-            actions = ReadingPolicy.imagePlan(position, 2_400L, random).turns
-                .map { Turn(it.timing.copy(startOffsetMs = it.timing.startOffsetMs + offset), it.direction) }
-                .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
-            awaitingImagePosition = false
         }
         val next = actions.getOrNull(index) ?: return deadline - now
         val due = started + next.timing.startOffsetMs
@@ -282,6 +260,8 @@ internal class DynamicReadingTransaction(
     }
 
     private fun plan(page: AccessibilityNodeInfo, surface: ReadingSurface, bounds: Rect): Boolean {
+        val position = surface.position
+        if (surface.kind == ReadingKind.IMAGE && position == null) return false
         val native = DynamicText.nativeCounts(surface.body, surface.comments)
         val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
         val richness = ReadingPolicy.assess(content)
@@ -291,8 +271,6 @@ internal class DynamicReadingTransaction(
         phase = surface.kind
         RuntimeLog.normal("动态详情", "阅读事实", "kind=${surface.kind}; body=${native.first}; comments=${native.second}; images=${surface.images}; commentCount=${surface.commentCount}; likes=${surface.likes}")
         index = 0
-        val position = surface.position
-        awaitingImagePosition = surface.kind == ReadingKind.IMAGE && position == null
         if (surface.kind == ReadingKind.IMAGE && position != null) {
             commentWanted = richness.readComments
             val plan = ReadingPolicy.imagePlan(position, 2_400L, random)
@@ -301,8 +279,7 @@ internal class DynamicReadingTransaction(
         } else {
             val plan = ReadingPolicy.verticalPlan(richness, 1_800L, random)
             deadline = start + plan.totalMs
-            actions = if (surface.kind == ReadingKind.IMAGE) emptyList() else plan.swipes.map { Turn(it) }
-            if (surface.kind == ReadingKind.IMAGE) commentWanted = richness.readComments
+            actions = plan.swipes.map { Turn(it) }
         }
         val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
         val upper = ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
@@ -324,7 +301,7 @@ internal class DynamicReadingTransaction(
         task.future.cancel(true)
     }
 
-    private fun consumeAuxiliary(position: com.freedom.reading.ImagePosition?, bottom: Boolean, now: Long) {
+    private fun consumeAuxiliary(bottom: Boolean, now: Long) {
         val task = auxiliary ?: return
         if (!task.future.isDone) return
         auxiliary = null
@@ -344,8 +321,7 @@ internal class DynamicReadingTransaction(
         RuntimeLog.normal("动态详情", "OCR采集结果", "body=${counts.first}; comments=${counts.second}")
         val richness = ReadingPolicy.assess(task.content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
         if (phase == ReadingKind.IMAGE) commentWanted = commentWanted || richness.readComments
-        if (richness.tier <= task.initial.tier ||
-            (phase == ReadingKind.IMAGE && (!awaitingImagePosition || position != null))) return
+        if (richness.tier <= task.initial.tier || phase == ReadingKind.IMAGE) return
         val elapsed = (clock() - started).coerceAtLeast(now - started)
         val total = deadline - started
         if (elapsed >= total) return
@@ -353,7 +329,7 @@ internal class DynamicReadingTransaction(
             richness, total, elapsed, index, actions.size - index, 1_800L, random
         )
         deadline = started + plan.totalMs
-        actions = if (phase == ReadingKind.IMAGE || bottom) emptyList() else plan.swipes.map { Turn(it) }
+        actions = if (bottom) emptyList() else plan.swipes.map { Turn(it) }
         index = 0
     }
 
@@ -447,7 +423,6 @@ internal class DynamicReadingTransaction(
                 val surface = if (sourceMatches(fresh, bounds)) null else DynamicReadingPage.read(fresh, bounds)
                 if (surface == null || surface.kind == ReadingKind.IMAGE_COMMENTS) false
                 else {
-                    entered = surface.kind
                     if (surface.kind == ReadingKind.VIDEO) { phase = surface.kind; true }
                     else plan(fresh, surface, bounds)
                 }
@@ -486,11 +461,11 @@ internal class DynamicReadingTransaction(
     }
 
     private fun closeTarget(root: AccessibilityNodeInfo, w: Rect): Rect? {
-        return when (phase ?: entered) {
+        return when (phase) {
             ReadingKind.IMAGE, ReadingKind.IMAGE_COMMENTS -> DynamicReadingPage.imageClose(root, w)
             ReadingKind.ORDINARY -> DynamicReadingPage.ordinaryClose(root, w)
             ReadingKind.VIDEO -> DynamicReadingPage.videoClose(root, w)
-            null -> DynamicReadingPage.read(root, w)?.takeIf(::owns)?.close
+            null -> null
         }
     }
 
