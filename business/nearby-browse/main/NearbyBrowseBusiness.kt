@@ -66,7 +66,7 @@ class NearbyBrowseBusiness(
             try {
                 val root = service.rootInActiveWindow ?: return
                 owned = root
-                if (root.packageName?.toString() != "com.immomo.momo" ||
+                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true ||
                     roundActive && departureConfirmed(root)) {
                     if (roundActive) stopRound("ROUND_DEFERRED")
                     return
@@ -170,6 +170,10 @@ class NearbyBrowseBusiness(
     private fun finish(supplied: AccessibilityNodeInfo?) {
         val current = supplied?.takeIf { current(it) }
         val page = current ?: return
+        if (departureConfirmed(page)) {
+            stopRound("ROUND_DEFERRED")
+            return
+        }
         val target = NearbyPage.dynamicControl(page) ?: return
         RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
         val coordinate = gesture.coordinates() ?: return

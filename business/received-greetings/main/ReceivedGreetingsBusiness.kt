@@ -263,6 +263,7 @@ class ReceivedGreetingsBusiness(
             }
             if (!awaitChange(after, null)) break
         }
+        stopRound("ROUND_DEFERRED")
         return null
     }
 
@@ -320,7 +321,7 @@ class ReceivedGreetingsBusiness(
             try {
                 val root = service.rootInActiveWindow ?: return
                 page = root
-                if (root.packageName?.toString() != "com.immomo.momo" ||
+                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true ||
                     round != null && departureConfirmed(root)) {
                     if (round != null) stopRound("ROUND_DEFERRED")
                     return
