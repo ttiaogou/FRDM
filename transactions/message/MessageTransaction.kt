@@ -389,7 +389,7 @@ internal class MessageTransactionImpl(
                     val text = checkNotNull(segment.originalText)
                     val entered = awaitNode { page ->
                         if (!target.matches(page)) null
-                        else MomoComposer.resolve(page)?.use { controls ->
+                        else MomoComposer.resolve(page, includeSend = false)?.use { controls ->
                             val prefix = text.take(segment.verifiedInputPrefix)
                             RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
                             input.enter(controls.editor, text, expectedPrefix = prefix)

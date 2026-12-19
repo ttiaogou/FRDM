@@ -20,7 +20,7 @@ internal object MomoComposer {
         override fun close() { editor.recycle() }
     }
 
-    fun resolve(root: AccessibilityNodeInfo): Controls? {
+    fun resolve(root: AccessibilityNodeInfo, includeSend: Boolean = true): Controls? {
         if (root.packageName?.toString() != MOMO) return null
         val window = root.window ?: return null
         val bounds = try {
@@ -46,6 +46,10 @@ internal object MomoComposer {
                 if (parent.viewIdResourceName != LAYOUT || !parent.isVisibleToUser ||
                     !inside(parentBounds, editorBounds) || !withinRoot(parent, root)) return null
 
+                if (!includeSend) {
+                    retained = editor
+                    return Controls(editor, null)
+                }
                 val buttons = root.findAccessibilityNodeInfosByViewId(SEND)
                 val send = try {
                     val button = buttons.singleOrNull()
