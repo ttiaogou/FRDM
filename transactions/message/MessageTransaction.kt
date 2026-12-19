@@ -247,7 +247,7 @@ internal class MessageTransactionImpl(
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
             return MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
         }
-        var claim: String? = null
+        var executionStarted = false
         var taskId = request.taskId
         var dispatched = false
         var confirmedCount = 0
@@ -257,10 +257,9 @@ internal class MessageTransactionImpl(
             reason: String,
             outcome: MessageOutcome = MessageOutcome.RETRYABLE
         ): MessageResult {
-            val owner = claim
-            if (owner != null && !dispatched) {
-                data.failBeforeDispatch(scope, taskId, owner)
-                claim = null
+            if (executionStarted && !dispatched) {
+                data.failBeforeDispatch(scope, taskId)
+                executionStarted = false
             }
             return MessageResult(outcome, reason, confirmedCount)
         }
@@ -373,7 +372,6 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "任务状态", "DURABLE_COMPLETION")
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
                 }
-                val owner: String
                 val segments: List<ReplySegment>
                 if (task.state == TaskState.FAILED) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
@@ -381,27 +379,20 @@ internal class MessageTransactionImpl(
                         RuntimeLog.normal("消息", "草稿恢复", "INTERRUPTED; SAVED_DRAFT; CANCELLED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
                     }
-                    val resumed = data.resumeKnownFailure(scope, taskId, task.claimId)
-                    if (!resumed.acquired) {
-                        RuntimeLog.normal("消息", "草稿恢复", "TASK_NOT_CLAIMED; CLAIM_NOT_ACQUIRED; DEFERRED")
-                        return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED", confirmedCount)
+                    segments = task.segments.filter { it.state == SegmentState.PREPARED }
+                    if (segments.isEmpty() || segments.any { it.originalText == null }) {
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, "NO_RECOVERABLE_DRAFT", confirmedCount)
                     }
-                    owner = checkNotNull(resumed.task.claimId)
-                    claim = owner
-                    segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
-                    RuntimeLog.normal("消息", "草稿恢复", "REMAINDER_CLAIM_ACQUIRED; CLAIM_ACQUIRED; READY_FOR_INPUT")
+                    data.recordExecutionStarted(scope, taskId)
+                    executionStarted = true
+                    RuntimeLog.normal("消息", "草稿恢复", "SAVED_DRAFT; READY_FOR_INPUT")
                 } else {
                     if (!active()) {
                         RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
                     }
-                    val acquired = data.claim(scope, taskId)
-                    if (!acquired.acquired) {
-                        RuntimeLog.normal("消息", "任务状态", "TASK_NOT_CLAIMED")
-                        return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
-                    }
-                    owner = checkNotNull(acquired.task.claimId)
-                    claim = owner
+                    data.recordExecutionStarted(scope, taskId)
+                    executionStarted = true
                     // Generation consumes only detached conversation context.
                     releaseRoot()
                     var generation: ReplyTask.Generation? = null
@@ -427,10 +418,10 @@ internal class MessageTransactionImpl(
                                         .filter { it in decision.blockedTargetIndices }
                                         .map { checkNotNull(context[it].stableMessageId) }
                                     else task.request.replyTargets.map { it.messageId }
-                                    data.rejectGeneration(scope, taskId, owner,
+                                    data.rejectGeneration(scope, taskId,
                                         if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
                                         else ReplyTask.Generation.SAFETY_REJECTED, rejected)
-                                    claim = null
+                                    executionStarted = false
                                     RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
                                     return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
                                 }
@@ -452,7 +443,7 @@ internal class MessageTransactionImpl(
                     }
                     segments = data
                         .prepare(
-                            scope, taskId, owner, draft, generation = generation
+                            scope, taskId, draft, generation = generation
                         ).segments
                 }
                 for (segment in segments) {
@@ -470,7 +461,7 @@ internal class MessageTransactionImpl(
                     if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
                     else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                     if (entered.confirmedUtf16Length > 0)
-                        data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
+                        data.recordInputProgress(scope, taskId, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution failKnown("INPUT_" + entered.status.name,
                             if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
@@ -487,14 +478,14 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
                     dispatched = true
-                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action)
+                    val ticket = data.reserveDispatch(scope, taskId, index, text, action)
                     val boundary = currentChange()
                     val gesture = gestureTool.tap(service, ready, button, requestId = action,
                         durationMs = Random.nextLong(80, 121), description = "message-send")
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
                         data.confirmNotDispatched(ticket)
                         dispatched = false
-                        claim = null
+                        executionStarted = false
                         return@execution MessageResult(MessageOutcome.FAILED, "NOT_DISPATCHED", confirmedCount)
                     }
                     verifyActualSend(previous, boundary, confirmedCount)?.let { return@execution it }
@@ -512,7 +503,7 @@ internal class MessageTransactionImpl(
                         RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
                     }
                 }
-                claim = null
+                executionStarted = false
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)
             }
         } catch (_: InterruptedException) {

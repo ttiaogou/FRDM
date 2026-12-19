@@ -61,21 +61,11 @@ interface ConversationReplies {
 
     fun unknownTasks(scope: ConversationScope): List<ReplyTask>
 
-    fun claim(
-        scope: ConversationScope,
-        taskId: String
-    ): ClaimResult
-
-    fun resumeKnownFailure(
-        scope: ConversationScope,
-        taskId: String,
-        previousClaimId: String?
-    ): ClaimResult
+    fun recordExecutionStarted(scope: ConversationScope, taskId: String): ReplyTask
 
     fun prepare(
         scope: ConversationScope,
         taskId: String,
-        claimId: String,
         segments: List<String>,
         generation: ReplyTask.Generation? = null
     ): ReplyTask
@@ -83,7 +73,6 @@ interface ConversationReplies {
     fun rejectGeneration(
         scope: ConversationScope,
         taskId: String,
-        claimId: String,
         generation: ReplyTask.Generation,
         rejectedTargetIds: List<String>
     ): ReplyTask
@@ -91,7 +80,6 @@ interface ConversationReplies {
     fun recordInputProgress(
         scope: ConversationScope,
         taskId: String,
-        claimId: String,
         index: Int,
         confirmedPrefix: Int
     ): ReplyTask
@@ -99,7 +87,6 @@ interface ConversationReplies {
     fun reserveDispatch(
         scope: ConversationScope,
         taskId: String,
-        claimId: String,
         index: Int,
         text: String,
         dispatchId: String
@@ -115,15 +102,12 @@ interface ConversationReplies {
     ): DispatchTicket?
 
     fun confirmNotDispatched(
-        ticket: DispatchTicket,
-        cooldownUntilMillis: Long = 0
+        ticket: DispatchTicket
     ): ReplyTask
 
     fun failBeforeDispatch(
         scope: ConversationScope,
-        taskId: String,
-        claimId: String,
-        cooldownUntilMillis: Long = 0
+        taskId: String
     ): ReplyTask
 }
 
@@ -705,7 +689,7 @@ class ConversationData internal constructor(
                 return@synchronized existing
             }
             verifyTargets(s, request)
-            val task = ReplyTask(request, TaskState.PENDING, null, 0, at, at, 0, emptyList())
+            val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
             persist(s.copy(
                 tasks = s.tasks + task,
                 histories = s.histories.map {
@@ -877,64 +861,26 @@ class ConversationData internal constructor(
             immutable(state(now()).tasks.filter { it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN })
         }
 
-    /** Only one caller wins the durable claim. An explicit resume is separate; no timed retry. */
-    override fun claim(
-        scope: ConversationScope,
-        taskId: String
-    ): ClaimResult =
+    override fun recordExecutionStarted(scope: ConversationScope, taskId: String): ReplyTask =
         synchronized(lock) {
-            val at = now();
-            val s = state(at);
+            val at = now()
+            val s = state(at)
             val t = find(s, scope, taskId)
-            if (t.state != TaskState.PENDING) return@synchronized ClaimResult(t, false)
-            acquire(s, t, at)
+            val next = change(t, TaskState.EXECUTING, at)
+            replace(s, t, next)
+            next
         }
-
-    /** Only an explicitly revalidated, known-not-dispatched failure can be resumed. The caller
-     * must not use this to repeat a model failure. Existing confirmed segments are never reset. */
-    override fun resumeKnownFailure(
-        scope: ConversationScope,
-        taskId: String,
-        previousClaimId: String?
-    ): ClaimResult =
-        synchronized(lock) {
-            val at = now();
-            val s = state(at);
-            val t = find(s, scope, taskId)
-            if (t.state != TaskState.FAILED ||
-                previousClaimId == null || t.claimId != previousClaimId ||
-                t.segments.isEmpty() ||
-                t.segments.none { it.state == SegmentState.PREPARED } ||
-                t.segments.any { it.state == SegmentState.PREPARED && it.originalText == null } ||
-                t.attempt == Int.MAX_VALUE
-            )
-                return@synchronized ClaimResult(t, false)
-            acquire(s, t, at)
-        }
-
-    private fun acquire(
-        s: State,
-        t: ReplyTask,
-        at: Long
-    ): ClaimResult {
-        if (at < t.cooldownUntilMillis) fail(DataError.COOLDOWN)
-        if (t.segments.isEmpty()) verifyTargets(s, t.request)
-        val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
-        replace(s, t, next);
-        return ClaimResult(next, true)
-    }
 
     override fun prepare(
         scope: ConversationScope,
         taskId: String,
-        claimId: String,
         segments: List<String>,
         generation: ReplyTask.Generation?
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
             val s = state(at);
-            val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+            val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
             if (t.request.replyTargets.isEmpty() && generation != null ||
                 t.request.replyTargets.isNotEmpty() && generation !in
                     setOf(ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK))
@@ -964,13 +910,12 @@ class ConversationData internal constructor(
     override fun rejectGeneration(
         scope: ConversationScope,
         taskId: String,
-        claimId: String,
         generation: ReplyTask.Generation,
         rejectedTargetIds: List<String>
     ): ReplyTask = synchronized(lock) {
         val at = now()
         val s = state(at)
-        val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+        val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
         val targets = t.request.replyTargets.map { it.messageId }
         if (t.segments.isNotEmpty() || rejectedTargetIds.isEmpty() ||
             rejectedTargetIds.distinct().size != rejectedTargetIds.size ||
@@ -997,14 +942,13 @@ class ConversationData internal constructor(
     override fun recordInputProgress(
         scope: ConversationScope,
         taskId: String,
-        claimId: String,
         index: Int,
         confirmedPrefix: Int
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
             val s = state(at);
-            val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+            val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
             val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
             val original = segment.originalText ?: fail(DataError.INVALID_EVIDENCE)
             if (segment.index != index || segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
@@ -1028,7 +972,6 @@ class ConversationData internal constructor(
     override fun reserveDispatch(
         scope: ConversationScope,
         taskId: String,
-        claimId: String,
         index: Int,
         text: String,
         dispatchId: String
@@ -1037,7 +980,7 @@ class ConversationData internal constructor(
             requireId(dispatchId)
             val at = now();
             val s = state(at);
-            val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+            val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
             val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
             if (segment.index != index || segment.state != SegmentState.PREPARED || segment.textHash != hashText(text))
                 fail(DataError.INVALID_EVIDENCE)
@@ -1054,7 +997,7 @@ class ConversationData internal constructor(
                 }
             )
             replace(s, t, next);
-            DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId)
+            DispatchTicket(scope, taskId, index, segment.textHash, dispatchId)
         }
 
     /** Only a fresh, independently confirmed receipt supplied by the transaction can resolve
@@ -1101,7 +1044,7 @@ class ConversationData internal constructor(
             val previous = s.privateReplies.singleOrNull { it.scope == ticket.scope }
             // Exactly one authoritative SEND_UNKNOWN -> COMPLETED transition per task.
             // The receipt ID is bound to the dispatch ticket; an
-            // old ticket cannot confirm a different claim, nor an expired missing task.
+            // old ticket cannot confirm a different dispatch, nor an expired missing task.
             // Do not keep a second permanent receipt index alongside the task owner.
             val ledgers = if (privateVisit) {
                 val old = previous ?: PrivateReplyLedger(ticket.scope, 0)
@@ -1124,23 +1067,22 @@ class ConversationData internal constructor(
         synchronized(lock) {
             val t = find(state(now()), scope, taskId)
             val seg = t.segments.singleOrNull { it.state == SegmentState.SEND_UNKNOWN } ?: return@synchronized null
-            DispatchTicket(scope, taskId, checkNotNull(t.claimId), seg.index, seg.textHash, checkNotNull(seg.dispatchId))
+            DispatchTicket(scope, taskId, seg.index, seg.textHash, checkNotNull(seg.dispatchId))
         }
 
     /** Only explicit platform evidence proving no dispatch is allowed here. An exception,
      * timeout, missing message or absent callback is not such proof. */
     override fun confirmNotDispatched(
-        ticket: DispatchTicket,
-        cooldownUntilMillis: Long
+        ticket: DispatchTicket
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
             val s = state(at);
-            val t = owned(s, ticket.scope, ticket.taskId, ticket.claimId, TaskState.SEND_UNKNOWN)
+            val t = taskInState(s, ticket.scope, ticket.taskId, TaskState.SEND_UNKNOWN)
             val seg = ticketSegment(t, ticket)
             if (seg.state != SegmentState.SEND_UNKNOWN) fail(DataError.INVALID_STATE)
             markFailed(
-                s, t, at, cooldownUntilMillis,
+                s, t, at,
                 t.segments.map {
                     if (it.index == ticket.index) ReplySegment(
                         it.index, it.textHash, SegmentState.PREPARED, originalText = it.originalText,
@@ -1152,25 +1094,22 @@ class ConversationData internal constructor(
 
     override fun failBeforeDispatch(
         scope: ConversationScope,
-        taskId: String,
-        claimId: String,
-        cooldownUntilMillis: Long
+        taskId: String
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
             val s = state(at);
-            val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
-            markFailed(s, t, at, cooldownUntilMillis)
+            val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
+            markFailed(s, t, at)
         }
 
     private fun markFailed(
         s: State,
         t: ReplyTask,
         at: Long,
-        cooldown: Long,
         segments: List<ReplySegment> = t.segments
     ): ReplyTask {
-        val next = change(t, TaskState.FAILED, at, cooldown = cooldown, segments = segments)
+        val next = change(t, TaskState.FAILED, at, segments = segments)
         replace(s, t, next);
         return next
     }
@@ -1197,21 +1136,19 @@ class ConversationData internal constructor(
         id: String
     ) = s.tasks.singleOrNull { it.request.scope == scope && it.request.taskId == id } ?: fail(DataError.NOT_FOUND)
 
-    private fun owned(
+    private fun taskInState(
         s: State,
         scope: ConversationScope,
         id: String,
-        claim: String,
         status: TaskState
-    ): ReplyTask = find(s, scope, id).also { if (it.claimId != claim || it.state != status) fail(DataError.INVALID_STATE) }
+    ): ReplyTask = find(s, scope, id).also { if (it.state != status) fail(DataError.INVALID_STATE) }
 
     private fun ticketSegment(
         t: ReplyTask,
         ticket: DispatchTicket
     ): ReplySegment {
         val seg = t.segments.getOrNull(ticket.index) ?: fail(DataError.INVALID_EVIDENCE)
-        if (t.claimId != ticket.claimId ||
-            seg.dispatchId != ticket.dispatchId ||
+        if (seg.dispatchId != ticket.dispatchId ||
             seg.textHash != ticket.textHash
         )
             fail(DataError.INVALID_EVIDENCE)
@@ -1222,16 +1159,12 @@ class ConversationData internal constructor(
         t: ReplyTask,
         status: TaskState,
         at: Long,
-        claim: String? = t.claimId,
-        attempt: Int = t.attempt,
-        cooldown: Long = t.cooldownUntilMillis,
         segments: List<ReplySegment> = t.segments,
         generation: ReplyTask.Generation? = t.generation,
         rejectedTargetIds: List<String> = t.rejectedTargetIds
     ): ReplyTask {
-        require(cooldown >= 0)
         return ReplyTask(
-            t.request, status, claim, attempt, t.createdAtMillis, maxOf(at, t.updatedAtMillis), cooldown,
+            t.request, status, t.createdAtMillis, maxOf(at, t.updatedAtMillis),
             segments, generation, rejectedTargetIds
         )
     }

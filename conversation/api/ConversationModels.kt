@@ -224,7 +224,7 @@ enum class TaskState { PENDING, EXECUTING, COMPLETED, FAILED, SEND_UNKNOWN, INTE
 
 enum class SegmentState { PREPARED, SEND_UNKNOWN, CONFIRMED }
 
-enum class DataError { CAPACITY, STORAGE_FAILED, INVALID_EVIDENCE, CONFLICT, INVALID_STATE, COOLDOWN, NOT_FOUND }
+enum class DataError { CAPACITY, STORAGE_FAILED, INVALID_EVIDENCE, CONFLICT, INVALID_STATE, NOT_FOUND }
 
 class ConversationDataException(
     val code: DataError
@@ -272,11 +272,8 @@ class ReplySegment internal constructor(
 class ReplyTask internal constructor(
     val request: ReplyRequest,
     val state: TaskState,
-    val claimId: String?,
-    val attempt: Int,
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
-    val cooldownUntilMillis: Long,
     segments: List<ReplySegment>,
     val generation: Generation? = null,
     rejectedTargetIds: List<String> = emptyList()
@@ -295,16 +292,10 @@ class ReplyTask internal constructor(
         if (state == TaskState.COMPLETED && segments.isNotEmpty()) request.replyTargets else emptyList()
 }
 
-class ClaimResult internal constructor(
-    val task: ReplyTask,
-    val acquired: Boolean
-)
-
 /** Durable write-ahead ticket; does not authorize a platform action. */
 class DispatchTicket internal constructor(
     val scope: ConversationScope,
     val taskId: String,
-    val claimId: String,
     val index: Int,
     val textHash: String,
     val dispatchId: String

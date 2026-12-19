@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** One authenticated snapshot for history, claims, receipts, visits, contact identities and round progress. */
+/** One authenticated snapshot for history, tasks, receipts, visits, contact identities and round progress. */
 internal class EncryptedConversationStorage(
     context: Context
 ) : ConversationStorage {
@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(17);
+            d.writeInt(18);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -164,11 +164,8 @@ internal object ConversationCodec {
                     d.writeUTF(target.revision)
                 }
                 d.writeUTF(t.state.name);
-                d.nullable(t.claimId);
-                d.writeInt(t.attempt)
                 d.writeLong(t.createdAtMillis);
                 d.writeLong(t.updatedAtMillis);
-                d.writeLong(t.cooldownUntilMillis)
                 d.writeInt(t.segments.size)
                 t.segments.forEach { s ->
                     d.writeInt(s.index);
@@ -224,7 +221,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version in 1..17)
+        check(version in 1..18)
         if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
         // Two independent historical candidates reused these numbers. Accept
         // only one complete authenticated, validated layout; never guess.
@@ -237,7 +234,7 @@ internal object ConversationCodec {
     private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
         DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..17)
+            check(version in 1..18)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -282,11 +279,10 @@ internal object ConversationCodec {
                 }
                 val request = ReplyRequest(scope, taskId, targets)
                 val state = TaskState.valueOf(d.readUTF());
-                val claim = d.nullable();
-                val attempt = d.readInt()
+                if (version <= 17) { d.nullable(); d.readInt() }
                 val created = d.readLong();
                 val updated = d.readLong();
-                val cooldown = d.readLong()
+                if (version <= 17) d.readLong()
                 val segments = List(d.count(MAX_SEGMENTS)) {
                     val index = d.readInt();
                     val hash = d.readUTF();
@@ -314,7 +310,7 @@ internal object ConversationCodec {
                 }
                 val generation = if (messageLayout && version >= 11) d.nullable()?.let { ReplyTask.Generation.valueOf(it) } else null
                 val rejected = if (messageLayout && version >= 11) List(d.count(30)) { d.readUTF() } else emptyList()
-                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, generation, rejected)
+                ReplyTask(request, state, created, updated, segments, generation, rejected)
             }
             val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
                 val owner = d.readUTF()
@@ -450,10 +446,8 @@ internal object ConversationCodec {
         }
         s.tasks.forEach { t ->
             check(
-                t.attempt >= 0 &&
                     t.createdAtMillis > 0 &&
                     t.updatedAtMillis >= t.createdAtMillis &&
-                    t.cooldownUntilMillis >= 0 &&
                     t.segments.size <= MAX_SEGMENTS
             )
             val targetIds = t.request.replyTargets.map { it.messageId }
@@ -469,14 +463,9 @@ internal object ConversationCodec {
                     check(t.safetyTerminal && t.segments.isEmpty() && targetIds.isNotEmpty() &&
                         t.rejectedTargetIds.toSet() == targetIds.toSet())
             }
-            t.claimId?.let(::requireId)
             if (t.state == TaskState.INTERCEPTED) {
-                check((t.attempt == 0) == (t.claimId == null))
                 check(t.segments.none { it.state == SegmentState.SEND_UNKNOWN || it.originalText != null })
                 check(t.segments.isEmpty() || t.segments.any { it.state == SegmentState.PREPARED })
-            } else {
-                check((t.state != TaskState.PENDING) == (t.claimId != null))
-                check((t.attempt == 0) == (t.state == TaskState.PENDING))
             }
             check(t.segments.map { it.index } == t.segments.indices.toList())
             var unconfirmed = false
