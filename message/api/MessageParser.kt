@@ -153,6 +153,10 @@ class ChatPageStructure internal constructor(
  * Caller owns the root and bitmap; this tool only interprets message evidence. */
 object MessageParser {
     fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? = MomoMessages.chatPageStructure(root)
+    fun outgoingNodeIds(root: AccessibilityNodeInfo): Set<String>? = MomoMessages.outgoingNodeIds(root)
+    fun newOutgoingNodeId(root: AccessibilityNodeInfo, before: Set<String>): String? =
+        MomoMessages.newOutgoingNodeId(root, before)
+
     fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 
     fun needsOcr(native: MessageObservation): Boolean =

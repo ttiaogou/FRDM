@@ -184,6 +184,37 @@ internal object MomoMessages {
         return if (unknown) null else false
     }
 
+    /** Only native outgoing row identities, scoped to the current message list.
+     * A missing unique ID is unknown, not an empty baseline. */
+    private fun outgoingIdentity(entry: Entry): String? {
+        val row = entry.parents.lastOrNull { resource(it) == ROOT } ?: return null
+        if (entry.parents.none { resource(it) == LIST } ||
+            entry.parents.any { resource(it) == CONTAINER }) return null
+        return if (android.os.Build.VERSION.SDK_INT >= 33)
+            row.uniqueId?.takeIf { it.isNotBlank() } else null
+    }
+
+    fun outgoingNodeIds(root: AccessibilityNodeInfo): Set<String>? =
+        ChatRead(root).use { read ->
+            val markers = read.find(OUTGOING_AVATAR) ?: return@use null
+            val ids = LinkedHashSet<String>()
+            for (marker in markers) {
+                val id = outgoingIdentity(marker) ?: return@use null
+                ids += id
+            }
+            ids
+        }
+
+    fun newOutgoingNodeId(root: AccessibilityNodeInfo, before: Set<String>): String? =
+        ChatRead(root).use { read ->
+            val markers = read.find(OUTGOING_AVATAR) ?: return@use null
+            for (marker in markers) {
+                val id = outgoingIdentity(marker) ?: continue
+                if (id !in before) return@use id
+            }
+            null
+        }
+
     fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? {
         val bounds = activeChatBounds(root) ?: return null
         return ChatRead(root).use { read ->
