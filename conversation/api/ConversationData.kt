@@ -595,21 +595,28 @@ class ConversationData internal constructor(
             matches.singleOrNull()?.let { existing ->
                 if (existing.reservedTargets.mapTo(HashSet()) { it.messageId } != targetIds)
                     fail(DataError.CONFLICT)
-                if (existing.state == TaskState.PENDING && !existing.safetyTerminal &&
-                    existing.request.replyTargets.toSet() != request.replyTargets.toSet())
-                    fail(DataError.CONFLICT)
+                val updated = if (existing.state == TaskState.PENDING && !existing.safetyTerminal &&
+                    existing.request.replyTargets.toSet() != request.replyTargets.toSet()) {
+                    if (existing.segments.isNotEmpty()) fail(DataError.CONFLICT)
+                    verifyTargets(s, request)
+                    ReplyTask(ReplyRequest(request.scope, existing.request.taskId, request.replyTargets),
+                        existing.state, existing.createdAtMillis, maxOf(at, existing.updatedAtMillis),
+                        existing.segments, existing.generation, existing.rejectedTargetIds)
+                } else existing
+                var visits = s.visits
                 if (existing.request.taskId != request.taskId) {
                     val pending = visit?.let { listOf(it) } ?: boundVisits(s, request.scope, request.taskId)
                     if (pending.size > 1) fail(DataError.CONFLICT)
                     pending.singleOrNull()?.let { actual ->
                         if (continuedTaskId == null && actual.replyTaskId != null &&
                             actual.replyTaskId != existing.request.taskId) fail(DataError.CONFLICT)
-                        if (actual.replyTaskId != existing.request.taskId) persist(s.copy(
+                        if (actual.replyTaskId != existing.request.taskId)
                             visits = s.visits.map { if (it === actual) it.copy(replyTaskId = existing.request.taskId, ownsContinuedReply = false) else it }
-                        ))
                     }
                 }
-                return@synchronized existing
+                if (updated !== existing || visits !== s.visits)
+                    persist(s.copy(tasks = s.tasks.map { if (it === existing) updated else it }, visits = visits))
+                return@synchronized updated
             }
             verifyTargets(s, request)
             val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
