@@ -344,7 +344,7 @@ internal class ConversationTransactionImpl(
             val boundary = currentChange()
             val status = gestureTool.tap(service, page, region)
             if (status != GestureStatus.COMPLETED) {
-                report("ENTRY_NO_PROGRESS", "FAULT")
+                report("ENTRY_NO_PROGRESS", "NORMAL")
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
@@ -437,7 +437,7 @@ internal class ConversationTransactionImpl(
             report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
             return true
         }
-        report("RETURN_NO_PROGRESS", "FAULT")
+        report("RETURN_NO_PROGRESS", "NORMAL")
         return false
     }
 

@@ -419,7 +419,6 @@ internal class DynamicReadingTransaction(
         val status = gestureTool.submitDirect(service, page, request)
         if (status != GestureStatus.COMPLETED) {
             failureReason = "DYNAMIC_VERTICAL_" + status.name
-            report(checkNotNull(failureReason), "FAULT")
             return null
         }
         index++
@@ -429,8 +428,10 @@ internal class DynamicReadingTransaction(
     private fun enter(page: AccessibilityNodeInfo, region: Rect): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, region)
-        if (status != GestureStatus.COMPLETED)
-            return pageUnconfirmed("DYNAMIC_ENTRY_" + status.name)
+        if (status != GestureStatus.COMPLETED) {
+            failureReason = "DYNAMIC_ENTRY_" + status.name
+            return null
+        }
         if (!awaitPage(boundary) { fresh ->
                 val kind = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)?.kind
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
@@ -446,8 +447,10 @@ internal class DynamicReadingTransaction(
             GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
             GestureExecutionContext(coordinates), "dynamic-horizontal")
         val status = gestureTool.submitDirect(service, page, request)
-        if (status != GestureStatus.COMPLETED)
-            return pageUnconfirmed("DYNAMIC_HORIZONTAL_" + status.name)
+        if (status != GestureStatus.COMPLETED) {
+            failureReason = "DYNAMIC_HORIZONTAL_" + status.name
+            return null
+        }
         index++
         return 0L
     }
@@ -455,8 +458,10 @@ internal class DynamicReadingTransaction(
     private fun enterComments(page: AccessibilityNodeInfo, target: Rect): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, target)
-        if (status != GestureStatus.COMPLETED)
-            return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
+        if (status != GestureStatus.COMPLETED) {
+            failureReason = "DYNAMIC_COMMENT_ENTRY_" + status.name
+            return null
+        }
         if (!awaitPage(boundary) { fresh ->
                 DynamicReadingPage.read(fresh)?.kind == ReadingKind.IMAGE_COMMENTS
             }) throw InterruptedException()
@@ -477,7 +482,8 @@ internal class DynamicReadingTransaction(
             val boundary = currentChange()
             val status = gestureTool.tap(service, current, target)
             if (status != GestureStatus.COMPLETED) {
-                return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
+                failureReason = "DYNAMIC_RETURN_ACTION_UNCONFIRMED"
+                return null
             }
             if (!awaitPage(boundary, sourceMatches)) throw InterruptedException()
         }
