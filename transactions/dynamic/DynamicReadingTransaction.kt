@@ -203,16 +203,6 @@ internal class DynamicReadingTransaction(
         if (surface.kind == ReadingKind.VIDEO) {
             done(finish(existing = page))
         }
-        if (!surface.readingEvidenceComplete && (phase == null || surface.kind == ReadingKind.IMAGE)) {
-            // Before preparation, missing content cannot create a reading plan.
-            // Once the existing interval is running, its expiry is independent
-            // of content completeness. The verified close still needs a live page.
-            if (phase == null) return pageUnconfirmed("DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
-            val remaining = deadline - clock()
-            if (remaining > 0) return remaining
-            report("DYNAMIC_READING_EVIDENCE_UNAVAILABLE", "FAULT")
-            done(finish(existing = page))
-        }
         if (phase == null && !plan(page, surface)) return null
         var now = clock()
         if (phase != surface.kind) {
@@ -475,11 +465,10 @@ internal class DynamicReadingTransaction(
         return 0L
     }
 
-    private fun finish(confirmedParent: AccessibilityNodeInfo? = null,
-                       existing: AccessibilityNodeInfo? = null): DynamicDetailTransaction.Result? {
+    private fun finish(existing: AccessibilityNodeInfo? = null): DynamicDetailTransaction.Result? {
         retireAuxiliary()
         if (interrupted()) throw InterruptedException()
-        val current = confirmedParent ?: existing ?: readRoot() ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
+        val current = existing ?: readRoot() ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
         if (activeBounds(current) == null) return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
         if (!sourceMatches(current)) {
             val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: run {
