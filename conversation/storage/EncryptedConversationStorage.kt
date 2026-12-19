@@ -480,7 +480,6 @@ internal object ConversationCodec {
                 check(t.segments.isEmpty() || t.segments.any { it.state == SegmentState.PREPARED })
             }
             check(t.segments.map { it.index } == t.segments.indices.toList())
-            var unconfirmed = false
             t.segments.forEach { seg ->
                 requireHash(seg.textHash);
                 seg.dispatchId?.let(::requireId);
@@ -492,13 +491,11 @@ internal object ConversationCodec {
                             hashText(text) == seg.textHash
                     )
                 }
-                check(!unconfirmed || seg.state == SegmentState.PREPARED)
                 when (seg.state) {
                     SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null)
                     SegmentState.SEND_UNKNOWN -> check(seg.dispatchId != null && seg.receiptId == null)
                     SegmentState.CONFIRMED -> check(seg.dispatchId != null && seg.receiptId != null)
                 }
-                if (seg.state != SegmentState.CONFIRMED) unconfirmed = true
             }
             check((t.state == TaskState.SEND_UNKNOWN) == t.segments.any { it.state == SegmentState.SEND_UNKNOWN })
             check(t.state != TaskState.COMPLETED || t.segments.all { it.state == SegmentState.CONFIRMED })

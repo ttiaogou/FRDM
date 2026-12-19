@@ -884,7 +884,7 @@ class ConversationData internal constructor(
             val s = state(at)
             val t = find(s, scope, taskId)
             val segment = t.segments.getOrNull(index) ?: fail(DataError.INVALID_EVIDENCE)
-            if (segment.state != SegmentState.PREPARED) fail(DataError.INVALID_STATE)
+            if (segment.state == SegmentState.CONFIRMED) return@synchronized
             val next = change(t, TaskState.SEND_UNKNOWN, at, segments = t.segments.map {
                 if (it.index == index) ReplySegment(index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId,
                     originalText = it.originalText, verifiedInputPrefix = it.verifiedInputPrefix) else it
@@ -909,15 +909,19 @@ class ConversationData internal constructor(
                         }
                 }
             ) fail(DataError.CONFLICT)
-            if (segment.state != SegmentState.PREPARED)
-                fail(DataError.INVALID_STATE)
+            if (segment.state == SegmentState.CONFIRMED)
+                fail(DataError.CONFLICT)
             val updated = t.segments.map {
                 if (it.index == index)
                     ReplySegment(
                         it.index, it.textHash, SegmentState.CONFIRMED, dispatchId, dispatchId
                     ) else it
             }
-            val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.PENDING
+            val status = when {
+                updated.all { it.state == SegmentState.CONFIRMED } -> TaskState.COMPLETED
+                updated.any { it.state == SegmentState.SEND_UNKNOWN } -> TaskState.SEND_UNKNOWN
+                else -> TaskState.PENDING
+            }
             val next = change(
                 t, status, at, segments = updated
             )
