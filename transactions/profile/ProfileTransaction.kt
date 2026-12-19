@@ -190,7 +190,7 @@ interface ProfileVisitTransaction {
         val contactId: String? = null
     )
     fun enterProfile(page: AccessibilityNodeInfo? = null, target: Rect? = null): Boolean
-    fun browsePersonalDynamics(threshold: Int?): VisitResult
+    fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
     /** True means the physical return gesture completed; the caller owns destination recognition. */
     fun returnFromProfile(): Boolean
 }
@@ -223,8 +223,6 @@ internal class ProfileTransaction(
 
     private fun interrupted() = Thread.currentThread().isInterrupted
 
-    private var entryMainTab: String? = null
-
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
@@ -240,7 +238,10 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun <T : Any> awaitControl(entering: Boolean = false, read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T>? {
+    private fun <T : Any> awaitControl(
+        departureConfirmed: (AccessibilityNodeInfo) -> Boolean = { selectedMainTab(it) != null || origin(it) },
+        read: (AccessibilityNodeInfo) -> T?
+    ): Pair<AccessibilityNodeInfo, T>? {
         while (!interrupted()) {
             val boundary = currentChange()
             val page = service.rootInActiveWindow.owned()
@@ -251,9 +252,7 @@ internal class ProfileTransaction(
                     val value = read(page)
                     if (value != null) return page to value
                 }
-                val departed = otherApplication || (usable && (
-                    selectedMainTab(page)?.let { !entering || it != entryMainTab } == true ||
-                        (!entering && origin(page))))
+                val departed = otherApplication || (usable && departureConfirmed(page))
                 roots.remove(page)
                 page.recycle()
                 if (departed) {
@@ -285,7 +284,6 @@ internal class ProfileTransaction(
                 report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                 return@withRoots false
             }
-            entryMainTab = selectedMainTab(source)
             RuntimeLog.normal("资料", "入口目标", "头像入口已识别")
             if (gestureTool.tap(service, source, entryTarget) != GestureStatus.COMPLETED) {
                 report("PROFILE_ENTRY_ACTION_UNCONFIRMED", "FAULT")
@@ -295,8 +293,8 @@ internal class ProfileTransaction(
             true
     }
 
-    fun captureIdentity(): ProfileResult = withRoots {
-            val (current, initial) = awaitControl(entering = true) { profileShell(it)?.use(::profileId) }
+    fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileResult = withRoots {
+            val (current, initial) = awaitControl(departureConfirmed) { profileShell(it)?.use(::profileId) }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
@@ -338,12 +336,9 @@ internal class ProfileTransaction(
                 identity
     }
 
-    override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult =
-        browsePersonalDynamics(threshold, entering = true)
-
-    fun browsePersonalDynamics(threshold: Int?, entering: Boolean): ProfileVisitTransaction.VisitResult = withRoots {
+    override fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl(entering = entering) { profileShell(it)?.use(::personalDynamicTab)?.count }
+                val (page, count) = awaitControl(departureConfirmed) { profileShell(it)?.use(::personalDynamicTab)?.count }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED")
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {

@@ -167,7 +167,7 @@ class DynamicBrowsingBusiness(
                         val child = createDetail(DynamicFeed::matches) { page ->
                             DynamicFeed.regionsFor(page, next.card)
                         }
-                        val result = child.execute() ?: run {
+                        val result = child.execute(::departureConfirmed) ?: run {
                             RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
                             finishTask("ROUND_DEFERRED")
                             return

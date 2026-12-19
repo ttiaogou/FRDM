@@ -299,8 +299,14 @@ internal class ConversationTransactionImpl(
             }
         )
         val entered = profile.enterProfile()
-        val identity = if (entered) profile.captureIdentity() else null
-        val dynamics = if (identity?.contactId != null) profile.browsePersonalDynamics(selected.dynamicCountThreshold, entering = false) else null
+        val identity = if (entered) profile.captureIdentity { page ->
+            selectedMainTab(page)?.let { !selected.captureListAvatar || it != "maintab_layout_chat" } == true ||
+                chatSurface(page)?.title?.let { selected.captureListAvatar || it != normalizedName(selected.peerName) } == true
+        } else null
+        val dynamics = if (identity?.contactId != null)
+            profile.browsePersonalDynamics(selected.dynamicCountThreshold) { page ->
+                selectedMainTab(page) != null || source(page) || chatSurface(page)?.title != null
+            } else null
         val returned = entered && dynamics?.returnedToParent != false && profile.returnFromProfile()
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
