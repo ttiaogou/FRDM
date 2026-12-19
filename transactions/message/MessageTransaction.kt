@@ -335,13 +335,13 @@ internal class MessageTransactionImpl(
                     }
                 }
                 val task = checkNotNull(existing)
+                confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
+                if (!active()) {
+                    RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
+                    return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
+                }
                 val segments: List<ReplySegment>
                 if (task.segments.isNotEmpty()) {
-                    confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
-                    if (!active()) {
-                        RuntimeLog.normal("消息", "草稿恢复", "INTERRUPTED; SAVED_DRAFT; CANCELLED")
-                        return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
-                    }
                     segments = task.segments.filter { it.state == SegmentState.PREPARED }
                     if (segments.isEmpty() || segments.any { it.originalText == null }) {
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "NO_RECOVERABLE_DRAFT", confirmedCount)
@@ -349,10 +349,6 @@ internal class MessageTransactionImpl(
                     taskSelected = true
                     RuntimeLog.normal("消息", "草稿恢复", "SAVED_DRAFT; READY_FOR_INPUT")
                 } else {
-                    if (!active()) {
-                        RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
-                        return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
-                    }
                     taskSelected = true
                     // Generation consumes only detached conversation context.
                     releaseRoot()
