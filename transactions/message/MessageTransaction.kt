@@ -297,7 +297,7 @@ internal class MessageTransactionImpl(
                             freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
                             else -> "NO_REPLY_TARGETS"
                         }
-                        RuntimeLog.normal("消息", "回复目标", reason)
+                        RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason)
                     }
                     val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
