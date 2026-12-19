@@ -151,10 +151,8 @@ private fun <T : Any> readProfileTab(page: AccessibilityNodeInfo, index: Int, re
     val strips = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tabs")
     try {
         for (strip in strips) {
-            if (!strip.isVisibleToUser || strip.className != "android.widget.HorizontalScrollView") continue
             val group = strip.getChild(0) ?: continue
             try {
-                if (group.childCount != 2) continue
                 val tab = group.getChild(index) ?: continue
                 try {
                     if (tab.className != "androidx.appcompat.app.ActionBar\$Tab" || !tab.isVisibleToUser) continue
@@ -167,17 +165,16 @@ private fun <T : Any> readProfileTab(page: AccessibilityNodeInfo, index: Int, re
 }
 
 @Suppress("DEPRECATION")
-private fun personalDynamicCount(page: AccessibilityNodeInfo): Int? =
-    readProfileTab(page, 1) { tab ->
-        val titles = tab.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
-        try {
-            titles.firstNotNullOfOrNull { title ->
-                if (!title.isVisibleToUser) null
-                else dynamicCount(title.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
-                    ?: title.contentDescription?.toString()?.trim().orEmpty())
-            }
-        } finally { titles.forEach { it.recycle() } }
-    }
+private fun personalDynamicCount(page: AccessibilityNodeInfo): Int? {
+    val titles = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+    try {
+        return titles.firstNotNullOfOrNull { title ->
+            if (!title.isVisibleToUser) null
+            else dynamicCount(title.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                ?: title.contentDescription?.toString()?.trim().orEmpty())
+        }
+    } finally { titles.forEach { it.recycle() } }
+}
 
 internal fun personalDynamicTab(page: AccessibilityNodeInfo): PersonalTab? = profileTab(page, 1)
 
