@@ -35,7 +35,6 @@ import com.freedom.reading.ImageDirection
 import com.freedom.reading.Richness
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
-import com.freedom.reading.TimedSwipe
 import com.freedom.transactions.screenshot.captureNative
 import java.util.UUID
 import java.util.concurrent.FutureTask
@@ -80,13 +79,14 @@ internal class DynamicReadingTransaction(
     private val awaitChange: (Long, Long?) -> Boolean
 ) : DynamicDetailTransaction {
 
-    private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
+    private data class Turn(val direction: ImageDirection? = null)
     private var entered: ReadingKind? = null
     private var phase: ReadingKind? = null
     private var started = 0L
     private var deadline = 0L
+    private var readingSince = 0L
+    private var readingInterval = 0L
     private var actions = emptyList<Turn>()
-    private var awaitingImagePosition = false
     private var index = 0
     private var commentWanted = false
     private var commentAttempted = false
@@ -109,51 +109,54 @@ internal class DynamicReadingTransaction(
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (interrupted() || activeBounds(root) == null) return null
+            if (interrupted()) return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun awaitPage(after: Long, departed: (AccessibilityNodeInfo) -> Boolean, retainAccepted: Boolean = false, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
+    private fun scopeLeft(returned: Boolean): DynamicDetailTransaction.Result {
+        report("DYNAMIC_SCOPE_LEFT", "NORMAL")
+        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
+    }
+
+    private fun awaitPage(after: Long, reason: String, departureConfirmed: (AccessibilityNodeInfo) -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): DynamicDetailTransaction.Result? {
         roots.forEach { it.recycle() }
         roots.clear()
         var boundary = after
         while (!interrupted()) {
             val observed = currentChange()
-            val page = service.rootInActiveWindow.owned()
-            var retained = false
+            val page = readRoot()
             try {
                 if (page != null) {
-                    val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
-                    val usable = !otherApplication && activeBounds(page) != null
-                    if (usable && accept(page)) {
-                        retained = retainAccepted
-                        return true
-                    }
-                    if (otherApplication || (usable && departed(page))) {
-                        failureReason = "PAGE_DEPARTED"
-                        report("PAGE_DEPARTED", "NORMAL")
-                        return false
+                    if (page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
+                    if (activeBounds(page) != null) {
+                        if (accept(page)) return null
+                        if (sourceMatches(page)) {
+                            if (entered != null) return scopeLeft(true)
+                        } else {
+                            val surface = DynamicReadingPage.read(page)
+                            if (surface != null && entered != null && !owns(surface)) return scopeLeft(false)
+                            if (surface == null && (selectedMainTab(page) != null || departureConfirmed(page))) return scopeLeft(false)
+                        }
                     }
                 }
             } finally {
-                if (!retained) {
-                    roots.forEach { it.recycle() }
-                    roots.clear()
-                }
+                roots.forEach { it.recycle() }
+                roots.clear()
             }
             if (observed != boundary) {
                 boundary = observed
                 continue
             }
-            if (!awaitChange(boundary, null)) break
+            RuntimeLog.normal("动态详情", "节点等待", reason)
+            if (!awaitChange(boundary, null)) {
+                if (interrupted()) throw InterruptedException()
+                return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "WAIT_ENDED")
+            }
             boundary = currentChange()
         }
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        failureReason = "WAIT_ENDED"
-        report("WAIT_ENDED", "NORMAL")
-        return false
+        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
     }
 
     private fun report(reason: String, nature: String) {
@@ -174,14 +177,14 @@ internal class DynamicReadingTransaction(
                 return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
             }
             while (true) {
-                val delay = try { advance(departureConfirmed) { result -> if (result != null) return result; return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED") } } finally {
+                val boundary = currentChange()
+                val delay = try { advance(boundary, departureConfirmed) { result -> if (result != null) return result; return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED") } } finally {
                     roots.forEach { it.recycle() }
                     roots.clear()
                 }
                 if (interrupted()) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                 if (delay == null) {
                     val reason = failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
-                    if (reason == "PAGE_DEPARTED" || reason == "WAIT_ENDED") return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, reason)
                     if (failureReason == null) report(reason, "FAULT")
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
@@ -198,107 +201,105 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private inline fun advance(noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
+    private inline fun advance(boundary: Long, noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        if (!awaitPage(currentChange(), { false }, retainAccepted = true) { true }) {
-            done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, failureReason))
-        }
-        val page = roots.single()
+        val page = readRoot() ?: return waitForNodes(boundary, "ROOT_UNAVAILABLE", done)
+        if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft(false))
+        if (activeBounds(page) == null) return waitForNodes(boundary, "ACTIVE_BOUNDS_UNAVAILABLE", done)
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
-        if (!atSource && !owns(observed) && departureConfirmed(page)) {
-            report("PAGE_DEPARTED", "NORMAL")
-            done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "PAGE_DEPARTED"))
-        }
         if (entered == null) {
-            if (!atSource) return null
-            val regions = locateRegions(page)
-            if (regions.isNullOrEmpty()) {
-                failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
-                    else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
-                report(checkNotNull(failureReason), "FAULT")
-                done(finish(departureConfirmed, existing = page))
+            if (!atSource) {
+                if (observed != null || selectedMainTab(page) != null || departureConfirmed(page)) done(scopeLeft(false))
+                return waitForNodes(boundary, "SOURCE_UNCONFIRMED", done)
             }
+            val regions = locateRegions(page)
+            if (regions == null) done(scopeLeft(true))
+            if (regions.isEmpty()) return waitForNodes(boundary, "ENTRY_REGION_UNAVAILABLE", done)
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
-            return enter(page, regions.random(random), departureConfirmed)
+            return enter(page, regions.random(random), departureConfirmed, done)
         }
         if (atSource) {
-            failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
-            report("DYNAMIC_DETAIL_UNEXPECTED_SOURCE", "FAULT")
-            done(finish(departureConfirmed, existing = page))
+            done(scopeLeft(true))
         }
-        val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
+        if (observed == null || !owns(observed)) {
+            if (observed != null || selectedMainTab(page) != null || departureConfirmed(page)) done(scopeLeft(false))
+            return waitForNodes(boundary, "DETAIL_SURFACE_UNCONFIRMED", done)
+        }
+        val surface = observed
         if (surface.kind == ReadingKind.VIDEO) {
-            done(finish(departureConfirmed, existing = page))
+            if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
+            done(finish(page, surface.close, departureConfirmed))
         }
-        if (!surface.readingEvidenceComplete && (phase == null || surface.kind == ReadingKind.IMAGE)) {
-            // Before preparation, missing content cannot create a reading plan.
-            // Once the existing interval is running, its expiry is independent
-            // of content completeness. The verified close still needs a live page.
-            if (phase == null) return pageUnconfirmed("DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
-            val remaining = deadline - clock()
-            if (remaining > 0) return remaining
-            report("DYNAMIC_READING_EVIDENCE_UNAVAILABLE", "FAULT")
-            done(finish(departureConfirmed, existing = page))
+        if (surface.kind == ReadingKind.IMAGE && (surface.images == null || surface.images <= 0)) {
+            if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
+            RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
+            done(finish(page, surface.close, departureConfirmed))
         }
-        if (phase == null && !plan(page, surface)) return null
-        var now = clock()
-        if (phase != surface.kind) {
+        if (phase == ReadingKind.IMAGE_COMMENTS && surface.kind == ReadingKind.IMAGE) {
+            if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
+            done(finish(page, surface.close, departureConfirmed))
+        }
+        if (phase == null || (phase == ReadingKind.IMAGE && surface.kind == ReadingKind.IMAGE_COMMENTS)) {
             retireAuxiliary()
-            if (now < deadline) return deadline - now
-            done(finish(departureConfirmed, existing = page))
+            if (!plan(page, surface)) return null
         }
-        if (surface.bottom) index = actions.size
-        // Expire superseded slots before any update so none can be replayed.
-        while (index + 1 < actions.size && now >= started + actions[index + 1].timing.startOffsetMs) index++
+        var now = clock()
         if (now < deadline) consumeAuxiliary(surface, now)
         now = clock()
-        if (now >= deadline) {
+        val remaining = minOf(readingInterval - (now - readingSince), deadline - now)
+        if (remaining > 0L) {
+            RuntimeLog.normal("动态详情", "阅读停留", "kind=$phase; completed=$index; planned=${actions.size}; elapsedMs=${now - started}; remainingMs=$remaining")
+            return remaining
+        }
+
+        var next = if (surface.bottom) null else actions.getOrNull(index)
+        var boundaryDirection: ImageDirection? = null
+        if (next?.direction != null) {
+            val pos = surface.position
+            val left = next.direction == ImageDirection.LEFT
+            // Only a known boundary stops the planned direction.
+            if (surface.images == 1 || (pos != null &&
+                    (pos.total == 1 || (left && pos.current == pos.total) || (!left && pos.current == 1)))) {
+                boundaryDirection = next.direction
+                next = null
+            }
+        }
+        if (next == null) {
             retireAuxiliary()
             val comment = surface.commentControl
             if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
+                if (boundaryDirection != null) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$boundaryDirection; completed=$index; planned=${actions.size}")
+                RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
                 commentAttempted = true
-                return enterComments(page, comment, departureConfirmed)
+                return enterComments(page, comment, departureConfirmed, done)
             }
-            done(finish(departureConfirmed, existing = page))
+            if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
+            if (boundaryDirection != null) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$boundaryDirection; completed=$index; planned=${actions.size}")
+            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
+            done(finish(page, surface.close, departureConfirmed))
         }
-        // If the index was absent at plan creation, use the existing image
-        // algorithm when it returns, without extending the approved interval.
-        if (awaitingImagePosition && surface.position != null) {
-            val offset = now - started
-            actions = ReadingPolicy.imagePlan(surface.position, 2_400L, random).turns
-                .map { Turn(it.timing.copy(startOffsetMs = it.timing.startOffsetMs + offset), it.direction) }
-                .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
-            awaitingImagePosition = false
-        }
-        val next = actions.getOrNull(index) ?: return deadline - now
-        val due = started + next.timing.startOffsetMs
-        if (now < due) return due - now
-        val viewport = surface.viewport
-        if (deadline - now < next.timing.durationMs) {
-            // All turns in this detail plan have the same duration.
-            index = actions.size
-            return deadline - now
-        }
-        if (viewport == null) {
-            if (phase != ReadingKind.ORDINARY) return null
-            index = actions.size
-            return deadline - now
-        }
+        val viewport = surface.viewport ?: return waitForNodes(boundary, "READING_VIEWPORT_UNAVAILABLE", done)
+        // The next content interval includes the actual gesture and its return delay.
+        readingSince = clock()
+        readingInterval = (deadline - readingSince).coerceAtLeast(0L) / (actions.size - index)
         if (next.direction != null) {
-            val pos = surface.position ?: return null
-            if (pos.total == 1) return deadline - now
-            // Keep the planned direction, but bind the adjacent target to the live
-            // image index. Crossing the terminal image can open another page.
-            val left = next.direction == ImageDirection.LEFT
-            if ((left && pos.current == pos.total) || (!left && pos.current == 1)) {
-                index = actions.size
-                return deadline - now
-            }
-            val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
+            val direction = if (next.direction == ImageDirection.LEFT)
+                HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
             return swipeImage(page, viewport, direction)
         }
         return swipeVertical(page, viewport)
+    }
+
+    private inline fun waitForNodes(boundary: Long, reason: String, done: (DynamicDetailTransaction.Result?) -> Nothing): Long {
+        roots.forEach { it.recycle() }
+        roots.clear()
+        RuntimeLog.normal("动态详情", "节点等待", reason)
+        if (!awaitChange(boundary, null)) {
+            if (interrupted()) throw InterruptedException()
+            done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "WAIT_ENDED"))
+        }
+        return 0L
     }
 
     private fun plan(page: AccessibilityNodeInfo, surface: ReadingSurface): Boolean {
@@ -312,21 +313,22 @@ internal class DynamicReadingTransaction(
         RuntimeLog.normal("动态详情", "阅读事实", "kind=${surface.kind}; body=${native.first}; comments=${native.second}; images=${surface.images}; commentCount=${surface.commentCount}; likes=${surface.likes}")
         index = 0
         val position = surface.position
-        awaitingImagePosition = surface.kind == ReadingKind.IMAGE && position == null
-        if (surface.kind == ReadingKind.IMAGE && position != null) {
+        if (surface.kind == ReadingKind.IMAGE) {
             commentWanted = richness.readComments
-            val plan = ReadingPolicy.imagePlan(position, 2_400L, random)
+            val plan = ReadingPolicy.imagePlan(surface.images, position, random) ?: return false
             deadline = start + plan.totalMs
-            actions = plan.turns.map { Turn(it.timing, it.direction) }
+            actions = List(plan.targetImages - 1) { Turn(plan.direction) }
         } else {
-            val plan = ReadingPolicy.verticalPlan(richness, 1_800L, random)
+            val plan = ReadingPolicy.verticalPlan(richness, random)
             deadline = start + plan.totalMs
-            actions = if (surface.kind == ReadingKind.IMAGE) emptyList() else plan.swipes.map { Turn(it) }
-            if (surface.kind == ReadingKind.IMAGE) commentWanted = richness.readComments
+            actions = List(plan.swipeCount) { Turn() }
         }
+        readingSince = start
+        readingInterval = (deadline - start) / (actions.size + 1)
+        RuntimeLog.normal("动态详情", "阅读计划", "kind=$phase; budgetMs=${deadline - start}; planned=${actions.size}; direction=${actions.firstOrNull()?.direction}; position=$position")
         val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
         val upper = ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
-        val knownImage = surface.kind == ReadingKind.IMAGE && position != null
+        val knownImage = surface.kind == ReadingKind.IMAGE
         val useful = if (knownImage) richness.readComments != upper.readComments
             else richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH
         if (useful) {
@@ -364,17 +366,17 @@ internal class DynamicReadingTransaction(
         RuntimeLog.normal("动态详情", "OCR采集结果", "body=${counts.first}; comments=${counts.second}")
         val richness = ReadingPolicy.assess(task.content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
         if (phase == ReadingKind.IMAGE) commentWanted = commentWanted || richness.readComments
-        if (richness.tier <= task.initial.tier ||
-            (phase == ReadingKind.IMAGE && (!awaitingImagePosition || surface.position != null))) return
+        if (richness.tier <= task.initial.tier || phase == ReadingKind.IMAGE) return
         val elapsed = (clock() - started).coerceAtLeast(now - started)
         val total = deadline - started
         if (elapsed >= total) return
         val plan = ReadingPolicy.extendVerticalPlan(
-            richness, total, elapsed, index, actions.size - index, 1_800L, random
+            richness, total, elapsed, index, actions.size - index, random
         )
         deadline = started + plan.totalMs
-        actions = if (phase == ReadingKind.IMAGE || surface.bottom) emptyList() else plan.swipes.map { Turn(it) }
-        index = 0
+        actions = actions.take(index) + if (surface.bottom) emptyList() else List(plan.swipeCount) { Turn() }
+        readingInterval = (deadline - readingSince).coerceAtLeast(0L) / (actions.size - index + 1)
+        RuntimeLog.normal("动态详情", "阅读计划补充", "budgetMs=${deadline - started}; completed=$index; planned=${actions.size}; elapsedMs=${now - started}")
     }
 
     /** The existing optional worker is owned by this actual detail task. It reads one
@@ -440,7 +442,7 @@ internal class DynamicReadingTransaction(
     }
 
     private fun swipeVertical(page: AccessibilityNodeInfo, viewport: Rect): Long? {
-        val coordinates = gestureTool.coordinates() ?: return null
+        val coordinates = gestureTool.coordinates() ?: return pageUnconfirmed("DYNAMIC_VERTICAL_COORDINATES_UNAVAILABLE")
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-vertical")
@@ -451,19 +453,20 @@ internal class DynamicReadingTransaction(
             return null
         }
         index++
+        RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
     }
 
-    private fun enter(page: AccessibilityNodeInfo, region: Rect, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): Long? {
+    private inline fun enter(page: AccessibilityNodeInfo, region: Rect, noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, region)
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_ENTRY_" + status.name)
-        if (!awaitPage(boundary, departureConfirmed) { fresh ->
+        awaitPage(boundary, "DETAIL_ENTRY_UNCONFIRMED", departureConfirmed) { fresh ->
                 val kind = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)?.kind
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                 else { entered = kind; true }
-            }) return null
+            }?.let { done(it) }
         return 0L
     }
 
@@ -477,47 +480,39 @@ internal class DynamicReadingTransaction(
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_HORIZONTAL_" + status.name)
         index++
+        RuntimeLog.normal("动态详情", "动作推进", "direction=$direction; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
     }
 
-    private fun enterComments(page: AccessibilityNodeInfo, target: Rect, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): Long? {
+    private inline fun enterComments(page: AccessibilityNodeInfo, target: Rect, noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, target)
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
-        if (!awaitPage(boundary, { sourceMatches(it) || departureConfirmed(it) || selectedMainTab(it) != null }) { fresh ->
+        awaitPage(boundary, "COMMENT_ENTRY_UNCONFIRMED", departureConfirmed) { fresh ->
                 DynamicReadingPage.read(fresh)?.kind == ReadingKind.IMAGE_COMMENTS
-            }) return null
-        phase = null
+            }?.let { done(it) }
         return 0L
     }
 
-    private fun finish(departureConfirmed: (AccessibilityNodeInfo) -> Boolean, confirmedParent: AccessibilityNodeInfo? = null,
-                       existing: AccessibilityNodeInfo? = null): DynamicDetailTransaction.Result? {
+    private fun finish(page: AccessibilityNodeInfo, target: Rect, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): DynamicDetailTransaction.Result? {
         retireAuxiliary()
         if (interrupted()) throw InterruptedException()
-        val current = confirmedParent ?: existing ?: readRoot() ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
-        if (activeBounds(current) == null) return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
-        if (!sourceMatches(current)) {
-            val target = DynamicReadingPage.read(current)?.takeIf(::owns)?.close ?: run {
-                return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
-            }
-            val boundary = currentChange()
-            val status = gestureTool.tap(service, current, target)
-            if (status != GestureStatus.COMPLETED) {
-                return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
-            }
-            if (!awaitPage(boundary, departureConfirmed, accept = sourceMatches))
-                return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, failureReason)
+        val boundary = currentChange()
+        val status = gestureTool.tap(service, page, target)
+        if (status != GestureStatus.COMPLETED) {
+            pageUnconfirmed("DYNAMIC_RETURN_" + status.name)
+            return null
         }
+        awaitPage(boundary, "SOURCE_RETURN_UNCONFIRMED", departureConfirmed, sourceMatches)?.let { return it }
         val reason = failureReason
-        val status = when {
+        val resultStatus = when {
             failureReason != null -> DynamicDetailTransaction.Result.Status.FAILED
             else -> DynamicDetailTransaction.Result.Status.COMPLETED
         }
         if (interrupted()) return null
         RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
-        return DynamicDetailTransaction.Result(status, true, reason)
+        return DynamicDetailTransaction.Result(resultStatus, true, reason)
     }
 
     private fun pageUnconfirmed(code: String): Long? {
