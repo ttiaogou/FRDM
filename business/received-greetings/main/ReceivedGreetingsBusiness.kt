@@ -385,12 +385,12 @@ class ReceivedGreetingsBusiness(
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             false)
         val child = createConversation(entry)
-        if (!current(page)) {
-            // No child has been invoked; preserve the original never-opened intent rule.
+        val (target, failure) = child.enter()
+        if (failure?.reason == "SOURCE_NOT_CONFIRMED") {
+            // The child did not enter; preserve the never-opened intent rule.
             if (existing == null) runCatching { visits.clearVisit(visit) }
             return false
         }
-        val (target, failure) = child.enter()
         val outcome: MessageOutcome
         val returned: Boolean
         if (failure != null) {
