@@ -63,12 +63,12 @@ internal object DynamicReadingPage {
     fun imagePosition(root: AccessibilityNodeInfo): ImagePosition? =
         try { DynamicNodes(root).use { position(it) } } catch (_: DynamicNodes.Unavailable) { null }
 
+    private fun imageRegion(nodes: DynamicNodes, w: Rect, id: String, kind: String): Rect? =
+        nodes.find(id).singleOrNull { it.kind(kind) }?.safe(w)
+
     private fun imageRegion(root: AccessibilityNodeInfo, w: Rect, id: String, kind: String): Rect? =
-        try {
-            DynamicNodes(root).use { nodes ->
-                nodes.find(id).singleOrNull { it.kind(kind) }?.safe(w)
-            }
-        } catch (_: DynamicNodes.Unavailable) { null }
+        try { DynamicNodes(root).use { imageRegion(it, w, id, kind) } }
+        catch (_: DynamicNodes.Unavailable) { null }
 
     fun imageClose(root: AccessibilityNodeInfo, w: Rect) =
         imageRegion(root, w, "include_feed_img_close", "ImageView")
@@ -81,14 +81,18 @@ internal object DynamicReadingPage {
             DynamicNodes(root).use { nodes ->
                 val pager = nodes.find("viewpager").singleOrNull { it.kind("ViewPager") } ?: return null
                 if (nodes.find("comment_layout").any { it.kind("FrameLayout") && it.visibleRegion() && it.bounds.intersection(w) != null }) return null
-                val exclusions = listOf("include_feed_top" to "FrameLayout", "image_info_view" to null,
-                    "include_feed_function_layout" to "LinearLayout").mapNotNull { (id, kind) ->
-                    nodes.find(id).singleOrNull { kind == null || it.kind(kind) }
-                        ?.takeIf { it.visibleRegion() }?.bounds
-                }
-                safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w), exclusions)
+                imageViewport(nodes, pager, w)
             }
         } catch (_: DynamicNodes.Unavailable) { null }
+
+    private fun imageViewport(nodes: DynamicNodes, pager: AccessibilityNodeInfo, w: Rect): Rect? {
+        val exclusions = listOf("include_feed_top" to "FrameLayout", "image_info_view" to null,
+            "include_feed_function_layout" to "LinearLayout").mapNotNull { (id, kind) ->
+            nodes.find(id).singleOrNull { kind == null || it.kind(kind) }
+                ?.takeIf { it.visibleRegion() }?.bounds
+        }
+        return safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w), exclusions)
+    }
 
     @Suppress("DEPRECATION")
     fun read(root: AccessibilityNodeInfo): ReadingSurface? {
@@ -150,7 +154,7 @@ internal object DynamicReadingPage {
             if (pager != null && nodes.find("imagebrowser_iv_switcher", pager).any {
                     it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") }
                 }) {
-                val close = named("include_feed_img_close", "ImageView")?.safe(w)
+                val close = imageRegion(nodes, w, "include_feed_img_close", "ImageView")
                 // Only these image labels supply index/count facts. Other text
                 // does not decide the image identity, close control or viewport.
                 val countNode = named("include_feed_tv_comment")
@@ -162,7 +166,6 @@ internal object DynamicReadingPage {
                     if (it == "评论") 0 else it.toIntOrNull()?.takeIf { n -> n >= 0 }
                 }
                 val like = likeNode?.label()?.toIntOrNull()?.takeIf { it >= 0 }
-                val info = named("image_info_view")
                 // The comment container also exists while collapsed. Its displayed
                 // panel state, unlike image identity, is a geometric UI-state fact.
                 val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visibleRegion() && it.bounds.intersection(w) != null }
@@ -198,14 +201,9 @@ internal object DynamicReadingPage {
                         comments = commentSamples, images = total, commentCount = headerCount ?: count,
                         likes = like, progress = projection(listNodes, readingRegion))
                 }
-                val viewport = run {
-                    val top = named("include_feed_top", "FrameLayout")
-                    val functions = named("include_feed_function_layout", "LinearLayout")
-                    val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
-                    safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w), exclusions)
-                }
+                val viewport = imageViewport(nodes, pager, w)
                 val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty()
-                val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
+                val comment = imageRegion(nodes, w, "include_feed_comment_container", "LinearLayout")
                 return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment,
                     body = body, images = total, commentCount = count, likes = like)
             }

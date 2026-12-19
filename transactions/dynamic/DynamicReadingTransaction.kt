@@ -212,7 +212,9 @@ internal class DynamicReadingTransaction(
         val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
         previousImagePosition?.let { previous ->
             val current = surface.position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
-            if (current.total != previous.total || current.current == previous.current)
+            if (current.total != previous.total)
+                return pageUnconfirmed("DYNAMIC_IMAGE_TOTAL_CHANGED")
+            if (current.current == previous.current)
                 return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNCHANGED")
             previousImagePosition = null
             index++
@@ -261,7 +263,7 @@ internal class DynamicReadingTransaction(
             return deadline - now
         }
         if (next.direction != null) {
-            val pos = surface.position ?: return null
+            val pos = surface.position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
             if (pos.total == 1) return deadline - now
             // Keep the planned direction, but bind the adjacent target to the live
             // image index. Crossing the terminal image can open another page.
