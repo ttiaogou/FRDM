@@ -47,12 +47,6 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         return out
     }
 
-    // Tab selection/labels refer to one small, explicitly located layout.
-    val tabStructure: Pair<Entry, List<Entry>>? by lazy {
-        val tabs = tree.find("tabs")?.singleOrNull { it.kind == "HorizontalScrollView" && it.visible() }
-        if (tabs == null) null else tree.descendants(tabs)?.filter { it.visible() }?.let { tabs to it }
-    }
-
     override fun close() {
         owned.forEach { it.recycle() }
         tree.close()
@@ -170,33 +164,21 @@ private fun personalDynamicCount(page: AccessibilityNodeInfo): Int? {
     } finally { titles.forEach { it.recycle() } }
 }
 
-private fun profileTabTitles(surface: ProfileSurface): Triple<Entry, List<Entry>, List<Entry>>? {
-    val (tabs, entries) = surface.tabStructure ?: return null
-    val titles = entries.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
-    return Triple(tabs, titles, entries.filter { it.below(tabs) && it.kind.endsWith("Tab") })
-}
+@Suppress("DEPRECATION")
+internal fun personalDynamicTab(page: AccessibilityNodeInfo): PersonalTab? = profileTab(page) { dynamicCount(it) != null }
 
-internal fun profileTabSelection(surface: ProfileSurface): Boolean? {
-    val (_, titles, tabs) = profileTabTitles(surface) ?: return null
-    val selected = titles.firstOrNull { title ->
-        title.node.isSelected || tabs.any { title.below(it) && it.node.isSelected }
-    } ?: return null
-        return when {
-        selected.label().startsWith("动态") -> true
-        selected.label() in setOf("关于他", "关于她", "关于TA") -> false
-        else -> null
-    }
-}
+internal fun profileAboutTab(page: AccessibilityNodeInfo): PersonalTab? =
+    profileTab(page) { it in setOf("关于他", "关于她", "关于TA") }
 
 @Suppress("DEPRECATION")
-internal fun personalDynamicTab(page: AccessibilityNodeInfo): PersonalTab? {
+private fun profileTab(page: AccessibilityNodeInfo, matches: (String) -> Boolean): PersonalTab? {
     val titles = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
     try {
         for (title in titles) {
             if (!title.isVisibleToUser) continue
             val label = title.text?.toString()?.trim()
                 ?: title.contentDescription?.toString()?.trim().orEmpty()
-            if (dynamicCount(label) == null) continue
+            if (!matches(label)) continue
             val parent = title.parent
             try {
                 val selected = title.isSelected || (parent?.className?.toString()?.endsWith("Tab") == true && parent.isSelected)
@@ -205,12 +187,6 @@ internal fun personalDynamicTab(page: AccessibilityNodeInfo): PersonalTab? {
         }
         return null
     } finally { titles.forEach { it.recycle() } }
-}
-
-internal fun profileAboutTab(surface: ProfileSurface): Rect? {
-    val (tabs, titles, candidates) = profileTabTitles(surface) ?: return null
-    val title = titles.firstOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
-    return candidates.firstOrNull { title.below(it) && surface.tree.usable(it) }?.node?.bounds
 }
 
 /** Direct profile visit. The parent supplies target locators and its actual stop condition. */
@@ -368,7 +344,7 @@ internal class ProfileTransaction(
                     roots.remove(page)
                     page.recycle()
                     val receipt = PersonalDynamicTransaction(
-                        service, gestureTool, count, windowId, { true }, createDetail,
+                        service, gestureTool, count, windowId, createDetail,
                         currentChange = currentChange, awaitChange = awaitChange
                     ).execute()
                     when (receipt?.status) {
@@ -389,10 +365,10 @@ internal class ProfileTransaction(
     }
 
     override fun returnFromProfile(): Boolean = withRoots {
-        val (page, backTarget) = awaitControl { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
+        val (page, backTarget) = awaitControl { root -> PageTree.read(root)?.use(::profileBackControl) }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget) { fresh ->
-                profileShell(fresh)?.use { profileBackControl(it.tree) }
+                PageTree.read(fresh)?.use(::profileBackControl)
             } != GestureStatus.COMPLETED) {
             report("PROFILE_RETURN_ACTION_UNCONFIRMED", "FAULT")
             return@withRoots false

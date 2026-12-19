@@ -20,11 +20,8 @@ import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
 import com.freedom.gesture.api.*
 import com.freedom.transactions.profile.ProfileVisitTransaction
-import com.freedom.transactions.profile.ProfileSurface
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
-import com.freedom.transactions.profile.profileShell
-import com.freedom.transactions.profile.profileTabSelection
 import kotlin.math.ln
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -110,7 +107,6 @@ internal class PersonalDynamicTransaction(
     private val gestureTool: GestureApi,
     private val count: Int,
     private val windowId: Int,
-    private val origin: (ProfileSurface) -> Boolean,
     private val createDetail: ((AccessibilityNodeInfo, Rect) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
@@ -157,9 +153,6 @@ internal class PersonalDynamicTransaction(
         if (nature == "FAULT") RuntimeLog.fault("个人动态", "事务结果", reason, service)
         else RuntimeLog.normal("个人动态", "事务结果", reason)
     }
-
-    private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? =
-        if (page.windowId == windowId) profileShell(page) else null
 
     private fun sourceMatches(page: AccessibilityNodeInfo, bounds: Rect): Boolean =
         page.windowId == windowId && PersonalFeed.matches(page, bounds)
@@ -222,7 +215,7 @@ internal class PersonalDynamicTransaction(
         val observed = currentChange()
         val preferSwipe = random.nextInt(100) < 70
         val (page, tab) = awaitControl { root ->
-            if (root.windowId == windowId) personalDynamicTab(root)?.takeIf { it.selected || (!entering && scopedSurface(root)?.use { profileTabSelection(it) == false && origin(it) } == true) }
+            if (root.windowId == windowId) personalDynamicTab(root)?.takeIf { it.selected || (!entering && profileAboutTab(root)?.selected == true) }
             else null
         }
         if (!tab.selected) {
@@ -291,25 +284,15 @@ internal class PersonalDynamicTransaction(
     private fun finish(): ProfileVisitTransaction.VisitResult? {
         if (interrupted()) throw InterruptedException()
         val (current, destination) = awaitControl { root ->
-            scopedSurface(root)?.use {
-                when (profileTabSelection(it)) {
-                    false -> if (origin(it)) true to null else null
-                    true -> profileAboutTab(it)?.let { bounds -> false to bounds }
-                    null -> null
-                }
-            }
+            if (root.windowId == windowId) profileAboutTab(root)?.takeIf { it.selected || it.bounds != null }
+            else null
         }
-        if (destination.first) {
-            val reason = failureReason
-            return ProfileVisitTransaction.VisitResult(
-                if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED,
-                true, reason)
+        if (destination.selected) {
+            return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
         }
-        val target = checkNotNull(destination.second)
-        val status = gestureTool.tap(service, current, target) { fresh ->
-            scopedSurface(fresh)?.use {
-                if (profileTabSelection(it) == true) profileAboutTab(it) else null
-            }
+        val status = gestureTool.tap(service, current, checkNotNull(destination.bounds)) { fresh ->
+            if (fresh.windowId == windowId) profileAboutTab(fresh)?.takeUnless { it.selected }?.bounds
+            else null
         }
         if (status != GestureStatus.COMPLETED) {
             report("PERSONAL_DYNAMIC_RETURN_" + status.name, "FAULT")
