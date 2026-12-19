@@ -173,7 +173,6 @@ class PrivateMessagesBusiness(
         returnToList: (MessageOutcome) -> Pair<MessageOutcome, Boolean>
     ): Pair<MessageOutcome, Boolean>? {
         fun failure(result: PrivateFollowUpResult, image: Boolean): Pair<MessageOutcome, Boolean> {
-            report(result.reason, FactNature.FAULT)
             val outcome = when (result.status) {
                 PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
                 PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
@@ -191,8 +190,10 @@ class PrivateMessagesBusiness(
                 val image = progress.image == PrivateReplyFollowUps.Status.PENDING
                 if (image) {
                     if (settings.image == 0 && progress.imageAttempt == null) return null
-                    if (progress.imageAttempt == null && settings.resources.size != 1)
-                        return failure(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "IMAGE_RESOURCE_COUNT_UNAVAILABLE"), true)
+                    if (progress.imageAttempt == null && settings.resources.size != 1) {
+                        report("IMAGE_RESOURCE_COUNT_UNAVAILABLE", FactNature.FAULT)
+                        return MessageOutcome.FAILED to false
+                    }
                 } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
                     settings.interception == 0) return null
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
@@ -241,9 +242,7 @@ class PrivateMessagesBusiness(
         }
         target ?: return MessageOutcome.FAILED to false
         fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
-            val returned = child.returnToList() == true
-            if (!returned) report("CONVERSATION_RETURN_UNCONFIRMED", FactNature.FAULT)
-            return outcome to returned
+            return outcome to (child.returnToList() == true)
         }
         val settings = configuration.read()
         executeFollowUps(target, settings, ::returnToList)?.let { return it }
