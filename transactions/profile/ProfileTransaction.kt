@@ -352,7 +352,8 @@ internal class ProfileTransaction(
                     page.recycle()
                     val receipt = PersonalDynamicTransaction(
                         service, gestureTool, count, windowId, { true }, createDetail,
-                        currentChange = currentChange, awaitChange = awaitChange
+                        currentChange = currentChange, awaitChange = awaitChange,
+                        departureConfirmed = departureConfirmed
                     ).execute()
                     when (receipt?.status) {
                         ProfileVisitTransaction.Status.COMPLETED, ProfileVisitTransaction.Status.CANCELLED ->

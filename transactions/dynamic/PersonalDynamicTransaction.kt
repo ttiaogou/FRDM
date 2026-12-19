@@ -122,7 +122,8 @@ internal class PersonalDynamicTransaction(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val awaitChange: (Long, Long?) -> Boolean,
+    private val departureConfirmed: (AccessibilityNodeInfo) -> Boolean
 ) {
     private val time = ListActiveTime()
     private var readingDurationMs: Long? = null
@@ -144,7 +145,8 @@ internal class PersonalDynamicTransaction(
                     val value = read(page)
                     if (value != null) return page to value
                 }
-                val departed = otherApplication || (usable && selectedMainTab(page) != null)
+                val departed = otherApplication || (usable && scopedSurface(page)?.use { true } != true &&
+                    (selectedMainTab(page) != null || departureConfirmed(page)))
                 roots.remove(page)
                 page.recycle()
                 if (departed) {
@@ -294,14 +296,15 @@ internal class PersonalDynamicTransaction(
                 roots.remove(page)
                 page.recycle()
                 val returned = detail.execute { fresh ->
-                    selectedMainTab(fresh) != null || parentSurface(fresh)?.use { true } == true
+                    selectedMainTab(fresh) != null || parentSurface(fresh)?.use { true } == true || departureConfirmed(fresh)
                 } ?: return false
                 if (!returned.returnedToParent) {
                     if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED && returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) RuntimeLog.fault("个人动态", "详情结果", "childReturnResult=false; reason=${returned.reason}", service)
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else if (returned.status == DynamicDetailTransaction.Result.Status.COMPLETED)
-                            ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.UNKNOWN,
+                            ProfileVisitTransaction.Status.COMPLETED else if (returned.status == DynamicDetailTransaction.Result.Status.FAILED)
+                            ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.UNKNOWN,
                         false, returned.reason))
                 }
                 return true

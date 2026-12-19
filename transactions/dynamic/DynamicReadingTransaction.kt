@@ -137,7 +137,7 @@ internal class DynamicReadingTransaction(
                         } else {
                             val surface = DynamicReadingPage.read(page)
                             if (surface != null && entered != null && !owns(surface)) return scopeLeft(false)
-                            if (surface == null && (selectedMainTab(page) != null || departureConfirmed(page))) return scopeLeft(false)
+                            if (!owns(surface) && (selectedMainTab(page) != null || departureConfirmed(page))) return scopeLeft(false)
                         }
                     }
                 }
