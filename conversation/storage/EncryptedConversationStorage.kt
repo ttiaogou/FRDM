@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(16);
+            d.writeInt(17);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -176,28 +176,9 @@ internal object ConversationCodec {
                     d.writeUTF(s.state.name)
                     d.nullable(s.dispatchId);
                     d.nullable(s.receiptId)
-                    d.nullable(s.confirmedMessageId);
-                    d.nullable(s.confirmedRevision)
-                    d.writeBoolean(s.baseline != null)
-                    s.baseline?.let { baseline ->
-                        d.writeInt(baseline.rows.size)
-                        baseline.rows.forEach { row ->
-                            d.writeUTF(row.messageId);
-                            d.writeUTF(row.revision)
-                        }
-                    }
                     d.nullable(s.originalText)
                     d.writeInt(s.verifiedInputPrefix)
                 }
-                d.writeBoolean(t.continuationBaseline != null)
-                t.continuationBaseline?.let { baseline ->
-                    d.writeInt(baseline.rows.size)
-                    baseline.rows.forEach { row ->
-                        d.writeUTF(row.messageId);
-                        d.writeUTF(row.revision)
-                    }
-                }
-                d.nullable(t.continuationProjection)
                 d.nullable(t.generation?.name)
                 d.writeInt(t.rejectedTargetIds.size)
                 t.rejectedTargetIds.forEach(d::writeUTF)
@@ -243,7 +224,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version in 1..16)
+        check(version in 1..17)
         if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
         // Two independent historical candidates reused these numbers. Accept
         // only one complete authenticated, validated layout; never guess.
@@ -256,7 +237,7 @@ internal object ConversationCodec {
     private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
         DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..16)
+            check(version in 1..17)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -312,29 +293,28 @@ internal object ConversationCodec {
                     val status = SegmentState.valueOf(d.readUTF())
                     val dispatch = d.nullable();
                     val receipt = d.nullable();
-                    val message = d.nullable();
-                    val revision = d.nullable()
-                    val baseline = if (version >= 2 && d.readBoolean()) SendBaseline(
-                        List(d.count(MAX_MESSAGES)) {
-                            BaselineRow(d.readUTF(), d.readUTF())
+                    if (version <= 16) {
+                        d.nullable()
+                        d.nullable()
+                        if (version >= 2 && d.readBoolean()) repeat(d.count(MAX_MESSAGES)) {
+                            d.readUTF(); d.readUTF()
                         }
-                    ) else null
+                    }
                     val original = if (version >= 4) d.nullable() else null
                     // Consume the retired seed only in historical layouts.
                     if (version in 4..15 && d.readBoolean()) d.readLong()
                     val prefix = if (version >= 4) d.readInt() else 0
-                    ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline, original, prefix)
+                    ReplySegment(index, hash, status, dispatch, receipt, original, prefix)
                 }
-                val continuation = if (version >= 4 && d.readBoolean()) SendBaseline(
-                    List(d.count(MAX_MESSAGES)) {
-                        BaselineRow(d.readUTF(), d.readUTF())
+                if (version in 4..16) {
+                    if (d.readBoolean()) repeat(d.count(MAX_MESSAGES)) {
+                        d.readUTF(); d.readUTF()
                     }
-                ) else null
-                val projection = if (version >= 4) d.nullable() else null
+                    d.nullable()
+                }
                 val generation = if (messageLayout && version >= 11) d.nullable()?.let { ReplyTask.Generation.valueOf(it) } else null
                 val rejected = if (messageLayout && version >= 11) List(d.count(30)) { d.readUTF() } else emptyList()
-                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection,
-                    generation, rejected)
+                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, generation, rejected)
             }
             val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
                 val owner = d.readUTF()
@@ -489,12 +469,9 @@ internal object ConversationCodec {
                     check(t.safetyTerminal && t.segments.isEmpty() && targetIds.isNotEmpty() &&
                         t.rejectedTargetIds.toSet() == targetIds.toSet())
             }
-            check((t.continuationBaseline == null) == (t.continuationProjection == null))
-            t.continuationProjection?.let(::requireHash)
             t.claimId?.let(::requireId)
             if (t.state == TaskState.INTERCEPTED) {
                 check((t.attempt == 0) == (t.claimId == null))
-                check(t.continuationBaseline == null && t.continuationProjection == null)
                 check(t.segments.none { it.state == SegmentState.SEND_UNKNOWN || it.originalText != null })
                 check(t.segments.isEmpty() || t.segments.any { it.state == SegmentState.PREPARED })
             } else {
@@ -518,14 +495,10 @@ internal object ConversationCodec {
                 }
                 check(!unconfirmed || seg.state == SegmentState.PREPARED)
                 when (seg.state) {
-                    SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null && seg.baseline == null)
+                    SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null)
                     SegmentState.SEND_UNKNOWN -> check(seg.dispatchId != null && seg.receiptId == null)
                     SegmentState.CONFIRMED -> check(seg.dispatchId != null && seg.receiptId != null)
                 }
-                check(seg.confirmedMessageId == null || seg.state == SegmentState.CONFIRMED)
-                check(seg.confirmedRevision == null || seg.state == SegmentState.CONFIRMED)
-                seg.confirmedMessageId?.let(::requireId)
-                seg.confirmedRevision?.let(::requireHash)
                 if (seg.state != SegmentState.CONFIRMED) unconfirmed = true
             }
             check((t.state == TaskState.SEND_UNKNOWN) == t.segments.any { it.state == SegmentState.SEND_UNKNOWN })

@@ -487,7 +487,7 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
                     dispatched = true
-                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, null)
+                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action)
                     val boundary = currentChange()
                     val gesture = gestureTool.tap(service, ready, button, requestId = action,
                         durationMs = Random.nextLong(80, 121), description = "message-send")
@@ -499,7 +499,7 @@ internal class MessageTransactionImpl(
                     }
                     verifyActualSend(previous, boundary, confirmedCount)?.let { return@execution it }
                     RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
-                    data.confirm(ticket, SendReceipt(ticket.dispatchId, null, null), null, null)
+                    data.confirm(ticket)
                     confirmedCount++
                     dispatched = false
                     RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")

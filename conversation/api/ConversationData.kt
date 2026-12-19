@@ -77,8 +77,6 @@ interface ConversationReplies {
         taskId: String,
         claimId: String,
         segments: List<String>,
-        baseline: SendBaseline? = null,
-        projection: String? = null,
         generation: ReplyTask.Generation? = null
     ): ReplyTask
 
@@ -104,15 +102,11 @@ interface ConversationReplies {
         claimId: String,
         index: Int,
         text: String,
-        dispatchId: String,
-        baseline: SendBaseline? = null
+        dispatchId: String
     ): DispatchTicket
 
     fun confirm(
-        ticket: DispatchTicket,
-        receipt: SendReceipt,
-        continuation: SendBaseline? = null,
-        projection: String? = null
+        ticket: DispatchTicket
     ): ReplyTask
 
     fun unresolvedDispatch(
@@ -856,7 +850,7 @@ class ConversationData internal constructor(
                         if (segment.state == SegmentState.PREPARED)
                             ReplySegment(segment.index, segment.textHash, SegmentState.PREPARED)
                         else segment
-                    }, baseline = null, projection = null)
+                    })
             } else task
         }
         return s.copy(
@@ -935,8 +929,6 @@ class ConversationData internal constructor(
         taskId: String,
         claimId: String,
         segments: List<String>,
-        baseline: SendBaseline?,
-        projection: String?,
         generation: ReplyTask.Generation?
     ): ReplyTask =
         synchronized(lock) {
@@ -951,8 +943,6 @@ class ConversationData internal constructor(
                 segments.size > MAX_SEGMENTS ||
                 segments.any { it.isBlank() || it.length > 2000 }
             ) fail(DataError.INVALID_EVIDENCE)
-            require((baseline == null) == (projection == null))
-            projection?.let(::requireHash)
             val hashes = segments.map(::hashText)
             if (t.segments.isNotEmpty()) {
                 if (t.segments.map { it.textHash } != hashes || t.generation != generation) fail(DataError.CONFLICT)
@@ -965,7 +955,7 @@ class ConversationData internal constructor(
                         i, h, SegmentState.PREPARED, originalText = segments[i]
                     )
                 },
-                baseline = baseline, projection = projection, generation = generation
+                generation = generation
             )
             replace(s, t, next)
             next
@@ -1041,8 +1031,7 @@ class ConversationData internal constructor(
         claimId: String,
         index: Int,
         text: String,
-        dispatchId: String,
-        baseline: SendBaseline?
+        dispatchId: String
     ): DispatchTicket =
         synchronized(lock) {
             requireId(dispatchId)
@@ -1058,41 +1047,33 @@ class ConversationData internal constructor(
                 t, TaskState.SEND_UNKNOWN, at,
                 segments = t.segments.map {
                     if (it.index == index) ReplySegment(
-                        index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId, baseline = baseline,
+                        index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId,
                         originalText = it.originalText,
                         verifiedInputPrefix = it.originalText?.length ?: 0
                     ) else it
                 }
             )
             replace(s, t, next);
-            DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId, baseline)
+            DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId)
         }
 
     /** Only a fresh, independently confirmed receipt supplied by the transaction can resolve
      * an unknown send; gesture completion alone is not a receipt. Exact repeat is idempotent. */
     override fun confirm(
-        ticket: DispatchTicket,
-        receipt: SendReceipt,
-        continuation: SendBaseline?,
-        projection: String?
+        ticket: DispatchTicket
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
             val s = state(at);
             val t = find(s, ticket.scope, ticket.taskId)
             val segment = ticketSegment(t, ticket)
-            require((continuation == null) == (projection == null))
-            projection?.let(::requireHash)
             if (segment.state == SegmentState.CONFIRMED &&
-                segment.receiptId == receipt.receiptId &&
-                segment.confirmedMessageId == receipt.observedMessageId &&
-                segment.confirmedRevision == receipt.observedRevision
+                segment.receiptId == ticket.dispatchId
             ) return@synchronized t
             if (s.tasks.any {
                     it.request.scope == ticket.scope &&
                         it.segments.any { x ->
-                            x.receiptId == receipt.receiptId ||
-                                receipt.observedMessageId != null && x.confirmedMessageId == receipt.observedMessageId
+                            x.receiptId == ticket.dispatchId
                         }
                 }
             ) fail(DataError.CONFLICT)
@@ -1101,15 +1082,12 @@ class ConversationData internal constructor(
             val updated = t.segments.map {
                 if (it.index == ticket.index)
                     ReplySegment(
-                        it.index, it.textHash, SegmentState.CONFIRMED, it.dispatchId, receipt.receiptId,
-                        receipt.observedMessageId, receipt.observedRevision, it.baseline
+                        it.index, it.textHash, SegmentState.CONFIRMED, it.dispatchId, ticket.dispatchId
                     ) else it
             }
             val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.EXECUTING
             val next = change(
-                t, status, at, segments = updated,
-                baseline = if (status == TaskState.COMPLETED) null else continuation,
-                projection = if (status == TaskState.COMPLETED) null else projection
+                t, status, at, segments = updated
             )
             // The existing durable visit binds the send to its actual main business.
             // A greeting or fixed reply must not contribute to the private-chat threshold.
@@ -1122,7 +1100,7 @@ class ConversationData internal constructor(
                 }
             val previous = s.privateReplies.singleOrNull { it.scope == ticket.scope }
             // Exactly one authoritative SEND_UNKNOWN -> COMPLETED transition per task.
-            // Both production receipt callers bind receiptId to the dispatch ticket; an
+            // The receipt ID is bound to the dispatch ticket; an
             // old ticket cannot confirm a different claim, nor an expired missing task.
             // Do not keep a second permanent receipt index alongside the task owner.
             val ledgers = if (privateVisit) {
@@ -1146,7 +1124,7 @@ class ConversationData internal constructor(
         synchronized(lock) {
             val t = find(state(now()), scope, taskId)
             val seg = t.segments.singleOrNull { it.state == SegmentState.SEND_UNKNOWN } ?: return@synchronized null
-            DispatchTicket(scope, taskId, checkNotNull(t.claimId), seg.index, seg.textHash, checkNotNull(seg.dispatchId), seg.baseline)
+            DispatchTicket(scope, taskId, checkNotNull(t.claimId), seg.index, seg.textHash, checkNotNull(seg.dispatchId))
         }
 
     /** Only explicit platform evidence proving no dispatch is allowed here. An exception,
@@ -1234,8 +1212,7 @@ class ConversationData internal constructor(
         val seg = t.segments.getOrNull(ticket.index) ?: fail(DataError.INVALID_EVIDENCE)
         if (t.claimId != ticket.claimId ||
             seg.dispatchId != ticket.dispatchId ||
-            seg.textHash != ticket.textHash ||
-            seg.baseline?.rows != ticket.baseline?.rows
+            seg.textHash != ticket.textHash
         )
             fail(DataError.INVALID_EVIDENCE)
         return seg
@@ -1249,15 +1226,13 @@ class ConversationData internal constructor(
         attempt: Int = t.attempt,
         cooldown: Long = t.cooldownUntilMillis,
         segments: List<ReplySegment> = t.segments,
-        baseline: SendBaseline? = t.continuationBaseline,
-        projection: String? = t.continuationProjection,
         generation: ReplyTask.Generation? = t.generation,
         rejectedTargetIds: List<String> = t.rejectedTargetIds
     ): ReplyTask {
         require(cooldown >= 0)
         return ReplyTask(
             t.request, status, claim, attempt, t.createdAtMillis, maxOf(at, t.updatedAtMillis), cooldown,
-            segments, baseline, projection, generation, rejectedTargetIds
+            segments, generation, rejectedTargetIds
         )
     }
 

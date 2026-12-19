@@ -258,25 +258,12 @@ data class BaselineRow(
     }
 }
 
-class SendBaseline(
-    rows: List<BaselineRow>
-) {
-    val rows = immutable(rows)
-
-    init {
-        require(rows.size <= MAX_MESSAGES && rows.map { it.messageId }.distinct().size == rows.size)
-    }
-}
-
 class ReplySegment internal constructor(
     val index: Int,
     val textHash: String,
     val state: SegmentState,
     val dispatchId: String? = null,
     val receiptId: String? = null,
-    val confirmedMessageId: String? = null,
-    val confirmedRevision: String? = null,
-    val baseline: SendBaseline? = null,
     /** Only unconfirmed segments retain original text in the encrypted snapshot. */
     val originalText: String? = null,
     val verifiedInputPrefix: Int = 0
@@ -291,8 +278,6 @@ class ReplyTask internal constructor(
     val updatedAtMillis: Long,
     val cooldownUntilMillis: Long,
     segments: List<ReplySegment>,
-    val continuationBaseline: SendBaseline? = null,
-    val continuationProjection: String? = null,
     val generation: Generation? = null,
     rejectedTargetIds: List<String> = emptyList()
 ) {
@@ -322,19 +307,6 @@ class DispatchTicket internal constructor(
     val claimId: String,
     val index: Int,
     val textHash: String,
-    val dispatchId: String,
-    val baseline: SendBaseline? = null
+    val dispatchId: String
 )
 
-/** Actual send evidence; historical occurrence identity is optional. */
-class SendReceipt(
-    val receiptId: String,
-    val observedMessageId: String?,
-    val observedRevision: String?
-) {
-    init {
-        requireId(receiptId);
-        observedMessageId?.let(::requireId);
-        observedRevision?.let(::requireHash)
-    }
-}
