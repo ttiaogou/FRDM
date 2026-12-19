@@ -192,14 +192,6 @@ internal class MessageTransactionImpl(
     private fun pageCurrent(page: AccessibilityNodeInfo) =
         active() && activeBounds(page) != null
 
-    @Suppress("DEPRECATION")
-    private fun targetCurrent(windowId: Int): Boolean {
-        if (!active()) return false
-        val root = service.rootInActiveWindow ?: return false
-        return try { root.windowId == windowId && pageCurrent(root) && target.matches(root) }
-        finally { root.recycle() }
-    }
-
     /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
     @Suppress("DEPRECATION")
     private fun observeMessages(
@@ -513,12 +505,6 @@ internal class MessageTransactionImpl(
                     )
                     dispatched = true
                     val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, null)
-                    if (!targetCurrent(ready.windowId)) {
-                        data.confirmNotDispatched(ticket);
-                        dispatched = false;
-                        claim = null
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, "FINAL_EVIDENCE_STALE", confirmedCount)
-                    }
                     val boundary = currentChange()
                     val step = ActionStep()
                     val gesture = try {
@@ -594,7 +580,7 @@ internal class MessageTransactionImpl(
             // Local safety refusals and recovery waits are not new faults. Input execution
             // owns its result and fault declaration; send verification reports at its boundary.
             val pageNature = when (result.reason) {
-                "CONVERSATION_CHANGED", "FINAL_EVIDENCE_STALE", "CURRENT_REPLY_RANGE_UNPROVEN" -> "NORMAL"
+                "CONVERSATION_CHANGED", "CURRENT_REPLY_RANGE_UNPROVEN" -> "NORMAL"
                 "REMAINDER_CHECKPOINT_NOT_PROVEN",
                 "CURRENT_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
                 "READ_ONLY_RECOVERY_UNCONFIRMED" -> "NORMAL"
