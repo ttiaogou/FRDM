@@ -310,6 +310,8 @@ internal class ConversationTransactionImpl(
         }
         val dynamics = if (identity?.contactId != null)
             profile.browsePersonalDynamics(selected.dynamicCountThreshold, profileDeparted) else null
+        if (dynamics?.returnedToParent == false && dynamics.reason == "DYNAMIC_SCOPE_LEFT")
+            return cancel("DYNAMIC_SCOPE_LEFT")
         if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
         val returnResult = if (entered && dynamics?.returnedToParent != false) profile.returnFromProfile(profileDeparted) else null
