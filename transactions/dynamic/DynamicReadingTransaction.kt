@@ -268,9 +268,9 @@ internal class DynamicReadingTransaction(
                 return deadline - now
             }
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
-            return swipeImage(page, viewport, direction, pos.current, pos.total)
+            return swipeImage(page, viewport, direction)
         }
-        return swipeVertical(page, surface, viewport)
+        return swipeVertical(page, viewport)
     }
 
     private fun plan(page: AccessibilityNodeInfo, surface: ReadingSurface): Boolean {
@@ -411,7 +411,7 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun swipeVertical(page: AccessibilityNodeInfo, surface: ReadingSurface, viewport: Rect): Long? {
+    private fun swipeVertical(page: AccessibilityNodeInfo, viewport: Rect): Long? {
         val coordinates = gestureTool.coordinates() ?: return null
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
@@ -440,7 +440,7 @@ internal class DynamicReadingTransaction(
     }
 
     private fun swipeImage(page: AccessibilityNodeInfo, viewport: Rect,
-                           direction: HorizontalPagingDirection, current: Int, total: Int): Long? {
+                           direction: HorizontalPagingDirection): Long? {
         val coordinates = gestureTool.coordinates() ?: return pageUnconfirmed("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
