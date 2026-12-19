@@ -405,7 +405,7 @@ class ReceivedGreetingsBusiness(
         } else if (target != null) {
             val result = createMessage(target).execute(request)
             outcome = result.outcome
-            returned = result.outcome != MessageOutcome.CANCELLED &&
+            returned = result.outcome !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&
                 !Thread.currentThread().isInterrupted && child.returnToList() == true
         } else {
             outcome = MessageOutcome.FAILED

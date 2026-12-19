@@ -333,7 +333,6 @@ internal class ConversationTransactionImpl(
             if (interrupted()) return null
             val returned = returnToParent()
             if (interrupted()) return null
-            if (returned == true) report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
             return returned
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -376,6 +375,7 @@ internal class ConversationTransactionImpl(
         }
         if (status == GestureStatus.COMPLETED) {
             awaitPage(boundary, selected.sourceMatches)
+            report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
             return true
         }
         report("RETURN_NO_PROGRESS", "FAULT")
