@@ -393,7 +393,12 @@ internal object ContentSeparation {
                     }
                 }
             }
-            val lineTokens = if (independent.isNotEmpty()) independent.flatMap { region ->
+            val plainReads = independent.filter { region ->
+                edge != null && if (edge.leading) region.area.left >= edge.bounds.right
+                else region.area.right <= edge.bounds.left
+            }
+            val useRegional = plainReads.any { textOf(tokenize(it.text)).isNotBlank() }
+            val lineTokens = if (useRegional) independent.flatMap { region ->
                 tokenize(region.text).map { token ->
                     MessageToken(token.kind, token.value, index, region.observed,
                         TokenSource.OCR_REGION, token.kind == TokenKind.TEXT)
@@ -404,7 +409,7 @@ internal object ContentSeparation {
             }
             val projection = textOf(lineTokens).takeIf { it.isNotBlank() }
             val confidence = if (projection == null) null else
-                (if (independent.isEmpty()) listOf(line.confidence) else independent.map { it.confidence })
+                (if (!useRegional) listOf(line.confidence) else independent.map { it.confidence })
                     .filter { it.isFinite() && it in 0f..1f }.minOrNull()
             val status = when {
                 projection == null -> ProjectionStatus.NONE
