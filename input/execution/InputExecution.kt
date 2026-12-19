@@ -19,7 +19,7 @@ internal class InputExecution(
     /** Refresh only the selected native editor. Check real identity and active window;
      * no page snapshot, node search, version, retry, or connection state. */
     @Suppress("DEPRECATION")
-    private fun editorStatus(target: AccessibilityNodeInfo): InputStatus? {
+    private fun editorStatus(target: AccessibilityNodeInfo, checkAncestry: Boolean): InputStatus? {
         val pkg = target.packageName?.toString() ?: return InputStatus.TARGET_LOST
         val windowId = target.windowId
         val viewId = target.viewIdResourceName
@@ -32,6 +32,7 @@ internal class InputExecution(
         val window = target.window ?: return InputStatus.READ_UNAVAILABLE
         try {
             if (!window.isActive || window.id != windowId) return InputStatus.TARGET_LOST
+            if (!checkAncestry) return null
             // The existing password/nested-editor boundary is real data safety,
             // not a second conversation selector. Only inspect this editor's ancestors.
             val root = window.root ?: return InputStatus.READ_UNAVAILABLE
@@ -79,10 +80,10 @@ internal class InputExecution(
 
         fun result(status: InputStatus): InputResult = InputResult(status, confirmed, attempted, unverified)
 
-        fun verify(value: String, allowEmpty: Boolean = false): InputResult? {
+        fun verify(value: String, allowEmpty: Boolean = false, checkAncestry: Boolean = false): InputResult? {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val observed = try {
-                editorStatus(target)?.let { status ->
+                editorStatus(target, checkAncestry)?.let { status ->
                     return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
                         InputStatus.UNKNOWN else status)
                 }
@@ -98,7 +99,7 @@ internal class InputExecution(
             return null
         }
 
-        verify(expected, allowEmpty = true)?.let { return it }
+        verify(expected, allowEmpty = true, checkAncestry = true)?.let { return it }
         if (confirmed == 0) expected = ""
         val segments = (
             if (seed == null) InputSegments.remaining(text, expected, chooseChunk)
