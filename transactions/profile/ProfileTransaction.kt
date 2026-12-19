@@ -190,9 +190,9 @@ interface ProfileVisitTransaction {
         val contactId: String? = null
     )
     fun enterProfile(page: AccessibilityNodeInfo? = null, target: Rect? = null): Boolean
-    fun browsePersonalDynamics(threshold: Int?): VisitResult
-    /** True means the physical return gesture completed; the caller owns destination recognition. */
-    fun returnFromProfile(): Boolean
+    fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
+    /** Status describes the physical return action; the caller owns destination recognition. */
+    fun returnFromProfile(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
 }
 
 fun createProfileVisitTransaction(
@@ -238,19 +238,36 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun <T : Any> awaitControl(read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T> {
+    private inline fun <T : Any> awaitControl(
+        departureConfirmed: (AccessibilityNodeInfo) -> Boolean = { selectedMainTab(it) != null || origin(it) },
+        onEnded: (String) -> Unit = {},
+        read: (AccessibilityNodeInfo) -> T?
+    ): Pair<AccessibilityNodeInfo, T>? {
         while (!interrupted()) {
             val boundary = currentChange()
-            val page = readRoot()
+            val page = service.rootInActiveWindow.owned()
             if (page != null) {
-                val value = read(page)
-                if (value != null) return page to value
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable) {
+                    val value = read(page)
+                    if (value != null) return page to value
+                }
+                val departed = otherApplication || (usable && departureConfirmed(page))
                 roots.remove(page)
                 page.recycle()
+                if (departed) {
+                    report("PAGE_DEPARTED", "NORMAL")
+                    onEnded("PAGE_DEPARTED")
+                    return null
+                }
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("资料", "事务结果", "WAIT_ENDED")
+        onEnded("WAIT_ENDED")
+        return null
     }
 
     private fun report(reason: String, nature: String, attributes: Map<String, String> = emptyMap()) {
@@ -280,8 +297,9 @@ internal class ProfileTransaction(
             true
     }
 
-    fun captureIdentity(): ProfileResult = withRoots {
-            val (current, initial) = awaitControl { profileShell(it)?.use(::profileId) }
+    fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileResult = withRoots {
+            val (current, initial) = awaitControl(departureConfirmed) { profileShell(it)?.use(::profileId) }
+                ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
                 if (found.value == null && !found.conflict) {
@@ -302,7 +320,8 @@ internal class ProfileTransaction(
                     roots.remove(current)
                     current.recycle()
                     report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
-                    found = awaitControl { profileShell(it)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }.second
+                    found = awaitControl({ page -> origin(page) || departureConfirmed(page) }) { profileShell(it)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
+                        ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
                 }
                 val identity = when {
                     found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
@@ -320,9 +339,10 @@ internal class ProfileTransaction(
                 identity
     }
 
-    override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
+    override fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl { profileShell(it)?.use(::personalDynamicTab)?.count }
+                val (page, count) = awaitControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { profileShell(it)?.use(::personalDynamicTab)?.count }
+                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {
                     val windowId = page.windowId
@@ -330,7 +350,8 @@ internal class ProfileTransaction(
                     page.recycle()
                     val receipt = PersonalDynamicTransaction(
                         service, gestureTool, count, windowId, { true }, createDetail,
-                        currentChange = currentChange, awaitChange = awaitChange
+                        currentChange = currentChange, awaitChange = awaitChange,
+                        departureConfirmed = departureConfirmed
                     ).execute()
                     if (receipt == null) report("PROFILE_DYNAMIC_RESULT_UNAVAILABLE", "FAULT")
                     else report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to receipt.status.name))
@@ -346,13 +367,16 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(): Boolean = withRoots {
-        val (page, backTarget) = awaitControl { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
+    override fun returnFromProfile(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
+        val (page, backTarget) = awaitControl({ page -> origin(page) || departureConfirmed(page) }, onEnded = { reason ->
+            return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)
+        }) { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
+            ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
-            return@withRoots false
+            return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PROFILE_RETURN_ACTION_UNCONFIRMED")
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
-        true
+        ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, false, "PROFILE_RETURN_ACTION_COMPLETED")
     }
 }

@@ -14,6 +14,7 @@ internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val parentDeparted: (AccessibilityNodeInfo) -> Boolean,
 
 
     private val currentChange: () -> Long,
@@ -46,18 +47,30 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+    private inline fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean, onDeparted: (String) -> Nothing): AccessibilityNodeInfo? {
         var boundary = after
         while (active()) {
             val observed = currentChange()
-            readRoot(accept)?.let { return it }
+            val page = service.rootInActiveWindow.owned()
+            if (page != null) {
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable && accept(page)) return page
+                val departed = otherApplication || (usable && (selectedMainTab(page) != null || parentDeparted(page)))
+                roots.remove(page)
+                page.recycle()
+                if (departed) {
+                    onDeparted("PAGE_DEPARTED")
+                }
+            }
             if (observed != boundary) {
                 boundary = observed
                 continue
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        onDeparted("WAIT_ENDED")
     }
 
     private fun click(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?): Boolean {
@@ -68,12 +81,12 @@ internal class InterceptionTransaction(
         return gestureTool.tap(service, page, target) == GestureStatus.COMPLETED
     }
 
-    private fun move(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?,
-                     arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+    private inline fun move(page: AccessibilityNodeInfo, noinline locate: (AccessibilityNodeInfo) -> Rect?,
+                     arrived: (AccessibilityNodeInfo) -> Boolean, onDeparted: (String) -> Nothing): AccessibilityNodeInfo? {
         val boundary = currentChange()
         if (!click(page, locate)) return null
         releaseRoots()
-        return awaitPage(boundary, arrived)
+        return awaitPage(boundary, arrived, onDeparted)
     }
 
     private fun handBack(page: AccessibilityNodeInfo?,
@@ -100,6 +113,9 @@ internal class InterceptionTransaction(
             page?.let(parentMatches) == true, reason))
     }
 
+    private fun departed(reason: String) = handBack(null,
+        PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, reason))
+
     override fun executeWorker(): PrivateFollowUpResult {
         try {
             if (!active()) return handBack(null)
@@ -113,12 +129,12 @@ internal class InterceptionTransaction(
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
             var settings = move(chat, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
-                { InterceptionPage.settings(it) != null })
+                { InterceptionPage.settings(it) != null }) { return departed(it) }
                 ?: return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
             if (InterceptionPage.settingsOn(settings) != true) {
                 var control = move(settings, { p ->
                     if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
-                }, { InterceptionPage.checked(it) != null })
+                }, { InterceptionPage.checked(it) != null }) { return departed(it) }
                     ?: return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
                 if (InterceptionPage.checked(control) == false) {
                     if (!click(control, InterceptionPage::offSwitch))
@@ -131,13 +147,13 @@ internal class InterceptionTransaction(
                     return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 RuntimeLog.normal("拦截", "开关结果", "已开启")
                 settings = move(control, InterceptionPage::dismiss,
-                    { parentMatches(it) || InterceptionPage.settings(it) != null })
+                    { parentMatches(it) || InterceptionPage.settings(it) != null }) { return departed(it) }
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(settings)) return handBack(settings)
                 if (InterceptionPage.settingsOn(settings) == false)
                     return finishUnavailable("INTERCEPTION_DISMISS_NO_PROGRESS")
             }
-            val parent = move(settings, InterceptionPage::back, parentMatches)
+            val parent = move(settings, InterceptionPage::back, parentMatches) { return departed(it) }
                 ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
             return handBack(parent)
         } catch (_: InterruptedException) {

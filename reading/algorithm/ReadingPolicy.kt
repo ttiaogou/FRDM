@@ -27,9 +27,7 @@ enum class Richness(val minimumMs: Long, val maximumMs: Long, val swipes: IntRan
 
 data class ContentRichness(val score: Double, val tier: Richness, val readComments: Boolean)
 
-data class TimedSwipe(val startOffsetMs: Long, val durationMs: Long)
-
-data class ReadingPlan(val totalMs: Long, val swipes: List<TimedSwipe>)
+data class ReadingPlan(val totalMs: Long, val swipeCount: Int)
 
 data class ImagePosition(val current: Int, val total: Int) {
     init {
@@ -39,13 +37,10 @@ data class ImagePosition(val current: Int, val total: Int) {
 
 enum class ImageDirection { LEFT, RIGHT }
 
-data class ImageTurn(val direction: ImageDirection, val expectedIndex: Int, val timing: TimedSwipe)
 
-data class ImageReadingPlan(val totalMs: Long, val targetImages: Int, val turns: List<ImageTurn>)
+data class ImageReadingPlan(val totalMs: Long, val targetImages: Int, val direction: ImageDirection)
 
-/** Pure calculation. Offsets are relative to one caller-owned monotonic reading start.
- * Durations must be supplied from the actual gesture execution budget, including any
- * required serial channel allowance. No plan authorizes a gesture or adds time at runtime. */
+/** Pure reading budget and action count calculation; the caller consumes actual action time. */
 object ReadingPolicy {
     private fun contribution(value: Int?, saturation: Int, weight: Double): Double =
         if (value == null) 0.0 else weight * ln1p(value.coerceAtMost(saturation).toDouble()) / ln1p(saturation.toDouble())
@@ -73,43 +68,36 @@ object ReadingPolicy {
 
     fun verticalPlan(
         richness: ContentRichness,
-        swipeDurationMs: Long,
         random: Random = Random.Default
     ): ReadingPlan {
-        require(swipeDurationMs > 0)
         val tier = richness.tier
         val total = random.nextLong(tier.minimumMs, tier.maximumMs + 1)
         val requested = random.nextInt(tier.swipes.first, tier.swipes.last + 1)
-        return ReadingPlan(total, schedule(total, requested, swipeDurationMs, random))
+        return ReadingPlan(total, requested)
     }
 
-    /** One richer result can replace only the unconsumed portion of the original
-     * vertical plan. All returned offsets still use the original reading start. */
+    /** One richer result can replace only the unconsumed portion of the original reading plan. */
     fun extendVerticalPlan(
         richness: ContentRichness,
         originalTotalMs: Long,
         elapsedMs: Long,
         consumedSlots: Int,
         remainingSlots: Int,
-        swipeDurationMs: Long,
         random: Random = Random.Default
     ): ReadingPlan {
         require(elapsedMs in 0 until originalTotalMs && consumedSlots >= 0 && remainingSlots >= 0)
-        val candidate = verticalPlan(richness, swipeDurationMs, random)
+        val candidate = verticalPlan(richness, random)
         val total = maxOf(originalTotalMs, candidate.totalMs)
-        val count = maxOf(remainingSlots, candidate.swipes.size - consumedSlots)
-        val swipes = schedule(total - elapsedMs, count, swipeDurationMs, random)
-            .map { it.copy(startOffsetMs = it.startOffsetMs + elapsedMs) }
-        return ReadingPlan(total, swipes)
+        val count = maxOf(remainingSlots, candidate.swipeCount - consumedSlots)
+        return ReadingPlan(total, count)
     }
 
     fun imagePlan(
-        position: ImagePosition,
-        swipeDurationMs: Long,
+        imageCount: Int?,
+        position: ImagePosition?,
         random: Random = Random.Default
-    ): ImageReadingPlan {
-        require(swipeDurationMs > 0)
-        val count = position.total
+    ): ImageReadingPlan? {
+        val count = position?.total ?: imageCount?.takeIf { it > 0 } ?: return null
         val (minimumFraction, maximumFraction, minimumMs, maximumMs) = when (count) {
             1 -> ImageRange(1.0, 1.0, 2_000, 4_000)
             in 2..3 -> ImageRange(.60, 1.0, 2_000, 4_000)
@@ -120,49 +108,25 @@ object ReadingPolicy {
         val fraction = if (minimumFraction == maximumFraction) minimumFraction
             else random.nextDouble(minimumFraction, maximumFraction)
         val desired = ceil(count * fraction).toInt().coerceIn(1, minOf(count, 8))
-        val total = (1..desired).sumOf { random.nextLong(minimumMs, maximumMs + 1) }
         // Choose the side with more unread images. Stop at that boundary, never
         // reverse across already viewed pages to fill the planned count.
-        val left = count - position.current
-        val right = position.current - 1
+        val left = position?.let { it.total - it.current }
+        val right = position?.let { it.current - 1 }
         val direction = when {
+            left == null || right == null -> ImageDirection.LEFT
             left > right -> ImageDirection.LEFT
             right > left -> ImageDirection.RIGHT
             random.nextBoolean() -> ImageDirection.LEFT
             else -> ImageDirection.RIGHT
         }
         val available = if (direction == ImageDirection.LEFT) left else right
-        val step = if (direction == ImageDirection.LEFT) 1 else -1
-        val steps = List(minOf(desired - 1, available)) { i ->
-            direction to position.current + (i + 1) * step
-        }
-        val timings = schedule(total, steps.size, swipeDurationMs, random)
-        val turns = timings.zip(steps) { timing, (dir, destination) -> ImageTurn(dir, destination, timing) }
-        val actual = (listOf(position.current) + turns.map { it.expectedIndex }).distinct().size
-        return ImageReadingPlan(total, actual, turns)
+        val actual = if (available == null) desired else minOf(desired, available + 1)
+        val total = (1..actual).sumOf { random.nextLong(minimumMs, maximumMs + 1) }
+        return ImageReadingPlan(total, actual, direction)
     }
 
     private data class ImageRange(
         val minimumFraction: Double, val maximumFraction: Double,
         val minimumMs: Long, val maximumMs: Long
     )
-
-    /** Uniform random ordered slack, reserved independently from serial swipe occupancy.
-     * A positive millisecond gap keeps distinct scheduled actions apart. */
-    private fun schedule(total: Long, requested: Int, duration: Long, random: Random): List<TimedSwipe> {
-        if (requested == 0 || duration >= total) return emptyList()
-        val slot = duration + 1
-        val count = minOf(requested.toLong(), (total - 1) / slot).toInt()
-        if (count == 0) return emptyList()
-        return scheduleDurations(total, List(count) { duration }, random)
-    }
-
-    private fun scheduleDurations(total: Long, durations: List<Long>, random: Random): List<TimedSwipe> {
-        val slack = total - durations.sumOf { it + 1 } - 1
-        var reserved = 1L
-        return List(durations.size) { random.nextLong(slack + 1) }.sorted().mapIndexed { i, offset ->
-            val duration = durations[i]
-            TimedSwipe(reserved + offset, duration).also { reserved += duration + 1 }
-        }
-    }
 }

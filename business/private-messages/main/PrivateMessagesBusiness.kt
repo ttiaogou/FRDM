@@ -12,6 +12,7 @@ import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
+import com.freedom.transactions.conversation.ConversationResult
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
@@ -178,7 +179,7 @@ class PrivateMessagesBusiness(
                 PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
                 else -> MessageOutcome.FAILED
             }
-            if (image || !result.returnedToParent) return outcome to false
+            if (image || !result.returnedToParent || outcome == MessageOutcome.CANCELLED || outcome == MessageOutcome.SEND_UNKNOWN) return outcome to false
             return returnToList(outcome)
         }
         val scope = target.scope
@@ -198,8 +199,8 @@ class PrivateMessagesBusiness(
                     settings.interception == 0) return null
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
-                    target::matches, currentChange, awaitChange)
-                else InterceptionTransaction(service, gesture, target::matches, currentChange, awaitChange)
+                    target::matches, target::departureConfirmed, currentChange, awaitChange)
+                else InterceptionTransaction(service, gesture, target::matches, target::departureConfirmed, currentChange, awaitChange)
                 next
             }
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
@@ -235,8 +236,7 @@ class PrivateMessagesBusiness(
         return null
     }
 
-    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest): Pair<MessageOutcome, Boolean> {
-        val (target, failure) = child.enter()
+    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget?, failure: ConversationResult?): Pair<MessageOutcome, Boolean> {
         if (failure != null) {
             return MessageOutcome.valueOf(failure.outcome.name) to failure.returnedToParent
         }
@@ -344,9 +344,12 @@ class PrivateMessagesBusiness(
                 RuntimeLog.fault("私聊", "会话事务准备", failure.javaClass.simpleName, service)
                 return false
             }
-            val (outcome, returned) = executeVisit(child, request)
+            val (target, failure) = child.enter()
+            if (failure?.reason == "DYNAMIC_SCOPE_LEFT") return false
+            val (outcome, returned) = executeVisit(child, request, target, failure)
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-            val cleared = if (completedVisit || selected.historical) {
+            val cleared = if (completedVisit || (selected.historical &&
+                outcome != MessageOutcome.CANCELLED && outcome != MessageOutcome.SEND_UNKNOWN)) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
                     actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single(), completed = completedVisit))

@@ -299,9 +299,25 @@ internal class ConversationTransactionImpl(
             }
         )
         val entered = profile.enterProfile()
-        val identity = if (entered) profile.captureIdentity() else null
-        val dynamics = if (identity?.contactId != null) profile.browsePersonalDynamics(selected.dynamicCountThreshold) else null
-        val returned = entered && dynamics?.returnedToParent != false && profile.returnFromProfile()
+        val identity = if (entered) profile.captureIdentity { page ->
+            selectedMainTab(page)?.let { !selected.captureListAvatar || it != "maintab_layout_chat" } == true ||
+                chatSurface(page)?.title?.let { selected.captureListAvatar || it != normalizedName(selected.peerName) } == true
+        } else null
+        if (identity?.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
+            return cancel(if (interrupted()) "INTERRUPTED" else "PROFILE_CANCELLED")
+        val profileDeparted: (AccessibilityNodeInfo) -> Boolean = { page ->
+            selectedMainTab(page) != null || source(page) || chatSurface(page)?.title != null
+        }
+        val dynamics = if (identity?.contactId != null)
+            profile.browsePersonalDynamics(selected.dynamicCountThreshold, profileDeparted) else null
+        if (dynamics?.returnedToParent == false && dynamics.reason == "DYNAMIC_SCOPE_LEFT")
+            return cancel("DYNAMIC_SCOPE_LEFT")
+        if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
+            return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
+        val returnResult = if (entered && dynamics?.returnedToParent != false) profile.returnFromProfile(profileDeparted) else null
+        if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
+            return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
+        val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
             report("PROFILE_RETURN_UNCONFIRMED", "NORMAL")
@@ -348,7 +364,7 @@ internal class ConversationTransactionImpl(
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            awaitPage(boundary) { sameChat(it) != null }
+            awaitPage(boundary) { sameChat(it) != null }?.let { return null to cancel(it) }
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
@@ -367,6 +383,8 @@ internal class ConversationTransactionImpl(
                     it.matchesMessageTarget(selected.peerName, window)
                 }
                 override fun matches(page: AccessibilityNodeInfo) = current(page) != null
+                override fun departureConfirmed(page: AccessibilityNodeInfo) =
+                    chatSurface(page)?.title?.let { it != normalizedName(selected.peerName) } == true
                 override fun latestPosition(page: AccessibilityNodeInfo) = current(page)?.atLatest
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
@@ -405,25 +423,42 @@ internal class ConversationTransactionImpl(
         }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean) {
+    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): String? {
         var boundary = after
         while (!interrupted()) {
             val observed = currentChange()
-            if (readRoot(accept) != null) return
+            val page = service.rootInActiveWindow.owned()
+            if (page != null) {
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable && accept(page)) return null
+                val departed = otherApplication || (usable && (
+                    selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true ||
+                        chatSurface(page)?.title?.let { it != normalizedName(selected.peerName) } == true))
+                roots.remove(page)
+                page.recycle()
+                if (departed) return "PAGE_DEPARTED"
+            }
             if (observed != boundary) {
                 boundary = observed
                 continue
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        return "WAIT_ENDED"
     }
 
     private fun returnToParent(): Boolean? {
-        val page = readRoot() ?: run {
-            if (!interrupted()) report("RETURN_ROOT_UNAVAILABLE", "FAULT")
-            return null
+        var accepted: AccessibilityNodeInfo? = null
+        val reason = awaitPage(currentChange()) { page ->
+            (selected.sourceMatches(page) || sameChat(page) != null).also { if (it) accepted = page }
         }
+        if (reason != null) {
+            cancel(reason)
+            return false
+        }
+        val page = checkNotNull(accepted)
         if (selected.sourceMatches(page)) return true
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
@@ -433,7 +468,10 @@ internal class ConversationTransactionImpl(
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, control)
         if (status == GestureStatus.COMPLETED) {
-            awaitPage(boundary, selected.sourceMatches)
+            awaitPage(boundary, selected.sourceMatches)?.let { reason ->
+                cancel(reason)
+                return false
+            }
             report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
             return true
         }

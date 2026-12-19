@@ -39,6 +39,7 @@ internal class ImageSendTransaction(
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val parentDeparted: (AccessibilityNodeInfo) -> Boolean,
 
 
     private val currentChange: () -> Long,
@@ -77,18 +78,32 @@ internal class ImageSendTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+    private inline fun awaitPage(after: Long, onEnded: (String) -> Nothing, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
         var boundary = after
         while (active()) {
             val observed = currentChange()
-            readRoot(accept)?.let { return it }
+            val page = service.rootInActiveWindow.owned()
+            if (page != null) {
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable && accept(page)) return page
+                val departed = otherApplication || (usable && (selectedMainTab(page) != null || parentDeparted(page)))
+                roots.remove(page)
+                page.recycle()
+                if (departed) {
+                    RuntimeLog.normal("图片", "事务结果", "PAGE_DEPARTED")
+                    onEnded("PAGE_DEPARTED")
+                }
+            }
             if (observed != boundary) {
                 boundary = observed
                 continue
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("图片", "事务结果", "WAIT_ENDED")
+        onEnded("WAIT_ENDED")
     }
 
     private fun directory(page: AccessibilityNodeInfo) = albumWindow?.let {
@@ -177,6 +192,10 @@ internal class ImageSendTransaction(
 
     /** The image may have been sent. Retain its durable boundary and return only
      * after the actual original chat is observed; the parent can defer this visit. */
+    private fun departed(reason: String): PrivateFollowUpResult = handBack(null, PrivateFollowUpResult(
+        if (checkpoint == null) PrivateFollowUpResult.Status.CANCELLED else PrivateFollowUpResult.Status.UNKNOWN,
+        false, reason))
+
     private fun handBackUnknown(page: AccessibilityNodeInfo,
                                 reason: String = "IMAGE_RESULT_UNKNOWN"): PrivateFollowUpResult {
         if (active()) RuntimeLog.fault("图片", "发送证据", reason, service)
@@ -286,7 +305,7 @@ internal class ImageSendTransaction(
                 val albumBoundary = currentChange()
                 if (click { if (original(it)) ImageAlbumPage.entry(it) else null } != GestureStatus.COMPLETED)
                     return returnUnavailable("IMAGE_OPEN_NO_PROGRESS")
-                val album = awaitPage(albumBoundary) { ImageAlbumPage.selector(it) != null }
+                val album = awaitPage(albumBoundary, { return departed(it) }) { ImageAlbumPage.selector(it) != null }
                 albumWindow = album.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.selector(it) else null } != GestureStatus.COMPLETED)
                     return returnUnavailable("IMAGE_DIRECTORY_NO_PROGRESS")
@@ -299,11 +318,11 @@ internal class ImageSendTransaction(
                     val closeBoundary = currentChange()
                     if (dismissDirectory(directoryPage) != GestureStatus.COMPLETED)
                         return returnUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED")
-                    awaitPage(closeBoundary) { it.windowId == albumWindow && ImageAlbumPage.selector(it) != null }
+                    awaitPage(closeBoundary, { return departed(it) }) { it.windowId == albumWindow && ImageAlbumPage.selector(it) != null }
                     val cancelBoundary = currentChange()
                     if (click { if (it.windowId == albumWindow) ImageAlbumPage.cancel(it) else null } != GestureStatus.COMPLETED)
                         return returnUnavailable("IMAGE_ALBUM_CANCEL_FAILED")
-                    val returned = awaitPage(cancelBoundary, ::original)
+                    val returned = awaitPage(cancelBoundary, { return departed(it) }, ::original)
                     return handBack(returned, PrivateFollowUpResult(
                         PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"))
                 }
@@ -314,7 +333,7 @@ internal class ImageSendTransaction(
                 }
                 if (freedomStatus != GestureStatus.COMPLETED)
                     return returnUnavailable("IMAGE_FREEDOM_NO_PROGRESS")
-                val freedom = awaitPage(freedomBoundary, ImageAlbumPage::freedom)
+                val freedom = awaitPage(freedomBoundary, { return departed(it) }, ImageAlbumPage::freedom)
                 albumWindow = freedom.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.select(it, false) else null } != GestureStatus.COMPLETED)
                     return returnUnavailable("IMAGE_SELECT_NO_PROGRESS")
@@ -331,7 +350,7 @@ internal class ImageSendTransaction(
                     return returnUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
                 }
                 releaseRoots()
-                if (sendStatus == GestureStatus.COMPLETED) awaitPage(sendBoundary, ::original)
+                if (sendStatus == GestureStatus.COMPLETED) awaitPage(sendBoundary, { return departed(it) }, ::original)
             }
             var restoredPage = chat.takeIf { restoredCheckpoint != null }
             while (active()) {
@@ -379,12 +398,12 @@ internal class ImageSendTransaction(
                 finally { releaseRoots() }
                 if (retryStatus != GestureStatus.COMPLETED)
                     return returnUnavailable("RETRY_NOT_COMPLETED")
-                val dialog = awaitPage(dialogBoundary) { ImageSendEvidence.retryConfirm(it) != null }
+                val dialog = awaitPage(dialogBoundary, { return departed(it) }) { ImageSendEvidence.retryConfirm(it) != null }
                 val retryWindow = dialog.windowId
                 val retryBoundary = currentChange()
                 if (click { if (it.windowId == retryWindow) ImageSendEvidence.retryConfirm(it) else null } != GestureStatus.COMPLETED)
                     return returnUnavailable("RETRY_CONFIRM_NOT_COMPLETED")
-                awaitPage(retryBoundary, ::original)
+                awaitPage(retryBoundary, { return departed(it) }, ::original)
             }
             if (!active())
                 return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))

@@ -15,6 +15,7 @@ import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.nativeActive
+import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
 import com.freedom.gesture.api.*
@@ -121,7 +122,8 @@ internal class PersonalDynamicTransaction(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val awaitChange: (Long, Long?) -> Boolean,
+    private val departureConfirmed: (AccessibilityNodeInfo) -> Boolean
 ) {
     private val time = ListActiveTime()
     private var readingDurationMs: Long? = null
@@ -132,31 +134,31 @@ internal class PersonalDynamicTransaction(
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
-    @Suppress("DEPRECATION")
-    private fun readRoot(): AccessibilityNodeInfo? {
-        if (interrupted()) return null
-        val root = service.rootInActiveWindow ?: return null
-        var kept = false
-        try {
-            if (interrupted() || !nativeActive(root)) return null
-            kept = true
-            return root.owned()
-        } finally { if (!kept) root.recycle() }
-    }
-
-    private fun <T : Any> awaitControl(read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T> {
+    private inline fun <T : Any> awaitControl(onEnded: (String) -> Nothing, read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T> {
         while (!interrupted()) {
             val boundary = currentChange()
-            val page = readRoot()
+            val page = service.rootInActiveWindow.owned()
             if (page != null) {
-                val value = read(page)
-                if (value != null) return page to value
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable) {
+                    val value = read(page)
+                    if (value != null) return page to value
+                }
+                val departed = otherApplication || (usable && scopedSurface(page)?.use { true } != true &&
+                    (selectedMainTab(page) != null || departureConfirmed(page)))
                 roots.remove(page)
                 page.recycle()
+                if (departed) {
+                    report("PAGE_DEPARTED", "NORMAL")
+                    onEnded("PAGE_DEPARTED")
+                }
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("个人动态", "事务结果", "WAIT_ENDED")
+        onEnded("WAIT_ENDED")
     }
 
     private fun report(reason: String, nature: String) {
@@ -218,7 +220,7 @@ internal class PersonalDynamicTransaction(
         if (interrupted()) return false
         val entering = readingDurationMs == null
         if (entering) {
-            val (page, tab) = awaitControl { root ->
+            val (page, tab) = awaitControl({ reason -> done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
                 parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
             }
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
@@ -234,7 +236,7 @@ internal class PersonalDynamicTransaction(
         }
         val observed = currentChange()
         val preferSwipe = random.nextInt(100) < 70
-        val (page, surface) = awaitControl { root ->
+        val (page, surface) = awaitControl({ reason -> done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
             scopedSurface(root)?.let { candidate ->
                 if (profileTabSelection(candidate) == true || (!entering && profileTabSelection(candidate) == false && origin(candidate))) candidate
                 else { candidate.close(); null }
@@ -277,7 +279,11 @@ internal class PersonalDynamicTransaction(
                 page.recycle()
                 val remaining = (total - time.elapsed(clock())).coerceAtLeast(0L)
                 if (remaining > 0L && awaitChange(observed, remaining)) return true
-                if (interrupted() || time.elapsed(clock()) < total) throw InterruptedException()
+                if (interrupted()) throw InterruptedException()
+                if (time.elapsed(clock()) < total) {
+                    report("WAIT_ENDED", "NORMAL")
+                    done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED"))
+                }
                 time.pause(clock())
                 finish()?.let { done(it) }
                 return false
@@ -290,12 +296,16 @@ internal class PersonalDynamicTransaction(
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()
-                val returned = detail.execute() ?: return false
+                val returned = detail.execute { fresh ->
+                    selectedMainTab(fresh) != null || parentSurface(fresh)?.use { true } == true || departureConfirmed(fresh)
+                } ?: return false
                 if (!returned.returnedToParent) {
                     RuntimeLog.normal("个人动态", "详情结果", "childReturnResult=false; status=${returned.status}; reason=${returned.reason}")
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
-                            ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
+                            ProfileVisitTransaction.Status.CANCELLED else if (returned.status == DynamicDetailTransaction.Result.Status.COMPLETED)
+                            ProfileVisitTransaction.Status.COMPLETED else if (returned.status == DynamicDetailTransaction.Result.Status.FAILED)
+                            ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.UNKNOWN,
                         false, returned.reason))
                 }
                 return true
@@ -315,7 +325,7 @@ internal class PersonalDynamicTransaction(
 
     private fun finish(): ProfileVisitTransaction.VisitResult? {
         if (interrupted()) throw InterruptedException()
-        val (current, destination) = awaitControl { root ->
+        val (current, destination) = awaitControl({ reason -> return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { root ->
             scopedSurface(root)?.use {
                 when (profileTabSelection(it)) {
                     false -> if (origin(it)) true to null else null

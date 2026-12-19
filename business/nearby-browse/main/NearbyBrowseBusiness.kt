@@ -66,7 +66,7 @@ class NearbyBrowseBusiness(
             try {
                 val root = service.rootInActiveWindow ?: return
                 owned = root
-                if (root.packageName?.toString() != "com.immomo.momo" ||
+                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true ||
                     roundActive && departureConfirmed(root)) {
                     if (roundActive) stopRound("ROUND_DEFERRED")
                     return
@@ -135,10 +135,14 @@ class NearbyBrowseBusiness(
                 val child = createProfile(NearbyPage::matches) { fresh ->
                     NearbyPage.targetRegion(fresh, target)
                 }
-                val returned = child.enterProfile(page, target) && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
+                val visit = if (child.enterProfile(page, target)) child.browsePersonalDynamics(10, ::departureConfirmed) else null
+                val returnResult = if (visit?.status != ProfileVisitTransaction.Status.CANCELLED && visit?.returnedToParent == true) child.returnFromProfile(::departureConfirmed) else null
+                val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
                 preferProfile = false
                 if (!returned) {
-                    RuntimeLog.normal("附近", "资料查阅中断", "childReturnResult=false")
+                    if (visit?.status == ProfileVisitTransaction.Status.CANCELLED || visit?.reason == "DYNAMIC_SCOPE_LEFT" || returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
+                        RuntimeLog.normal("附近", "资料查阅结束", returnResult?.reason ?: visit?.reason ?: "CANCELLED")
+                    else RuntimeLog.normal("附近", "资料查阅中断", "childReturnResult=false")
                     stopRound("ROUND_DEFERRED")
                     return false
                 }
@@ -163,6 +167,10 @@ class NearbyBrowseBusiness(
     private fun finish(supplied: AccessibilityNodeInfo?) {
         val current = supplied?.takeIf { current(it) }
         val page = current ?: return
+        if (departureConfirmed(page)) {
+            stopRound("ROUND_DEFERRED")
+            return
+        }
         val target = NearbyPage.dynamicControl(page) ?: return
         RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
         val coordinate = gesture.coordinates() ?: return

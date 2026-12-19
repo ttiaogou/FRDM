@@ -206,6 +206,10 @@ class ReceivedGreetingsBusiness(
             val page = service.rootInActiveWindow ?: return null
             var delivered = false
             try {
+                if (page.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
+                    stopRound("ROUND_DEFERRED")
+                    return null
+                }
                 if (!nativeActive(page)) return null
                 val source = if (!GreetingList.matches(page)) false else {
                     var rejection: String? = null
@@ -214,7 +218,10 @@ class ReceivedGreetingsBusiness(
                 }
                 val destination = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true &&
                     GreetingList.excludes(page)
-                if (source == destination) return null
+                if (source == destination) {
+                    if (!source && departureConfirmed(page)) stopRound("ROUND_DEFERRED")
+                    return null
+                }
                 delivered = true
                 return page to destination
             } catch (_: RuntimeException) {
@@ -241,6 +248,10 @@ class ReceivedGreetingsBusiness(
         while (!Thread.currentThread().isInterrupted) {
             val observed = currentChange()
             val side = readSide()
+            if (round == null) {
+                side?.first?.recycle()
+                return null
+            }
             if (side != null) {
                 if (side.second) return side.first
                 side.first.recycle()
@@ -251,6 +262,7 @@ class ReceivedGreetingsBusiness(
             }
             if (!awaitChange(after, null)) break
         }
+        stopRound("ROUND_DEFERRED")
         return null
     }
 
@@ -308,7 +320,7 @@ class ReceivedGreetingsBusiness(
             try {
                 val root = service.rootInActiveWindow ?: return
                 page = root
-                if (root.packageName?.toString() != "com.immomo.momo" ||
+                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true ||
                     round != null && departureConfirmed(root)) {
                     if (round != null) stopRound("ROUND_DEFERRED")
                     return
@@ -385,6 +397,11 @@ class ReceivedGreetingsBusiness(
             false)
         val child = createConversation(entry)
         val (target, failure) = child.enter()
+        if (failure?.reason == "DYNAMIC_SCOPE_LEFT") {
+            work.defer()
+            stopRound("ROUND_DEFERRED")
+            return false
+        }
         if (failure?.reason == "SOURCE_NOT_CONFIRMED") {
             // The child did not enter; preserve the never-opened intent rule.
             if (existing == null) runCatching { visits.clearVisit(visit) }

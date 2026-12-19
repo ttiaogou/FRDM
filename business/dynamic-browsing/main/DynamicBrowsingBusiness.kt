@@ -117,6 +117,10 @@ class DynamicBrowsingBusiness(
                 finishTask("ROUND_COMPLETE")
                 return
             }
+            if (departureConfirmed(page)) {
+                finishTask("ROUND_DEFERRED")
+                return
+            }
             val target = DynamicFeed.nearbyControl(page)
             if (target == null) {
                 finishTask("ROUND_DEFERRED")
@@ -150,10 +154,12 @@ class DynamicBrowsingBusiness(
             try {
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
-                if (entry.packageName?.toString() != "com.immomo.momo") {
+                if (entry.packageName?.toString()?.let { it != "com.immomo.momo" } == true ||
+                    roundDurationMs != null && departureConfirmed(entry)) {
                     if (roundDurationMs != null) finishTask("ROUND_DEFERRED")
                     return
                 }
+                if (!nativeActive(entry)) return
                 return when (val next = advance(entry)) {
                     ListStep.Scrolling -> continue
                     ListStep.ActionUnconfirmed -> finishTask("ROUND_DEFERRED")
@@ -166,7 +172,7 @@ class DynamicBrowsingBusiness(
                         val child = createDetail(DynamicFeed::matches) { page ->
                             DynamicFeed.regionsFor(page, next.card)
                         }
-                        val result = child.execute() ?: run {
+                        val result = child.execute(::departureConfirmed) ?: run {
                             RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
                             finishTask("ROUND_DEFERRED")
                             return
