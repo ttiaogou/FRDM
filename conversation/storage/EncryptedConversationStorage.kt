@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(18);
+            d.writeInt(19);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -173,7 +173,11 @@ internal object ConversationCodec {
                     d.writeUTF(s.state.name)
                     d.nullable(s.dispatchId);
                     d.nullable(s.receiptId)
-                    d.nullable(s.originalText)
+                    d.writeBoolean(s.originalText != null)
+                    s.originalText?.let { text ->
+                        d.writeInt(text.length)
+                        d.writeChars(text)
+                    }
                     d.writeInt(s.verifiedInputPrefix)
                 }
                 d.nullable(t.generation?.name)
@@ -221,7 +225,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version in 1..18)
+        check(version in 1..19)
         if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
         // Two independent historical candidates reused these numbers. Accept
         // only one complete authenticated, validated layout; never guess.
@@ -234,7 +238,7 @@ internal object ConversationCodec {
     private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
         DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..18)
+            check(version in 1..19)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -284,7 +288,7 @@ internal object ConversationCodec {
                 val created = d.readLong();
                 val updated = d.readLong();
                 if (version <= 17) d.readLong()
-                val segments = List(d.count(MAX_SEGMENTS)) {
+                val segments = List(d.count(d.available() / 4)) {
                     val index = d.readInt();
                     val hash = d.readUTF();
                     val status = SegmentState.valueOf(d.readUTF())
@@ -297,7 +301,14 @@ internal object ConversationCodec {
                             d.readUTF(); d.readUTF()
                         }
                     }
-                    val original = if (version >= 4) d.nullable() else null
+                    val original = when {
+                        version >= 19 -> if (d.readBoolean()) {
+                            val length = d.count(d.available() / 2)
+                            String(CharArray(length) { d.readChar() })
+                        } else null
+                        version >= 4 -> d.nullable()
+                        else -> null
+                    }
                     // Consume the retired seed only in historical layouts.
                     if (version in 4..15 && d.readBoolean()) d.readLong()
                     val prefix = if (version >= 4) d.readInt() else 0
@@ -448,8 +459,7 @@ internal object ConversationCodec {
         s.tasks.forEach { t ->
             check(
                     t.createdAtMillis > 0 &&
-                    t.updatedAtMillis >= t.createdAtMillis &&
-                    t.segments.size <= MAX_SEGMENTS
+                    t.updatedAtMillis >= t.createdAtMillis
             )
             val targetIds = t.request.replyTargets.map { it.messageId }
             check(t.rejectedTargetIds.distinct().size == t.rejectedTargetIds.size &&
@@ -478,7 +488,6 @@ internal object ConversationCodec {
                     check(
                         seg.state != SegmentState.CONFIRMED &&
                             text.isNotBlank() &&
-                            text.length <= 2000 &&
                             hashText(text) == seg.textHash
                     )
                 }

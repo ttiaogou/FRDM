@@ -800,8 +800,7 @@ class ConversationData internal constructor(
             val s = state(at);
             val t = find(s, scope, taskId)
             if (segments.isEmpty() ||
-                segments.size > MAX_SEGMENTS ||
-                segments.any { it.isBlank() || it.length > 2000 }
+                segments.any { it.isBlank() }
             ) fail(DataError.INVALID_EVIDENCE)
             val hashes = segments.map(::hashText)
             if (t.segments.isNotEmpty()) {
