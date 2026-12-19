@@ -167,7 +167,6 @@ internal class MessageTransactionImpl(
         val existingContact get() = latest.existingContact
         val replyRows get() = latest.replyRows
         val replySettled get() = latest.replySettled
-        val baseline by lazy { SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }) }
     }
 
     private fun active() =
@@ -345,14 +344,6 @@ internal class MessageTransactionImpl(
                 if (existing?.state == TaskState.SEND_UNKNOWN) {
                     return@execution recover(taskId)
                 }
-                val priorUnknown = data.unknownTasks(scope).firstOrNull { it.request.taskId != taskId }
-                if (priorUnknown != null) {
-                    val recovered = recover(priorUnknown.request.taskId)
-                    return@execution MessageResult(
-                        if (recovered.outcome == MessageOutcome.SEND_UNKNOWN) MessageOutcome.SEND_UNKNOWN else MessageOutcome.RETRYABLE,
-                        if (recovered.outcome == MessageOutcome.SEND_UNKNOWN) "PREVIOUS_SEND_UNKNOWN" else "PREVIOUS_SEND_RECHECKED"
-                    )
-                }
                 var continuedTaskId: String? = null
                 if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
                     val terminal = checkNotNull(existing)
@@ -441,13 +432,11 @@ internal class MessageTransactionImpl(
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
                 val owner: String
                 val segments: List<ReplySegment>
-                val draftProjection: String?
                 if (task.state == TaskState.FAILED) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
                     fun draftRecovery(reason: String, checkpointState: String, outcome: String) {
                         RuntimeLog.normal("消息", "草稿恢复", "$reason; $checkpointState; $outcome")
                     }
-                    draftProjection = null
                     if (!active()) {
                         draftRecovery("INTERRUPTED", "SAVED_DRAFT", "CANCELLED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
@@ -472,9 +461,6 @@ internal class MessageTransactionImpl(
                     if (!acquired.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
                     owner = checkNotNull(acquired.task.claimId)
                     claim = owner
-                    val intake = checkNotNull(initial)
-                    draftProjection = data.draftBasis(scope, taskId, intake.baseline)
-                        ?: return@execution failKnown("CONTEXT_NOT_CURRENT")
                     // Generation consumes only detached conversation context.
                     releaseRoot()
                     var generation: ReplyTask.Generation? = null
@@ -528,7 +514,7 @@ internal class MessageTransactionImpl(
                         return@execution failKnown("INVALID_DRAFT", MessageOutcome.FAILED)
                     segments = data
                         .prepare(
-                            scope, taskId, owner, draft, intake.baseline, draftProjection, generation
+                            scope, taskId, owner, draft, generation = generation
                         ).segments
                 }
                 for (segment in segments) {
