@@ -22,8 +22,7 @@ import java.util.UUID
 internal data class PrivateFollowUpResult(
     val status: Status,
     val returnedToParent: Boolean,
-    val reason: String,
-    val finished: Boolean = true
+    val reason: String
 ) {
     enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
 }
@@ -256,8 +255,9 @@ internal class ImageSendTransaction(
         var sendStatus: GestureStatus? = null
         try {
             if (!active()) return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
+            val chat = readRoot(::original) ?: return handBack(null,
+                PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
             if (restoredCheckpoint == null) {
-                val chat = readRoot(::original) ?: return finishUnavailable("CHAT_UNCONFIRMED")
                 baseline = ImageSendEvidence.baseline(chat)
                     ?: return finishUnavailable("IMAGE_BASELINE_UNAVAILABLE", PrivateFollowUpResult.Status.FAILED)
                 originalWindow = chat.windowId
@@ -313,8 +313,10 @@ internal class ImageSendTransaction(
                 releaseRoots()
                 if (sendStatus == GestureStatus.COMPLETED) awaitPage(sendBoundary, ::original)
             }
+            var restoredPage = chat.takeIf { restoredCheckpoint != null }
             while (active()) {
-                val page = readRoot(::original) ?: return finishUnavailable("IMAGE_RETURN_UNCONFIRMED")
+                val page = restoredPage ?: readRoot(::original) ?: return finishUnavailable("IMAGE_RETURN_UNCONFIRMED")
+                restoredPage = null
                 val evidence = proof(page) ?: return handBackUnknown(page)
                 when (evidence.status) {
                     ImageSendEvidence.Status.SUCCESS -> {

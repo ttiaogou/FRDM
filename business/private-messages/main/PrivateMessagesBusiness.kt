@@ -182,13 +182,6 @@ class PrivateMessagesBusiness(
                         return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "IMAGE_RESOURCE_COUNT_UNAVAILABLE") to true
                 } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
                     settings.interception == 0) return null
-                val page = service.rootInActiveWindow
-                val confirmed = try {
-                    page != null && nativeActive(page) && target.matches(page)
-                } finally { page?.recycle() }
-                if (!confirmed)
-                    return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED") to image
-
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
                     target::matches, currentChange, awaitChange)
@@ -201,7 +194,7 @@ class PrivateMessagesBusiness(
                 return PrivateFollowUpResult(status, false, "FOLLOW_UP_DATA_${failure.code}") to (child is ImageSendTransaction)
             }
             val image = child is ImageSendTransaction
-            if (!receipt.finished) return receipt to image
+            if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return receipt to image
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
                 if (image && (settings == null || settings.interception > 0) &&
