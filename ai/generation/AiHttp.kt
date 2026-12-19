@@ -11,14 +11,11 @@ import javax.net.ssl.HttpsURLConnection
 
 internal sealed interface WireResult {
     class Body(
-        val text: String,
-        val metadata: AiMetadata
+        val text: String
     ) : WireResult
 
     class Error(
-        val code: AiError,
-        val transient: Boolean = false,
-        val metadata: AiMetadata? = null
+        val code: AiError
     ) : WireResult
 }
 
@@ -43,7 +40,7 @@ internal class AiHttp(
         } catch (
             _: Exception
         ) {
-            return WireResult.Error(AiError.TRANSPORT, true)
+            return WireResult.Error(AiError.TRANSPORT)
         }
         try {
             connection.requestMethod = "POST"
@@ -64,33 +61,18 @@ internal class AiHttp(
             }
             if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
             val status = connection.responseCode
-            val providerId = if (model.provider == AiProvider.DEEPSEEK)
-                connection.getHeaderField("x-request-id")?.takeIf {
-                    it.matches(Regex("[A-Za-z0-9_-]{1,100}")) &&
-                        !it.contains(settings.key) &&
-                        AiProtocol.redact(it) == it
-                } else null
             if (status !in 200..299) {
-                val errorBody = try {
-                    connection.errorStream?.use {
-                        readBounded(it, model.timeoutMillis)
-                    }
-                } catch (
-                    _: Exception
-                ) {
-                    null
-                }
                 if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
-                return httpError(status, errorMetadata(model, status, errorBody, providerId))
+                return httpError(status)
             }
             val body = connection.inputStream.use { readBounded(it, model.timeoutMillis) }
                 ?: return WireResult.Error(if (!Thread.currentThread().isInterrupted) AiError.RESPONSE_TOO_LARGE else AiError.CANCELLED)
-            return if (!Thread.currentThread().isInterrupted) decode(model, body, status, providerId) else WireResult.Error(AiError.CANCELLED)
+            return if (!Thread.currentThread().isInterrupted) decode(model, body) else WireResult.Error(AiError.CANCELLED)
         } catch (_: SocketTimeoutException) {
-            return WireResult.Error(AiError.TIMEOUT, true)
+            return WireResult.Error(AiError.TIMEOUT)
         } catch (_: Exception) {
             val interrupted = Thread.currentThread().isInterrupted
-            return WireResult.Error(if (interrupted) AiError.CANCELLED else AiError.TRANSPORT, !interrupted)
+            return WireResult.Error(if (interrupted) AiError.CANCELLED else AiError.TRANSPORT)
         } finally {
             connection.disconnect()
         }
@@ -117,46 +99,8 @@ internal class AiHttp(
             return result.toString("UTF-8")
         }
 
-        // Technical vocabulary only. A provider may echo credentials or user text in any field.
-        private val errorCodes = setOf(
-            "invalid_api_key", "authentication_error", "permission_denied",
-            "permission_error", "invalid_request_error", "invalid_request", "invalid_parameter",
-            "unsupported_parameter", "unsupported_value", "model_not_found", "context_length_exceeded",
-            "insufficient_quota", "rate_limit_exceeded", "rate_limit_error", "server_error",
-            "internal_error", "api_error", "service_unavailable", "invalid_response_format",
-            "invalid_json_schema", "billing_hard_limit_reached"
-        )
-        private val errorParams = setOf(
-            "model", "temperature", "max_tokens", "max_completion_tokens",
-            "response_format", "response_format.type", "response_format.json_schema", "messages", "stream", "thinking"
-        )
-
-        internal fun errorMetadata(
-            model: ModelSettings,
-            status: Int,
-            body: String?,
-            requestId: String? = null
-        ): AiMetadata {
-            val error = body?.let { runCatching { JSONObject(it).optJSONObject("error") }.getOrNull() }
-
-            fun safe(
-                key: String,
-                allowed: Set<String>
-            ): String? {
-                if (error == null || !error.has(key) || error.isNull(key)) return null
-                val value = error.opt(key) as? String
-                return if (value in allowed) value else "REDACTED"
-            }
-            return AiMetadata(
-                model.provider, model.model, httpStatus = status, providerRequestId = requestId,
-                providerErrorCode = safe("code", errorCodes), providerErrorType = safe("type", errorCodes),
-                providerErrorParam = safe("param", errorParams)
-            )
-        }
-
         fun httpError(
-            status: Int,
-            metadata: AiMetadata? = null
+            status: Int
         ): WireResult.Error =
             WireResult.Error(
                 when (status) {
@@ -168,35 +112,18 @@ internal class AiHttp(
                     429 -> AiError.HTTP_429
                     in 500..599 -> AiError.HTTP_5XX
                     else -> AiError.HTTP_OTHER
-                },
-                status == 408 || status == 429 || status in 500..599, metadata
+                }
             )
 
         fun decode(
             model: ModelSettings,
-            raw: String,
-            status: Int = 200,
-            requestId: String? = null
+            raw: String
         ): WireResult {
-            val fallback = AiMetadata(model.provider, model.model, httpStatus = status, providerRequestId = requestId)
             return try {
                 val root = JSONObject(raw)
                 val first = root.getJSONArray("choices").getJSONObject(0)
                 val message = first.getJSONObject("message")
                 val finishRaw = first.opt("finish_reason") as? String
-                val finish = finishRaw?.takeIf {
-                    it in
-                        setOf("stop", "length", "content_filter", "tool_calls", "function_call", "insufficient_system_resource")
-                }
-                val usage = root.optJSONObject("usage")?.let { u ->
-                    fun tokens(
-                        key: String,
-                        alternate: String
-                    ): Int? = ((u.opt(key) ?: u.opt(alternate)) as? Number)?.toLong()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
-                    val input = tokens("prompt_tokens", "input_tokens");
-                    val output = tokens("completion_tokens", "output_tokens")
-                    if (input != null && output != null) AiUsage(input, output) else null
-                }
                 val content = message.opt("content")
                 val text = when {
                     content is String -> content
@@ -209,35 +136,13 @@ internal class AiHttp(
                     }
                     else -> null
                 }
-                val state = when {
-                    !message.has("content") -> ContentState.ABSENT
-                    content == null || content == JSONObject.NULL -> ContentState.NULL
-                    text == null -> ContentState.NON_STRING
-                    text.isBlank() -> ContentState.BLANK
-                    else -> ContentState.TEXT
-                }
-                val reportedModel = (root.opt("model") as? String)?.takeIf {
-                    it.isNotBlank() && it.length <= 256 && it.none { c -> Character.isISOControl(c) }
-                } ?: model.model
-                val reasoning = message.opt("reasoning_content")
-                val reasoningState = when {
-                    !message.has("reasoning_content") -> ContentState.ABSENT
-                    reasoning == null || reasoning == JSONObject.NULL -> ContentState.NULL
-                    reasoning !is String -> ContentState.NON_STRING
-                    reasoning.isBlank() -> ContentState.BLANK
-                    else -> ContentState.TEXT
-                }
-                val metadata = AiMetadata(
-                    model.provider, reportedModel, usage, finish, state, reasoningState,
-                    httpStatus = status, providerRequestId = requestId
-                )
                 if (text.isNullOrBlank())
-                    WireResult.Error(AiError.EMPTY_OUTPUT, metadata = metadata)
+                    WireResult.Error(AiError.EMPTY_OUTPUT)
                 else if (finishRaw != null && finishRaw != "stop")
-                    WireResult.Error(AiError.INVALID_PROTOCOL, metadata = metadata)
-                else WireResult.Body(text, metadata)
+                    WireResult.Error(AiError.INVALID_PROTOCOL)
+                else WireResult.Body(text)
             } catch (_: Exception) {
-                WireResult.Error(AiError.INVALID_PROTOCOL, metadata = fallback)
+                WireResult.Error(AiError.INVALID_PROTOCOL)
             }
         }
     }

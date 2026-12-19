@@ -130,11 +130,7 @@ class AiModelSystem internal constructor(
                 Thread.currentThread().interrupt()
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             } catch (_: Exception) {
-                WireResult.Error(AiError.TRANSPORT, true)
-            }
-            val metadata = when (response) {
-                is WireResult.Body -> response.metadata
-                is WireResult.Error -> response.metadata
+                WireResult.Error(AiError.TRANSPORT)
             }
             if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
             when (response) {
@@ -144,15 +140,15 @@ class AiModelSystem internal constructor(
                             AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED
                         )
                     )
-                        return AiResult.Failure(response.code, attempt, response.transient, metadata)
+                        return AiResult.Failure(response.code, attempt)
                 }
                 is WireResult.Body -> {
                     val draft = AiProtocol.parseReply(response.text, mode)
                     if (draft != null) {
                         if (AiProtocol.blockedDraft(draft)) {
-                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt, metadata = response.metadata)
+                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
                         }
-                        return AiResult.Decision(draft, response.metadata, attempt)
+                        return AiResult.Decision(draft, attempt)
                     }
                 }
             }
@@ -161,7 +157,7 @@ class AiModelSystem internal constructor(
                 // Local text policy, not another provider or a successful remote response.
                 return AiResult.Decision(
                     "？？？",
-                    AiMetadata(snapshot.model.provider, snapshot.model.model), attempt, localFallback = true
+                    attempt, localFallback = true
                 )
             }
             // Reuse the existing retry interval for both retry opportunities.

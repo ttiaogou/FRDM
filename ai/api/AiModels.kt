@@ -232,32 +232,10 @@ enum class AiError {
     INVALID_PROTOCOL
 }
 
-enum class ContentState { ABSENT, NULL, BLANK, NON_STRING, TEXT }
-
-data class AiUsage(
-    val inputTokens: Int,
-    val outputTokens: Int
-)
-
-class AiMetadata(
-    val provider: AiProvider,
-    val model: String,
-    val usage: AiUsage? = null,
-    val finishReason: String? = null,
-    val contentState: ContentState? = null,
-    val reasoningContentState: ContentState? = null,
-    val httpStatus: Int? = null,
-    val providerRequestId: String? = null,
-    val providerErrorCode: String? = null,
-    val providerErrorType: String? = null,
-    val providerErrorParam: String? = null
-)
-
 sealed interface AiResult {
     /** A successful generation always contains a reply. Remote no-reply stays internal. */
     class Decision internal constructor(
         val draft: String,
-        val metadata: AiMetadata,
         val attempts: Int,
         val localFallback: Boolean = false
     ) : AiResult
@@ -265,8 +243,6 @@ sealed interface AiResult {
     class Failure(
         val code: AiError,
         val attempts: Int = 0,
-        val transient: Boolean = false,
-        val metadata: AiMetadata? = null,
         blockedTargetIndices: Set<Int> = emptySet()
     ) : AiResult {
         val blockedTargetIndices = java.util.Collections.unmodifiableSet(blockedTargetIndices.toSet())
