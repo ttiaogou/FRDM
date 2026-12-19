@@ -85,10 +85,6 @@ interface ConversationReplies {
 
     fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask
 
-    fun recordFailure(
-        scope: ConversationScope,
-        taskId: String
-    ): ReplyTask
 }
 
 /** Passive, contact-scoped data used only by the direct conversation parent.
@@ -942,28 +938,6 @@ class ConversationData internal constructor(
             persist(s.copy(tasks = s.tasks.map { if (it === t) next else it }, privateReplies = ledgers))
             next
         }
-
-    override fun recordFailure(
-        scope: ConversationScope,
-        taskId: String
-    ): ReplyTask =
-        synchronized(lock) {
-            val at = now();
-            val s = state(at);
-            val t = find(s, scope, taskId)
-            markFailed(s, t, at)
-        }
-
-    private fun markFailed(
-        s: State,
-        t: ReplyTask,
-        at: Long,
-        segments: List<ReplySegment> = t.segments
-    ): ReplyTask {
-        val next = change(t, TaskState.FAILED, at, segments = segments)
-        replace(s, t, next);
-        return next
-    }
 
     private fun verifyTargets(
         s: State,

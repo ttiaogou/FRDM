@@ -229,22 +229,13 @@ internal class MessageTransactionImpl(
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
             return MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
         }
-        var taskSelected = false
         var taskId = request.taskId
         var pendingSend: Pair<Int, String>? = null
         var confirmedCount = 0
         var result: MessageResult
 
-        fun failKnown(
-            reason: String,
-            outcome: MessageOutcome = MessageOutcome.RETRYABLE
-        ): MessageResult {
-            if (taskSelected && pendingSend == null) {
-                data.recordFailure(scope, taskId)
-                taskSelected = false
-            }
-            return MessageResult(outcome, reason, confirmedCount)
-        }
+        fun failKnown(reason: String, outcome: MessageOutcome): MessageResult =
+            MessageResult(outcome, reason, confirmedCount)
         fun recordUnknown(): MessageResult {
             val (index, action) = checkNotNull(pendingSend)
             try {
@@ -346,10 +337,8 @@ internal class MessageTransactionImpl(
                     if (segments.isEmpty() || segments.any { it.originalText == null }) {
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "NO_RECOVERABLE_DRAFT", confirmedCount)
                     }
-                    taskSelected = true
                     RuntimeLog.normal("消息", "草稿恢复", "SAVED_DRAFT; READY_FOR_INPUT")
                 } else {
-                    taskSelected = true
                     // Generation consumes only detached conversation context.
                     releaseRoot()
                     val aiRequest = AiRequest(
@@ -373,7 +362,6 @@ internal class MessageTransactionImpl(
                             data.rejectGeneration(scope, taskId,
                                 if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
                                 else ReplyTask.Generation.SAFETY_REJECTED, rejected)
-                            taskSelected = false
                             RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
                             return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
                         }
@@ -458,19 +446,13 @@ internal class MessageTransactionImpl(
                         RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
                     }
                 }
-                taskSelected = false
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
-            result = try {
-                if (pendingSend != null) recordUnknown()
-                else failKnown("INTERRUPTED", MessageOutcome.CANCELLED)
-            } catch (failure: Exception) {
-                RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
-                MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED")
-            }
+            result = if (pendingSend != null) recordUnknown()
+            else failKnown("INTERRUPTED", MessageOutcome.CANCELLED)
         } catch (e: Exception) {
             runCatching {
                 if (e is ConversationDataException)
@@ -478,12 +460,7 @@ internal class MessageTransactionImpl(
                 else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
             }
             result = if (pendingSend != null) recordUnknown()
-            else try {
-                failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
-            } catch (failure: Exception) {
-                RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
-                MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED")
-            }
+            else failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
         }
         try {
             return result
