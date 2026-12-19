@@ -23,7 +23,7 @@ internal class GestureEngine(
     private class Entry(
         val request: GestureIntentRequest,
         val guard: GestureRequestGuard,
-        val listener: GestureListener
+        val completion: java.util.concurrent.CompletableFuture<GestureStatus>
     ) {
         var command: GestureCommand? = null
         var cancelled = false
@@ -58,9 +58,7 @@ internal class GestureEngine(
         check(Thread.currentThread() !== workerThread) { "Cannot await on gesture worker" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val completion = java.util.concurrent.CompletableFuture<GestureStatus>()
-        val entry = Entry(request, guard, GestureListener { result ->
-            completion.complete(result.status)
-        })
+        val entry = Entry(request, guard, completion)
         val accepted = try {
             enqueue(entry)
         } catch (failure: RuntimeException) {
@@ -86,19 +84,6 @@ internal class GestureEngine(
             cancelEntry(entry)
             throw failure
         }
-    }
-
-    override fun submit(
-        request: GestureIntentRequest,
-        guard: GestureRequestGuard,
-        listener: GestureListener
-    ): Boolean = try {
-        enqueue(Entry(request, guard, listener)).also { accepted ->
-            if (!accepted) RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
-        }
-    } catch (failure: RuntimeException) {
-        RuntimeLog.fault("手势", request.description, "提交异常: ${failure.javaClass.simpleName}", service)
-        throw failure
     }
 
     private fun enqueue(entry: Entry): Boolean = synchronized(lock) {
@@ -265,7 +250,6 @@ internal class GestureEngine(
         notify(entry, GestureStatus.UNKNOWN, reason)
         discarded.forEach {
             notify(it, GestureStatus.NOT_DISPATCHED, "previous_physical_result_unknown")
-            drained(it)
         }
         entry.command?.let { runCatching { visualizer.onFailed(it, reason) } }
         // Do not free the active slot until a real platform terminal callback or host disposal.
@@ -303,12 +287,7 @@ internal class GestureEngine(
             if (actualReason == "CANCELLED") RuntimeLog.fault("手势", entry.request.description, fact, service)
             else RuntimeLog.normal("手势", entry.request.description, fact)
         }
-        drained(entry)
         pump()
-    }
-
-    private fun drained(entry: Entry) {
-        runCatching { entry.listener.onDrained(entry.request.id) }
     }
 
     private fun notify(
@@ -316,8 +295,7 @@ internal class GestureEngine(
         status: GestureStatus,
         reason: String
     ) {
-        val result = GestureResult(entry.request.id, status, reason)
-        runCatching { entry.listener.onResult(result) }
+        entry.completion.complete(status)
         val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason"
         if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") || (reason == "closed" && status == GestureStatus.NOT_DISPATCHED)) {
             RuntimeLog.normal("手势", entry.request.description, fact)
@@ -338,7 +316,6 @@ internal class GestureEngine(
         if (pending.remove(entry)) {
             worker.execute {
                 notify(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
-                drained(entry)
             }
             return true
         }
@@ -368,7 +345,6 @@ internal class GestureEngine(
         worker.execute {
             discarded.forEach {
                 if (!it.settled) notify(it, if (it.attempted) GestureStatus.UNKNOWN else GestureStatus.NOT_DISPATCHED, "closed")
-                drained(it)
             }
             runCatching { visualizer.clear() }
             runCatching { platform.close() }
