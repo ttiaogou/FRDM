@@ -383,7 +383,10 @@ internal class ConversationTransactionImpl(
     }
 
     override fun returnToList(): Boolean? {
-        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            report("WORKER_REQUIRED", "FAULT")
+            return false
+        }
         try {
             if (interrupted()) return null
             val returned = returnToParent()
@@ -417,7 +420,10 @@ internal class ConversationTransactionImpl(
     }
 
     private fun returnToParent(): Boolean? {
-        val page = readRoot() ?: return null
+        val page = readRoot() ?: run {
+            if (!interrupted()) report("RETURN_ROOT_UNAVAILABLE", "FAULT")
+            return null
+        }
         if (selected.sourceMatches(page)) return true
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")

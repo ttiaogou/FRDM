@@ -138,7 +138,7 @@ class NearbyBrowseBusiness(
                 val returned = child.enterProfile(page, target) && child.browsePersonalDynamics(10).returnedToParent && child.returnFromProfile()
                 preferProfile = false
                 if (!returned) {
-                    RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false", service)
+                    RuntimeLog.normal("附近", "资料查阅中断", "childReturnResult=false")
                     stopRound("ROUND_DEFERRED")
                     return false
                 }

@@ -446,7 +446,7 @@ class ReceivedGreetingsBusiness(
             report("GREETINGS_VISIT_RECORD_UNCONFIRMED", "FAULT")
         }
         if (!returned) {
-            report("GREETINGS_CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
+            RuntimeLog.normal("招呼", "访问结束", "outcome=$outcome; childReturnResult=false")
             stopRound("ROUND_DEFERRED")
             return false
         }
