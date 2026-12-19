@@ -1,7 +1,6 @@
 package com.freedom.message.momo
 
 import android.graphics.Bitmap
-import android.os.SystemClock
 import android.graphics.Rect
 import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
@@ -16,7 +15,6 @@ import kotlin.math.floor
 
 /** Current platform crop and recognition adapter; interpretation belongs to ContentSeparation. */
 internal object MessageVisualOcr {
-    private const val BATCH_MS = 60_000L
 
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
@@ -30,21 +28,15 @@ internal object MessageVisualOcr {
         sourceBounds: Rect,
         ocr: OcrRecognition
     ): MessageObservation {
-        val deadline = SystemClock.elapsedRealtime() + BATCH_MS
         if (image == null)
             return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         run {
             val completed = ArrayList<MessageRow>()
-            // Spend the existing bounded recognition budget on the most recent message rows first.
-            // Keep original ordered slots, including structurally excluded and unattempted rows.
+            // Recognize the most recent message rows first and preserve original row order.
             for (row in native.rows.asReversed()) {
                 val area = row.ocrRegion
                 if (row !in candidates || area == null) {
                     completed += row;
-                    continue
-                }
-                if (SystemClock.elapsedRealtime() >= deadline) {
-                    completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
                     continue
                 }
                 val box = pixelRegion(sourceBounds, image.width, image.height, area)
@@ -66,7 +58,7 @@ internal object MessageVisualOcr {
                         val image = if (rect == full) crop else
                             Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
-                            return ocr.recognize(image, requestDeadlineElapsedMs = deadline)
+                            return ocr.recognize(image)
                         } finally {
                             if (image !== crop) image.recycle()
                         }
