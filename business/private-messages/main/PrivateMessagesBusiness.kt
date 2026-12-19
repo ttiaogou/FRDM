@@ -357,7 +357,6 @@ class PrivateMessagesBusiness(
             }
             val (outcome, returned) = executeVisit(child, request)
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-            if (!completedVisit) report("VISIT_" + outcome.name, FactNature.FAULT)
             val cleared = if (completedVisit || selected.historical) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
