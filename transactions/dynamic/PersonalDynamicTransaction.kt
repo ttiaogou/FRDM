@@ -5,6 +5,7 @@ import com.freedom.runtimelog.RuntimeLog
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import com.freedom.transactions.page.PageTree
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
@@ -36,28 +37,16 @@ internal class PersonalFeed(
     val end: Boolean
 ) {
     companion object {
-        private fun source(page: AccessibilityNodeInfo): ProfileSurface? {
-            return source(profileShell(page))
-        }
+        fun matches(page: AccessibilityNodeInfo, bounds: Rect): Boolean =
+            personalDynamicTab(page)?.selected == true
 
-        private fun source(candidate: ProfileSurface?): ProfileSurface? {
-            val surface = candidate ?: return null
-            var retained = false
-            try {
-                if (profileTabSelection(surface) != true) return null
-                retained = true
-                return surface
-            } finally { if (!retained) surface.close() }
-        }
-
-        fun matches(page: AccessibilityNodeInfo, bounds: Rect): Boolean = source(profileShell(page, bounds))?.use { true } == true
-        fun matches(page: AccessibilityNodeInfo): Boolean = source(page)?.use { true } == true
+        fun matches(page: AccessibilityNodeInfo): Boolean =
+            personalDynamicTab(page)?.selected == true
 
         fun read(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
-            source(page)?.use { readConfirmed(it, preferSwipe) }
+            if (matches(page)) PageTree.read(page)?.use { readConfirmed(it, preferSwipe) } else null
 
-        fun readConfirmed(surface: ProfileSurface, preferSwipe: Boolean): PersonalFeed? {
-            val tree = surface.tree
+        fun readConfirmed(tree: PageTree, preferSwipe: Boolean): PersonalFeed? {
             val pager = tree.find("pagertabcontent")?.singleOrNull {
                 it.kind == "ViewPager" && it.node.isVisibleToUser && it.node.bounds.valid()
             } ?: return null
@@ -232,31 +221,18 @@ internal class PersonalDynamicTransaction(
         }
         val observed = currentChange()
         val preferSwipe = random.nextInt(100) < 70
-        val (page, surface) = awaitControl { root ->
-            scopedSurface(root)?.let { candidate ->
-                if (profileTabSelection(candidate) == true || (!entering && profileTabSelection(candidate) == false && origin(candidate))) candidate
-                else { candidate.close(); null }
-            }
+        val (page, tab) = awaitControl { root ->
+            if (root.windowId == windowId) personalDynamicTab(root)?.takeIf { it.selected || (!entering && scopedSurface(root)?.use { profileTabSelection(it) == false && origin(it) } == true) }
+            else null
         }
-        val (selectedTab, returnedToProfile, list) = surface.use {
-            val selected = profileTabSelection(it)
-            Triple(selected, selected == false && origin(it),
-                if (selected == true) PersonalFeed.readConfirmed(it, preferSwipe) else null)
+        if (!tab.selected) {
+            time.pause(clock())
+            report("PERSONAL_DYNAMIC_UNEXPECTED_PARENT", "FAULT")
+            done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
+                "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
         }
+        val list = PageTree.read(page)?.use { PersonalFeed.readConfirmed(it, preferSwipe) }
         run {
-            if (selectedTab != true) {
-                time.pause(clock())
-                if (returnedToProfile) {
-                    // A verified return to the original profile is an interrupted visit,
-                    // not an unknown page or a successful reading round.
-                    if (!interrupted()) {
-                        report("PERSONAL_DYNAMIC_UNEXPECTED_PARENT", "FAULT")
-                        done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
-                            "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
-                    }
-                }
-                return false
-            }
             // The confirmed personal-list page owns this active time, not its local
             // scroll/card geometry. Temporary absence of that geometry cannot stop
             // the clock or veto the independently due return.
@@ -308,7 +284,6 @@ internal class PersonalDynamicTransaction(
             failureReason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
             roots.remove(page)
             page.recycle()
-            finish()?.let { done(it) }
         }
         return false
     }
