@@ -1,6 +1,7 @@
 package com.freedom.transactions.dynamic
 
 import android.graphics.Rect
+import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
@@ -214,14 +215,10 @@ internal object DynamicReadingPage {
             ordinaryAnchors(root, nodes)?.header?.let { nodes.children(it).firstOrNull()?.safe(w) }
         } } catch (_: DynamicNodes.Unavailable) { null }
 
-    @Suppress("DEPRECATION")
-    fun read(root: AccessibilityNodeInfo): ReadingSurface? {
-        if (root.packageName?.toString() != "com.immomo.momo") return null
-        val window = root.window ?: return null
-        val w = try {
-            if (!window.isActive || window.id != root.windowId) return null
-            Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() } ?: return null
-        } finally { window.recycle() }
+    fun read(root: AccessibilityNodeInfo): ReadingSurface? =
+        activeBounds(root)?.let { read(root, it) }
+
+    fun read(root: AccessibilityNodeInfo, w: Rect): ReadingSurface? {
         val nodes = DynamicNodes(root)
         fun AccessibilityNodeInfo.children() = nodes.children(this)
         fun AccessibilityNodeInfo.walk() = nodes.walk(this)

@@ -108,7 +108,7 @@ internal class DynamicReadingTransaction(
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (interrupted() || activeBounds(root) == null) return null
+            if (interrupted() || root.packageName?.toString() != "com.immomo.momo") return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }
@@ -122,7 +122,7 @@ internal class DynamicReadingTransaction(
             val observed = currentChange()
             val page = readRoot()
             try {
-                if (page != null && accept(page)) return true
+                if (page != null && activeBounds(page) != null && accept(page)) return true
             } finally {
                 roots.forEach { it.recycle() }
                 roots.clear()
@@ -187,6 +187,7 @@ internal class DynamicReadingTransaction(
             if (remaining > 0) return remaining
         }
         val page = readRoot() ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
+        val w = activeBounds(page) ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
         val imageReading = phase == ReadingKind.IMAGE
         val atSource = !imageReading && sourceMatches(page)
         if (entered == null) {
@@ -206,7 +207,7 @@ internal class DynamicReadingTransaction(
             report("DYNAMIC_DETAIL_UNEXPECTED_SOURCE", "FAULT")
             done(finish(existing = page))
         }
-        val initial = if (phase == null) DynamicReadingPage.read(page)?.takeIf(::owns)
+        val initial = if (phase == null) DynamicReadingPage.read(page, w)?.takeIf(::owns)
             ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED") else null
         if (initial?.kind == ReadingKind.VIDEO) done(finish(existing = page))
         if (initial != null && !plan(page, initial)) return null
@@ -215,7 +216,7 @@ internal class DynamicReadingTransaction(
             DynamicReadingPage.imagePosition(page) else null
         val motion = if (initial != null) VerticalMotion(initial.viewport, initial.bottom)
             else if (kind == ReadingKind.ORDINARY || kind == ReadingKind.IMAGE_COMMENTS)
-                activeBounds(page)?.let { DynamicReadingPage.verticalMotion(page, it, kind) }
+                DynamicReadingPage.verticalMotion(page, w, kind)
                     ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
             else VerticalMotion(null, false)
         previousImagePosition?.let { previous ->
@@ -236,7 +237,7 @@ internal class DynamicReadingTransaction(
         if (now >= deadline) {
             retireAuxiliary()
             val comment = if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted)
-                activeBounds(page)?.let { DynamicReadingPage.imageComment(page, it) }
+                DynamicReadingPage.imageComment(page, w)
             else null
             if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
                 commentAttempted = true
@@ -272,7 +273,7 @@ internal class DynamicReadingTransaction(
                 return deadline - now
             }
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
-            val viewport = activeBounds(page)?.let { DynamicReadingPage.imageViewport(page, it) }
+            val viewport = DynamicReadingPage.imageViewport(page, w)
                 ?: return pageUnconfirmed("DYNAMIC_IMAGE_VIEWPORT_UNAVAILABLE")
             return swipeImage(page, viewport, direction, pos.current, pos.total)
         }
@@ -487,13 +488,12 @@ internal class DynamicReadingTransaction(
         return 0L
     }
 
-    private fun closeTarget(root: AccessibilityNodeInfo): Rect? {
-        val w = activeBounds(root) ?: return null
+    private fun closeTarget(root: AccessibilityNodeInfo, w: Rect): Rect? {
         return when (phase ?: entered) {
             ReadingKind.IMAGE, ReadingKind.IMAGE_COMMENTS -> DynamicReadingPage.imageClose(root, w)
             ReadingKind.ORDINARY -> DynamicReadingPage.ordinaryClose(root, w)
             ReadingKind.VIDEO -> DynamicReadingPage.videoClose(root, w)
-            null -> DynamicReadingPage.read(root)?.takeIf(::owns)?.close
+            null -> DynamicReadingPage.read(root, w)?.takeIf(::owns)?.close
         }
     }
 
@@ -501,14 +501,14 @@ internal class DynamicReadingTransaction(
         retireAuxiliary()
         if (interrupted()) throw InterruptedException()
         val current = existing ?: readRoot() ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
-        if (activeBounds(current) == null) return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
+        val w = activeBounds(current) ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
         if (!sourceMatches(current)) {
-            val target = closeTarget(current) ?: run {
+            val target = closeTarget(current, w) ?: run {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
             }
             val boundary = currentChange()
             val status = gestureTool.tap(service, current, target) { fresh ->
-                closeTarget(fresh)
+                activeBounds(fresh)?.let { closeTarget(fresh, it) }
             }
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
