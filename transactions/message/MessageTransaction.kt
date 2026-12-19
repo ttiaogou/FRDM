@@ -463,6 +463,10 @@ internal class MessageTransactionImpl(
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
             result = if (pendingSend) unknownResult()
             else MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
+        } catch (_: java.util.concurrent.CancellationException) {
+            RuntimeLog.normal("消息", "事务中断", "CANCELLED")
+            result = if (pendingSend) unknownResult()
+            else MessageResult(MessageOutcome.CANCELLED, "CANCELLED", confirmedCount)
         } catch (e: Exception) {
             if (e is ConversationDataException)
                 RuntimeLog.fault("数据", "消息事务", e.code.name, service)

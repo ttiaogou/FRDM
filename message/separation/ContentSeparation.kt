@@ -451,6 +451,10 @@ internal object ContentSeparation {
                         independent = isolate(pixels, line, edge) { bounds ->
                             try {
                                 read(bounds)
+                            } catch (cancelled: java.util.concurrent.CancellationException) {
+                                throw cancelled
+                            } catch (interrupted: InterruptedException) {
+                                throw interrupted
                             } catch (_: Exception) {
                                 readFailed = true;
                                 null

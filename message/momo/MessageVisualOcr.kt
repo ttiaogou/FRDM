@@ -10,6 +10,7 @@ import com.freedom.message.momo.MomoMessages.digest
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrLineResult
 import java.util.Collections
+import java.util.concurrent.CancellationException
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -34,6 +35,7 @@ internal object MessageVisualOcr {
             val completed = ArrayList<MessageRow>()
             // Recognize the most recent message rows first and preserve original row order.
             for (row in native.rows.asReversed()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val area = row.ocrRegion
                 if (row !in candidates || area == null) {
                     completed += row;
@@ -67,9 +69,11 @@ internal object MessageVisualOcr {
                     crop.getPixels(values, 0, crop.width, 0, 0, crop.width, crop.height)
                     val pixels = ContentSeparation.Pixels(crop.width, crop.height, values)
                     ContentSeparation.project(pixels, recognize(full), ::recognize)
-                } catch (
-                    _: Exception
-                ) {
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (interrupted: InterruptedException) {
+                    throw interrupted
+                } catch (_: Exception) {
                     ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED)
                 } finally {
                     if (crop !== image) crop.recycle()
