@@ -152,9 +152,7 @@ private fun dynamicCount(label: String): Int? =
     Regex("""^动态\s*(\d*)$""").matchEntire(label)?.groupValues?.get(1)
         ?.let { if (it.isEmpty()) 0 else it.toIntOrNull() }
 
-internal data class PersonalTab(val label: String, val bounds: Rect?, val selected: Boolean) {
-    val count: Int? get() = dynamicCount(label)
-}
+internal data class PersonalTab(val bounds: Rect?, val selected: Boolean)
 
 /** Read only the dynamic title needed by the count decision. */
 @Suppress("DEPRECATION")
@@ -195,7 +193,7 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
     val title = titles.firstOrNull { it.label().startsWith("动态") } ?: return null
     val tab = candidates.firstOrNull { title.below(it) } ?: return null
     val bounds = tab.node.bounds.takeIf { surface.tree.usable(tab) }
-    return PersonalTab(title.label(), bounds, tab.node.isSelected || title.node.isSelected)
+    return PersonalTab(bounds, tab.node.isSelected || title.node.isSelected)
 }
 
 internal fun profileAboutTab(surface: ProfileSurface): Rect? {
