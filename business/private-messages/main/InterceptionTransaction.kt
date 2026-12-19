@@ -46,11 +46,21 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         var boundary = after
         while (active()) {
             val observed = currentChange()
-            readRoot(accept)?.let { return it }
+            val page = readRoot()
+            if (page != null) {
+                if (accept(page)) return page
+                val departed = selectedMainTab(page) != null
+                roots.remove(page)
+                page.recycle()
+                if (departed) {
+                    RuntimeLog.normal("拦截", "事务结果", "PAGE_DEPARTED")
+                    return null
+                }
+            }
             if (observed != boundary) {
                 boundary = observed
                 continue
@@ -92,6 +102,8 @@ internal class InterceptionTransaction(
 
     private fun finishUnavailable(reason: String): PrivateFollowUpResult {
         val page = readRoot()
+        if (page != null && selectedMainTab(page) != null)
+            return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "PAGE_DEPARTED"))
         return handBack(page, PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN,
             page?.let(parentMatches) == true, reason))
     }

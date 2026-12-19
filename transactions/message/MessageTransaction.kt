@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.selectedMainTab
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
 import com.freedom.gesture.api.*
@@ -159,11 +160,18 @@ internal class MessageTransactionImpl(
     }
 
     /** Wait only for native changes when this step has no usable node. */
-    private fun <T : Any> awaitNode(resolve: (AccessibilityNodeInfo) -> T?): T {
+    private fun <T : Any> awaitNode(resolve: (AccessibilityNodeInfo) -> T?): T? {
         while (active()) {
             val boundary = currentChange()
             val page = readRoot()
-            if (page != null) resolve(page)?.let { return it }
+            if (page != null) {
+                resolve(page)?.let { return it }
+                if (selectedMainTab(page) != null) {
+                    RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED")
+                    releaseRoot()
+                    return null
+                }
+            }
             releaseRoot()
             if (!awaitChange(boundary)) break
         }
@@ -204,12 +212,9 @@ internal class MessageTransactionImpl(
 
     private fun frame(
         taskId: String,
-        freshIntake: Boolean
+        freshIntake: Boolean,
+        observed: MessageObservation
     ): Frame? {
-        val observed = awaitNode { page ->
-            if (target.latestPosition(page) != true) null
-            else observeMessages(page).takeIf { it.listBounds != null }
-        }
         val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
         val currentRange = if (freshIntake) currentReplyRange(raw) else null
         val evidence = data.reconcileLatest(scope, raw,
@@ -268,9 +273,14 @@ internal class MessageTransactionImpl(
                     }
                 }
                 val freshIntake = existing == null && continuedTaskId == null
-                val initial = if (existing?.segments?.isNotEmpty() == true) null else
-                    frame(taskId, freshIntake = freshIntake)
+                val initial = if (existing?.segments?.isNotEmpty() == true) null else {
+                    val observed = awaitNode { page ->
+                        if (target.latestPosition(page) != true) null
+                        else observeMessages(page).takeIf { it.listBounds != null }
+                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "PAGE_DEPARTED", confirmedCount)
+                    frame(taskId, freshIntake, observed)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
+                }
                 if (initial != null)
                     RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
@@ -402,14 +412,14 @@ internal class MessageTransactionImpl(
                                 }
                             } finally { editor.recycle() }
                         }
-                    }
+                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "PAGE_DEPARTED", confirmedCount)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
                     val button = awaitNode { page ->
                         if (!target.matches(page)) null
                         else MomoComposer.resolveSend(page)
-                    }
+                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "PAGE_DEPARTED", confirmedCount)
                     val ready = checkNotNull(currentRoot)
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: run {
@@ -434,7 +444,7 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.FAILED, "NOT_DISPATCHED", confirmedCount)
                     }
                     verifyActualSend(previous, boundary, confirmedCount)?.let {
-                        recordNotSent(index, action)
+                        if (it.outcome != MessageOutcome.SEND_UNKNOWN) recordNotSent(index, action)
                         return@execution it
                     }
                     pendingSend = false
@@ -501,6 +511,10 @@ internal class MessageTransactionImpl(
                 }
                 if (MessageParser.newOutgoingNodeId(page, previous) != null)
                     return null
+            } else if (page != null && selectedMainTab(page) != null) {
+                RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED; SEND_UNCONFIRMED")
+                releaseRoot()
+                return MessageResult(MessageOutcome.SEND_UNKNOWN, "PAGE_DEPARTED", confirmedCount)
             }
             releaseRoot()
             if (observed != change) {

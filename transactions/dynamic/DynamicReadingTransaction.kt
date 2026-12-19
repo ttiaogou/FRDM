@@ -6,6 +6,7 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
@@ -80,6 +81,7 @@ internal class DynamicReadingTransaction(
 
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private var entered: ReadingKind? = null
+    private var entryMainTab: String? = null
     private var phase: ReadingKind? = null
     private var started = 0L
     private var deadline = 0L
@@ -113,7 +115,7 @@ internal class DynamicReadingTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
+    private fun awaitPage(after: Long, departed: (AccessibilityNodeInfo) -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
         roots.forEach { it.recycle() }
         roots.clear()
         var boundary = after
@@ -121,7 +123,14 @@ internal class DynamicReadingTransaction(
             val observed = currentChange()
             val page = readRoot()
             try {
-                if (page != null && accept(page)) return true
+                if (page != null) {
+                    if (accept(page)) return true
+                    if (departed(page)) {
+                        failureReason = "PAGE_DEPARTED"
+                        report("PAGE_DEPARTED", "NORMAL")
+                        return false
+                    }
+                }
             } finally {
                 roots.forEach { it.recycle() }
                 roots.clear()
@@ -130,10 +139,10 @@ internal class DynamicReadingTransaction(
                 boundary = observed
                 continue
             }
-            if (!awaitChange(boundary, null)) return false
+            if (!awaitChange(boundary, null)) break
             boundary = currentChange()
         }
-        return false
+        throw InterruptedException()
     }
 
     private fun report(reason: String, nature: String) {
@@ -161,6 +170,7 @@ internal class DynamicReadingTransaction(
                 if (interrupted()) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                 if (delay == null) {
                     val reason = failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
+                    if (reason == "PAGE_DEPARTED") return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, reason)
                     if (failureReason == null) report(reason, "FAULT")
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
@@ -427,15 +437,16 @@ internal class DynamicReadingTransaction(
     }
 
     private fun enter(page: AccessibilityNodeInfo, region: Rect): Long? {
+        entryMainTab = selectedMainTab(page)
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, region)
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_ENTRY_" + status.name)
-        if (!awaitPage(boundary) { fresh ->
+        if (!awaitPage(boundary, { selectedMainTab(it)?.let { tab -> tab != entryMainTab } == true }) { fresh ->
                 val kind = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)?.kind
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                 else { entered = kind; true }
-            }) throw InterruptedException()
+            }) return null
         return 0L
     }
 
@@ -457,9 +468,9 @@ internal class DynamicReadingTransaction(
         val status = gestureTool.tap(service, page, target)
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
-        if (!awaitPage(boundary) { fresh ->
+        if (!awaitPage(boundary, { sourceMatches(it) || selectedMainTab(it) != null }) { fresh ->
                 DynamicReadingPage.read(fresh)?.kind == ReadingKind.IMAGE_COMMENTS
-            }) throw InterruptedException()
+            }) return null
         phase = null
         return 0L
     }
@@ -479,7 +490,8 @@ internal class DynamicReadingTransaction(
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
             }
-            if (!awaitPage(boundary, sourceMatches)) throw InterruptedException()
+            if (!awaitPage(boundary, { selectedMainTab(it)?.let { tab -> tab != entryMainTab } == true }, sourceMatches))
+                return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "PAGE_DEPARTED")
         }
         val reason = failureReason
         val status = when {

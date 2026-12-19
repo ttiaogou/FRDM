@@ -348,7 +348,7 @@ internal class ConversationTransactionImpl(
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            awaitPage(boundary) { sameChat(it) != null }
+            if (!awaitPage(boundary) { sameChat(it) != null }) return null to cancel("PAGE_DEPARTED")
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
@@ -402,11 +402,19 @@ internal class ConversationTransactionImpl(
         }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean) {
+    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
         var boundary = after
         while (!interrupted()) {
             val observed = currentChange()
-            if (readRoot(accept) != null) return
+            val page = readRoot()
+            if (page != null) {
+                if (accept(page)) return true
+                val departed = selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true ||
+                    chatSurface(page)?.let { it.title != normalizedName(selected.peerName) } == true
+                roots.remove(page)
+                page.recycle()
+                if (departed) return false
+            }
             if (observed != boundary) {
                 boundary = observed
                 continue
@@ -427,7 +435,10 @@ internal class ConversationTransactionImpl(
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, control)
         if (status == GestureStatus.COMPLETED) {
-            awaitPage(boundary, selected.sourceMatches)
+            if (!awaitPage(boundary, selected.sourceMatches)) {
+                cancel("PAGE_DEPARTED")
+                return false
+            }
             report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
             return true
         }

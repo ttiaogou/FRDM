@@ -214,7 +214,10 @@ class ReceivedGreetingsBusiness(
                 }
                 val destination = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true &&
                     GreetingList.excludes(page)
-                if (source == destination) return null
+                if (source == destination) {
+                    if (!source && departureConfirmed(page)) stopRound("ROUND_DEFERRED")
+                    return null
+                }
                 delivered = true
                 return page to destination
             } catch (_: RuntimeException) {
@@ -242,6 +245,10 @@ class ReceivedGreetingsBusiness(
         while (!Thread.currentThread().isInterrupted) {
             val observed = currentChange()
             val side = readSide()
+            if (round == null) {
+                side?.first?.recycle()
+                return null
+            }
             if (side != null) {
                 if (side.second) return side.first
                 side.first.recycle()

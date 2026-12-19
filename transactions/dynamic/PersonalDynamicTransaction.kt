@@ -15,6 +15,7 @@ import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.nativeActive
+import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
 import com.freedom.gesture.api.*
@@ -144,15 +145,20 @@ internal class PersonalDynamicTransaction(
         } finally { if (!kept) root.recycle() }
     }
 
-    private fun <T : Any> awaitControl(read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T> {
+    private fun <T : Any> awaitControl(read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T>? {
         while (!interrupted()) {
             val boundary = currentChange()
             val page = readRoot()
             if (page != null) {
                 val value = read(page)
                 if (value != null) return page to value
+                val departed = selectedMainTab(page) != null
                 roots.remove(page)
                 page.recycle()
+                if (departed) {
+                    report("PAGE_DEPARTED", "NORMAL")
+                    return null
+                }
             }
             if (!awaitChange(boundary, null)) break
         }
@@ -219,7 +225,7 @@ internal class PersonalDynamicTransaction(
         if (entering) {
             val (page, tab) = awaitControl { root ->
                 parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
-            }
+            } ?: done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED"))
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
             val status = gestureTool.tap(service, page, checkNotNull(tab.bounds))
             roots.remove(page)
@@ -238,7 +244,7 @@ internal class PersonalDynamicTransaction(
                 if (profileTabSelection(candidate) == true || (!entering && profileTabSelection(candidate) == false && origin(candidate))) candidate
                 else { candidate.close(); null }
             }
-        }
+        } ?: done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED"))
         val (selectedTab, returnedToProfile, list) = surface.use {
             val selected = profileTabSelection(it)
             Triple(selected, selected == false && origin(it),
@@ -322,7 +328,7 @@ internal class PersonalDynamicTransaction(
                     null -> null
                 }
             }
-        }
+        } ?: return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED")
         if (destination.first) {
             val reason = failureReason
             return ProfileVisitTransaction.VisitResult(
