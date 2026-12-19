@@ -143,6 +143,7 @@ internal class DynamicReadingTransaction(
                 return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
             }
             while (true) {
+                val observed = currentChange()
                 val delay = try { advance { result -> if (result != null) return result; return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED") } } finally {
                     roots.forEach { it.recycle() }
                     roots.clear()
@@ -153,7 +154,9 @@ internal class DynamicReadingTransaction(
                     if (failureReason == null) report(reason, "FAULT")
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
-                if (delay > 0L) navigationPause(delay)
+                if (delay < 0L) {
+                    if (!awaitChange(observed, null)) throw InterruptedException()
+                } else if (delay > 0L) navigationPause(delay)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -200,14 +203,13 @@ internal class DynamicReadingTransaction(
         val position = if (kind == ReadingKind.IMAGE) DynamicReadingPage.imagePosition(page) else null
         val motion = if (kind == ReadingKind.ORDINARY || kind == ReadingKind.IMAGE_COMMENTS)
             DynamicReadingPage.verticalMotion(page, w, kind)
-                ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
+                ?: return -1L
             else VerticalMotion(null, false)
         previousImagePosition?.let { previous ->
-            val current = position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
+            val current = position ?: return -1L
             if (current.total != previous.total)
                 return pageUnconfirmed("DYNAMIC_IMAGE_TOTAL_CHANGED")
-            if (current.current == previous.current)
-                return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNCHANGED")
+            if (current.current == previous.current) return -1L
             previousImagePosition = null
             index++
         }
@@ -236,7 +238,7 @@ internal class DynamicReadingTransaction(
             return deadline - now
         }
         if (next.direction != null) {
-            val pos = position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
+            val pos = position ?: return -1L
             if (pos.total == 1) return deadline - now
             // Keep the planned direction, but bind the adjacent target to the live
             // image index. Crossing the terminal image can open another page.
@@ -247,12 +249,12 @@ internal class DynamicReadingTransaction(
             }
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
             val viewport = DynamicReadingPage.imageViewport(page, w)
-                ?: return pageUnconfirmed("DYNAMIC_IMAGE_VIEWPORT_UNAVAILABLE")
+                ?: return -1L
             return swipeImage(page, viewport, direction, pos.current, pos.total)
         }
         val viewport = motion.viewport
         if (viewport == null) {
-            if (phase != ReadingKind.ORDINARY) return null
+            if (phase != ReadingKind.ORDINARY) return -1L
             index = actions.size
             return deadline - now
         }
