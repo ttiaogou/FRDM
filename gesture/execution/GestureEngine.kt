@@ -178,7 +178,7 @@ internal class GestureEngine(
         entry: Entry,
         command: GestureCommand
     ) {
-        if (!current(entry) || validator.validate(command) != null) {
+        if (!current(entry) || !validator.coordinatesCurrent(command)) {
             finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_or_stale_coordinates")
             return
         }
@@ -205,7 +205,7 @@ internal class GestureEngine(
                         // Recheck the exact entry, sequence and display after the read,
                         // then keep both boundaries through the actual platform call.
                         if (invoked || segmentIndex != nextSegment || !current(entry) ||
-                            validator.validate(command) != null
+                            !validator.coordinatesCurrent(command)
                         ) false
                         else {
                             invoked = true
