@@ -96,8 +96,8 @@ object ReadingPolicy {
         imageCount: Int?,
         position: ImagePosition?,
         random: Random = Random.Default
-    ): ImageReadingPlan {
-        val count = position?.total ?: imageCount?.takeIf { it > 0 } ?: 2
+    ): ImageReadingPlan? {
+        val count = position?.total ?: imageCount?.takeIf { it > 0 } ?: return null
         val (minimumFraction, maximumFraction, minimumMs, maximumMs) = when (count) {
             1 -> ImageRange(1.0, 1.0, 2_000, 4_000)
             in 2..3 -> ImageRange(.60, 1.0, 2_000, 4_000)

@@ -227,6 +227,11 @@ internal class DynamicReadingTransaction(
             if (surface.close == null) return waitForNodes(boundary, done)
             done(finish(existing = page))
         }
+        if (surface.kind == ReadingKind.IMAGE && (surface.images == null || surface.images <= 0)) {
+            if (surface.close == null) return waitForNodes(boundary, done)
+            RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
+            done(finish(existing = page))
+        }
         if (phase == ReadingKind.IMAGE_COMMENTS && surface.kind == ReadingKind.IMAGE) {
             if (surface.close == null) return waitForNodes(boundary, done)
             done(finish(existing = page))
@@ -299,7 +304,7 @@ internal class DynamicReadingTransaction(
         val position = surface.position
         if (surface.kind == ReadingKind.IMAGE) {
             commentWanted = richness.readComments
-            val plan = ReadingPolicy.imagePlan(surface.images, position, random)
+            val plan = ReadingPolicy.imagePlan(surface.images, position, random) ?: return false
             deadline = start + plan.totalMs
             actions = List(plan.targetImages - 1) { Turn(plan.direction) }
         } else {
