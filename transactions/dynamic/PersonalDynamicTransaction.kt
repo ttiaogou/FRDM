@@ -20,6 +20,8 @@ import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
 import com.freedom.gesture.api.*
 import com.freedom.transactions.profile.ProfileVisitTransaction
+import com.freedom.transactions.profile.personalDynamicSelected
+import com.freedom.transactions.profile.profileAboutSelected
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
 import kotlin.math.ln
@@ -35,7 +37,7 @@ internal class PersonalFeed(
 ) {
     companion object {
         fun matches(page: AccessibilityNodeInfo): Boolean =
-            personalDynamicTab(page)?.selected == true
+            personalDynamicSelected(page) == true
 
         fun read(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
             if (matches(page)) PageTree.read(page)?.use { readConfirmed(it, preferSwipe) } else null
@@ -87,6 +89,7 @@ internal class ListActiveTime {
     private var start: Long? = null
     fun resume(now: Long) { if (start == null) start = now }
     fun pause(now: Long) { accumulated = elapsed(now); start = null }
+    fun remaining(now: Long, total: Long): Long? = start?.let { (total - elapsed(now)).coerceAtLeast(0L) }
     fun elapsed(now: Long): Long = accumulated + (start?.let { (now - it).coerceAtLeast(0L) } ?: 0L)
 }
 
@@ -207,27 +210,39 @@ internal class PersonalDynamicTransaction(
             readingDurationMs = personalListReadingTime(count)
             RuntimeLog.normal("个人动态", "阅读开始", "count=$count")
         }
+        val total = checkNotNull(readingDurationMs)
         val observed = currentChange()
-        val preferSwipe = random.nextInt(100) < 70
-        val (page, tab) = awaitControl { root ->
-            if (root.windowId == windowId) personalDynamicTab(root)?.takeIf { it.selected || (!entering && profileAboutTab(root)?.selected == true) }
-            else null
-        }
-        if (!tab.selected) {
+        if (time.elapsed(clock()) >= total) {
             time.pause(clock())
-            report("PERSONAL_DYNAMIC_UNEXPECTED_PARENT", "FAULT")
-            done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
-                "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
+            finish()?.let { done(it) }
+            return false
         }
+        val preferSwipe = random.nextInt(100) < 70
+        val page = readRoot()
+        val selected = page?.takeIf { it.windowId == windowId }?.let(::personalDynamicSelected)
+        if (selected != true) {
+            if (!entering && page?.windowId == windowId && profileAboutSelected(page) == true) {
+                time.pause(clock())
+                report("PERSONAL_DYNAMIC_UNEXPECTED_PARENT", "FAULT")
+                done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
+                    "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
+            }
+            if (page != null) {
+                roots.remove(page)
+                page.recycle()
+            }
+            val remaining = time.remaining(clock(), total)
+            if ((remaining == null || remaining > 0L) && awaitChange(observed, remaining)) return true
+            if (interrupted() || time.elapsed(clock()) < total) throw InterruptedException()
+            time.pause(clock())
+            finish()?.let { done(it) }
+            return false
+        }
+        checkNotNull(page)
+        time.resume(clock())
         val list = PageTree.read(page)?.use { PersonalFeed.readConfirmed(it, preferSwipe) }
         run {
-            // The confirmed personal-list page owns this active time, not its local
-            // scroll/card geometry. Temporary absence of that geometry cannot stop
-            // the clock or veto the independently due return.
-            time.resume(clock())
-            val total = checkNotNull(readingDurationMs)
-            val elapsed = time.elapsed(clock())
-            if (elapsed >= total || list?.end == true) {
+            if (time.elapsed(clock()) >= total || list?.end == true) {
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()

@@ -145,46 +145,48 @@ private fun dynamicCount(label: String): Int? =
 
 internal data class PersonalTab(val bounds: Rect?, val selected: Boolean)
 
-/** Read only the dynamic title needed by the count decision. */
 @Suppress("DEPRECATION")
-private fun personalDynamicCount(page: AccessibilityNodeInfo): Int? {
+private fun <T : Any> readTabTitle(page: AccessibilityNodeInfo, read: (AccessibilityNodeInfo, String) -> T?): T? {
     val titles = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
     try {
         for (title in titles) {
             if (!title.isVisibleToUser) continue
-            val label = title.text?.toString()?.trim()
+            val label = title.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
                 ?: title.contentDescription?.toString()?.trim().orEmpty()
-            val count = dynamicCount(label)
-            if (count != null) return count
+            read(title, label)?.let { return it }
         }
         return null
     } finally { titles.forEach { it.recycle() } }
 }
 
+private fun personalDynamicCount(page: AccessibilityNodeInfo): Int? =
+    readTabTitle(page) { _, label -> dynamicCount(label) }
+
 @Suppress("DEPRECATION")
-internal fun personalDynamicTab(page: AccessibilityNodeInfo): PersonalTab? = profileTab(page) { dynamicCount(it) != null }
+private fun tabSelected(title: AccessibilityNodeInfo): Boolean {
+    if (title.isSelected) return true
+    val parent = title.parent ?: return false
+    return try { parent.className?.toString()?.endsWith("Tab") == true && parent.isSelected }
+    finally { parent.recycle() }
+}
+
+internal fun personalDynamicSelected(page: AccessibilityNodeInfo): Boolean? =
+    readTabTitle(page) { title, label -> if (dynamicCount(label) != null) tabSelected(title) else null }
+
+internal fun profileAboutSelected(page: AccessibilityNodeInfo): Boolean? =
+    readTabTitle(page) { title, label -> if (label in setOf("关于他", "关于她", "关于TA")) tabSelected(title) else null }
+
+internal fun personalDynamicTab(page: AccessibilityNodeInfo): PersonalTab? =
+    profileTab(page) { dynamicCount(it) != null }
 
 internal fun profileAboutTab(page: AccessibilityNodeInfo): PersonalTab? =
     profileTab(page) { it in setOf("关于他", "关于她", "关于TA") }
 
-@Suppress("DEPRECATION")
-private fun profileTab(page: AccessibilityNodeInfo, matches: (String) -> Boolean): PersonalTab? {
-    val titles = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
-    try {
-        for (title in titles) {
-            if (!title.isVisibleToUser) continue
-            val label = title.text?.toString()?.trim()
-                ?: title.contentDescription?.toString()?.trim().orEmpty()
-            if (!matches(label)) continue
-            val parent = title.parent
-            try {
-                val selected = title.isSelected || (parent?.className?.toString()?.endsWith("Tab") == true && parent.isSelected)
-                return PersonalTab(title.bounds.takeIf { title.usable() }, selected)
-            } finally { parent?.recycle() }
-        }
-        return null
-    } finally { titles.forEach { it.recycle() } }
-}
+private fun profileTab(page: AccessibilityNodeInfo, matches: (String) -> Boolean): PersonalTab? =
+    readTabTitle(page) { title, label ->
+        if (!matches(label)) null
+        else PersonalTab(title.bounds.takeIf { title.usable() }, tabSelected(title))
+    }
 
 /** Direct profile visit. The parent supplies target locators and its actual stop condition. */
 interface ProfileVisitTransaction {
