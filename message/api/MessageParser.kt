@@ -83,8 +83,6 @@ class MessageOcrEvidence(
     val visualRegions: List<Rect>,
     val failure: OcrFailure?
 ) {
-    val includedLineIndices: List<Int> get() = lines.filter { it.projectedText != null }.map { it.index }
-    val excludedLineIndices: List<Int> get() = lines.filter { it.projectedText == null }.map { it.index }
     val projectionConfidence: Float? get() = lines.mapNotNull { it.projectionConfidence }.minOrNull()
 
     /** Empty, ambiguous and low-confidence content are not OCR execution failures. */
