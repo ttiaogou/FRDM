@@ -81,9 +81,9 @@ interface ConversationReplies {
         confirmedPrefix: Int
     ): ReplyTask
 
-    fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask
+    fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String)
 
-    fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask
+    fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String)
 
 }
 
@@ -878,7 +878,7 @@ class ConversationData internal constructor(
             next
         }
 
-    override fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask =
+    override fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): Unit =
         synchronized(lock) {
             val at = now()
             val s = state(at)
@@ -890,10 +890,9 @@ class ConversationData internal constructor(
                     originalText = it.originalText, verifiedInputPrefix = it.verifiedInputPrefix) else it
             })
             replace(s, t, next)
-            next
         }
 
-    override fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask =
+    override fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): Unit =
         synchronized(lock) {
             requireId(dispatchId)
             val at = now()
@@ -902,7 +901,7 @@ class ConversationData internal constructor(
             val segment = t.segments.getOrNull(index) ?: fail(DataError.INVALID_EVIDENCE)
             if (segment.state == SegmentState.CONFIRMED &&
                 segment.receiptId == dispatchId
-            ) return@synchronized t
+            ) return@synchronized
             if (s.tasks.any {
                     it.request.scope == scope &&
                         it.segments.any { x ->
@@ -942,7 +941,6 @@ class ConversationData internal constructor(
             } else s.privateReplies
             // Publish count and authoritative send receipt in the same encrypted atomic write.
             persist(s.copy(tasks = s.tasks.map { if (it === t) next else it }, privateReplies = ledgers))
-            next
         }
 
     private fun verifyTargets(
