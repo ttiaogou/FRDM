@@ -169,24 +169,10 @@ class MessageEvidence(
     val nonReplyMedia: Boolean get() = direction == Direction.INCOMING &&
         kind in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI)
 
-    /** Consume the admitted projection. Coverage NONE includes legacy rows without
-     * admission; direction and kind are upstream results, not reclassified here.
-     * Quality and confidence are diagnostics, never a second body admission gate.
-     * Bound stored context and reject malformed transport characters only. */
+    /** Consume parser-admitted text; legacy rows without admission remain unprojected. */
     fun qualifiedText(): String? =
-        textProjection
-            ?.takeIf {
-                projectionCoverage != ProjectionCoverage.NONE &&
-                    kind == Kind.TEXT &&
-                    direction != Direction.UNKNOWN &&
-                    it.isNotBlank() &&
-                    it.codePoints().noneMatch { cp ->
-                        cp in 0xD800..0xDFFF ||
-                            Character.isISOControl(cp) && cp != 10 && cp != 9
-                    }
-            }?.take(2000)
-            ?.let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
-            ?.takeIf { it.isNotBlank() }
+        textProjection?.takeIf { projectionCoverage != ProjectionCoverage.NONE }
+
 }
 
 /** One actual latest-window reconciliation. A current-only read with no task obligation may

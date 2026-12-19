@@ -400,13 +400,8 @@ class ConversationData internal constructor(
             ) = exact(a, b) && a.direction != Direction.UNKNOWN &&
                 a.rawText?.isNotBlank() == true &&
                 a.kind in setOf(Kind.TEXT, Kind.EMOJI) &&
-                (
-                    a.quality == Quality.VERIFIED &&
-                        b.quality == Quality.VERIFIED ||
-                        a.kind == Kind.EMOJI &&
-                        a.quality == Quality.NOT_TEXT && b.quality == Quality.NOT_TEXT ||
-                        a.qualifiedText()?.let { it == b.qualifiedText() } == true
-                )
+                (a.kind == Kind.EMOJI && a.rawText == b.rawText ||
+                    a.qualifiedText()?.let { it == b.qualifiedText() } == true)
 
             // The caller selects the fresh range from the current authorized snapshot.
             val rangeStart = current.indexOfFirst { it in requested }
@@ -515,7 +510,7 @@ class ConversationData internal constructor(
                             it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia
                         }
                         alias != null && alias.reservedTargets.isNotEmpty() && alias.reservedTargets.all { target ->
-                            linked.any { it.stableMessageId == target.messageId && it.qualifiedText() != null }
+                            linked.any { it.stableMessageId == target.messageId }
                         } -> linked.filter { row -> alias.reservedTargets.any { it.messageId == row.stableMessageId } }
                         else -> linked.filter { it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia }
                     }
@@ -537,7 +532,8 @@ class ConversationData internal constructor(
                 val context = lazy {
                     var precedingText: String? = null
                     val allContext = linked.mapIndexedNotNull { i, row ->
-                        row.qualifiedText()?.let { text ->
+                        row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
+                            val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
                             ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
                                 i >= past.size, precedingText).also { precedingText = text }
                         }
