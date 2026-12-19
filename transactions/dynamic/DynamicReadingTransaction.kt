@@ -359,22 +359,17 @@ internal class DynamicReadingTransaction(
         }
         val windowId = page.windowId
         fun current() = !interrupted() && clock() < originalDeadline
-        fun matchesContent(): Boolean {
+        fun matchesWindow(): Boolean {
             if (!current()) return false
             val root = service.rootInActiveWindow ?: return false
             return try {
-                if (root.windowId != windowId || activeBounds(root) != windowBounds) false
-                else {
-                    val actual = DynamicReadingPage.read(root, windowBounds)
-                    actual != null && actual.kind == surface.kind && actual.position == surface.position &&
-                        actual.body == surface.body && actual.comments == surface.comments &&
-                        actual.progress == surface.progress
-                }
+                root.windowId == windowId && activeBounds(root) == windowBounds &&
+                    (surface.kind != ReadingKind.IMAGE || DynamicReadingPage.imagePosition(root) == surface.position)
             } finally { root.recycle() }
         }
         val task = FutureTask<Pair<Int?, Int?>> {
-            if (!matchesContent()) return@FutureTask native
-            captureNative(service, windowId, windowBounds, ::matchesContent,
+            if (!current()) return@FutureTask native
+            captureNative(service, windowId, windowBounds, ::matchesWindow,
                 { minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(0L)) },
                 { _, _ -> native }, { native }, {
                     if (current()) reportFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
