@@ -295,11 +295,8 @@ internal class ImageSendTransaction(
                 albumWindow = freedom.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.select(it, false) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_SELECT_NO_PROGRESS")
-                val locate: (AccessibilityNodeInfo) -> Rect? = {
-                    if (it.windowId == albumWindow) ImageAlbumPage.send(it) else null
-                }
-                val page = readRoot { locate(it) != null } ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
-                val target = locate(page) ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
+                val page = readRoot { it.windowId == albumWindow } ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
+                val target = ImageAlbumPage.send(page) ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
                 val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
                     .also { checkpoint = it }
                 if (!reserveImage(saved)) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
@@ -345,19 +342,19 @@ internal class ImageSendTransaction(
                     }
                 }
 
-                val locate: (AccessibilityNodeInfo) -> Rect? = { p ->
-                    if (ImageSendEvidence.offline(p)) null else proof(p)
-                        ?.takeIf { it.status == ImageSendEvidence.Status.FAILED }?.bounds
-                }
                 val retryPage = readRoot(::original) ?: return finishUnavailable("RETRY_TARGET_UNCONFIRMED")
-                if (proof(retryPage)?.status == ImageSendEvidence.Status.SUCCESS) {
+                val retryEvidence = proof(retryPage)
+                if (retryEvidence?.status == ImageSendEvidence.Status.SUCCESS) {
                     RuntimeLog.normal("图片", "发送证据", "原生发送成功证据已识别")
                     break
                 }
-                val target = locate(retryPage) ?: return handBackUnknown(retryPage,
-                    if (ImageSendEvidence.offline(retryPage)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
+                if (ImageSendEvidence.offline(retryPage)) return handBackUnknown(retryPage, "IMAGE_OFFLINE")
+                val target = retryEvidence?.takeIf { it.status == ImageSendEvidence.Status.FAILED }?.bounds
+                    ?: return handBackUnknown(retryPage)
                 val dialogBoundary = currentChange()
-                if (click(locate) != GestureStatus.COMPLETED)
+                val retryStatus = try { gestureTool.tap(service, retryPage, target) }
+                finally { releaseRoots() }
+                if (retryStatus != GestureStatus.COMPLETED)
                     return finishUnavailable("RETRY_NOT_COMPLETED")
                 val dialog = awaitPage(dialogBoundary) { ImageSendEvidence.retryConfirm(it) != null }
                 val retryWindow = dialog.windowId
