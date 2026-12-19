@@ -62,9 +62,7 @@ enum class MessageOutcome {
 class MessageResult(
     val outcome: MessageOutcome,
     val reason: String,
-    val confirmedSegments: Int = 0,
-    val returnedToParent: Boolean = false,
-    val finished: Boolean = returnedToParent || outcome == MessageOutcome.CANCELLED
+    val confirmedSegments: Int = 0
 )
 
 /** Map collected message rows without truncating their ordered evidence. */
@@ -561,7 +559,7 @@ internal class MessageTransactionImpl(
             val fact = "${result.outcome}; ${result.reason}"
             if (pageNature == "FAULT") RuntimeLog.fault("消息", "任务结果", fact, service)
             else RuntimeLog.normal("消息", "任务结果", fact)
-            return confirmReturn(result)
+            return result
         } finally {
             releaseRoot()
         }
@@ -594,20 +592,7 @@ internal class MessageTransactionImpl(
         val result = if (data.unresolvedDispatch(scope, taskId) == null)
             MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION")
         else MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
-        RuntimeLog.normal("消息", "恢复或返回结果", "${result.outcome}: ${result.reason}")
+        RuntimeLog.normal("消息", "恢复结果", "${result.outcome}: ${result.reason}")
         return result
-    }
-
-    /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
-    private fun confirmReturn(result: MessageResult): MessageResult {
-        if (result.returnedToParent || !active()) return result
-        val page = readRoot()
-        // An unproved destination is not a successful or final handoff.
-        if (page == null || !target.matches(page)) {
-            if (active()) RuntimeLog.fault("消息", "返回", "MESSAGE_RETURN_UNCONFIRMED", service)
-            return result
-        }
-        RuntimeLog.normal("消息", "恢复或返回结果", "${result.outcome}: ${result.reason}")
-        return MessageResult(result.outcome, result.reason, result.confirmedSegments, true)
     }
 }

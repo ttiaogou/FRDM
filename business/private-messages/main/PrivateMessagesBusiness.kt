@@ -261,7 +261,8 @@ class PrivateMessagesBusiness(
             PrivateReplyFollowUps.Status.NOT_DUE -> Unit
         }
         val result = createMessage(target).execute(request)
-        if (!result.returnedToParent) return result.outcome to false
+        if (Thread.currentThread().isInterrupted || result.outcome == MessageOutcome.CANCELLED)
+            return result.outcome to false
         if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
             val latest = configuration.read()
             if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
