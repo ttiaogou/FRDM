@@ -55,7 +55,7 @@ class AiModelSystem internal constructor(
                                 }.trim()
                     }
                     StoredSettings(
-                        next, key, previous.personalization, previous.revision + 1
+                        next, key, previous.personalization
                     )
                 }.publicSettings()
         }
@@ -65,7 +65,7 @@ class AiModelSystem internal constructor(
             repository
                 .update { previous ->
                     StoredSettings(
-                        previous.model, previous.key, value, previous.revision + 1
+                        previous.model, previous.key, value
                     )
                 }.publicSettings()
         }

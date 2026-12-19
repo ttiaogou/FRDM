@@ -17,8 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 internal class StoredSettings(
     val model: ModelSettings = ModelSettings(),
     val key: String = "",
-    val personalization: Personalization = Personalization(),
-    val revision: Long = 0L
+    val personalization: Personalization = Personalization()
 ) {
     fun publicSettings() = AiSettings(model, key.length, personalization)
 }
@@ -42,8 +41,7 @@ internal fun decodeStoredSettings(j: JSONObject): StoredSettings {
     }
     return StoredSettings(
         model, key,
-        Personalization(List(ids.length()) { ids.getString(it) }),
-        j.getLong("revision")
+        Personalization(List(ids.length()) { ids.getString(it) })
     )
 }
 
@@ -118,7 +116,6 @@ internal class AiSettingsStore(
             .put("timeout", m.timeoutMillis)
             .put("key", value.key)
             .put("styles", JSONArray(value.personalization.ids))
-            .put("revision", value.revision)
             .toString()
             .toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -145,8 +142,7 @@ internal class AiSettingsStore(
         }
         val actual = load()
         check(
-            actual.revision == value.revision &&
-                actual.model.same(value.model) &&
+            actual.model.same(value.model) &&
                 actual.key == value.key &&
                 actual.personalization.ids == value.personalization.ids
         ) { "CONFIG_VERIFY_FAILED" }
