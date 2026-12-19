@@ -88,7 +88,6 @@ internal class DynamicReadingTransaction(
     private var index = 0
     private var previousImagePosition: com.freedom.reading.ImagePosition? = null
     private var commentWanted = false
-    private var commentAttempted = false
     private var failureReason: String? = null
     private data class Auxiliary(
         val future: FutureTask<Pair<Int?, Int?>>,
@@ -114,10 +113,9 @@ internal class DynamicReadingTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo, Rect) -> Boolean): Boolean {
+    private fun awaitPage(accept: (AccessibilityNodeInfo, Rect) -> Boolean): Boolean {
         roots.forEach { it.recycle() }
         roots.clear()
-        var boundary = after
         while (!interrupted()) {
             val observed = currentChange()
             val page = readRoot()
@@ -130,12 +128,7 @@ internal class DynamicReadingTransaction(
                 roots.forEach { it.recycle() }
                 roots.clear()
             }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!awaitChange(boundary, null)) return false
-            boundary = currentChange()
+            if (!awaitChange(observed, null)) return false
         }
         return false
     }
@@ -212,8 +205,8 @@ internal class DynamicReadingTransaction(
         }
         val initial = if (phase == null) DynamicReadingPage.read(page, w)?.takeIf(::owns)
             ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED") else null
-        if (initial?.kind == ReadingKind.VIDEO) done(finish(page, w, if (imageReading) null else atSource))
-        if (initial != null && !plan(page, initial)) return null
+        if (phase == ReadingKind.VIDEO || initial?.kind == ReadingKind.VIDEO) done(finish(page, w, if (imageReading) null else atSource))
+        if (initial != null && !plan(page, initial, w)) return null
         val kind = phase ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
         val position = if (initial != null) initial.position else if (kind == ReadingKind.IMAGE)
             DynamicReadingPage.imagePosition(page) else null
@@ -239,11 +232,10 @@ internal class DynamicReadingTransaction(
         now = clock()
         if (now >= deadline) {
             retireAuxiliary()
-            val comment = if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted)
+            val comment = if (phase == ReadingKind.IMAGE && commentWanted)
                 DynamicReadingPage.imageComment(page, w)
             else null
-            if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
-                commentAttempted = true
+            if (phase == ReadingKind.IMAGE && commentWanted && comment != null) {
                 return enterComments(page, comment)
             }
             done(finish(page, w, if (imageReading) null else atSource))
@@ -289,7 +281,7 @@ internal class DynamicReadingTransaction(
         return swipeVertical(page, kind, viewport)
     }
 
-    private fun plan(page: AccessibilityNodeInfo, surface: ReadingSurface): Boolean {
+    private fun plan(page: AccessibilityNodeInfo, surface: ReadingSurface, bounds: Rect): Boolean {
         val native = DynamicText.nativeCounts(surface.body, surface.comments)
         val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
         val richness = ReadingPolicy.assess(content)
@@ -318,7 +310,7 @@ internal class DynamicReadingTransaction(
         val useful = if (knownImage) richness.readComments != upper.readComments
             else richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH
         if (useful) {
-            auxiliary = startAuxiliary(page, surface, native, deadline)
+            auxiliary = startAuxiliary(page, surface, native, deadline, bounds)
                 ?.let { Auxiliary(it, content, richness) }
         }
         return true
@@ -374,7 +366,8 @@ internal class DynamicReadingTransaction(
         page: AccessibilityNodeInfo,
         surface: ReadingSurface,
         native: Pair<Int?, Int?>,
-        originalDeadline: Long
+        originalDeadline: Long,
+        windowBounds: Rect
     ): FutureTask<Pair<Int?, Int?>>? {
         fun reportFailure(reason: String) = report(reason,
             if (reason == "DYNAMIC_OCR_REQUEST_CANCELLED" || reason == "DYNAMIC_OCR_BUSY_DEFERRED")
@@ -389,7 +382,6 @@ internal class DynamicReadingTransaction(
             return null
         }
         val windowId = page.windowId
-        val windowBounds = activeBounds(page) ?: return null
         fun current() = !interrupted() && clock() < originalDeadline
         fun matchesContent(): Boolean {
             if (!current()) return false
@@ -446,16 +438,19 @@ internal class DynamicReadingTransaction(
     }
 
     private fun enter(page: AccessibilityNodeInfo, region: Rect): Long? {
-        val boundary = currentChange()
         val status = gestureTool.tap(service, page, region) { fresh ->
             if (activeBounds(fresh)?.let { sourceMatches(fresh, it) } == true) locateRegions(fresh)?.singleOrNull { it == region } else null
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_ENTRY_" + status.name)
-        if (!awaitPage(boundary) { fresh, bounds ->
-                val kind = if (sourceMatches(fresh, bounds)) null else DynamicReadingPage.read(fresh, bounds)?.kind
-                if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
-                else { entered = kind; true }
+        if (!awaitPage { fresh, bounds ->
+                val surface = if (sourceMatches(fresh, bounds)) null else DynamicReadingPage.read(fresh, bounds)
+                if (surface == null || surface.kind == ReadingKind.IMAGE_COMMENTS) false
+                else {
+                    entered = surface.kind
+                    if (surface.kind == ReadingKind.VIDEO) { phase = surface.kind; true }
+                    else plan(fresh, surface, bounds)
+                }
             }) throw InterruptedException()
         return 0L
     }
@@ -478,16 +473,15 @@ internal class DynamicReadingTransaction(
     }
 
     private fun enterComments(page: AccessibilityNodeInfo, target: Rect): Long? {
-        val boundary = currentChange()
         val status = gestureTool.tap(service, page, target) { fresh ->
             activeBounds(fresh)?.let { DynamicReadingPage.imageComment(fresh, it) }
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
-        if (!awaitPage(boundary) { fresh, bounds ->
-                DynamicReadingPage.read(fresh, bounds)?.kind == ReadingKind.IMAGE_COMMENTS
+        if (!awaitPage { fresh, bounds ->
+                val surface = DynamicReadingPage.read(fresh, bounds)
+                surface?.kind == ReadingKind.IMAGE_COMMENTS && plan(fresh, surface, bounds)
             }) throw InterruptedException()
-        phase = null
         return 0L
     }
 
@@ -507,14 +501,13 @@ internal class DynamicReadingTransaction(
             val target = closeTarget(current, w) ?: run {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
             }
-            val boundary = currentChange()
-            val status = gestureTool.tap(service, current, target) { fresh ->
+                val status = gestureTool.tap(service, current, target) { fresh ->
                 activeBounds(fresh)?.let { closeTarget(fresh, it) }
             }
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
             }
-            if (!awaitPage(boundary) { fresh, bounds -> sourceMatches(fresh, bounds) }) throw InterruptedException()
+            if (!awaitPage { fresh, bounds -> sourceMatches(fresh, bounds) }) throw InterruptedException()
         }
         val reason = failureReason
         val status = when {
