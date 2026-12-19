@@ -178,8 +178,7 @@ class ConversationData internal constructor(
         val tasks = existing.tasks.filterNot { t ->
             (
                 t.state == TaskState.COMPLETED || t.state == TaskState.INTERCEPTED ||
-                    t.state == TaskState.PENDING ||
-                    t.state == TaskState.FAILED &&
+                    t.state in setOf(TaskState.PENDING, TaskState.FAILED) &&
                     t.segments.none { it.state == SegmentState.CONFIRMED }
             ) &&
                 elapsed(at, t.updatedAtMillis) &&
@@ -526,7 +525,8 @@ class ConversationData internal constructor(
                 it.request.replyTargets.isNotEmpty() &&
                     (it.state == TaskState.SEND_UNKNOWN ||
                         replyRequested && it.request.taskId == replyTaskId && it.state == TaskState.PENDING ||
-                        it.state == TaskState.FAILED && it.segments.any { segment -> segment.state == SegmentState.PREPARED })
+                        it.state in setOf(TaskState.PENDING, TaskState.FAILED) &&
+                        it.segments.any { segment -> segment.state == SegmentState.PREPARED })
             }
             val selected = when {
                 replyRowIndices != null -> requested
