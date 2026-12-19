@@ -81,9 +81,8 @@ class AiModelSystem internal constructor(
         fun active() = !Thread.currentThread().isInterrupted
         if (!active()) return AiResult.Failure(AiError.CANCELLED)
         if (messages.isEmpty() ||
-            messages.size > 30 ||
             request.replyTargetIndices.isEmpty() ||
-            request.replyTargetIndices.any { messages.getOrNull(it)?.role != AiRole.USER }
+            request.replyTargetIndices.any { it !in messages.indices }
         )
             return AiResult.Failure(AiError.INVALID_CONTEXT)
         val validated = messages.map { message ->
