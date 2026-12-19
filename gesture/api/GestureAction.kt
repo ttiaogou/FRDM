@@ -133,19 +133,22 @@ private fun GestureApi.perform(
 }
 
 fun GestureApi.tap(service: AccessibilityService, page: AccessibilityNodeInfo,
-                   target: Rect, step: ActionStep, locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
+                   target: Rect, step: ActionStep,
+                   requestId: String = java.util.UUID.randomUUID().toString(), durationMs: Long = 90L,
+                   description: String = "transaction-tap",
+                   locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
     if (target.isEmpty) {
-        RuntimeLog.fault("手势", "点击", "NOT_DISPATCHED: empty target", service)
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty target", service)
         return GestureStatus.NOT_DISPATCHED
     }
     val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
     val coordinates = coordinates() ?: run {
-        RuntimeLog.fault("手势", "点击", "NOT_DISPATCHED: coordinates unavailable", service)
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable", service)
         return step.reject(ActionStep.Reason.NOT_AVAILABLE)
     }
     return perform(service, page,
-        GestureIntentRequest(java.util.UUID.randomUUID().toString(), GestureIntent.Tap(rect, rect, 90L),
-            GestureExecutionContext(coordinates), "transaction-tap"), step, locateTarget = locateTarget)
+        GestureIntentRequest(requestId, GestureIntent.Tap(rect, rect, durationMs),
+            GestureExecutionContext(coordinates), description), step, locateTarget = locateTarget)
 }
 
 fun GestureApi.swipeUp(service: AccessibilityService, page: AccessibilityNodeInfo,

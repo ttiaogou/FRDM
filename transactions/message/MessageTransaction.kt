@@ -13,8 +13,6 @@ import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.activeBounds
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
-import com.freedom.core.accessibility.api.ScreenRect
-import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.*
 import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
@@ -495,20 +493,15 @@ internal class MessageTransactionImpl(
                     } ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: return@execution failKnown("OUTGOING_NODE_ID_UNAVAILABLE")
-                    val coordinates = gestureTool.coordinates() ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
-                    val rect = ScreenRect(button.left, button.top, button.right, button.bottom)
                     val action = UUID.randomUUID().toString()
-                    val intent = GestureIntentRequest(
-                        action, GestureIntent.Tap(rect, rect, Random.nextLong(80, 121)),
-                        GestureExecutionContext(coordinates), "message-send"
-                    )
                     dispatched = true
                     val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, null)
                     val boundary = currentChange()
                     val step = ActionStep()
                     val gesture = try {
-                        gestureTool.submitDirect(service, ready, intent, step) { fresh ->
+                        gestureTool.tap(service, ready, button, step, requestId = action,
+                            durationMs = Random.nextLong(80, 121), description = "message-send") { fresh ->
                             if (!target.matches(fresh)) null
                             else MomoComposer.resolve(fresh)?.use { it.send }
                         }
@@ -584,7 +577,7 @@ internal class MessageTransactionImpl(
                 "REMAINDER_CHECKPOINT_NOT_PROVEN",
                 "CURRENT_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
                 "READ_ONLY_RECOVERY_UNCONFIRMED" -> "NORMAL"
-                "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
+                "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
                 "MESSAGE_FRAME_UNAVAILABLE", "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE" ->
                     if (active()) "FAULT" else "NORMAL"
                 else -> null
