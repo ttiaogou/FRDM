@@ -329,13 +329,11 @@ class DispatchTicket internal constructor(
 class SendReceipt(
     val receiptId: String,
     val observedMessageId: String?,
-    val observedRevision: String,
-    val confirmedText: String
+    val observedRevision: String
 ) {
     init {
         requireId(receiptId);
         observedMessageId?.let(::requireId);
         requireHash(observedRevision)
-        require(confirmedText.isNotBlank() && confirmedText.length <= 2000)
     }
 }
