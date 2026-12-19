@@ -225,7 +225,7 @@ internal class MessageTransactionImpl(
     ): Frame? {
         val observed = awaitNode { page ->
             if (target.latestPosition(page) != true) null
-            else observeMessages(page).takeIf { it.chatCandidate }
+            else observeMessages(page).takeIf { it.listBounds != null }
         }
         val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
         val currentRange = if (freshIntake) currentReplyRange(raw) else null

@@ -99,7 +99,7 @@ internal object MessageVisualOcr {
                 else -> OcrBatchStatus.FAILED
             }
             return MessageObservation(
-                native.id, native.chatCandidate,
+                native.id,
                 if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
                 native.listBounds, frozen(completed), batch
             )
@@ -112,7 +112,7 @@ internal object MessageVisualOcr {
         reason: OcrFailure,
         batch: OcrBatchStatus
     ) = MessageObservation(
-        native.id, native.chatCandidate,
+        native.id,
         ObservationStatus.PARTIAL,
         native.listBounds,
         frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),

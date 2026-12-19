@@ -128,21 +128,11 @@ class MessageRow internal constructor(
 
 class MessageObservation internal constructor(
     val id: MessageObservationId,
-    val chatCandidate: Boolean,
     val status: ObservationStatus,
     val listBounds: Rect?,
     val rows: List<MessageRow>,
     val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED
-) {
-    /** Content uncertainty alone does not invalidate the structural observation.
-     * Truncated, stale, foreign or ambiguous rows cannot enter the transaction. */
-    val structureComplete: Boolean get() = chatCandidate &&
-        listBounds != null &&
-        status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) &&
-        ocrStatus != OcrBatchStatus.STALE &&
-        rows.all { it.structureConfirmed }
-
-}
+)
 
 /** The task supplies the actual native root or authorized image.
  * Caller owns the root and bitmap; this tool only interprets message evidence. */
