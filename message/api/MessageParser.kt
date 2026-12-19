@@ -147,14 +147,14 @@ object MessageParser {
 
     fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 
-    fun needsOcr(native: MessageObservation): Boolean =
-        MessageVisualOcr.recognitionCandidates(native).isNotEmpty()
+    fun ocrCandidates(native: MessageObservation): List<MessageRow> =
+        MessageVisualOcr.recognitionCandidates(native)
 
     /** Source bounds describe the supplied bitmap in screen coordinates. */
     fun complete(
-        native: MessageObservation, image: Bitmap?, sourceBounds: Rect,
+        native: MessageObservation, candidates: List<MessageRow>, image: Bitmap?, sourceBounds: Rect,
         ocr: OcrRecognition
-    ): MessageObservation = MessageVisualOcr.complete(native, image, sourceBounds, ocr)
+    ): MessageObservation = MessageVisualOcr.complete(native, candidates, image, sourceBounds, ocr)
 
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
     fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean,

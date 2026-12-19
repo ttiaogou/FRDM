@@ -26,12 +26,11 @@ internal object MessageVisualOcr {
 
     fun complete(
         native: MessageObservation,
+        candidates: List<MessageRow>,
         image: Bitmap?,
         sourceBounds: Rect,
         ocr: OcrRecognition
     ): MessageObservation {
-        val candidates = recognitionCandidates(native)
-        if (candidates.isEmpty()) return native
         val deadline = SystemClock.elapsedRealtime() + BATCH_MS
         if (image == null)
             return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)

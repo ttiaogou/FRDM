@@ -185,11 +185,12 @@ internal class MessageTransactionImpl(
         page: AccessibilityNodeInfo
     ): MessageObservation {
         val native = MessageParser.parse(page)
-        if (!MessageParser.needsOcr(native))
+        val candidates = MessageParser.ocrCandidates(native)
+        if (candidates.isEmpty())
             return native
         val windowBounds = activeBounds(page)
         fun complete(image: Bitmap?, source: Rect) =
-            MessageParser.complete(native, image, source, ocr)
+            MessageParser.complete(native, candidates, image, source, ocr)
         if (windowBounds == null) return complete(null, Rect())
         val windowId = page.windowId
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds)
