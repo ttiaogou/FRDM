@@ -200,9 +200,6 @@ internal class MessageTransactionImpl(
         finally { root.recycle() }
     }
 
-    private fun composerPresent(page: AccessibilityNodeInfo) =
-        MomoComposer.resolve(page)?.use { true } == true
-
     /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
     @Suppress("DEPRECATION")
     private fun observeMessages(
@@ -365,10 +362,6 @@ internal class MessageTransactionImpl(
                         if (initial.replySettled) "REPLY_RANGE_SETTLED" else "CURRENT_RANGE_NO_TEXT")
                 }
                 val mode = request.mode
-                // A new fixed reply retains its original composer gate. Saved
-                // drafts are checked at the actual continuation boundary below.
-                if (generated == null && initial != null && !composerPresent(initial.page))
-                    return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
                 if (initial != null) {
@@ -416,11 +409,6 @@ internal class MessageTransactionImpl(
                     if (!active()) {
                         draftRecovery("INTERRUPTED", "SAVED_DRAFT", "CANCELLED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
-                    }
-                    val page = readRoot()
-                    if (page == null || !target.matches(page) || !composerPresent(page)) {
-                        draftRecovery("COMPOSER_UNAVAILABLE", "SAVED_DRAFT", "DEFERRED")
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE", confirmedCount)
                     }
                     val resumed = data.resumeKnownFailure(scope, taskId, task.claimId)
                     if (!resumed.acquired) {
@@ -516,8 +504,6 @@ internal class MessageTransactionImpl(
                     val ready = readRoot() ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
                     if (!target.matches(ready)) return@execution failKnown("CONVERSATION_CHANGED")
                     val button = MomoComposer.resolve(ready)?.use { controls ->
-                        if (!input.matches(controls.editor, text))
-                            return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                         controls.send?.let { Rect(it) }
                     } ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
                     val previous = MessageParser.outgoingNodeIds(ready)
@@ -541,11 +527,7 @@ internal class MessageTransactionImpl(
                     val boundary = currentChange()
                     val step = ActionStep()
                     val gesture = try {
-                        gestureTool.submitDirect(service, ready, intent, step,
-                            verifyDraft = { fresh -> MomoComposer.resolve(fresh)?.use {
-                                input.matches(it.editor, text)
-                            } == true }
-                        ) { fresh ->
+                        gestureTool.submitDirect(service, ready, intent, step) { fresh ->
                             if (!target.matches(fresh)) null
                             else MomoComposer.resolve(fresh)?.use { it.send }
                         }
@@ -622,7 +604,7 @@ internal class MessageTransactionImpl(
                 "CURRENT_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
                 "READ_ONLY_RECOVERY_UNCONFIRMED" -> "NORMAL"
                 "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
-                "MESSAGE_FRAME_UNAVAILABLE", "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED" ->
+                "MESSAGE_FRAME_UNAVAILABLE", "COMPOSER_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE" ->
                     if (active()) "FAULT" else "NORMAL"
                 else -> null
             }
