@@ -299,6 +299,7 @@ internal class GestureEngine(
         status: GestureStatus,
         reason: String
     ) {
+        entry.completion.complete(status)
         val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
             "; returnDelayMs=${entry.returnDelayMs}"
         if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") || (reason == "closed" && status == GestureStatus.NOT_DISPATCHED)) {
@@ -306,7 +307,6 @@ internal class GestureEngine(
         } else {
             RuntimeLog.fault("手势", entry.request.description, fact, service)
         }
-        entry.completion.complete(status)
     }
 
     override fun cancel(id: String): Boolean = synchronized(lock) {
