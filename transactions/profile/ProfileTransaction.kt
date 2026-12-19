@@ -170,14 +170,8 @@ private fun tabSelected(title: AccessibilityNodeInfo): Boolean {
     finally { parent.recycle() }
 }
 
-internal fun personalDynamicSelected(page: AccessibilityNodeInfo): Boolean? =
-    readTabTitle(page) { title, label -> if (dynamicCount(label) != null) tabSelected(title) else null }
-
-internal fun profileAboutSelected(page: AccessibilityNodeInfo): Boolean? =
-    readTabTitle(page) { title, label -> if (label in setOf("关于他", "关于她", "关于TA")) tabSelected(title) else null }
-
 internal fun personalDynamicTab(page: AccessibilityNodeInfo): PersonalTab? =
-    profileTab(page) { dynamicCount(it) != null }
+    profileTab(page) { it.startsWith("动态") }
 
 internal fun profileAboutTab(page: AccessibilityNodeInfo): PersonalTab? =
     profileTab(page) { it in setOf("关于他", "关于她", "关于TA") }

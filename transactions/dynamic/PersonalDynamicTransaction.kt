@@ -20,8 +20,6 @@ import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
 import com.freedom.gesture.api.*
 import com.freedom.transactions.profile.ProfileVisitTransaction
-import com.freedom.transactions.profile.personalDynamicSelected
-import com.freedom.transactions.profile.profileAboutSelected
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
 import kotlin.math.ln
@@ -37,10 +35,10 @@ internal class PersonalFeed(
 ) {
     companion object {
         fun matches(page: AccessibilityNodeInfo): Boolean =
-            personalDynamicSelected(page) == true
+            read(page, preferSwipe = true) != null
 
         fun read(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
-            if (matches(page)) PageTree.read(page)?.use { readConfirmed(it, preferSwipe) } else null
+            PageTree.read(page)?.use { readConfirmed(it, preferSwipe) }
 
         fun readConfirmed(tree: PageTree, preferSwipe: Boolean): PersonalFeed? {
             val pager = tree.find("pagertabcontent")?.singleOrNull {
@@ -70,13 +68,13 @@ internal class PersonalFeed(
                         }
                     }
                     val scroll = visible.maxByOrNull { it.width().toLong() * it.height() }
-                    if (preferSwipe && scroll != null) return@use PersonalFeed(emptyList(), scroll, false)
                     val regions = nodes.children(list).filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
                         dynamicContentRegions(row).flatMap { region ->
                             visible.mapNotNull { it.intersection(region)?.intersection(row.bounds) }
                         }
                     }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-                    PersonalFeed(regions, scroll, false)
+                    if (regions.isEmpty()) return@use null
+                    PersonalFeed(if (preferSwipe && scroll != null) emptyList() else regions, scroll, false)
                 }
             } catch (_: DynamicNodes.Unavailable) { null }
         }
@@ -219,14 +217,8 @@ internal class PersonalDynamicTransaction(
         }
         val preferSwipe = random.nextInt(100) < 70
         val page = readRoot()
-        val selected = page?.takeIf { it.windowId == windowId }?.let(::personalDynamicSelected)
-        if (selected != true) {
-            if (!entering && page?.windowId == windowId && profileAboutSelected(page) == true) {
-                time.pause(clock())
-                report("PERSONAL_DYNAMIC_UNEXPECTED_PARENT", "FAULT")
-                done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, true,
-                    "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
-            }
+        val list = page?.let { feed(it, preferSwipe) }
+        if (page == null || list == null) {
             if (page != null) {
                 roots.remove(page)
                 page.recycle()
@@ -238,18 +230,16 @@ internal class PersonalDynamicTransaction(
             finish()?.let { done(it) }
             return false
         }
-        checkNotNull(page)
         time.resume(clock())
-        val list = PageTree.read(page)?.use { PersonalFeed.readConfirmed(it, preferSwipe) }
         run {
-            if (time.elapsed(clock()) >= total || list?.end == true) {
+            if (time.elapsed(clock()) >= total || list.end) {
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()
                 finish()?.let { done(it) }
                 return false
             }
-            if (list == null || (list.scroll == null && list.regions.isEmpty())) {
+            if (list.scroll == null && list.regions.isEmpty()) {
                 roots.remove(page)
                 page.recycle()
                 val remaining = (total - time.elapsed(clock())).coerceAtLeast(0L)
