@@ -553,7 +553,6 @@ class ConversationData internal constructor(
                         a.contentRevision == b.contentRevision &&
                         a.qualifiedText() == b.qualifiedText() &&
                         a.projectionCoverage == b.projectionCoverage &&
-                        a.projectionConfidence == b.projectionConfidence &&
                         a.quality == b.quality
                 }
             if (!unchanged || pendingIds != saved?.pendingReplyIds.orEmpty()) {
