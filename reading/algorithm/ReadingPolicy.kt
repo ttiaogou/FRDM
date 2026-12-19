@@ -93,10 +93,11 @@ object ReadingPolicy {
     }
 
     fun imagePlan(
-        position: ImagePosition,
+        imageCount: Int?,
+        position: ImagePosition?,
         random: Random = Random.Default
     ): ImageReadingPlan {
-        val count = position.total
+        val count = position?.total ?: imageCount?.takeIf { it > 0 } ?: 2
         val (minimumFraction, maximumFraction, minimumMs, maximumMs) = when (count) {
             1 -> ImageRange(1.0, 1.0, 2_000, 4_000)
             in 2..3 -> ImageRange(.60, 1.0, 2_000, 4_000)
@@ -109,16 +110,17 @@ object ReadingPolicy {
         val desired = ceil(count * fraction).toInt().coerceIn(1, minOf(count, 8))
         // Choose the side with more unread images. Stop at that boundary, never
         // reverse across already viewed pages to fill the planned count.
-        val left = count - position.current
-        val right = position.current - 1
+        val left = position?.let { it.total - it.current }
+        val right = position?.let { it.current - 1 }
         val direction = when {
+            left == null || right == null -> ImageDirection.LEFT
             left > right -> ImageDirection.LEFT
             right > left -> ImageDirection.RIGHT
             random.nextBoolean() -> ImageDirection.LEFT
             else -> ImageDirection.RIGHT
         }
         val available = if (direction == ImageDirection.LEFT) left else right
-        val actual = minOf(desired, available + 1)
+        val actual = if (available == null) desired else minOf(desired, available + 1)
         val total = (1..actual).sumOf { random.nextLong(minimumMs, maximumMs + 1) }
         return ImageReadingPlan(total, actual, direction)
     }

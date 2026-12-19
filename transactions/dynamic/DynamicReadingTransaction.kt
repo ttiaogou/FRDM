@@ -85,7 +85,6 @@ internal class DynamicReadingTransaction(
     private var readingSince = 0L
     private var readingInterval = 0L
     private var actions = emptyList<Turn>()
-    private var awaitingImagePosition = false
     private var index = 0
     private var commentWanted = false
     private var commentAttempted = false
@@ -223,23 +222,16 @@ internal class DynamicReadingTransaction(
         }
         if (now < deadline) consumeAuxiliary(surface, now)
         now = clock()
-        // A late image position can supply the existing plan without creating timed slots.
-        if (awaitingImagePosition && surface.position != null) {
-            val plan = ReadingPolicy.imagePlan(surface.position, random)
-            actions = List(plan.targetImages - 1) { Turn(plan.direction) }
-            readingInterval = (deadline - now).coerceAtLeast(0L) / (actions.size + 1)
-            readingSince = now
-            awaitingImagePosition = false
-        }
         val remaining = readingInterval - (now - readingSince)
         if (remaining > 0L) return remaining
 
         var next = if (surface.bottom) null else actions.getOrNull(index)
         if (next?.direction != null) {
-            val pos = surface.position ?: return null
+            val pos = surface.position
             val left = next.direction == ImageDirection.LEFT
-            // A known terminal image must not advance into another post.
-            if (pos.total == 1 || (left && pos.current == pos.total) || (!left && pos.current == 1)) {
+            // Only a known boundary stops the planned direction.
+            if (surface.images == 1 || (pos != null &&
+                    (pos.total == 1 || (left && pos.current == pos.total) || (!left && pos.current == 1)))) {
                 next = null
             }
         }
@@ -278,23 +270,21 @@ internal class DynamicReadingTransaction(
         RuntimeLog.normal("动态详情", "阅读事实", "kind=${surface.kind}; body=${native.first}; comments=${native.second}; images=${surface.images}; commentCount=${surface.commentCount}; likes=${surface.likes}")
         index = 0
         val position = surface.position
-        awaitingImagePosition = surface.kind == ReadingKind.IMAGE && position == null
-        if (surface.kind == ReadingKind.IMAGE && position != null) {
+        if (surface.kind == ReadingKind.IMAGE) {
             commentWanted = richness.readComments
-            val plan = ReadingPolicy.imagePlan(position, random)
+            val plan = ReadingPolicy.imagePlan(surface.images, position, random)
             deadline = start + plan.totalMs
             actions = List(plan.targetImages - 1) { Turn(plan.direction) }
         } else {
             val plan = ReadingPolicy.verticalPlan(richness, random)
             deadline = start + plan.totalMs
-            actions = if (surface.kind == ReadingKind.IMAGE) emptyList() else List(plan.swipeCount) { Turn() }
-            if (surface.kind == ReadingKind.IMAGE) commentWanted = richness.readComments
+            actions = List(plan.swipeCount) { Turn() }
         }
         readingSince = start
         readingInterval = (deadline - start) / (actions.size + 1)
         val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
         val upper = ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
-        val knownImage = surface.kind == ReadingKind.IMAGE && position != null
+        val knownImage = surface.kind == ReadingKind.IMAGE
         val useful = if (knownImage) richness.readComments != upper.readComments
             else richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH
         if (useful) {
@@ -332,8 +322,7 @@ internal class DynamicReadingTransaction(
         RuntimeLog.normal("动态详情", "OCR采集结果", "body=${counts.first}; comments=${counts.second}")
         val richness = ReadingPolicy.assess(task.content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
         if (phase == ReadingKind.IMAGE) commentWanted = commentWanted || richness.readComments
-        if (richness.tier <= task.initial.tier ||
-            (phase == ReadingKind.IMAGE && (!awaitingImagePosition || surface.position != null))) return
+        if (richness.tier <= task.initial.tier || phase == ReadingKind.IMAGE) return
         val elapsed = (clock() - started).coerceAtLeast(now - started)
         val total = deadline - started
         if (elapsed >= total) return
