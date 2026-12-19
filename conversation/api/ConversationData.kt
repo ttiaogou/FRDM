@@ -303,16 +303,16 @@ class ConversationData internal constructor(
         val visit = completedVisit?.let { requested -> s.visits.singleOrNull { it.sameKey(requested) } }
         if (old == next && (completedVisit == null || visit == null)) return@synchronized true
         if (old != expected && old != next) return@synchronized false
-        if (completedVisit != null) {
+        val taskCompleted = if (completedVisit != null) {
             if (visit != completedVisit) return@synchronized false
             val contact = visit?.contactId ?: return@synchronized false
             val task = s.tasks.singleOrNull {
                 it.request.scope == ConversationScope(scope.platform, contact) &&
                     it.request.taskId == (visit.replyTaskId ?: visit.taskId)
             } ?: return@synchronized false
-            if (task.state != TaskState.COMPLETED) return@synchronized false
-        }
-        val keepVisit = visit != null && pendingFor(s, visit)
+            task.state == TaskState.COMPLETED
+        } else true
+        val keepVisit = visit != null && (!taskCompleted || pendingFor(s, visit))
         if (old == next && keepVisit) return@synchronized true
         persist(s.copy(
             rounds = s.rounds.filterNot { it.sameScope(scope) } + listOfNotNull(next),
