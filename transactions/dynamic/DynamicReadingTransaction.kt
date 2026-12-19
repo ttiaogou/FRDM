@@ -199,19 +199,19 @@ internal class DynamicReadingTransaction(
 
     private inline fun advance(boundary: Long, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        val page = readRoot() ?: return waitForNodes(boundary, done)
+        val page = readRoot() ?: return waitForNodes(boundary, "ROOT_UNAVAILABLE", done)
         if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft(false))
-        if (activeBounds(page) == null) return waitForNodes(boundary, done)
+        if (activeBounds(page) == null) return waitForNodes(boundary, "ACTIVE_BOUNDS_UNAVAILABLE", done)
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (entered == null) {
             if (!atSource) {
                 if (observed != null || selectedMainTab(page) != null) done(scopeLeft(false))
-                return waitForNodes(boundary, done)
+                return waitForNodes(boundary, "SOURCE_UNCONFIRMED", done)
             }
             val regions = locateRegions(page)
             if (regions == null) done(scopeLeft(true))
-            if (regions.isEmpty()) return waitForNodes(boundary, done)
+            if (regions.isEmpty()) return waitForNodes(boundary, "ENTRY_REGION_UNAVAILABLE", done)
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random), done)
         }
@@ -220,20 +220,20 @@ internal class DynamicReadingTransaction(
         }
         if (observed == null || !owns(observed)) {
             if (observed != null || selectedMainTab(page) != null) done(scopeLeft(false))
-            return waitForNodes(boundary, done)
+            return waitForNodes(boundary, "DETAIL_SURFACE_UNCONFIRMED", done)
         }
         val surface = observed
         if (surface.kind == ReadingKind.VIDEO) {
-            if (surface.close == null) return waitForNodes(boundary, done)
+            if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
             done(finish(existing = page))
         }
         if (surface.kind == ReadingKind.IMAGE && (surface.images == null || surface.images <= 0)) {
-            if (surface.close == null) return waitForNodes(boundary, done)
+            if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
             RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
             done(finish(existing = page))
         }
         if (phase == ReadingKind.IMAGE_COMMENTS && surface.kind == ReadingKind.IMAGE) {
-            if (surface.close == null) return waitForNodes(boundary, done)
+            if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
             done(finish(existing = page))
         }
         if (phase == null || (phase == ReadingKind.IMAGE && surface.kind == ReadingKind.IMAGE_COMMENTS)) {
@@ -261,17 +261,18 @@ internal class DynamicReadingTransaction(
             }
         }
         if (next == null) {
-            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
             retireAuxiliary()
             val comment = surface.commentControl
             if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
+                RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
                 commentAttempted = true
                 return enterComments(page, comment, done)
             }
-            if (surface.close == null) return waitForNodes(boundary, done)
+            if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
+            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
             done(finish(existing = page))
         }
-        val viewport = surface.viewport ?: return waitForNodes(boundary, done)
+        val viewport = surface.viewport ?: return waitForNodes(boundary, "READING_VIEWPORT_UNAVAILABLE", done)
         // The next content interval includes the actual gesture and its return delay.
         readingSince = clock()
         readingInterval = (deadline - readingSince).coerceAtLeast(0L) / (actions.size - index)
@@ -283,9 +284,10 @@ internal class DynamicReadingTransaction(
         return swipeVertical(page, viewport)
     }
 
-    private inline fun waitForNodes(boundary: Long, done: (DynamicDetailTransaction.Result?) -> Nothing): Long {
+    private inline fun waitForNodes(boundary: Long, reason: String, done: (DynamicDetailTransaction.Result?) -> Nothing): Long {
         roots.forEach { it.recycle() }
         roots.clear()
+        RuntimeLog.normal("动态详情", "节点等待", reason)
         if (!awaitChange(boundary, null))
             done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED"))
         return 0L
