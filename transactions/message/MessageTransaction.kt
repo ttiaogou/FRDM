@@ -268,12 +268,16 @@ internal class MessageTransactionImpl(
             result = run execution@{
                 var existing = data.task(scope, taskId)
                 if (request.readOnlyRecovery) {
-                    if (existing?.state != TaskState.SEND_UNKNOWN)
+                    if (existing?.state != TaskState.SEND_UNKNOWN) {
+                        RuntimeLog.normal("消息", "任务状态", "NO_UNKNOWN_RESERVATION")
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_RESERVATION")
+                    }
                     return@execution recover(taskId)
                 }
-                if (existing?.state == TaskState.INTERCEPTED)
+                if (existing?.state == TaskState.INTERCEPTED) {
+                    RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
+                }
                 if (existing?.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
                 var continuedTaskId: String? = null
                 if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
@@ -282,15 +286,22 @@ internal class MessageTransactionImpl(
                         continuedTaskId = taskId
                         taskId = UUID.randomUUID().toString()
                         existing = null
-                    } else return@execution if (terminal.safetyTerminal)
-                        MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
-                    else MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", terminal.segments.size)
+                    } else {
+                        RuntimeLog.normal("消息", "任务状态", if (terminal.safetyTerminal) "DURABLE_SAFETY_REJECTION" else "DURABLE_COMPLETION")
+                        return@execution if (terminal.safetyTerminal)
+                            MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
+                        else MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", terminal.segments.size)
+                    }
                 }
                 if (request.resumeOnly && existing == null && continuedTaskId == null &&
-                    (request.mode !is MessageMode.Generated || !data.hasPendingReply(scope, taskId)))
+                    (request.mode !is MessageMode.Generated || !data.hasPendingReply(scope, taskId))) {
+                    RuntimeLog.normal("消息", "任务恢复", "RECOVERY_REQUIRES_ORIGINAL_TASK")
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
-                if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED))
+                }
+                if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED)) {
+                    RuntimeLog.normal("消息", "任务状态", "EXISTING_TASK_NOT_REPLAYED")
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
+                }
                 val generated = (request.mode as? MessageMode.Generated)
                     ?.takeUnless { existing?.state == TaskState.FAILED }
                 val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
@@ -306,8 +317,10 @@ internal class MessageTransactionImpl(
                         freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
                         initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
                 ) {
-                    if (!active())
+                    if (!active()) {
+                        RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
+                    }
                     val reason = if (initial.replySettled) "REPLY_RANGE_SETTLED" else "CURRENT_RANGE_NO_TEXT"
                     RuntimeLog.normal("消息", "无需回复", reason)
                     return@execution MessageResult(MessageOutcome.NO_REPLY, reason)
@@ -320,12 +333,15 @@ internal class MessageTransactionImpl(
                         is MessageMode.Fixed -> emptyList()
                         is MessageMode.Generated -> {
                             val selectedTargets = initial.replyTargets
-                            if (selectedTargets.isEmpty())
-                                return@execution MessageResult(MessageOutcome.RETRYABLE, when {
+                            if (selectedTargets.isEmpty()) {
+                                val reason = when {
                                     freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
                                     initial.currentRange?.any { it.qualifiedText() != null } == true -> "CONTEXT_NOT_CURRENT"
                                     else -> "CURRENT_TEXT_NOT_PROVEN"
-                                })
+                                }
+                                RuntimeLog.normal("消息", "回复目标", reason)
+                                return@execution MessageResult(MessageOutcome.RETRYABLE, reason)
+                            }
                             val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
                             val stored = initial.context
                             context = if (mode.includeHistory && initial.existingContact) stored
@@ -345,11 +361,18 @@ internal class MessageTransactionImpl(
                 // checkpoint and resume path, never a second model request.
                 val task = checkNotNull(existing)
                 if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
-                if (task.state == TaskState.INTERCEPTED)
+                if (task.state == TaskState.INTERCEPTED) {
+                    RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
-                if (task.safetyTerminal) return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
-                if (task.state == TaskState.COMPLETED)
+                }
+                if (task.safetyTerminal) {
+                    RuntimeLog.normal("消息", "任务状态", "DURABLE_SAFETY_REJECTION")
+                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
+                }
+                if (task.state == TaskState.COMPLETED) {
+                    RuntimeLog.normal("消息", "任务状态", "DURABLE_COMPLETION")
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
+                }
                 val owner: String
                 val segments: List<ReplySegment>
                 if (task.state == TaskState.FAILED) {
@@ -368,9 +391,15 @@ internal class MessageTransactionImpl(
                     segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
                     RuntimeLog.normal("消息", "草稿恢复", "REMAINDER_CLAIM_ACQUIRED; CLAIM_ACQUIRED; READY_FOR_INPUT")
                 } else {
-                    if (!active()) return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
+                    if (!active()) {
+                        RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
+                        return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
+                    }
                     val acquired = data.claim(scope, taskId)
-                    if (!acquired.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
+                    if (!acquired.acquired) {
+                        RuntimeLog.normal("消息", "任务状态", "TASK_NOT_CLAIMED")
+                        return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
+                    }
                     owner = checkNotNull(acquired.task.claimId)
                     claim = owner
                     // Generation consumes only detached conversation context.
@@ -437,7 +466,10 @@ internal class MessageTransactionImpl(
                     val entered = MomoComposer.resolve(before)?.use { controls ->
                         val editor = controls.editor
                         val prefix = text.take(segment.verifiedInputPrefix)
-                        if (!target.matches(before)) return@execution failKnown("CONVERSATION_CHANGED")
+                        if (!target.matches(before)) {
+                            RuntimeLog.normal("消息", "会话目标", "CONVERSATION_CHANGED")
+                            return@execution failKnown("CONVERSATION_CHANGED")
+                        }
                         RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
                         input.enter(editor, text, expectedPrefix = prefix,
                             seed = segment.inputSeed)
@@ -458,7 +490,10 @@ internal class MessageTransactionImpl(
                         else RuntimeLog.fault("消息", "节点读取", "BEFORE_SEND_UNAVAILABLE", service)
                         return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
                     }
-                    if (!target.matches(ready)) return@execution failKnown("CONVERSATION_CHANGED")
+                    if (!target.matches(ready)) {
+                        RuntimeLog.normal("消息", "会话目标", "CONVERSATION_CHANGED")
+                        return@execution failKnown("CONVERSATION_CHANGED")
+                    }
                     val button = MomoComposer.resolve(ready)?.use { controls ->
                         controls.send?.let { Rect(it) }
                     } ?: run {
