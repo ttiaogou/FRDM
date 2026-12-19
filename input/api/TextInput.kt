@@ -35,10 +35,4 @@ class TextInput {
         expectedPrefix: String = "",
         seed: Long? = null
     ): InputResult = execution.enter(target, expectedPrefix, text, seed)
-
-    /** Compare actual editor contents; no write or page lookup. */
-    fun matches(
-        target: AccessibilityNodeInfo,
-        expected: String
-    ): Boolean = execution.matches(target, expected)
 }

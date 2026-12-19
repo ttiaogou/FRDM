@@ -11,7 +11,7 @@ import com.freedom.core.accessibility.gesture.*
 
 /** Caller-owned physical request state. Page meaning and business decisions stay outside gesture. */
 class ActionStep {
-    enum class Reason { STALE_PAGE, NOT_AVAILABLE, TARGET_CHANGED, DRAFT_CHANGED, WINDOW_REJECTED, SUBMISSION_REJECTED }
+    enum class Reason { STALE_PAGE, NOT_AVAILABLE, TARGET_CHANGED, WINDOW_REJECTED, SUBMISSION_REJECTED }
     @Volatile var submitted = false
         private set
     @Volatile var status: GestureStatus? = null
@@ -59,7 +59,6 @@ private fun GestureApi.perform(
     page: AccessibilityNodeInfo,
     request: GestureIntentRequest,
     step: ActionStep,
-    verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
     locateTarget: (AccessibilityNodeInfo) -> Rect?
 ): GestureStatus {
     if (step.submitted) return GestureStatus.UNKNOWN
@@ -99,7 +98,7 @@ private fun GestureApi.perform(
             try {
                 if (fresh.windowId != windowId || fresh.packageName?.toString() != expectedPackage) return@GestureRequestGuard false
                 val target = locateTarget(fresh) ?: return@GestureRequestGuard false
-                if (area.isEmpty || !target.contains(area) || (verifyDraft != null && !verifyDraft(fresh))) return@GestureRequestGuard false
+                if (area.isEmpty || !target.contains(area)) return@GestureRequestGuard false
             } finally { fresh.recycle() }
         }
         if (!permitsWindow(service, windowId, type, bounds, area, expectedPackage) || !requestPending()) return@GestureRequestGuard false
@@ -169,9 +168,8 @@ fun GestureApi.swipeUp(service: AccessibilityService, page: AccessibilityNodeInf
 
 fun GestureApi.submitDirect(service: AccessibilityService, page: AccessibilityNodeInfo,
                             request: GestureIntentRequest, step: ActionStep,
-                            verifyDraft: ((AccessibilityNodeInfo) -> Boolean)? = null,
                             locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus =
-    perform(service, page, request, step, verifyDraft, locateTarget)
+    perform(service, page, request, step, locateTarget)
 
 fun GestureApi.retire(step: ActionStep) {
     val id = synchronized(step) { step.requestId?.takeIf { step.requestLive }.also { step.requestLive = false } }

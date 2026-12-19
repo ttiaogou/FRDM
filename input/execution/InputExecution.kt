@@ -66,15 +66,6 @@ internal class InputExecution(
     private fun actualText(target: AccessibilityNodeInfo): String? =
         if (target.isShowingHintText) "" else target.text?.toString()?.takeIf { it.length <= 2000 }
 
-    fun matches(target: AccessibilityNodeInfo, expected: String): Boolean {
-        if (Thread.currentThread().isInterrupted) return false
-        return try {
-            editorStatus(target) == null && actualText(target) == expected && !Thread.currentThread().isInterrupted
-        } catch (_: RuntimeException) {
-            false
-        }
-    }
-
     fun enter(
         target: AccessibilityNodeInfo,
         expectedPrefix: String,
