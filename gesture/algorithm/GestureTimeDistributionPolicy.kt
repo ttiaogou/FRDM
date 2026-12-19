@@ -52,7 +52,7 @@ internal data class GestureTimeDistributionProfile(
     }
 }
 
-/** Shared bounded sampler used for pre-dispatch, intra-gesture and inter-stage waits. */
+/** Shared sampler for bounded time distributions. */
 internal object GestureTimeDistributionPolicy {
     private const val MAX_REJECTION_ATTEMPTS = 64
     private const val MIN_UNIFORM = 1.0e-12
@@ -88,25 +88,6 @@ internal object GestureTimeDistributionPolicy {
         // onto a boundary and create artificial probability spikes.
         return null
     }
-
-    fun sampleLogNormalMillis(
-        medianMs: Double,
-        sigma: Double,
-        minimumMs: Long,
-        maximumMs: Long,
-        random: Random = Random.Default
-    ): Long? =
-        sampleMillis(
-            GestureTimeDistributionProfile(
-                enabled = true,
-                kind = GestureTimeDistributionKind.TRUNCATED_LOG_NORMAL,
-                centerMs = medianMs,
-                logNormalSigma = sigma,
-                minimumMs = minimumMs,
-                maximumMs = maximumMs
-            ),
-            random
-        )
 
     private fun standardNormal(random: Random): Double {
         val u1 = random.nextDouble().coerceAtLeast(MIN_UNIFORM)

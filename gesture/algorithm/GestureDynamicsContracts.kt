@@ -138,14 +138,6 @@ internal data class GestureSwipeRandomizationProfile(
     }
 }
 
-internal data class GesturePreDispatchDelayProfile(
-    val enabled: Boolean = false,
-    val medianMs: Double = 400.0,
-    val sigma: Double = 0.35,
-    val minimumMs: Long = 150L,
-    val maximumMs: Long = 1_200L
-)
-
 /** These are descriptive metadata only; AccessibilityService cannot inject them into MotionEvent. */
 internal data class GestureTouchProfile(
     val pressure: Float = 1f,
@@ -176,8 +168,6 @@ internal data class GestureDynamicsSettings(
     val decelerationPxPerSecondSquared: Float = 5_000f,
     val pause: GesturePauseProfile = GesturePauseProfile(),
     val swipeRandomization: GestureSwipeRandomizationProfile = GestureSwipeRandomizationProfile(),
-    // Keep the platform-neutral default behavior unchanged; an app/task provider opts in explicitly.
-    val preDispatchDelay: GesturePreDispatchDelayProfile = GesturePreDispatchDelayProfile(),
     val touch: GestureTouchProfile = GestureTouchProfile(),
     val sampleCount: Int = 120,
     val tremorFrequencyHz: Float = 10f,

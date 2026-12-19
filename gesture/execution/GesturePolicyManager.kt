@@ -2,14 +2,12 @@ package com.freedom.application.gesture
 
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentAxis
-import com.freedom.core.accessibility.gesture.GestureDynamicsPolicy
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureMotionMode
 import com.freedom.core.accessibility.gesture.GestureMotionProfile
 import com.freedom.core.accessibility.gesture.GestureDirectionProfile
 import com.freedom.core.accessibility.gesture.GestureDynamicsSettings
 import com.freedom.core.accessibility.gesture.GesturePauseProfile
-import com.freedom.core.accessibility.gesture.GesturePreDispatchDelayProfile
 import com.freedom.core.accessibility.gesture.GestureTouchProfile
 import com.freedom.core.accessibility.gesture.GestureSwipeRandomizationProfile
 import com.freedom.core.accessibility.gesture.GestureTrajectoryKind
@@ -63,7 +61,6 @@ internal data class GesturePolicyDecision(
     val motion: GestureMotionProfile? = null,
     val pause: GesturePauseProfile = GesturePauseProfile(),
     val swipeRandomization: GestureSwipeRandomizationProfile = GestureSwipeRandomizationProfile(),
-    val preDispatchDelay: GesturePreDispatchDelayProfile = GesturePreDispatchDelayProfile(),
     val touch: GestureTouchProfile = GestureTouchProfile(),
     val sampleCount: Int = 120,
     val tremorFrequencyHz: Float = 10f,
@@ -72,7 +69,6 @@ internal data class GesturePolicyDecision(
     val quadraticTremorAmplitudePx: Float = 1f,
     val randomPhaseTremorFrequencyHz: Float = 8f,
     val randomPhaseTremorAmplitudePx: Float = 1.5f,
-    val preDispatchDelayMs: Long = 0L
 )
 
 /**
@@ -112,24 +108,18 @@ internal class GesturePolicyManager(
     private fun selectHorizontalPaging(): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
         if (!settings.isValid()) return null
-        val delay = GestureDynamicsPolicy.sampleLogNormalDelay(settings.preDispatchDelay, random) ?: return null
         return GesturePolicyDecision(
             algorithmId = GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL,
-            preDispatchDelay = settings.preDispatchDelay,
             touch = settings.touch,
-            preDispatchDelayMs = delay
         )
     }
 
     private fun selectTap(): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
         if (!settings.isValid()) return null
-        val delay = GestureDynamicsPolicy.sampleLogNormalDelay(settings.preDispatchDelay, random) ?: return null
         return GesturePolicyDecision(
             algorithmId = GestureAlgorithmId.SAFE_UNIFORM_TAP,
-            preDispatchDelay = settings.preDispatchDelay,
             touch = settings.touch,
-            preDispatchDelayMs = delay
         )
     }
 
@@ -203,9 +193,6 @@ internal class GesturePolicyManager(
             accelerationPxPerSecondSquared = settings.accelerationPxPerSecondSquared,
             decelerationPxPerSecondSquared = settings.decelerationPxPerSecondSquared
         )
-        val selectedDelayProfile = if (calibration) GesturePreDispatchDelayProfile() else settings.preDispatchDelay
-        val delay = GestureDynamicsPolicy.sampleLogNormalDelay(selectedDelayProfile, random)
-            ?: return null
         return GesturePolicyDecision(
             algorithmId = algorithm,
             curvedSwipeSettings = curveSettings,
@@ -216,7 +203,6 @@ internal class GesturePolicyManager(
             pause = if (calibration) GesturePauseProfile() else settings.pause,
             swipeRandomization = if (calibration) GestureSwipeRandomizationProfile.DETERMINISTIC
             else settings.swipeRandomization,
-            preDispatchDelay = if (calibration) GesturePreDispatchDelayProfile() else settings.preDispatchDelay,
             touch = settings.touch,
             sampleCount = if (trajectory.isTremor() && curveSettings != null) {
                 curveSettings.microPerturbationPathSteps.coerceIn(24, 256)
@@ -229,7 +215,6 @@ internal class GesturePolicyManager(
             quadraticTremorAmplitudePx = settings.quadraticTremorAmplitudePx,
             randomPhaseTremorFrequencyHz = settings.randomPhaseTremorFrequencyHz,
             randomPhaseTremorAmplitudePx = settings.randomPhaseTremorAmplitudePx,
-            preDispatchDelayMs = if (calibration) 0L else delay
         )
     }
 
@@ -271,7 +256,6 @@ internal class GesturePolicyManager(
             direction.isValid() &&
             pause.isValid() &&
             swipeRandomization.isValid() &&
-            preDispatchDelay.isValid() &&
             touch.isValid()
 
     private fun GestureDirectionProfile.isValid(): Boolean =
@@ -294,15 +278,6 @@ internal class GesturePolicyManager(
             progress in 0.05f..0.95f &&
             durationMs in 1L..5_000L &&
             (durationDistribution?.isValid() != false)
-
-    private fun GesturePreDispatchDelayProfile.isValid(): Boolean =
-        medianMs.isFinite() &&
-            medianMs > 0.0 &&
-            sigma.isFinite() &&
-            sigma >= 0.0 &&
-            minimumMs >= 0L &&
-            maximumMs >= minimumMs &&
-            maximumMs <= 10_000L
 
     private fun CurvedSwipePolicySettings.isValid(): Boolean =
         maxCurveOffsetRatio.isFinite() &&

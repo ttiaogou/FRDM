@@ -29,7 +29,6 @@ internal class GestureEngine(
         var cancelled = false
         var attempted = false
         var settled = false
-        var scheduled: ScheduledFuture<*>? = null
         var timeout: ScheduledFuture<*>? = null
     }
 
@@ -135,12 +134,7 @@ internal class GestureEngine(
             runCatching { visualizer.onFailed(command, reason) }
             RuntimeLog.fault("手势", entry.request.description, reason, service)
         }
-        synchronized(lock) {
-            if (!closed) entry.scheduled = worker.schedule(
-                { dispatch(entry, command) },
-                command.preDispatchDelayMs, TimeUnit.MILLISECONDS
-            )
-        }
+        dispatch(entry, command)
     }
 
     private fun current(entry: Entry): Boolean =
@@ -262,7 +256,6 @@ internal class GestureEngine(
     ) {
         val (notifyResult, actualReason) = synchronized(lock) {
             if (active !== entry) return
-            entry.scheduled?.cancel(false)
             entry.timeout?.cancel(false)
             active = null
             val firstResult = !entry.settled
@@ -337,7 +330,6 @@ internal class GestureEngine(
                 active = null
                 it.forEach { entry ->
                     entry.cancelled = true
-                    entry.scheduled?.cancel(false)
                     entry.timeout?.cancel(false)
                 }
             }

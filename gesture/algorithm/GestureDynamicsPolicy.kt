@@ -310,22 +310,6 @@ internal object GestureDynamicsPolicy {
         )
     }
 
-    /** Box–Muller log-normal delay from supplied example 10. */
-    fun sampleLogNormalDelay(
-        settings: GesturePreDispatchDelayProfile,
-        random: Random = Random.Default
-    ): Long? {
-        if (!settings.isValid()) return null
-        if (!settings.enabled) return 0L
-        return GestureTimeDistributionPolicy.sampleLogNormalMillis(
-            medianMs = settings.medianMs,
-            sigma = settings.sigma,
-            minimumMs = settings.minimumMs,
-            maximumMs = settings.maximumMs,
-            random = random
-        )
-    }
-
     private fun resolveControlPoints(
         start: GesturePoint,
         end: GesturePoint,
@@ -818,15 +802,6 @@ internal object GestureDynamicsPolicy {
             progress in 0.05f..0.95f &&
             durationMs in 1L..5_000L &&
             (durationDistribution?.isValid() != false)
-
-    private fun GesturePreDispatchDelayProfile.isValid(): Boolean =
-        medianMs.isFinite() &&
-            medianMs > 0.0 &&
-            sigma.isFinite() &&
-            sigma >= 0.0 &&
-            minimumMs >= 0L &&
-            maximumMs >= minimumMs &&
-            maximumMs <= 10_000L
 
     private fun GesturePoint.isInside(bounds: ScreenRect): Boolean =
         isInside(bounds.left.toFloat(), bounds.top.toFloat(), (bounds.right - 1).toFloat(), (bounds.bottom - 1).toFloat())

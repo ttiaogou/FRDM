@@ -141,7 +141,6 @@ internal class GestureCommandCompiler(
                     validationRegion = tap.validationRegion,
                     executionContext = request.executionContext,
                     description = request.description,
-                    preDispatchDelayMs = policyDecision.preDispatchDelayMs,
                     touchProfile = policyDecision.touch
                 )
             }
@@ -165,7 +164,6 @@ internal class GestureCommandCompiler(
                     validationRegion = tap.validationRegion,
                     executionContext = request.executionContext,
                     description = request.description,
-                    preDispatchDelayMs = policyDecision.preDispatchDelayMs,
                     touchProfile = policyDecision.touch
                 )
             }
@@ -281,7 +279,6 @@ internal class GestureCommandCompiler(
             validationRegion = region,
             executionContext = executionContext,
             description = description,
-            preDispatchDelayMs = policyDecision.preDispatchDelayMs,
             touchProfile = policyDecision.touch
         )
     }
@@ -404,7 +401,6 @@ internal class GestureCommandCompiler(
             validationRegion = validationRegion,
             executionContext = executionContext,
             description = description,
-            preDispatchDelayMs = policyDecision.preDispatchDelayMs,
             touchProfile = policyDecision.touch,
             releaseVelocityPxPerSecond = plan.motion.releaseVelocityPxPerSecond,
             inertiaEstimate = plan.inertiaEstimate

@@ -23,8 +23,6 @@ internal class GestureCommand(
     /** Exact runtime/window/display snapshot shared by the request, preview and platform dispatch. */
     val executionContext: GestureExecutionContext,
     val description: String = "",
-    /** Runtime-sampled delay before the single Android dispatch call; never a second dispatch path. */
-    val preDispatchDelayMs: Long = 0L,
     /** Descriptive only: not injectable through AccessibilityService.dispatchGesture(). */
     internal val touchProfile: GestureTouchProfile = GestureTouchProfile(),
     internal val platformCapabilities: GesturePlatformCapabilityReport =
@@ -35,7 +33,6 @@ internal class GestureCommand(
     internal val inertiaEstimate: GestureInertiaEstimate? = null
 ) {
     init {
-        require(preDispatchDelayMs in 0L..10_000L)
         require(releaseVelocityPxPerSecond.isFinite() && releaseVelocityPxPerSecond >= 0f)
     }
 
