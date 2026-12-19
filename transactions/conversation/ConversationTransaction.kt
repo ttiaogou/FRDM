@@ -311,10 +311,8 @@ internal class ConversationTransactionImpl(
                 private fun current(page: AccessibilityNodeInfo) = chatSurface(page)?.takeIf {
                     it.matchesMessageTarget(selected.peerName, window)
                 }
-                override fun parentMatches(page: AccessibilityNodeInfo) = current(page) != null
                 override fun matches(page: AccessibilityNodeInfo) = current(page) != null
-                override fun prove(page: AccessibilityNodeInfo) =
-                    current(page)?.let { ConversationProof(scope, true, it.atLatest, it.structure) }
+                override fun latestPosition(page: AccessibilityNodeInfo) = current(page)?.atLatest
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
             return target to null

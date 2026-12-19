@@ -22,26 +22,14 @@ import java.util.UUID
 import com.freedom.transactions.screenshot.captureNative
 import kotlin.random.Random
 
-/** The authorized target supplies conversation-level arrival evidence only.
- * Current message scope belongs to the message transaction; durable identities belong to the data owner. */
-class ConversationProof(
-    val scope: ConversationScope,
-    val directChat: Boolean,
-    val atLatest: Boolean,
-    internal val structure: ChatPageStructure? = null
-)
-
 interface MessageTarget {
     val scope: ConversationScope
 
     /** The selected conversation as a safe message target, not just page structure. */
     fun matches(page: AccessibilityNodeInfo): Boolean
 
-    /** Return the slot on the actual parent page even when message/identity evidence is incomplete. */
-    fun parentMatches(page: AccessibilityNodeInfo): Boolean = matches(page)
-
-    /** Implies matches(page); verified contact and direct conversation, with actual latest-position evidence. */
-    fun prove(page: AccessibilityNodeInfo): ConversationProof?
+    /** Null when the target does not match; otherwise the actual latest-position fact. */
+    fun latestPosition(page: AccessibilityNodeInfo): Boolean?
 }
 
 sealed interface MessageMode {
@@ -252,9 +240,8 @@ internal class MessageTransactionImpl(
                 val observed = observeMessages(current)
                 val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
                 // Conversation association belongs to the data consumer, not collection.
-                val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
-                if (proof.scope != scope || !proof.directChat) return@attemptResult "FRAME_TARGET_UNPROVEN"
-                if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
+                val atLatest = target.latestPosition(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
+                if (!atLatest) return@attemptResult "FRAME_NOT_LATEST"
                 if (!observed.chatCandidate)
                     return@attemptResult "FRAME_MESSAGE_LIST_UNAVAILABLE"
                 val currentRange = if (freshIntake) currentReplyRange(raw) else null
@@ -616,7 +603,7 @@ internal class MessageTransactionImpl(
         if (result.returnedToParent || !active()) return result
         val page = readRoot()
         // An unproved destination is not a successful or final handoff.
-        if (page == null || !target.parentMatches(page)) {
+        if (page == null || !target.matches(page)) {
             if (active()) RuntimeLog.fault("消息", "返回", "MESSAGE_RETURN_UNCONFIRMED", service)
             return result
         }

@@ -185,15 +185,15 @@ class PrivateMessagesBusiness(
                     settings.interception == 0) return null
                 val page = service.rootInActiveWindow
                 val confirmed = try {
-                    page != null && nativeActive(page) && target.parentMatches(page)
+                    page != null && nativeActive(page) && target.matches(page)
                 } finally { page?.recycle() }
                 if (!confirmed)
                     return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED") to image
 
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
-                    target::parentMatches, currentChange, awaitChange)
-                else InterceptionTransaction(service, gesture, target::parentMatches, currentChange, awaitChange)
+                    target::matches, currentChange, awaitChange)
+                else InterceptionTransaction(service, gesture, target::matches, currentChange, awaitChange)
                 next
             }
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
