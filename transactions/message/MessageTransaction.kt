@@ -154,7 +154,7 @@ internal class MessageTransactionImpl(
     }
 
     /** Wait only for native changes when this step has no usable node. */
-    private fun <T : Any> awaitNode(resolve: (AccessibilityNodeInfo) -> T?): T? {
+    private inline fun <T : Any> awaitNode(onEnded: (String) -> Nothing, resolve: (AccessibilityNodeInfo) -> T?): T {
         while (active()) {
             val boundary = currentChange()
             val page = readRoot()
@@ -165,7 +165,7 @@ internal class MessageTransactionImpl(
                 if (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null) {
                     RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED")
                     releaseRoot()
-                    return null
+                    onEnded("PAGE_DEPARTED")
                 }
             }
             releaseRoot()
@@ -173,7 +173,7 @@ internal class MessageTransactionImpl(
         }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         RuntimeLog.normal("消息", "事务结果", "WAIT_ENDED")
-        return null
+        onEnded("WAIT_ENDED")
     }
 
     /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
@@ -272,10 +272,10 @@ internal class MessageTransactionImpl(
                 }
                 val freshIntake = existing == null && continuedTaskId == null
                 val initial = if (existing?.segments?.isNotEmpty() == true) null else {
-                    val observed = awaitNode { page ->
+                    val observed = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
                         if (target.latestPosition(page) != true) null
                         else observeMessages(page).takeIf { it.listBounds != null }
-                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "WAIT_ENDED", confirmedCount)
+                    }
                     frame(taskId, freshIntake, observed)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
                 }
@@ -397,7 +397,7 @@ internal class MessageTransactionImpl(
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val entered = awaitNode { page ->
+                    val entered = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
                         if (!target.matches(page)) null
                         else MomoComposer.resolveEditor(page)?.let { editor ->
                             try {
@@ -410,14 +410,14 @@ internal class MessageTransactionImpl(
                                 }
                             } finally { editor.recycle() }
                         }
-                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "WAIT_ENDED", confirmedCount)
+                    }
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
-                    val button = awaitNode { page ->
+                    val button = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
                         if (!target.matches(page)) null
                         else MomoComposer.resolveSend(page)
-                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "WAIT_ENDED", confirmedCount)
+                    }
                     val ready = checkNotNull(currentRoot)
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: run {

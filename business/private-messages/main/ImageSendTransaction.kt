@@ -77,7 +77,7 @@ internal class ImageSendTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+    private inline fun awaitPage(after: Long, onEnded: (String) -> Nothing, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
         var boundary = after
         while (active()) {
             val observed = currentChange()
@@ -91,7 +91,7 @@ internal class ImageSendTransaction(
                 page.recycle()
                 if (departed) {
                     RuntimeLog.normal("图片", "事务结果", "PAGE_DEPARTED")
-                    return null
+                    onEnded("PAGE_DEPARTED")
                 }
             }
             if (observed != boundary) {
@@ -102,7 +102,7 @@ internal class ImageSendTransaction(
         }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         RuntimeLog.normal("图片", "事务结果", "WAIT_ENDED")
-        return null
+        onEnded("WAIT_ENDED")
     }
 
     private fun directory(page: AccessibilityNodeInfo) = albumWindow?.let {
@@ -188,9 +188,9 @@ internal class ImageSendTransaction(
 
     /** The image may have been sent. Retain its durable boundary and return only
      * after the actual original chat is observed; the parent can defer this visit. */
-    private fun departed(): PrivateFollowUpResult = handBack(null, PrivateFollowUpResult(
+    private fun departed(reason: String): PrivateFollowUpResult = handBack(null, PrivateFollowUpResult(
         if (checkpoint == null) PrivateFollowUpResult.Status.CANCELLED else PrivateFollowUpResult.Status.UNKNOWN,
-        false, "WAIT_ENDED"))
+        false, reason))
 
     private fun handBackUnknown(page: AccessibilityNodeInfo,
                                 reason: String = "IMAGE_RESULT_UNKNOWN"): PrivateFollowUpResult =
@@ -282,7 +282,7 @@ internal class ImageSendTransaction(
                 val albumBoundary = currentChange()
                 if (click { if (original(it)) ImageAlbumPage.entry(it) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_OPEN_NO_PROGRESS")
-                val album = awaitPage(albumBoundary) { ImageAlbumPage.selector(it) != null } ?: return departed()
+                val album = awaitPage(albumBoundary, { return departed(it) }) { ImageAlbumPage.selector(it) != null }
                 albumWindow = album.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.selector(it) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_DIRECTORY_NO_PROGRESS")
@@ -294,11 +294,11 @@ internal class ImageSendTransaction(
                     val closeBoundary = currentChange()
                     if (dismissDirectory(directoryPage) != GestureStatus.COMPLETED)
                         return finishUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED")
-                    awaitPage(closeBoundary) { it.windowId == albumWindow && ImageAlbumPage.selector(it) != null } ?: return departed()
+                    awaitPage(closeBoundary, { return departed(it) }) { it.windowId == albumWindow && ImageAlbumPage.selector(it) != null }
                     val cancelBoundary = currentChange()
                     if (click { if (it.windowId == albumWindow) ImageAlbumPage.cancel(it) else null } != GestureStatus.COMPLETED)
                         return finishUnavailable("IMAGE_ALBUM_CANCEL_FAILED")
-                    val returned = awaitPage(cancelBoundary, ::original) ?: return departed()
+                    val returned = awaitPage(cancelBoundary, { return departed(it) }, ::original)
                     return handBack(returned, PrivateFollowUpResult(
                         PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"))
                 }
@@ -309,7 +309,7 @@ internal class ImageSendTransaction(
                 }
                 if (freedomStatus != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_FREEDOM_NO_PROGRESS")
-                val freedom = awaitPage(freedomBoundary, ImageAlbumPage::freedom) ?: return departed()
+                val freedom = awaitPage(freedomBoundary, { return departed(it) }, ImageAlbumPage::freedom)
                 albumWindow = freedom.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.select(it, false) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("IMAGE_SELECT_NO_PROGRESS")
@@ -326,7 +326,7 @@ internal class ImageSendTransaction(
                     return finishUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
                 }
                 releaseRoots()
-                if (sendStatus == GestureStatus.COMPLETED && awaitPage(sendBoundary, ::original) == null) return departed()
+                if (sendStatus == GestureStatus.COMPLETED) awaitPage(sendBoundary, { return departed(it) }, ::original)
             }
             var restoredPage = chat.takeIf { restoredCheckpoint != null }
             while (active()) {
@@ -374,12 +374,12 @@ internal class ImageSendTransaction(
                 finally { releaseRoots() }
                 if (retryStatus != GestureStatus.COMPLETED)
                     return finishUnavailable("RETRY_NOT_COMPLETED")
-                val dialog = awaitPage(dialogBoundary) { ImageSendEvidence.retryConfirm(it) != null } ?: return departed()
+                val dialog = awaitPage(dialogBoundary, { return departed(it) }) { ImageSendEvidence.retryConfirm(it) != null }
                 val retryWindow = dialog.windowId
                 val retryBoundary = currentChange()
                 if (click { if (it.windowId == retryWindow) ImageSendEvidence.retryConfirm(it) else null } != GestureStatus.COMPLETED)
                     return finishUnavailable("RETRY_CONFIRM_NOT_COMPLETED")
-                awaitPage(retryBoundary, ::original) ?: return departed()
+                awaitPage(retryBoundary, { return departed(it) }, ::original)
             }
             if (!active())
                 return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))

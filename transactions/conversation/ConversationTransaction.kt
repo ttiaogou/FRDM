@@ -354,7 +354,7 @@ internal class ConversationTransactionImpl(
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            if (!awaitPage(boundary) { sameChat(it) != null }) return null to cancel("WAIT_ENDED")
+            awaitPage(boundary) { sameChat(it) != null }?.let { return null to cancel(it) }
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
@@ -408,7 +408,7 @@ internal class ConversationTransactionImpl(
         }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
+    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): String? {
         var boundary = after
         while (!interrupted()) {
             val observed = currentChange()
@@ -416,13 +416,13 @@ internal class ConversationTransactionImpl(
             if (page != null) {
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
                 val usable = !otherApplication && nativeActive(page)
-                if (usable && accept(page)) return true
+                if (usable && accept(page)) return null
                 val departed = otherApplication || (usable && (
                     selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true ||
                         chatSurface(page)?.title?.let { it != normalizedName(selected.peerName) } == true))
                 roots.remove(page)
                 page.recycle()
-                if (departed) return false
+                if (departed) return "PAGE_DEPARTED"
             }
             if (observed != boundary) {
                 boundary = observed
@@ -431,8 +431,7 @@ internal class ConversationTransactionImpl(
             if (!awaitChange(boundary, null)) break
         }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        RuntimeLog.normal("会话", "事务结果", "WAIT_ENDED")
-        return false
+        return "WAIT_ENDED"
     }
 
     private fun returnToParent(): Boolean? {
@@ -446,8 +445,8 @@ internal class ConversationTransactionImpl(
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, control)
         if (status == GestureStatus.COMPLETED) {
-            if (!awaitPage(boundary, selected.sourceMatches)) {
-                cancel("WAIT_ENDED")
+            awaitPage(boundary, selected.sourceMatches)?.let { reason ->
+                cancel(reason)
                 return false
             }
             report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")

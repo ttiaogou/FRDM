@@ -238,8 +238,9 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun <T : Any> awaitControl(
+    private inline fun <T : Any> awaitControl(
         departureConfirmed: (AccessibilityNodeInfo) -> Boolean = { selectedMainTab(it) != null || origin(it) },
+        onEnded: (String) -> Unit = {},
         read: (AccessibilityNodeInfo) -> T?
     ): Pair<AccessibilityNodeInfo, T>? {
         while (!interrupted()) {
@@ -257,6 +258,7 @@ internal class ProfileTransaction(
                 page.recycle()
                 if (departed) {
                     report("PAGE_DEPARTED", "NORMAL")
+                    onEnded("PAGE_DEPARTED")
                     return null
                 }
             }
@@ -264,6 +266,7 @@ internal class ProfileTransaction(
         }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         RuntimeLog.normal("资料", "事务结果", "WAIT_ENDED")
+        onEnded("WAIT_ENDED")
         return null
     }
 
@@ -340,7 +343,7 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl(departureConfirmed) { profileShell(it)?.use(::personalDynamicTab)?.count }
+                val (page, count) = awaitControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { profileShell(it)?.use(::personalDynamicTab)?.count }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {
