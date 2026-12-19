@@ -68,7 +68,7 @@ private fun GestureApi.perform(
         dispatch { }
     }
     return try {
-        submitAndAwait(request, guard, GestureListener { }, 8_000L)
+        submitAndAwait(request, guard, 8_000L)
     } catch (interrupted: InterruptedException) {
         throw interrupted
     } catch (failure: RuntimeException) {

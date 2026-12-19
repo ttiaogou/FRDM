@@ -51,7 +51,6 @@ internal class GestureEngine(
     override fun submitAndAwait(
         request: GestureIntentRequest,
         guard: GestureRequestGuard,
-        listener: GestureListener,
         waitLimitMs: Long
     ): GestureStatus {
         require(waitLimitMs > 0)
@@ -59,18 +58,8 @@ internal class GestureEngine(
         check(Thread.currentThread() !== workerThread) { "Cannot await on gesture worker" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val completion = java.util.concurrent.CompletableFuture<GestureStatus>()
-        val entry = Entry(request, guard, object : GestureListener {
-            override fun onResult(result: GestureResult) {
-                try {
-                    listener.onResult(result)
-                } finally {
-                    completion.complete(result.status)
-                }
-            }
-
-            override fun onDrained(id: String) {
-                listener.onDrained(id)
-            }
+        val entry = Entry(request, guard, GestureListener { result ->
+            completion.complete(result.status)
         })
         val accepted = try {
             enqueue(entry)

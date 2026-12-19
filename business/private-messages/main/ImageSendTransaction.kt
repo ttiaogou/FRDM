@@ -234,7 +234,7 @@ internal class ImageSendTransaction(
                     gestureTool.coordinates() != coordinates || outsideRegion() != target ||
                     !target.contains(area)) false
                 else dispatch { }
-            }, GestureListener { }, 8_000L)
+            }, 8_000L)
         } finally {
             gestureTool.cancel(request.id)
             releaseRoots()
