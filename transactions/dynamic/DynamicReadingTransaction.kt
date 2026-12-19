@@ -132,8 +132,13 @@ internal class DynamicReadingTransaction(
                     if (page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
                     if (activeBounds(page) != null) {
                         if (accept(page)) return null
-                        if (sourceMatches(page) && entered != null) return scopeLeft(true)
-                        if (!sourceMatches(page) && selectedMainTab(page) != null) return scopeLeft(false)
+                        if (sourceMatches(page)) {
+                            if (entered != null) return scopeLeft(true)
+                        } else {
+                            val surface = DynamicReadingPage.read(page)
+                            if (surface != null && entered != null && !owns(surface)) return scopeLeft(false)
+                            if (surface == null && selectedMainTab(page) != null) return scopeLeft(false)
+                        }
                     }
                 }
             } finally {
