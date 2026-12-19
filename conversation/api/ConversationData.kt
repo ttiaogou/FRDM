@@ -907,9 +907,9 @@ class ConversationData internal constructor(
             val at = now();
             val s = state(at);
             val t = find(s, scope, taskId)
-            val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
+            val segment = t.segments.getOrNull(index) ?: fail(DataError.INVALID_EVIDENCE)
             val original = segment.originalText ?: fail(DataError.INVALID_EVIDENCE)
-            if (segment.index != index || segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
+            if (segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
                 fail(DataError.INVALID_EVIDENCE)
             if (segment.verifiedInputPrefix == confirmedPrefix) return@synchronized t
             val next = change(
