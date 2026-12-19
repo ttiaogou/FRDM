@@ -33,7 +33,6 @@ import com.freedom.reading.ImageDirection
 import com.freedom.reading.Richness
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
-import com.freedom.reading.TimedSwipe
 import com.freedom.transactions.screenshot.captureNative
 import java.util.UUID
 import java.util.concurrent.FutureTask
@@ -78,11 +77,13 @@ internal class DynamicReadingTransaction(
     private val awaitChange: (Long, Long?) -> Boolean
 ) : DynamicDetailTransaction {
 
-    private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
+    private data class Turn(val direction: ImageDirection? = null)
     private var entered: ReadingKind? = null
     private var phase: ReadingKind? = null
     private var started = 0L
     private var deadline = 0L
+    private var readingSince = 0L
+    private var readingInterval = 0L
     private var actions = emptyList<Turn>()
     private var awaitingImagePosition = false
     private var index = 0
@@ -220,12 +221,29 @@ internal class DynamicReadingTransaction(
             if (now < deadline) return deadline - now
             done(finish(existing = page))
         }
-        if (surface.bottom) index = actions.size
-        // Expire superseded slots before any update so none can be replayed.
-        while (index + 1 < actions.size && now >= started + actions[index + 1].timing.startOffsetMs) index++
         if (now < deadline) consumeAuxiliary(surface, now)
         now = clock()
-        if (now >= deadline) {
+        // A late image position can supply the existing plan without creating timed slots.
+        if (awaitingImagePosition && surface.position != null) {
+            val plan = ReadingPolicy.imagePlan(surface.position, random)
+            actions = List(plan.targetImages - 1) { Turn(plan.direction) }
+            readingInterval = (deadline - now).coerceAtLeast(0L) / (actions.size + 1)
+            readingSince = now
+            awaitingImagePosition = false
+        }
+        val remaining = readingInterval - (now - readingSince)
+        if (remaining > 0L) return remaining
+
+        var next = if (surface.bottom) null else actions.getOrNull(index)
+        if (next?.direction != null) {
+            val pos = surface.position ?: return null
+            val left = next.direction == ImageDirection.LEFT
+            // A known terminal image must not advance into another post.
+            if (pos.total == 1 || (left && pos.current == pos.total) || (!left && pos.current == 1)) {
+                next = null
+            }
+        }
+        if (next == null) {
             retireAuxiliary()
             val comment = surface.commentControl
             if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
@@ -234,40 +252,16 @@ internal class DynamicReadingTransaction(
             }
             done(finish(existing = page))
         }
-        // If the index was absent at plan creation, use the existing image
-        // algorithm when it returns, without extending the approved interval.
-        if (awaitingImagePosition && surface.position != null) {
-            val offset = now - started
-            actions = ReadingPolicy.imagePlan(surface.position, 2_400L, random).turns
-                .map { Turn(it.timing.copy(startOffsetMs = it.timing.startOffsetMs + offset), it.direction) }
-                .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
-            awaitingImagePosition = false
-        }
-        val next = actions.getOrNull(index) ?: return deadline - now
-        val due = started + next.timing.startOffsetMs
-        if (now < due) return due - now
         val viewport = surface.viewport
-        if (deadline - now < next.timing.durationMs) {
-            // All turns in this detail plan have the same duration.
-            index = actions.size
-            return deadline - now
-        }
         if (viewport == null) {
             if (phase != ReadingKind.ORDINARY) return null
-            index = actions.size
-            return deadline - now
+            done(finish(existing = page))
         }
+        // The next content interval includes the actual gesture and its return delay.
+        readingSince = clock()
         if (next.direction != null) {
-            val pos = surface.position ?: return null
-            if (pos.total == 1) return deadline - now
-            // Keep the planned direction, but bind the adjacent target to the live
-            // image index. Crossing the terminal image can open another page.
-            val left = next.direction == ImageDirection.LEFT
-            if ((left && pos.current == pos.total) || (!left && pos.current == 1)) {
-                index = actions.size
-                return deadline - now
-            }
-            val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
+            val direction = if (next.direction == ImageDirection.LEFT)
+                HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
             return swipeImage(page, viewport, direction)
         }
         return swipeVertical(page, viewport)
@@ -287,15 +281,17 @@ internal class DynamicReadingTransaction(
         awaitingImagePosition = surface.kind == ReadingKind.IMAGE && position == null
         if (surface.kind == ReadingKind.IMAGE && position != null) {
             commentWanted = richness.readComments
-            val plan = ReadingPolicy.imagePlan(position, 2_400L, random)
+            val plan = ReadingPolicy.imagePlan(position, random)
             deadline = start + plan.totalMs
-            actions = plan.turns.map { Turn(it.timing, it.direction) }
+            actions = List(plan.targetImages - 1) { Turn(plan.direction) }
         } else {
-            val plan = ReadingPolicy.verticalPlan(richness, 1_800L, random)
+            val plan = ReadingPolicy.verticalPlan(richness, random)
             deadline = start + plan.totalMs
-            actions = if (surface.kind == ReadingKind.IMAGE) emptyList() else plan.swipes.map { Turn(it) }
+            actions = if (surface.kind == ReadingKind.IMAGE) emptyList() else List(plan.swipeCount) { Turn() }
             if (surface.kind == ReadingKind.IMAGE) commentWanted = richness.readComments
         }
+        readingSince = start
+        readingInterval = (deadline - start) / (actions.size + 1)
         val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
         val upper = ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
         val knownImage = surface.kind == ReadingKind.IMAGE && position != null
@@ -342,11 +338,13 @@ internal class DynamicReadingTransaction(
         val total = deadline - started
         if (elapsed >= total) return
         val plan = ReadingPolicy.extendVerticalPlan(
-            richness, total, elapsed, index, actions.size - index, 1_800L, random
+            richness, total, elapsed, index, actions.size - index, random
         )
         deadline = started + plan.totalMs
-        actions = if (phase == ReadingKind.IMAGE || surface.bottom) emptyList() else plan.swipes.map { Turn(it) }
+        actions = if (phase == ReadingKind.IMAGE || surface.bottom) emptyList() else List(plan.swipeCount) { Turn() }
         index = 0
+        readingSince = now
+        readingInterval = (deadline - now).coerceAtLeast(0L) / (actions.size + 1)
     }
 
     /** The existing optional worker is owned by this actual detail task. It reads one
