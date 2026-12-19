@@ -326,9 +326,7 @@ internal class MessageTransactionImpl(
                 }
                 if (existing?.state == TaskState.INTERCEPTED)
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
-                if (existing?.state == TaskState.SEND_UNKNOWN) {
-                    return@execution recover(taskId)
-                }
+                if (existing?.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
                 var continuedTaskId: String? = null
                 if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
                     val terminal = checkNotNull(existing)
@@ -346,7 +344,7 @@ internal class MessageTransactionImpl(
                 if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
                 val generated = (request.mode as? MessageMode.Generated)
-                    ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
+                    ?.takeUnless { existing?.state == TaskState.FAILED }
                 val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
                 val initial = if (existing?.state == TaskState.FAILED) null else
                     frame(taskId, freshIntake = freshIntake, replyRequested = generated != null)
@@ -372,7 +370,7 @@ internal class MessageTransactionImpl(
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
-                if (initial != null && existing?.state != TaskState.FAILED) {
+                if (initial != null) {
                     val targets = when (mode) {
                         is MessageMode.Fixed -> emptyList()
                         is MessageMode.Generated -> {
