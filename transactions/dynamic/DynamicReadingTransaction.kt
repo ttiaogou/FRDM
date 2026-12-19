@@ -114,7 +114,7 @@ internal class DynamicReadingTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
+    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo, Rect) -> Boolean): Boolean {
         roots.forEach { it.recycle() }
         roots.clear()
         var boundary = after
@@ -122,7 +122,10 @@ internal class DynamicReadingTransaction(
             val observed = currentChange()
             val page = readRoot()
             try {
-                if (page != null && activeBounds(page) != null && accept(page)) return true
+                if (page != null) {
+                    val w = activeBounds(page)
+                    if (w != null && accept(page, w)) return true
+                }
             } finally {
                 roots.forEach { it.recycle() }
                 roots.clear()
@@ -197,7 +200,7 @@ internal class DynamicReadingTransaction(
                 failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
                     else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
                 report(checkNotNull(failureReason), "FAULT")
-                done(finish(existing = page))
+                done(finish(page, w, if (imageReading) null else atSource))
             }
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random))
@@ -205,11 +208,11 @@ internal class DynamicReadingTransaction(
         if (atSource) {
             failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
             report("DYNAMIC_DETAIL_UNEXPECTED_SOURCE", "FAULT")
-            done(finish(existing = page))
+            done(finish(page, w, if (imageReading) null else atSource))
         }
         val initial = if (phase == null) DynamicReadingPage.read(page, w)?.takeIf(::owns)
             ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED") else null
-        if (initial?.kind == ReadingKind.VIDEO) done(finish(existing = page))
+        if (initial?.kind == ReadingKind.VIDEO) done(finish(page, w, if (imageReading) null else atSource))
         if (initial != null && !plan(page, initial)) return null
         val kind = phase ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
         val position = if (initial != null) initial.position else if (kind == ReadingKind.IMAGE)
@@ -243,7 +246,7 @@ internal class DynamicReadingTransaction(
                 commentAttempted = true
                 return enterComments(page, comment)
             }
-            done(finish(existing = page))
+            done(finish(page, w, if (imageReading) null else atSource))
         }
         // If the index was absent at plan creation, use the existing image
         // algorithm when it returns, without extending the approved interval.
@@ -394,7 +397,7 @@ internal class DynamicReadingTransaction(
             return try {
                 if (root.windowId != windowId || activeBounds(root) != windowBounds) false
                 else {
-                    val actual = DynamicReadingPage.read(root)
+                    val actual = DynamicReadingPage.read(root, windowBounds)
                     actual != null && actual.kind == surface.kind && actual.position == surface.position &&
                         actual.body == surface.body && actual.comments == surface.comments &&
                         actual.progress == surface.progress
@@ -449,8 +452,8 @@ internal class DynamicReadingTransaction(
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_ENTRY_" + status.name)
-        if (!awaitPage(boundary) { fresh ->
-                val kind = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)?.kind
+        if (!awaitPage(boundary) { fresh, bounds ->
+                val kind = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh, bounds)?.kind
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                 else { entered = kind; true }
             }) throw InterruptedException()
@@ -481,8 +484,8 @@ internal class DynamicReadingTransaction(
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
-        if (!awaitPage(boundary) { fresh ->
-                DynamicReadingPage.read(fresh)?.kind == ReadingKind.IMAGE_COMMENTS
+        if (!awaitPage(boundary) { fresh, bounds ->
+                DynamicReadingPage.read(fresh, bounds)?.kind == ReadingKind.IMAGE_COMMENTS
             }) throw InterruptedException()
         phase = null
         return 0L
@@ -497,12 +500,10 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun finish(existing: AccessibilityNodeInfo? = null): DynamicDetailTransaction.Result? {
+    private fun finish(current: AccessibilityNodeInfo, w: Rect, atSource: Boolean?): DynamicDetailTransaction.Result? {
         retireAuxiliary()
         if (interrupted()) throw InterruptedException()
-        val current = existing ?: readRoot() ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
-        val w = activeBounds(current) ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
-        if (!sourceMatches(current)) {
+        if (!(atSource ?: sourceMatches(current))) {
             val target = closeTarget(current, w) ?: run {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
             }
@@ -513,7 +514,7 @@ internal class DynamicReadingTransaction(
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
             }
-            if (!awaitPage(boundary, sourceMatches)) throw InterruptedException()
+            if (!awaitPage(boundary) { fresh, _ -> sourceMatches(fresh) }) throw InterruptedException()
         }
         val reason = failureReason
         val status = when {
