@@ -144,17 +144,16 @@ internal object MessageVisualOcr {
 
     /** Interpret the supplied actual image, without requesting another screenshot. */
     internal fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect,
-                             clickable: Boolean, callerCurrent: () -> Boolean): MessageParser.ImageStatus {
+                             clickable: Boolean): MessageParser.ImageStatus {
         val unknown = MessageParser.ImageStatus.UNKNOWN
-        if (!callerCurrent() || !contains(sourceBounds, region) ||
-            region.width() > 160 || region.height() > 160) return unknown
+        if (region.width() > 160 || region.height() > 160) return unknown
         val box = pixelRegion(sourceBounds, image.width, image.height, region) ?: return unknown
         val width = box.width()
         val height = box.height()
         if (width > 160 || height > 160) return unknown
         val pixels = IntArray(width * height)
         image.getPixels(pixels, 0, width, box.left, box.top, width, height)
-        return if (callerCurrent()) classifyImageStatus(pixels, clickable) else unknown
+        return classifyImageStatus(pixels, clickable)
     }
 
     /** PP-DEV positive color proof; conflicting colors or flags remain unknown. */

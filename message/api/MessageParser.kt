@@ -157,7 +157,6 @@ object MessageParser {
     ): MessageObservation = MessageVisualOcr.complete(native, candidates, image, sourceBounds, ocr)
 
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
-    fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean,
-                    callerCurrent: () -> Boolean): ImageStatus =
-        MessageVisualOcr.imageStatus(image, sourceBounds, region, clickable, callerCurrent)
+    fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean): ImageStatus =
+        MessageVisualOcr.imageStatus(image, sourceBounds, region, clickable)
 }

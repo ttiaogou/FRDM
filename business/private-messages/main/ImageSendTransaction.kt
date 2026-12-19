@@ -131,9 +131,7 @@ internal class ImageSendTransaction(
         ) { bitmap, source, _ ->
             val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative unknown
             try {
-                if (!current()) unknown else
-                    MessageParser.imageStatus(pixels, source, evidence.bounds, evidence.clickable, ::current)
-                        .takeIf { current() } ?: unknown
+                MessageParser.imageStatus(pixels, source, evidence.bounds, evidence.clickable)
             } finally { pixels.recycle() }
         }
     }
