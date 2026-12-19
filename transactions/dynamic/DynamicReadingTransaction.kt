@@ -155,7 +155,9 @@ internal class DynamicReadingTransaction(
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
                 if (delay < 0L) {
-                    if (!awaitChange(observed, null)) throw InterruptedException()
+                    val remaining = (deadline - clock()).coerceAtLeast(0L)
+                    awaitChange(observed, remaining)
+                    if (interrupted()) throw InterruptedException()
                 } else if (delay > 0L) navigationPause(delay)
             }
         } catch (_: InterruptedException) {
@@ -200,6 +202,16 @@ internal class DynamicReadingTransaction(
         }
         val kind = checkNotNull(phase)
         if (kind == ReadingKind.VIDEO) done(finish(page, w, atSource))
+        if (clock() >= deadline) {
+            retireAuxiliary()
+            val comment = if (phase == ReadingKind.IMAGE && commentWanted)
+                DynamicReadingPage.imageComment(page, w)
+            else null
+            if (phase == ReadingKind.IMAGE && commentWanted && comment != null) {
+                return enterComments(page, comment)
+            }
+            done(finish(page, w, if (imageReading) null else atSource))
+        }
         val position = if (kind == ReadingKind.IMAGE) DynamicReadingPage.imagePosition(page) else null
         val motion = if (kind == ReadingKind.ORDINARY || kind == ReadingKind.IMAGE_COMMENTS)
             DynamicReadingPage.verticalMotion(page, w, kind)
@@ -219,16 +231,6 @@ internal class DynamicReadingTransaction(
         while (index + 1 < actions.size && now >= started + actions[index + 1].timing.startOffsetMs) index++
         if (now < deadline) consumeAuxiliary(motion.bottom, now)
         now = clock()
-        if (now >= deadline) {
-            retireAuxiliary()
-            val comment = if (phase == ReadingKind.IMAGE && commentWanted)
-                DynamicReadingPage.imageComment(page, w)
-            else null
-            if (phase == ReadingKind.IMAGE && commentWanted && comment != null) {
-                return enterComments(page, comment)
-            }
-            done(finish(page, w, if (imageReading) null else atSource))
-        }
         val next = actions.getOrNull(index) ?: return deadline - now
         val due = started + next.timing.startOffsetMs
         if (now < due) return due - now
@@ -473,7 +475,7 @@ internal class DynamicReadingTransaction(
             val target = closeTarget(current, w) ?: run {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
             }
-                val status = gestureTool.tap(service, current, target) { fresh ->
+            val status = gestureTool.tap(service, current, target) { fresh ->
                 activeBounds(fresh)?.let { closeTarget(fresh, it) }
             }
             if (status != GestureStatus.COMPLETED) {
