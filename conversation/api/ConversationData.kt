@@ -632,9 +632,8 @@ class ConversationData internal constructor(
             val targetIds = request.replyTargets.mapTo(HashSet()) { it.messageId }
             val history = s.histories.singleOrNull { it.scope == request.scope }
             val visit = if (continuedTaskId != null) {
-                val prior = find(s, request.scope, continuedTaskId)
-                if (!(prior.state == TaskState.COMPLETED || prior.safetyTerminal) ||
-                    targetIds.isEmpty() || history == null || !history.pendingReplyIds.containsAll(targetIds))
+                find(s, request.scope, continuedTaskId)
+                if (targetIds.isEmpty() || history == null || !history.pendingReplyIds.containsAll(targetIds))
                     fail(DataError.INVALID_EVIDENCE)
                 boundVisits(s, request.scope, continuedTaskId).singleOrNull() ?: fail(DataError.CONFLICT)
             } else null
