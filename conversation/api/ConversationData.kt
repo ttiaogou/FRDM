@@ -65,10 +65,6 @@ interface ConversationReplies {
 
     fun hasPendingReply(scope: ConversationScope, taskId: String): Boolean
 
-    /** Revalidate the frozen draft against the owner's ordered admitted history.
-     * This is evidence only; it conveys no page or send permission. */
-    fun draftBasis(scope: ConversationScope, taskId: String, boundary: SendBaseline): String?
-
     fun task(
         scope: ConversationScope,
         taskId: String
@@ -740,52 +736,12 @@ class ConversationData internal constructor(
             task
         }
 
-    override fun draftBasis(
-        scope: ConversationScope,
-        taskId: String,
-        boundary: SendBaseline
-    ): String? = synchronized(lock) {
-        val s = state(now())
-        draftBasis(s, find(s, scope, taskId), boundary)
-    }
-
     /** The existing continuation proof also determines whether a missing
      * locator still owns a resumable saved draft. No new page or replay authority. */
     private fun recoverableDraft(task: ReplyTask): Boolean =
         task.state in setOf(TaskState.FAILED, TaskState.EXECUTING) &&
             task.segments.any { it.state == SegmentState.PREPARED } &&
             task.segments.none { it.state == SegmentState.PREPARED && it.originalText == null }
-
-    private fun draftBasis(s: State, task: ReplyTask, boundary: SendBaseline): String? {
-        val history = s.histories.singleOrNull { it.scope == task.request.scope }
-        val chain = history?.let { h ->
-            h.latestChainStart?.let { start -> h.rows.dropWhile { it.stableMessageId != start } }
-        }.orEmpty()
-        val tail = boundary.rows.lastOrNull()
-        val after = if (tail == null) chain else {
-            val at = chain.indexOfFirst { it.stableMessageId == tail.messageId && it.contentRevision == tail.revision }
-            if (at < 0) return null
-            chain.drop(at + 1)
-        }
-        if (after.any { it.direction == Direction.OUTGOING }) return null
-        val byId = chain.associateBy { it.stableMessageId }
-        val targets = task.request.replyTargets.map { target ->
-            val row = byId[target.messageId] ?: return null
-            if (row.direction != Direction.INCOMING || row.contentRevision != target.revision ||
-                row.qualifiedText() == null) return null
-            row
-        }
-        val current = draftTargetProjection(targets)
-        val saved = task.continuationProjection
-        if (saved == null || saved == current) return current
-        // Revalidate legacy checkpoints using their exact original digest.
-        val checkpoint = task.continuationBaseline ?: return null
-        val previous = checkpoint.rows.map { item ->
-            byId[item.messageId]?.takeIf { it.contentRevision == item.revision }
-                ?: return null
-        }
-        return if (legacyContinuationProjection(previous) == saved) current else null
-    }
 
     override fun task(
         scope: ConversationScope,

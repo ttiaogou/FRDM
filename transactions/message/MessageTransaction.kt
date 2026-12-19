@@ -20,7 +20,6 @@ import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
 import com.freedom.message.api.*
 import com.freedom.ocr.OcrRecognition
-import java.security.MessageDigest
 import java.util.UUID
 import com.freedom.transactions.screenshot.captureNative
 import kotlin.random.Random
@@ -82,12 +81,6 @@ class MessageResult(
     val finished: Boolean = returnedToParent || outcome == MessageOutcome.CANCELLED
 )
 
-internal fun messageHash(text: String) =
-    MessageDigest
-        .getInstance("SHA-256")
-        .digest(text.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
-
 /** Map collected message rows without truncating their ordered evidence. */
 internal fun bindObservation(
     observed: MessageObservation,
@@ -108,13 +101,6 @@ internal fun bindObservation(
             ProjectionCoverage.valueOf(row.projectionStatus.name), row.projectionConfidence
         )
     }
-}
-
-/** Select the latest available text within the data owner's incoming range.
- * Nontext and content execution failures do not invalidate earlier available text.
- * Direction and stable identity are still required. */
-internal fun replyTargets(rows: List<MessageEvidence>): List<MessageEvidence> {
-    return rows.filter { it.direction == Direction.INCOMING && it.qualifiedText() != null && it.stableMessageId != null }
 }
 
 /** Select known incoming messages after the last known outgoing message.
@@ -338,8 +324,6 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_RESERVATION")
                     return@execution recover(taskId)
                 }
-                if (existing != null && !sameRequest(existing, request.mode))
-                    return@execution MessageResult(MessageOutcome.FAILED, "TASK_ID_CONFLICT")
                 if (existing?.state == TaskState.INTERCEPTED)
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
                 if (existing?.state == TaskState.SEND_UNKNOWN) {
@@ -682,17 +666,6 @@ internal class MessageTransactionImpl(
         RuntimeLog.normal("消息", "恢复或返回结果", "${result.outcome}: ${result.reason}")
         return result
     }
-
-    private fun sameRequest(
-        task: ReplyTask,
-        mode: MessageMode
-    ): Boolean =
-        when (mode) {
-            is MessageMode.Generated -> task.request.replyTargets.isNotEmpty()
-            is MessageMode.Fixed ->
-                task.request.replyTargets.isEmpty() &&
-                    (task.segments.isEmpty() || task.segments.map { it.textHash } == listOf(messageHash(mode.text)))
-        }
 
     /** A result is returned directly. Same-page evidence, not a central acceptance, confirms return. */
     private fun confirmReturn(result: MessageResult): MessageResult {
