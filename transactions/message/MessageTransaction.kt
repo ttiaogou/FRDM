@@ -432,15 +432,18 @@ internal class MessageTransactionImpl(
                         pendingSend = null
                         return@execution it
                     }
-                    RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
                     pendingSend = null
                     confirmedCount++
-                    try {
+                    RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
+                    val saved = try {
                         data.recordSent(scope, taskId, index, action)
-                        RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
+                        true
                     } catch (e: Exception) {
                         RuntimeLog.fault("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
+                        false
                     }
+                    if (saved)
+                        RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     // History intake cannot adjudicate an already recorded receipt.
                     try {
                         if (data.reconcileLatest(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
@@ -458,11 +461,9 @@ internal class MessageTransactionImpl(
             result = if (pendingSend != null) recordUnknown()
             else MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
         } catch (e: Exception) {
-            runCatching {
-                if (e is ConversationDataException)
-                    RuntimeLog.fault("数据", "消息事务", e.code.name, service)
-                else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
-            }
+            if (e is ConversationDataException)
+                RuntimeLog.fault("数据", "消息事务", e.code.name, service)
+            else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
             result = if (pendingSend != null) recordUnknown()
             else MessageResult(MessageOutcome.FAILED,
                 if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", confirmedCount)
