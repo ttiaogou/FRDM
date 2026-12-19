@@ -386,6 +386,11 @@ class ReceivedGreetingsBusiness(
             false)
         val child = createConversation(entry)
         val (target, failure) = child.enter()
+        if (failure?.reason == "DYNAMIC_SCOPE_LEFT") {
+            work.defer()
+            stopRound("ROUND_DEFERRED")
+            return false
+        }
         if (failure?.reason == "SOURCE_NOT_CONFIRMED") {
             // The child did not enter; preserve the never-opened intent rule.
             if (existing == null) runCatching { visits.clearVisit(visit) }

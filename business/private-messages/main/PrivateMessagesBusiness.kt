@@ -12,6 +12,7 @@ import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
+import com.freedom.transactions.conversation.ConversationResult
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
@@ -235,8 +236,7 @@ class PrivateMessagesBusiness(
         return null
     }
 
-    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest): Pair<MessageOutcome, Boolean> {
-        val (target, failure) = child.enter()
+    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget?, failure: ConversationResult?): Pair<MessageOutcome, Boolean> {
         if (failure != null) {
             return MessageOutcome.valueOf(failure.outcome.name) to failure.returnedToParent
         }
@@ -345,7 +345,9 @@ class PrivateMessagesBusiness(
                 RuntimeLog.fault("私聊", "会话事务准备", failure.javaClass.simpleName, service)
                 return false
             }
-            val (outcome, returned) = executeVisit(child, request)
+            val (target, failure) = child.enter()
+            if (failure?.reason == "DYNAMIC_SCOPE_LEFT") return false
+            val (outcome, returned) = executeVisit(child, request, target, failure)
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
             val cleared = if (completedVisit || selected.historical) {
                 runCatching {
