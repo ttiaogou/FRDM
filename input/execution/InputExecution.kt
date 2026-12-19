@@ -11,7 +11,6 @@ import kotlin.random.Random
 
 /** Single bounded input invocation. Only this tool writes and checks its own segments. */
 internal class InputExecution(
-    private val dwellMillis: () -> Long = { Random.nextLong(500L, 901L) },
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val chooseChunk: (List<Int>) -> Int = { it.random() }
 ) {
@@ -45,7 +44,7 @@ internal class InputExecution(
     }
 
     private fun actualText(target: AccessibilityNodeInfo): String? =
-        if (target.isShowingHintText) "" else target.text?.toString()?.takeIf { it.length <= 2000 }
+        if (target.isShowingHintText) "" else target.text?.toString()
 
     fun enter(
         target: AccessibilityNodeInfo,
@@ -85,14 +84,7 @@ internal class InputExecution(
         for (segment in segments) {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val next = expected + segment
-            val delay = try {
-                dwellMillis()
-            } catch (_: RuntimeException) {
-                return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
-            }
-            if (delay !in 500L..900L)
-                return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
-            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
+            val delay = Random.nextLong(500L, 901L)
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
