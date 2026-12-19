@@ -72,11 +72,10 @@ internal class InputExecution(
         seed: Long? = null
     ): InputResult {
         var confirmed = 0
-        var attempted = 0
         var unverified = false
         var expected = expectedPrefix
 
-        fun result(status: InputStatus): InputResult = InputResult(status, confirmed, attempted, unverified)
+        fun result(status: InputStatus): InputResult = InputResult(status, confirmed)
 
         fun verify(value: String, allowEmpty: Boolean = false, checkAncestry: Boolean = false): InputResult? {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
@@ -114,7 +113,6 @@ internal class InputExecution(
             if (delay !in 500L..900L)
                 return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-            attempted++
             // User edits and conversation changes can occur after the last readback.
             // Compare the actual draft immediately before each native write.
             verify(expected)?.let { return it }
