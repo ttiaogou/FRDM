@@ -458,8 +458,6 @@ internal class MessageTransactionImpl(
                                 if (decision.code == AiError.SAFETY_BLOCKED &&
                                     (decision.blockedTargetIndices.isNotEmpty() || decision.attempts > 0)) {
                                     val inputRejected = decision.blockedTargetIndices.isNotEmpty()
-                                    if (inputRejected && !replyTargetIndices.containsAll(decision.blockedTargetIndices))
-                                        return@execution failKnown("AI_INVALID_TARGET_EVIDENCE", MessageOutcome.FAILED)
                                     val rejected = if (inputRejected) context.indices
                                         .filter { it in decision.blockedTargetIndices }
                                         .map { checkNotNull(context[it].stableMessageId) }
@@ -486,8 +484,6 @@ internal class MessageTransactionImpl(
                                 .map { it.trim() }
                         }
                     }
-                    if (draft.isEmpty() || draft.size > 30 || draft.any { it.isBlank() || it.length > 2000 })
-                        return@execution failKnown("INVALID_DRAFT", MessageOutcome.FAILED)
                     segments = data
                         .prepare(
                             scope, taskId, owner, draft, generation = generation
