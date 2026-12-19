@@ -25,6 +25,7 @@ internal class GestureEngine(
         val guard: GestureRequestGuard,
         val completion: java.util.concurrent.CompletableFuture<GestureStatus>
     ) {
+        val returnDelayMs = Random.Default.nextLong(500L, 801L)
         var command: GestureCommand? = null
         var cancelled = false
         var attempted = false
@@ -85,7 +86,7 @@ internal class GestureEngine(
         }
         if (status == GestureStatus.COMPLETED) {
             try {
-                Thread.sleep(Random.Default.nextLong(500L, 801L))
+                Thread.sleep(entry.returnDelayMs)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
@@ -297,7 +298,8 @@ internal class GestureEngine(
         reason: String
     ) {
         entry.completion.complete(status)
-        val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason"
+        val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
+            if (status == GestureStatus.COMPLETED) "; returnDelayMs=${entry.returnDelayMs}" else ""
         if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") || (reason == "closed" && status == GestureStatus.NOT_DISPATCHED)) {
             RuntimeLog.normal("手势", entry.request.description, fact)
         } else {
