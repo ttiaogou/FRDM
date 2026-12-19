@@ -39,17 +39,6 @@ interface VisitRounds : ConversationVisits {
     ): Boolean
 }
 
-/** Compatibility digest for checkpoints written before target-basis separation. */
-internal fun legacyContinuationProjection(rows: List<MessageEvidence>): String =
-    hashText(rows.joinToString("|") {
-        val text = it.qualifiedText()
-        listOf(hashText(it.stableMessageId.orEmpty()), it.contentRevision, it.direction.name,
-            text?.let(::hashText) ?: "-", if (text == null) "-" else it.projectionCoverage.name).joinToString(":")
-    })
-
-internal fun draftTargetProjection(rows: List<MessageEvidence>): String =
-    hashText("draft-targets-v1|" + legacyContinuationProjection(rows))
-
 /** Message transaction owns reply and receipt operations, not list traversal checkpoints. */
 interface ConversationReplies {
     fun reconcileLatest(
