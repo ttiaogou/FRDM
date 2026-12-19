@@ -13,6 +13,7 @@ on:
       - feature/runtime-log-core-20261218
       - audit/message-responsibility-retirement-20261218
       - audit/nearby-profile-continuous-execution-20261218
+      - audit/message-send-boundary-20261219
   workflow_dispatch:
 
 permissions:
@@ -27,7 +28,8 @@ jobs:
       github.ref == 'refs/heads/audit/observation-core-rewrite-20261217' ||
       github.ref == 'refs/heads/feature/runtime-log-core-20261218' ||
       github.ref == 'refs/heads/audit/message-responsibility-retirement-20261218' ||
-      github.ref == 'refs/heads/audit/nearby-profile-continuous-execution-20261218'
+      github.ref == 'refs/heads/audit/nearby-profile-continuous-execution-20261218' ||
+      github.ref == 'refs/heads/audit/message-send-boundary-20261219'
     runs-on: ubuntu-latest
     outputs:
       build_targets: ${{ steps.signing-mode.outputs.targets }}
