@@ -204,8 +204,7 @@ internal class MessageTransactionImpl(
 
     private fun frame(
         taskId: String,
-        freshIntake: Boolean = false,
-        replyRequested: Boolean = false
+        freshIntake: Boolean
     ): Frame? {
         val observed = awaitNode { page ->
             if (target.latestPosition(page) != true) null
@@ -215,8 +214,8 @@ internal class MessageTransactionImpl(
         val currentRange = if (freshIntake) currentReplyRange(raw) else null
         val evidence = data.reconcileLatest(scope, raw,
             replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
-            replyRequested = replyRequested,
-            replyTaskId = taskId.takeIf { replyRequested })
+            replyRequested = true,
+            replyTaskId = taskId)
         if (evidence == null) {
             RuntimeLog.fault("消息", "采集未完成", "FRAME_ALIGNMENT_REJECTED", service)
             releaseRoot()
@@ -270,7 +269,7 @@ internal class MessageTransactionImpl(
                 }
                 val freshIntake = existing == null && continuedTaskId == null
                 val initial = if (existing?.segments?.isNotEmpty() == true) null else
-                    frame(taskId, freshIntake = freshIntake, replyRequested = true)
+                    frame(taskId, freshIntake = freshIntake)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
                 if (initial != null)
                     RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
