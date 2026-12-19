@@ -373,7 +373,7 @@ internal class MessageTransactionImpl(
                             "AI_" + decision.code.name, confirmedCount)
                     }
                     decision as AiResult.Decision
-                    if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
+                    if (decision.localFallback) RuntimeLog.faultAsync("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
                     else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
                     val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
                         else ReplyTask.Generation.REMOTE
@@ -444,7 +444,7 @@ internal class MessageTransactionImpl(
                         data.recordSent(scope, taskId, index, action)
                         true
                     } catch (e: Exception) {
-                        RuntimeLog.fault("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
+                        RuntimeLog.faultAsync("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
                         false
                     }
                     if (saved)
@@ -453,9 +453,9 @@ internal class MessageTransactionImpl(
                     try {
                         if (!data.reconcileHistory(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
                                 UUID.randomUUID().toString(), System.currentTimeMillis())))
-                            RuntimeLog.fault("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED", service)
+                            RuntimeLog.faultAsync("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED", service)
                     } catch (e: Exception) {
-                        RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
+                        RuntimeLog.faultAsync("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
                     }
                 }
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)

@@ -149,7 +149,7 @@ internal class GestureEngine(
                 GestureVisualizationResult.SHOWN -> error("Shown visualization is not a rejection")
             }
             runCatching { visualizer.onFailed(command, reason) }
-            RuntimeLog.fault("手势", entry.request.description, reason, service)
+            RuntimeLog.faultAsync("手势", entry.request.description, reason, service)
         }
         dispatch(entry, command)
     }
@@ -294,7 +294,7 @@ internal class GestureEngine(
             }
         } else if (status == GestureStatus.COMPLETED || status == GestureStatus.CANCELLED) {
             val fact = "${entry.request.intent.javaClass.simpleName}: 迟到平台回执=$actualReason; 业务结果不变"
-            if (actualReason == "CANCELLED") RuntimeLog.fault("手势", entry.request.description, fact, service)
+            if (actualReason == "CANCELLED") RuntimeLog.faultAsync("手势", entry.request.description, fact, service)
             else RuntimeLog.normal("手势", entry.request.description, fact)
         }
         pump()
@@ -315,6 +315,8 @@ internal class GestureEngine(
                 (reason == "closed" && status == GestureStatus.NOT_DISPATCHED) ||
                 (alreadyDelivered && status == GestureStatus.UNKNOWN)) {
                 RuntimeLog.normal("手势", entry.request.description, fact)
+            } else if (alreadyDelivered) {
+                RuntimeLog.faultAsync("手势", entry.request.description, fact, service)
             } else {
                 RuntimeLog.fault("手势", entry.request.description, fact, service)
             }

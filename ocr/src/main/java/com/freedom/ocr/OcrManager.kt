@@ -487,6 +487,10 @@ override fun recognize(
             }
             val kind = (failure as? OcrPluginException)?.failureKind
             if (failure !is CancellationException && kind !in setOf(OcrPluginFailureKind.REQUEST_CANCELLED, OcrPluginFailureKind.REQUEST_INVALIDATED, OcrPluginFailureKind.BUSY_DEFERRED)) {
+                if (ownsSlot) {
+                    operationGate.release()
+                    ownsSlot = false
+                }
                 RuntimeLog.fault("OCR", "识别结果", "${kind ?: failure.javaClass.simpleName}")
             }
             throw failure
