@@ -527,7 +527,7 @@ internal class MessageTransactionImpl(
                 else failKnown("INTERRUPTED", MessageOutcome.CANCELLED)
             } catch (failure: Exception) {
                 RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
-                MessageResult(MessageOutcome.RETRYABLE, "STORAGE_UNCONFIRMED")
+                MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED")
             }
         } catch (e: Exception) {
             runCatching {
@@ -540,7 +540,7 @@ internal class MessageTransactionImpl(
                 failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
             } catch (failure: Exception) {
                 RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
-                MessageResult(MessageOutcome.RETRYABLE, "STORAGE_UNCONFIRMED")
+                MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED")
             }
         }
         try {

@@ -261,7 +261,8 @@ class PrivateMessagesBusiness(
             PrivateReplyFollowUps.Status.NOT_DUE -> Unit
         }
         val result = createMessage(target).execute(request)
-        if (Thread.currentThread().isInterrupted || result.outcome in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN))
+        if (Thread.currentThread().isInterrupted || result.outcome in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
+            result.outcome == MessageOutcome.SEND_UNKNOWN && result.reason != "READ_ONLY_RECOVERY_UNCONFIRMED")
             return result.outcome to false
         if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
             val latest = configuration.read()
