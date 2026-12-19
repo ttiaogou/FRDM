@@ -418,7 +418,7 @@ internal class DynamicReadingTransaction(
             GestureExecutionContext(coordinates), "dynamic-vertical")
         val status = gestureTool.submitDirect(service, page, request) { fresh ->
             if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)
-                ?.takeIf { it.kind == surface.kind && !it.bottom }?.viewport
+                ?.takeIf { it.kind == surface.kind }?.viewport
         }
         if (status != GestureStatus.COMPLETED) {
             failureReason = "DYNAMIC_VERTICAL_" + status.name
