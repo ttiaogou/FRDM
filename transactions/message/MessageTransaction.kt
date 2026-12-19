@@ -437,11 +437,10 @@ internal class MessageTransactionImpl(
                     confirmedCount++
                     try {
                         data.recordSent(scope, taskId, index, action)
+                        RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     } catch (e: Exception) {
                         RuntimeLog.fault("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
-                        return@execution MessageResult(MessageOutcome.FAILED, "SEND_CONFIRMED_STORAGE_UNCONFIRMED", confirmedCount)
                     }
-                    RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     // History intake cannot adjudicate an already recorded receipt.
                     try {
                         if (data.reconcileLatest(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
