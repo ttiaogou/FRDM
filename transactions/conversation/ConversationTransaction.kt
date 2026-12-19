@@ -311,7 +311,10 @@ internal class ConversationTransactionImpl(
             } else null
         if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
-        val returned = entered && dynamics?.returnedToParent != false && profile.returnFromProfile()
+        val returnResult = if (entered && dynamics?.returnedToParent != false) profile.returnFromProfile() else null
+        if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
+            return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
+        val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
             report("PROFILE_RETURN_UNCONFIRMED", "FAULT")

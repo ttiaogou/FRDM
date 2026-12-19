@@ -191,8 +191,8 @@ interface ProfileVisitTransaction {
     )
     fun enterProfile(page: AccessibilityNodeInfo? = null, target: Rect? = null): Boolean
     fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
-    /** True means the physical return gesture completed; the caller owns destination recognition. */
-    fun returnFromProfile(): Boolean
+    /** Status describes the physical return action; the caller owns destination recognition. */
+    fun returnFromProfile(): VisitResult
 }
 
 fun createProfileVisitTransaction(
@@ -371,15 +371,17 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(): Boolean = withRoots {
-        val (page, backTarget) = awaitControl { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
-            ?: return@withRoots false
+    override fun returnFromProfile(): ProfileVisitTransaction.VisitResult = withRoots {
+        val (page, backTarget) = awaitControl(onEnded = { reason ->
+            return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)
+        }) { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
+            ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
             report("PROFILE_RETURN_ACTION_UNCONFIRMED", "FAULT")
-            return@withRoots false
+            return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PROFILE_RETURN_ACTION_UNCONFIRMED")
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
-        true
+        ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, false, "PROFILE_RETURN_ACTION_COMPLETED")
     }
 }

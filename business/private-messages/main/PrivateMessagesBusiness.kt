@@ -178,7 +178,7 @@ class PrivateMessagesBusiness(
                 PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
                 else -> MessageOutcome.FAILED
             }
-            if (image || !result.returnedToParent) return outcome to false
+            if (image || !result.returnedToParent || outcome == MessageOutcome.CANCELLED || outcome == MessageOutcome.SEND_UNKNOWN) return outcome to false
             return returnToList(outcome)
         }
         val scope = target.scope
