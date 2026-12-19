@@ -9,22 +9,23 @@ import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
 import java.util.ArrayDeque
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 
 internal object FaultEvidence {
     fun capture(
         service: AccessibilityService?,
         storage: LogStorage,
-        directory: String,
-        enqueue: (() -> Unit) -> Unit
+        directory: String
     ) {
         fun failure(name: String, reason: String) {
-            enqueue {
-                try {
-                    storage.evidenceFile(directory, name)?.writeText(reason)
-                } finally {
-                    storage.trim()
-                }
+            try {
+                val file = storage.evidenceFile(directory, name)
+                    ?: error("Fault evidence directory unavailable")
+                file.writeText(reason)
+            } catch (e: Exception) {
+                Log.e("RuntimeLog", "Cannot save $name: $reason", e)
             }
         }
         if (service == null) {
@@ -32,6 +33,7 @@ internal object FaultEvidence {
             failure("screenshot-error.txt", "Accessibility service unavailable")
             return
         }
+        // The native tree is captured and written before requesting any screenshot.
         val nodes = ArrayList<Map<String, Any?>>()
         try {
             val root = service.rootInActiveWindow ?: error("Active window root unavailable")
@@ -40,73 +42,76 @@ internal object FaultEvidence {
             failure("nodes-error.txt", e.toString())
         }
         if (nodes.isNotEmpty()) {
-            enqueue {
-                try {
-                    storage.evidenceFile(directory, "nodes.txt")?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
-                        for (node in nodes) {
-                            val json = JSONObject()
-                            for ((key, value) in node) json.put(key, value)
-                            writer.write(json.toString())
-                            writer.newLine()
-                        }
+            try {
+                val file = storage.evidenceFile(directory, "nodes.txt")
+                    ?: error("Fault evidence directory unavailable")
+                file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    for (node in nodes) {
+                        val json = JSONObject()
+                        for ((key, value) in node) json.put(key, value)
+                        writer.write(json.toString())
+                        writer.newLine()
                     }
-                } finally {
-                    storage.trim()
                 }
+            } catch (e: Exception) {
+                failure("nodes-error.txt", e.toString())
             }
         }
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() },
-                    object : AccessibilityService.TakeScreenshotCallback {
-                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                            val buffer = result.hardwareBuffer
-                            var copy: Bitmap? = null
-                            try {
-                                val bitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                                    ?: error("Cannot wrap screenshot buffer")
-                                try {
-                                    copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                        ?: error("Cannot copy screenshot")
-                                } finally {
-                                    bitmap.recycle()
-                                }
-                                val image = requireNotNull(copy)
-                                enqueue {
-                                    try {
-                                        val file = storage.evidenceFile(directory, "screenshot.png")
-                                        if (file != null) file.outputStream().use {
-                                            check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
-                                        }
-                                    } catch (e: Exception) {
-                                        storage.evidenceFile(directory, "screenshot.png")?.delete()
-                                        storage.evidenceFile(directory, "screenshot-error.txt")?.writeText(e.toString())
-                                    } finally {
-                                        image.recycle()
-                                        storage.trim()
-                                    }
-                                }
-                                copy = null
-                            } catch (e: Exception) {
-                                failure("screenshot-error.txt", e.toString())
-                            } finally {
-                                try {
-                                    copy?.recycle()
-                                } finally {
-                                    buffer.close()
-                                }
-                            }
-                        }
-
-                        override fun onFailure(errorCode: Int) {
-                            failure("screenshot-error.txt", "Android screenshot error: $errorCode")
-                        }
-                    })
-            } catch (e: Exception) {
-                failure("screenshot-error.txt", e.toString())
-            }
-        } else {
+        if (Build.VERSION.SDK_INT < 30) {
             failure("screenshot-error.txt", "Screenshot requires Android 11")
+            return
+        }
+
+        val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
+        try {
+            service.takeScreenshot(Display.DEFAULT_DISPLAY, Executor { it.run() },
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        if (!future.complete(result)) result.hardwareBuffer.close()
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        future.completeExceptionally(IllegalStateException("Android screenshot error: $errorCode"))
+                    }
+                })
+        } catch (e: Exception) {
+            if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
+            failure("screenshot-error.txt", e.toString())
+            return
+        }
+        val shot = try {
+            // Native screenshot receipt bound, matching the existing 2-second capture budget.
+            future.get(2_000L, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
+            failure("screenshot-error.txt", e.toString())
+            if (e is InterruptedException) Thread.currentThread().interrupt()
+            return
+        }
+        val buffer = shot.hardwareBuffer
+        try {
+            val bitmap = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace)
+                ?: error("Cannot wrap screenshot buffer")
+            try {
+                val image = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: error("Cannot copy screenshot")
+                try {
+                    val file = storage.evidenceFile(directory, "screenshot.png")
+                        ?: error("Fault evidence directory unavailable")
+                    file.outputStream().use {
+                        check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                } finally {
+                    image.recycle()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        } catch (e: Exception) {
+            storage.evidenceFile(directory, "screenshot.png")?.delete()
+            failure("screenshot-error.txt", e.toString())
+        } finally {
+            buffer.close()
         }
     }
 

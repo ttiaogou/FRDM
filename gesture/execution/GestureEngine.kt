@@ -73,8 +73,9 @@ internal class GestureEngine(
         val status = try {
             completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
-            synchronized(lock) {
-                cancelEntry(entry)
+            cancelEntry(entry)
+            // Serialize delivery for this request, not physical engine ownership.
+            synchronized(completion) {
                 if (!completion.isDone) {
                     RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认", service)
                     // Caller result only; physical ownership and late receipts stay in the engine.
@@ -304,7 +305,8 @@ internal class GestureEngine(
         status: GestureStatus,
         reason: String
     ) {
-        synchronized(lock) {
+        // Fault saving may wait for IO; never hold the physical engine lock here.
+        synchronized(entry.completion) {
             val alreadyDelivered = entry.completion.isDone
             val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
                 "; returnDelayMs=${entry.returnDelayMs}" +

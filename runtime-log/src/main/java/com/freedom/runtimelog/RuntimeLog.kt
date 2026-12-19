@@ -11,7 +11,6 @@ import java.util.UUID
 object RuntimeLog {
     private const val TAG = "RuntimeLog"
     private val writer = Executors.newSingleThreadExecutor()
-    private val capture = Executors.newSingleThreadExecutor()
 
     @Volatile
     private var storage: LogStorage? = null
@@ -46,16 +45,26 @@ object RuntimeLog {
         }
         val record = LogRecord(System.currentTimeMillis(), source, action, result, true,
             "faults/" + UUID.randomUUID())
-        enqueue {
+        // One writer owns the entire fault record and evidence, including export ordering.
+        val saved = writer.submit {
             try {
                 target.prepareEvidence(requireNotNull(record.evidence))
             } catch (failure: Exception) {
                 Log.e(TAG, "Fault evidence directory unavailable", failure)
             }
             target.append(record)
+            try {
+                FaultEvidence.capture(service, target, requireNotNull(record.evidence))
+            } finally {
+                target.trim()
+            }
         }
-        capture.execute {
-            isolate { FaultEvidence.capture(service, target, requireNotNull(record.evidence), ::enqueue) }
+        try {
+            saved.get()
+        } catch (interrupted: InterruptedException) {
+            // Stop must remain interruptible; the accepted writer work is not discarded.
+            Thread.currentThread().interrupt()
+            Log.e(TAG, "Fault save wait interrupted", interrupted)
         }
     }
 
