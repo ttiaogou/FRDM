@@ -844,10 +844,6 @@ class ConversationData internal constructor(
             val at = now();
             val s = state(at);
             val t = find(s, scope, taskId)
-            if (t.request.replyTargets.isEmpty() && generation != null ||
-                t.request.replyTargets.isNotEmpty() && generation !in
-                    setOf(ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK))
-                fail(DataError.INVALID_EVIDENCE)
             if (segments.isEmpty() ||
                 segments.size > MAX_SEGMENTS ||
                 segments.any { it.isBlank() || it.length > 2000 }
@@ -883,8 +879,7 @@ class ConversationData internal constructor(
         if (t.segments.isNotEmpty() || rejectedTargetIds.isEmpty() ||
             rejectedTargetIds.distinct().size != rejectedTargetIds.size ||
             !targets.containsAll(rejectedTargetIds) ||
-            generation !in setOf(ReplyTask.Generation.INPUT_REJECTED, ReplyTask.Generation.SAFETY_REJECTED) ||
-            generation == ReplyTask.Generation.SAFETY_REJECTED && rejectedTargetIds.toSet() != targets.toSet())
+            generation !in setOf(ReplyTask.Generation.INPUT_REJECTED, ReplyTask.Generation.SAFETY_REJECTED))
             fail(DataError.INVALID_EVIDENCE)
         val released = targets.filterNot { it in rejectedTargetIds }
         val history = s.histories.singleOrNull { it.scope == scope }
