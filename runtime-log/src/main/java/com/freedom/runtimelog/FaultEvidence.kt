@@ -28,9 +28,32 @@ internal object FaultEvidence {
             }
         }
         if (service == null) {
-            failure("screenshot-error.txt", "Accessibility service unavailable")
             failure("nodes-error.txt", "Accessibility service unavailable")
+            failure("screenshot-error.txt", "Accessibility service unavailable")
             return
+        }
+        val nodes = ArrayList<Map<String, Any?>>()
+        try {
+            val root = service.rootInActiveWindow ?: error("Active window root unavailable")
+            readNodes(root, nodes)
+        } catch (e: Exception) {
+            failure("nodes-error.txt", e.toString())
+        }
+        if (nodes.isNotEmpty()) {
+            enqueue {
+                try {
+                    storage.evidenceFile(directory, "nodes.txt")?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                        for (node in nodes) {
+                            val json = JSONObject()
+                            for ((key, value) in node) json.put(key, value)
+                            writer.write(json.toString())
+                            writer.newLine()
+                        }
+                    }
+                } finally {
+                    storage.trim()
+                }
+            }
         }
         if (Build.VERSION.SDK_INT >= 30) {
             try {
@@ -84,29 +107,6 @@ internal object FaultEvidence {
             }
         } else {
             failure("screenshot-error.txt", "Screenshot requires Android 11")
-        }
-        val nodes = ArrayList<Map<String, Any?>>()
-        try {
-            val root = service.rootInActiveWindow ?: error("Active window root unavailable")
-            readNodes(root, nodes)
-        } catch (e: Exception) {
-            failure("nodes-error.txt", e.toString())
-        }
-        if (nodes.isNotEmpty()) {
-            enqueue {
-                try {
-                    storage.evidenceFile(directory, "nodes.txt")?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
-                        for (node in nodes) {
-                            val json = JSONObject()
-                            for ((key, value) in node) json.put(key, value)
-                            writer.write(json.toString())
-                            writer.newLine()
-                        }
-                    }
-                } finally {
-                    storage.trim()
-                }
-            }
         }
     }
 

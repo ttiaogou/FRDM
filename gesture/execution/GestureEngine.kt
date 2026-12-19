@@ -64,24 +64,17 @@ internal class GestureEngine(
         } catch (failure: RuntimeException) {
             cancelEntry(entry)
             RuntimeLog.fault("手势", request.description, "提交异常: ${failure.javaClass.simpleName}", service)
-            return completion.getNow(GestureStatus.UNKNOWN)
+            return delayedResult(entry, completion.getNow(GestureStatus.UNKNOWN))
         }
         if (!accepted) {
             RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
-            return GestureStatus.NOT_DISPATCHED
+            return delayedResult(entry, GestureStatus.NOT_DISPATCHED)
         }
         val status = try {
             completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
-            val settled = synchronized(lock) {
-                if (entry.settled) true
-                else {
-                    cancelEntry(entry)
-                    false
-                }
-            }
-            if (settled) completion.get()
-            else completion.getNow(GestureStatus.UNKNOWN).also { status ->
+            cancelEntry(entry)
+            completion.getNow(GestureStatus.UNKNOWN).also { status ->
                 if (status == GestureStatus.UNKNOWN) RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认", service)
             }
         } catch (interrupted: InterruptedException) {
@@ -91,12 +84,14 @@ internal class GestureEngine(
             cancelEntry(entry)
             throw failure
         }
-        if (status == GestureStatus.COMPLETED) {
-            try {
-                Thread.sleep(entry.returnDelayMs)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
+        return delayedResult(entry, status)
+    }
+
+    private fun delayedResult(entry: Entry, status: GestureStatus): GestureStatus {
+        try {
+            Thread.sleep(entry.returnDelayMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
         return status
     }
@@ -305,7 +300,7 @@ internal class GestureEngine(
         reason: String
     ) {
         val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
-            if (status == GestureStatus.COMPLETED) "; returnDelayMs=${entry.returnDelayMs}" else ""
+            "; returnDelayMs=${entry.returnDelayMs}"
         if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") || (reason == "closed" && status == GestureStatus.NOT_DISPATCHED)) {
             RuntimeLog.normal("手势", entry.request.description, fact)
         } else {

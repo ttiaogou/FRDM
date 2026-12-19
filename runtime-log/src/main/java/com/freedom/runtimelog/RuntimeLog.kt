@@ -11,6 +11,7 @@ import java.util.UUID
 object RuntimeLog {
     private const val TAG = "RuntimeLog"
     private val writer = Executors.newSingleThreadExecutor()
+    private val capture = Executors.newSingleThreadExecutor()
 
     @Volatile
     private var storage: LogStorage? = null
@@ -53,7 +54,9 @@ object RuntimeLog {
             }
             target.append(record)
         }
-        FaultEvidence.capture(service, target, requireNotNull(record.evidence), ::enqueue)
+        capture.execute {
+            isolate { FaultEvidence.capture(service, target, requireNotNull(record.evidence), ::enqueue) }
+        }
     }
 
     private fun record(source: String, action: String, result: String, fault: Boolean) {
