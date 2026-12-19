@@ -192,7 +192,7 @@ interface ProfileVisitTransaction {
     fun enterProfile(page: AccessibilityNodeInfo? = null, target: Rect? = null): Boolean
     fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
-    fun returnFromProfile(): VisitResult
+    fun returnFromProfile(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
 }
 
 fun createProfileVisitTransaction(
@@ -371,8 +371,8 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(): ProfileVisitTransaction.VisitResult = withRoots {
-        val (page, backTarget) = awaitControl(onEnded = { reason ->
+    override fun returnFromProfile(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
+        val (page, backTarget) = awaitControl({ page -> origin(page) || departureConfirmed(page) }, onEnded = { reason ->
             return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)
         }) { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
             ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")

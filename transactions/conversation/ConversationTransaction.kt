@@ -305,13 +305,14 @@ internal class ConversationTransactionImpl(
         } else null
         if (identity?.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
             return cancel(if (interrupted()) "INTERRUPTED" else "PROFILE_CANCELLED")
+        val profileDeparted: (AccessibilityNodeInfo) -> Boolean = { page ->
+            selectedMainTab(page) != null || source(page) || chatSurface(page)?.title != null
+        }
         val dynamics = if (identity?.contactId != null)
-            profile.browsePersonalDynamics(selected.dynamicCountThreshold) { page ->
-                selectedMainTab(page) != null || source(page) || chatSurface(page)?.title != null
-            } else null
+            profile.browsePersonalDynamics(selected.dynamicCountThreshold, profileDeparted) else null
         if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
-        val returnResult = if (entered && dynamics?.returnedToParent != false) profile.returnFromProfile() else null
+        val returnResult = if (entered && dynamics?.returnedToParent != false) profile.returnFromProfile(profileDeparted) else null
         if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
         val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
