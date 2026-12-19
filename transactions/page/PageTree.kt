@@ -139,8 +139,10 @@ class PageTree private constructor(
     companion object {
         fun read(root: AccessibilityNodeInfo): PageTree? {
             val bounds = activeBounds(root) ?: return null
-            return PageTree(root, bounds)
+            return read(root, bounds)
         }
+
+        internal fun read(root: AccessibilityNodeInfo, bounds: Rect): PageTree = PageTree(root, bounds)
     }
 }
 

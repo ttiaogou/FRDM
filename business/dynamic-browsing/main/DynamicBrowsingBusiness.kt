@@ -35,7 +35,7 @@ class DynamicBrowsingBusiness(
     private val random: Random = Random.Default,
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
+    private val createDetail: ((AccessibilityNodeInfo, Rect) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate, currentChange = currentChange, awaitChange = awaitChange) }
 ) {
 

@@ -53,7 +53,7 @@ fun createDynamicDetailTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
     ocr: com.freedom.ocr.OcrRecognition?,
-    sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+    sourceMatches: (AccessibilityNodeInfo, Rect) -> Boolean,
     // null = target changed; empty = current target temporarily unavailable.
     locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
 
@@ -67,7 +67,7 @@ internal class DynamicReadingTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val text: DynamicText,
-    private val sourceMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val sourceMatches: (AccessibilityNodeInfo, Rect) -> Boolean,
     private val locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
@@ -192,7 +192,7 @@ internal class DynamicReadingTransaction(
         val page = readRoot() ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
         val w = activeBounds(page) ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
         val imageReading = phase == ReadingKind.IMAGE
-        val atSource = !imageReading && sourceMatches(page)
+        val atSource = !imageReading && sourceMatches(page, w)
         if (entered == null) {
             if (!atSource) return null
             val regions = locateRegions(page)
@@ -448,12 +448,12 @@ internal class DynamicReadingTransaction(
     private fun enter(page: AccessibilityNodeInfo, region: Rect): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, region) { fresh ->
-            if (sourceMatches(fresh)) locateRegions(fresh)?.singleOrNull { it == region } else null
+            if (activeBounds(fresh)?.let { sourceMatches(fresh, it) } == true) locateRegions(fresh)?.singleOrNull { it == region } else null
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_ENTRY_" + status.name)
         if (!awaitPage(boundary) { fresh, bounds ->
-                val kind = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh, bounds)?.kind
+                val kind = if (sourceMatches(fresh, bounds)) null else DynamicReadingPage.read(fresh, bounds)?.kind
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                 else { entered = kind; true }
             }) throw InterruptedException()
@@ -503,7 +503,7 @@ internal class DynamicReadingTransaction(
     private fun finish(current: AccessibilityNodeInfo, w: Rect, atSource: Boolean?): DynamicDetailTransaction.Result? {
         retireAuxiliary()
         if (interrupted()) throw InterruptedException()
-        if (!(atSource ?: sourceMatches(current))) {
+        if (!(atSource ?: sourceMatches(current, w))) {
             val target = closeTarget(current, w) ?: run {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
             }
@@ -514,7 +514,7 @@ internal class DynamicReadingTransaction(
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
             }
-            if (!awaitPage(boundary) { fresh, _ -> sourceMatches(fresh) }) throw InterruptedException()
+            if (!awaitPage(boundary) { fresh, bounds -> sourceMatches(fresh, bounds) }) throw InterruptedException()
         }
         val reason = failureReason
         val status = when {

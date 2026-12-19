@@ -96,6 +96,10 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
                 if (!window.isActive || window.id != page.windowId) return null
                 Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() } ?: return null
             } finally { window.recycle() }
+            return homeScope(page, bounds, requiredLabel)
+        }
+
+        private fun homeScope(page: AccessibilityNodeInfo, bounds: Rect, requiredLabel: String): HomeScope? {
             val read = HomeRead(page)
             var retained = false
             try {
@@ -122,6 +126,7 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
             finally { if (!retained) read.close() }
         }
 
+        fun matches(page: AccessibilityNodeInfo, bounds: Rect): Boolean = homeScope(page, bounds, "动态")?.use { true } == true
         fun matches(page: AccessibilityNodeInfo): Boolean = homeScope(page)?.use { true } == true
         fun nearbySelected(page: AccessibilityNodeInfo): Boolean = homeScope(page, "附近")?.use { true } == true
         fun otherCategorySelected(page: AccessibilityNodeInfo): Boolean = homeScope(page, "AI小陌")?.use { true } == true

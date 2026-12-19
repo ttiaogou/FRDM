@@ -63,8 +63,13 @@ internal fun profileBackControl(tree: PageTree): Rect? {
     return tree.find("iv_back")?.firstOrNull { it.kind == "ImageView" && tree.usable(it) }?.node?.bounds
 }
 
-internal fun profileShell(page: AccessibilityNodeInfo): ProfileSurface? {
-    val tree = PageTree.read(page) ?: return null
+internal fun profileShell(page: AccessibilityNodeInfo): ProfileSurface? =
+    PageTree.read(page)?.let(::profileShell)
+
+internal fun profileShell(page: AccessibilityNodeInfo, bounds: Rect): ProfileSurface? =
+    profileShell(PageTree.read(page, bounds))
+
+private fun profileShell(tree: PageTree): ProfileSurface? {
     var retained = false
     try {
         val surface = ProfileSurface(tree)
@@ -200,7 +205,7 @@ fun createProfileVisitTransaction(
     gestureTool: GestureApi,
     origin: (AccessibilityNodeInfo) -> Boolean,
     locate: (AccessibilityNodeInfo) -> Rect?,
-    createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    createDetail: ((AccessibilityNodeInfo, Rect) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean
 ): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, createDetail = createDetail, currentChange = currentChange, awaitChange = awaitChange)
@@ -213,7 +218,7 @@ internal class ProfileTransaction(
     private val origin: (AccessibilityNodeInfo) -> Boolean,
     private val avatar: (AccessibilityNodeInfo) -> Rect?,
     private val expectedId: String? = null,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    private val createDetail: ((AccessibilityNodeInfo, Rect) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
 
 
     private val onCapturedIdentity: (String) -> Unit = {},

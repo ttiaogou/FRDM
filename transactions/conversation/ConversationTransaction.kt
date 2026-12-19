@@ -167,7 +167,7 @@ fun createConversationTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
     selected: ConversationEntry,
-    createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    createDetail: ((AccessibilityNodeInfo, Rect) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
 
 
     currentChange: () -> Long,
@@ -178,7 +178,7 @@ internal class ConversationTransactionImpl(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val selected: ConversationEntry,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    private val createDetail: ((AccessibilityNodeInfo, Rect) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
 
 
     private val currentChange: () -> Long,

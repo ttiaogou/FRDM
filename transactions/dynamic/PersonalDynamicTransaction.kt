@@ -37,7 +37,11 @@ internal class PersonalFeed(
 ) {
     companion object {
         private fun source(page: AccessibilityNodeInfo): ProfileSurface? {
-            val surface = profileShell(page) ?: return null
+            return source(profileShell(page))
+        }
+
+        private fun source(candidate: ProfileSurface?): ProfileSurface? {
+            val surface = candidate ?: return null
             var retained = false
             try {
                 if (profileTabSelection(surface) != true) return null
@@ -46,6 +50,7 @@ internal class PersonalFeed(
             } finally { if (!retained) surface.close() }
         }
 
+        fun matches(page: AccessibilityNodeInfo, bounds: Rect): Boolean = source(profileShell(page, bounds))?.use { true } == true
         fun matches(page: AccessibilityNodeInfo): Boolean = source(page)?.use { true } == true
 
         fun read(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
@@ -117,7 +122,7 @@ internal class PersonalDynamicTransaction(
     private val count: Int,
     private val windowId: Int,
     private val origin: (ProfileSurface) -> Boolean,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    private val createDetail: ((AccessibilityNodeInfo, Rect) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val currentChange: () -> Long,
@@ -179,8 +184,8 @@ internal class PersonalDynamicTransaction(
         } finally { if (!retained) surface.close() }
     }
 
-    private fun sourceMatches(page: AccessibilityNodeInfo): Boolean =
-        page.windowId == windowId && PersonalFeed.matches(page)
+    private fun sourceMatches(page: AccessibilityNodeInfo, bounds: Rect): Boolean =
+        page.windowId == windowId && PersonalFeed.matches(page, bounds)
 
     private fun feed(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
         if (page.windowId == windowId) PersonalFeed.read(page, preferSwipe) else null
