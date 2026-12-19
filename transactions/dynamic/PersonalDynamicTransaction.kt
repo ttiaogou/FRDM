@@ -172,18 +172,6 @@ internal class PersonalDynamicTransaction(
     private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? =
         if (page.windowId == windowId) profileShell(page) else null
 
-    // A positive profile identity does not prove that its about tab is selected.
-    // An unknown selection is neither a return nor a source.
-    private fun parentSurface(page: AccessibilityNodeInfo): ProfileSurface? {
-        val surface = scopedSurface(page) ?: return null
-        var retained = false
-        try {
-            if (profileTabSelection(surface) != false || !origin(surface)) return null
-            retained = true
-            return surface
-        } finally { if (!retained) surface.close() }
-    }
-
     private fun sourceMatches(page: AccessibilityNodeInfo, bounds: Rect): Boolean =
         page.windowId == windowId && PersonalFeed.matches(page, bounds)
 
@@ -223,18 +211,22 @@ internal class PersonalDynamicTransaction(
         val entering = readingDurationMs == null
         if (entering) {
             val (page, tab) = awaitControl { root ->
-                parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
+                if (root.windowId == windowId) personalDynamicTab(root)?.takeIf { it.selected || it.bounds != null }
+                else null
             }
-            RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
-            val status = gestureTool.tap(service, page, checkNotNull(tab.bounds)) { fresh ->
-                parentSurface(fresh)?.use(::personalDynamicTab)?.takeUnless { it.selected }?.bounds
+            if (!tab.selected) {
+                RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
+                val status = gestureTool.tap(service, page, checkNotNull(tab.bounds)) { fresh ->
+                    if (fresh.windowId == windowId) personalDynamicTab(fresh)?.takeUnless { it.selected }?.bounds
+                    else null
+                }
+                if (status != GestureStatus.COMPLETED) {
+                    failureReason = "PERSONAL_DYNAMIC_ENTRY_" + status.name
+                    return false
+                }
             }
             roots.remove(page)
             page.recycle()
-            if (status != GestureStatus.COMPLETED) {
-                failureReason = "PERSONAL_DYNAMIC_ENTRY_" + status.name
-                return false
-            }
             readingDurationMs = personalListReadingTime(count)
             RuntimeLog.normal("个人动态", "阅读开始", "count=$count")
         }

@@ -188,12 +188,23 @@ internal fun profileTabSelection(surface: ProfileSurface): Boolean? {
     }
 }
 
-internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
-    val (_, titles, candidates) = profileTabTitles(surface) ?: return null
-    val title = titles.firstOrNull { it.label().startsWith("动态") } ?: return null
-    val tab = candidates.firstOrNull { title.below(it) } ?: return null
-    val bounds = tab.node.bounds.takeIf { surface.tree.usable(tab) }
-    return PersonalTab(bounds, tab.node.isSelected || title.node.isSelected)
+@Suppress("DEPRECATION")
+internal fun personalDynamicTab(page: AccessibilityNodeInfo): PersonalTab? {
+    val titles = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+    try {
+        for (title in titles) {
+            if (!title.isVisibleToUser) continue
+            val label = title.text?.toString()?.trim()
+                ?: title.contentDescription?.toString()?.trim().orEmpty()
+            if (dynamicCount(label) == null) continue
+            val parent = title.parent
+            try {
+                val selected = title.isSelected || (parent?.className?.toString()?.endsWith("Tab") == true && parent.isSelected)
+                return PersonalTab(title.bounds.takeIf { title.usable() }, selected)
+            } finally { parent?.recycle() }
+        }
+        return null
+    } finally { titles.forEach { it.recycle() } }
 }
 
 internal fun profileAboutTab(surface: ProfileSurface): Rect? {
