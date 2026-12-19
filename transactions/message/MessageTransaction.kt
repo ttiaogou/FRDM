@@ -308,8 +308,9 @@ internal class MessageTransactionImpl(
                 ) {
                     if (!active())
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
-                    return@execution MessageResult(MessageOutcome.NO_REPLY,
-                        if (initial.replySettled) "REPLY_RANGE_SETTLED" else "CURRENT_RANGE_NO_TEXT")
+                    val reason = if (initial.replySettled) "REPLY_RANGE_SETTLED" else "CURRENT_RANGE_NO_TEXT"
+                    RuntimeLog.normal("消息", "无需回复", reason)
+                    return@execution MessageResult(MessageOutcome.NO_REPLY, reason)
                 }
                 val mode = request.mode
                 var context: List<ContextMessage> = emptyList()
@@ -353,22 +354,19 @@ internal class MessageTransactionImpl(
                 val segments: List<ReplySegment>
                 if (task.state == TaskState.FAILED) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
-                    fun draftRecovery(reason: String, checkpointState: String, outcome: String) {
-                        RuntimeLog.normal("消息", "草稿恢复", "$reason; $checkpointState; $outcome")
-                    }
                     if (!active()) {
-                        draftRecovery("INTERRUPTED", "SAVED_DRAFT", "CANCELLED")
+                        RuntimeLog.normal("消息", "草稿恢复", "INTERRUPTED; SAVED_DRAFT; CANCELLED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
                     }
                     val resumed = data.resumeKnownFailure(scope, taskId, task.claimId)
                     if (!resumed.acquired) {
-                        draftRecovery("TASK_NOT_CLAIMED", "CLAIM_NOT_ACQUIRED", "DEFERRED")
+                        RuntimeLog.normal("消息", "草稿恢复", "TASK_NOT_CLAIMED; CLAIM_NOT_ACQUIRED; DEFERRED")
                         return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED", confirmedCount)
                     }
                     owner = checkNotNull(resumed.task.claimId)
                     claim = owner
                     segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
-                    draftRecovery("REMAINDER_CLAIM_ACQUIRED", "CLAIM_ACQUIRED", "READY_FOR_INPUT")
+                    RuntimeLog.normal("消息", "草稿恢复", "REMAINDER_CLAIM_ACQUIRED; CLAIM_ACQUIRED; READY_FOR_INPUT")
                 } else {
                     if (!active()) return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
                     val acquired = data.claim(scope, taskId)
@@ -511,33 +509,29 @@ internal class MessageTransactionImpl(
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+            RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
             result = try {
                 if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "INTERRUPTED_AFTER_RESERVATION", confirmedCount)
                 else failKnown("INTERRUPTED", MessageOutcome.CANCELLED)
-            } catch (
-                _: Exception
-            ) {
+            } catch (failure: Exception) {
+                RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
                 MessageResult(MessageOutcome.RETRYABLE, "STORAGE_UNCONFIRMED")
             }
         } catch (e: Exception) {
-            // Storage owns its own failure declaration. Unexpected transaction execution
-            // exceptions are reported here, before task cleanup or handoff.
-            if (e !is ConversationDataException) {
-                runCatching {
-                    RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
-                }
+            runCatching {
+                if (e is ConversationDataException)
+                    RuntimeLog.fault("数据", "消息事务", e.code.name, service)
+                else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
             }
             result = if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "RESERVATION_OR_SEND_UNCERTAIN", confirmedCount)
             else try {
                 failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
-            } catch (
-                _: Exception
-            ) {
+            } catch (failure: Exception) {
+                RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
                 MessageResult(MessageOutcome.RETRYABLE, "STORAGE_UNCONFIRMED")
             }
         }
         try {
-            RuntimeLog.normal("消息", "任务结果", "${result.outcome}; ${result.reason}")
             return result
         } finally {
             releaseRoot()
