@@ -84,7 +84,7 @@ interface ConversationReplies {
     fun resumeKnownFailure(
         scope: ConversationScope,
         taskId: String,
-        previousClaimId: String
+        previousClaimId: String?
     ): ClaimResult
 
     fun prepare(
@@ -707,6 +707,9 @@ class ConversationData internal constructor(
             matches.singleOrNull()?.let { existing ->
                 if (existing.reservedTargets.mapTo(HashSet()) { it.messageId } != targetIds)
                     fail(DataError.CONFLICT)
+                if (existing.state == TaskState.PENDING &&
+                    existing.request.replyTargets.toSet() != request.replyTargets.toSet())
+                    fail(DataError.CONFLICT)
                 if (existing.request.taskId != request.taskId) {
                     val pending = visit?.let { listOf(it) } ?: boundVisits(s, request.scope, request.taskId)
                     if (pending.size > 1) fail(DataError.CONFLICT)
@@ -951,14 +954,14 @@ class ConversationData internal constructor(
     override fun resumeKnownFailure(
         scope: ConversationScope,
         taskId: String,
-        previousClaimId: String
+        previousClaimId: String?
     ): ClaimResult =
         synchronized(lock) {
             val at = now();
             val s = state(at);
             val t = find(s, scope, taskId)
             if (t.state != TaskState.FAILED ||
-                t.claimId != previousClaimId ||
+                previousClaimId == null || t.claimId != previousClaimId ||
                 t.segments.isEmpty() ||
                 t.segments.none { it.state == SegmentState.PREPARED } ||
                 t.segments.any { it.state == SegmentState.PREPARED && it.originalText == null } ||

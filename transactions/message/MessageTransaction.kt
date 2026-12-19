@@ -336,20 +336,14 @@ internal class MessageTransactionImpl(
                 if (request.readOnlyRecovery) {
                     if (existing?.state != TaskState.SEND_UNKNOWN)
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_RESERVATION")
-                    val recovered = recover(taskId)
-                    return@execution if (recovered.reason == "RECOVERY_REMAINDER_READY")
-                        MessageResult(MessageOutcome.NO_REPLY, "INTERCEPTED_REMAINDER", recovered.confirmedSegments)
-                    else recovered
+                    return@execution recover(taskId)
                 }
                 if (existing != null && !sameRequest(existing, request.mode))
                     return@execution MessageResult(MessageOutcome.FAILED, "TASK_ID_CONFLICT")
                 if (existing?.state == TaskState.INTERCEPTED)
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
                 if (existing?.state == TaskState.SEND_UNKNOWN) {
-                    val recovered = recover(taskId)
-                    if (recovered.reason != "RECOVERY_REMAINDER_READY") return@execution recovered
-                    existing = data.task(scope, taskId)
-                    if (existing == null) return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_TASK_UNAVAILABLE")
+                    return@execution recover(taskId)
                 }
                 val priorUnknown = data.unknownTasks(scope).firstOrNull { it.request.taskId != taskId }
                 if (priorUnknown != null) {
@@ -375,11 +369,6 @@ internal class MessageTransactionImpl(
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
                 if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
-                // A failed model or draft write with no saved remainder cannot be
-                // recovered by reading the chat again or issuing another model request.
-                if (existing?.state == TaskState.FAILED && existing.segments.none { it.state == SegmentState.PREPARED })
-                    return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN",
-                        existing.segments.count { it.state == SegmentState.CONFIRMED })
                 val generated = (request.mode as? MessageMode.Generated)
                     ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
                 val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
@@ -437,8 +426,6 @@ internal class MessageTransactionImpl(
                             selectedTargets
                         }
                     }
-                    if (existing?.state == TaskState.PENDING && existing.request.replyTargets.toSet() != targets.toSet())
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
                     existing = data.enqueue(ReplyRequest(scope, taskId, targets), continuedTaskId)
                     taskId = checkNotNull(existing).request.taskId
                 }
@@ -457,13 +444,8 @@ internal class MessageTransactionImpl(
                 val draftProjection: String?
                 if (task.state == TaskState.FAILED) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
-                    val remaining = task.segments.filter { it.state == SegmentState.PREPARED }
                     fun draftRecovery(reason: String, checkpointState: String, outcome: String) {
                         RuntimeLog.normal("消息", "草稿恢复", "$reason; $checkpointState; $outcome")
-                    }
-                    if (remaining.isEmpty() || remaining.any { it.originalText == null }) {
-                        draftRecovery("REMAINDER_CHECKPOINT_NOT_PROVEN", "UNPROVEN", "DEFERRED")
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN", confirmedCount)
                     }
                     draftProjection = null
                     if (!active()) {
@@ -475,7 +457,7 @@ internal class MessageTransactionImpl(
                         draftRecovery("COMPOSER_UNAVAILABLE", "SAVED_DRAFT", "DEFERRED")
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE", confirmedCount)
                     }
-                    val resumed = data.resumeKnownFailure(scope, taskId, checkNotNull(task.claimId))
+                    val resumed = data.resumeKnownFailure(scope, taskId, task.claimId)
                     if (!resumed.acquired) {
                         draftRecovery("TASK_NOT_CLAIMED", "CLAIM_NOT_ACQUIRED", "DEFERRED")
                         return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED", confirmedCount)
@@ -485,12 +467,6 @@ internal class MessageTransactionImpl(
                     segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
                     draftRecovery("REMAINDER_CLAIM_ACQUIRED", "CLAIM_ACQUIRED", "READY_FOR_INPUT")
                 } else {
-                    // A PENDING alias must refer to the same frozen target versions.
-                    if (mode is MessageMode.Generated && replyTargetIndices.map { index ->
-                            val selected = context[index]
-                            BaselineRow(checkNotNull(selected.stableMessageId), selected.contentRevision)
-                        }.toSet() != task.request.replyTargets.toSet()
-                    ) return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
                     if (!active()) return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
                     val acquired = data.claim(scope, taskId)
                     if (!acquired.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
