@@ -46,10 +46,52 @@ internal object DynamicReadingPage {
     private val digits = Regex("""^\d+$""")
     private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 
+    private fun position(nodes: DynamicNodes): ImagePosition? {
+        val node = nodes.find("include_feed_tv_index").singleOrNull() ?: return null
+        if (nodes.path(node).any {
+                it.isPassword || it.isEditable || it.className?.toString() == "android.widget.EditText" ||
+                    it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+            }) return null
+        val label = node.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
+            ?: node.contentDescription?.toString()?.trim().orEmpty()
+        val match = imageIndex.matchEntire(label) ?: return null
+        val current = match.groupValues[1].toIntOrNull() ?: return null
+        val total = match.groupValues[2].toIntOrNull() ?: return null
+        return if (current in 1..total) ImagePosition(current, total) else null
+    }
+
+    fun imagePosition(root: AccessibilityNodeInfo): ImagePosition? =
+        try { DynamicNodes(root).use { position(it) } } catch (_: DynamicNodes.Unavailable) { null }
+
+    private fun imageRegion(root: AccessibilityNodeInfo, w: Rect, id: String, kind: String): Rect? =
+        try {
+            DynamicNodes(root).use { nodes ->
+                nodes.find(id).singleOrNull { it.kind(kind) }?.safe(w)
+            }
+        } catch (_: DynamicNodes.Unavailable) { null }
+
+    fun imageClose(root: AccessibilityNodeInfo, w: Rect) =
+        imageRegion(root, w, "include_feed_img_close", "ImageView")
+
+    fun imageComment(root: AccessibilityNodeInfo, w: Rect) =
+        imageRegion(root, w, "include_feed_comment_container", "LinearLayout")
+
+    fun imageViewport(root: AccessibilityNodeInfo, w: Rect): Rect? =
+        try {
+            DynamicNodes(root).use { nodes ->
+                val pager = nodes.find("viewpager").singleOrNull { it.kind("ViewPager") } ?: return null
+                if (nodes.find("comment_layout").any { it.kind("FrameLayout") && it.visibleRegion() && it.bounds.intersection(w) != null }) return null
+                val exclusions = listOf("include_feed_top" to "FrameLayout", "image_info_view" to null,
+                    "include_feed_function_layout" to "LinearLayout").mapNotNull { (id, kind) ->
+                    nodes.find(id).singleOrNull { kind == null || it.kind(kind) }
+                        ?.takeIf { it.visibleRegion() }?.bounds
+                }
+                safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w), exclusions)
+            }
+        } catch (_: DynamicNodes.Unavailable) { null }
+
     @Suppress("DEPRECATION")
-    fun read(root: AccessibilityNodeInfo, imageOnly: Boolean = false,
-             imageViewport: Boolean = false, imageComment: Boolean = false,
-             imageClose: Boolean = false): ReadingSurface? {
+    fun read(root: AccessibilityNodeInfo): ReadingSurface? {
         if (root.packageName?.toString() != "com.immomo.momo") return null
         val window = root.window ?: return null
         val w = try {
@@ -83,11 +125,11 @@ internal object DynamicReadingPage {
             .map { it.bounds to listOf(it.className?.toString(), it.viewIdResourceName, safeText(it), it.childCount).hashCode() }
         try {
             // A selected feed is not a detail. Find only the required page anchors.
-            if (!imageOnly && nodes.find("home_page_layout").any { it.kind("ViewGroup") }) return null
+            if (nodes.find("home_page_layout").any { it.kind("ViewGroup") }) return null
             fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
                 nodes.find(id, scope).singleOrNull { kind == null || it.kind(kind) }
 
-            val media = if (imageOnly) null else named("lua_global_media_view", "RelativeLayout")
+            val media = named("lua_global_media_view", "RelativeLayout")
             if (media != null && media.children().any { it.kind("View") } &&
                 nodes.path(media).dropLast(1).any { it.kind("ViewPager") }) {
                 // Search the known title, then only its actual ancestor chain.
@@ -108,27 +150,23 @@ internal object DynamicReadingPage {
             if (pager != null && nodes.find("imagebrowser_iv_switcher", pager).any {
                     it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") }
                 }) {
-                val close = if (!imageOnly || imageClose) named("include_feed_img_close", "ImageView")?.safe(w) else null
+                val close = named("include_feed_img_close", "ImageView")?.safe(w)
                 // Only these image labels supply index/count facts. Other text
                 // does not decide the image identity, close control or viewport.
-                val indexNode = named("include_feed_tv_index")
-                val countNode = if (imageOnly) null else named("include_feed_tv_comment")
-                val likeNode = if (imageOnly) null else named("include_feed_tv_like")
-                val bodyNode = if (imageOnly) null else named("include_feed_text")
-                val match = imageIndex.matchEntire(indexNode?.label().orEmpty())
-                val current = match?.groupValues?.get(1)?.toIntOrNull()
-                val total = match?.groupValues?.get(2)?.toIntOrNull()
-                val position = if (current != null && total != null && current in 1..total) ImagePosition(current, total) else null
+                val countNode = named("include_feed_tv_comment")
+                val likeNode = named("include_feed_tv_like")
+                val bodyNode = named("include_feed_text")
+                val position = position(nodes)
+                val total = position?.total
                 val count = countNode?.label()?.let {
                     if (it == "评论") 0 else it.toIntOrNull()?.takeIf { n -> n >= 0 }
                 }
                 val like = likeNode?.label()?.toIntOrNull()?.takeIf { it >= 0 }
-                val info = if (!imageOnly || imageViewport) named("image_info_view") else null
+                val info = named("image_info_view")
                 // The comment container also exists while collapsed. Its displayed
                 // panel state, unlike image identity, is a geometric UI-state fact.
                 val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visibleRegion() && it.bounds.intersection(w) != null }
                 if (overlay != null) {
-                    if (imageOnly) return null
                     val list = named("list_view_feed_comment", "RecyclerView", overlay)
                     val listNodes = list?.walk()?.toList().orEmpty()
                     val input = nodes.find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
@@ -160,19 +198,18 @@ internal object DynamicReadingPage {
                         comments = commentSamples, images = total, commentCount = headerCount ?: count,
                         likes = like, progress = projection(listNodes, readingRegion))
                 }
-                val viewport = if (!imageOnly || imageViewport) {
+                val viewport = run {
                     val top = named("include_feed_top", "FrameLayout")
                     val functions = named("include_feed_function_layout", "LinearLayout")
                     val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
                     safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w), exclusions)
-                } else null
+                }
                 val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty()
-                val comment = if (!imageOnly || imageComment) named("include_feed_comment_container", "LinearLayout")?.safe(w) else null
+                val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
                 return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment,
                     body = body, images = total, commentCount = count, likes = like)
             }
 
-            if (imageOnly) return null
             // Ordinary detail has no stable resource ID: locate a FrameLayout with a
             // header holder and sibling list. List contents cannot identify the outer page.
             // Stop on the second match (ambiguity); inspect list rows only after identity.
