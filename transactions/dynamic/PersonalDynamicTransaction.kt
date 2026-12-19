@@ -27,7 +27,7 @@ import kotlin.math.roundToLong
 import kotlin.random.Random
 
 
-/** Only the selected personal-feed list and its required local evidence. */
+/** Personal-feed list and its required local evidence. */
 internal class PersonalFeed(
     val regions: List<Rect>,
     val scroll: Rect?,
@@ -68,13 +68,13 @@ internal class PersonalFeed(
                         }
                     }
                     val scroll = visible.maxByOrNull { it.width().toLong() * it.height() }
+                    if (preferSwipe && scroll != null) return@use PersonalFeed(emptyList(), scroll, false)
                     val regions = nodes.children(list).filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
                         dynamicContentRegions(row).flatMap { region ->
                             visible.mapNotNull { it.intersection(region)?.intersection(row.bounds) }
                         }
                     }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-                    if (regions.isEmpty()) return@use null
-                    PersonalFeed(if (preferSwipe && scroll != null) emptyList() else regions, scroll, false)
+                    PersonalFeed(regions, scroll, false)
                 }
             } catch (_: DynamicNodes.Unavailable) { null }
         }
