@@ -568,18 +568,13 @@ internal class MessageTransactionImpl(
                         }
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
-                    val verified = verifyActualSend(ticket, previous, boundary)
-                    if (verified == null) {
-                        // The actual receipt-verification boundary owns the failure fact.
-                        // Preserve cancellation as an unknown outcome rather than declaring a new fault.
-                        runCatching {
-                            reportFact("SEND_NOT_CONFIRMED",
-                                if (active()) "FAULT" else "NORMAL")
-                        }
-                        return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
+                    val failure = verifyActualSend(previous, boundary)
+                    if (failure != null) {
+                        reportFact(failure, if (active()) "FAULT" else "NORMAL")
+                        return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, failure, confirmedCount)
                     }
                     RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
-                    data.confirm(ticket, verified, null, null)
+                    data.confirm(ticket, SendReceipt(ticket.dispatchId, null, null), null, null)
                     confirmedCount++
                     dispatched = false
                     RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
@@ -644,28 +639,25 @@ internal class MessageTransactionImpl(
         }
     }
 
-    /** A new native outgoing node, not gesture completion or message content, confirms send. */
+    /** Null means a new native outgoing node confirmed send; otherwise return the actual failure reason. */
     private fun verifyActualSend(
-        ticket: DispatchTicket,
         previous: Set<String>,
         boundary: Long
-    ): SendReceipt? {
+    ): String? {
         var change = boundary
         while (active()) {
             val page = readRoot()
             if (page != null) {
-                if (!target.matches(page)) return null
-                if (MessageParser.newOutgoingSendFailed(page, previous)) {
-                    reportFact("SEND_EXPLICIT_FAILURE", "FAULT")
-                    return null
-                }
+                if (!target.matches(page)) return "SEND_NOT_CONFIRMED"
+                if (MessageParser.newOutgoingSendFailed(page, previous))
+                    return "SEND_EXPLICIT_FAILURE"
                 if (MessageParser.newOutgoingNodeId(page, previous) != null)
-                    return SendReceipt(ticket.dispatchId, null, null)
+                    return null
             }
-            if (!awaitChange(change)) return null
+            if (!awaitChange(change)) return "SEND_NOT_CONFIRMED"
             change = currentChange()
         }
-        return null
+        return "SEND_NOT_CONFIRMED"
     }
 
     private fun recover(
