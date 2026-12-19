@@ -332,7 +332,9 @@ internal class ConversationTransactionImpl(
             if (selected.captureListAvatar) {
                 captureIdentity(selected.sourceMatches, selected::avatarBounds)?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
-                    return null to it.copy(returnedToParent = readRoot(selected.sourceMatches) != null)
+                    return null to ConversationResult(it.outcome, it.reason,
+                        returnedToParent = readRoot(selected.sourceMatches) != null,
+                        finished = it.finished, returnReason = it.returnReason)
                 }
             }
             val page = readRoot(selected.sourceMatches) ?: return null to failure("SOURCE_NOT_CONFIRMED")
@@ -350,7 +352,9 @@ internal class ConversationTransactionImpl(
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
-                    return null to it.copy(returnedToParent = readRoot(selected.sourceMatches) != null)
+                    return null to ConversationResult(it.outcome, it.reason,
+                        returnedToParent = readRoot(selected.sourceMatches) != null,
+                        finished = it.finished, returnReason = it.returnReason)
                 }
             }
             val current = readRoot()?.let(::sameChat) ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
