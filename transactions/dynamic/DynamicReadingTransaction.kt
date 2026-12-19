@@ -191,6 +191,8 @@ internal class DynamicReadingTransaction(
         val atSource = !imageReading && sourceMatches(page)
         val observed = if (atSource) null else if (imageReading)
             ReadingSurface(ReadingKind.IMAGE, null, null, position = DynamicReadingPage.imagePosition(page))
+        else if (phase == ReadingKind.ORDINARY || phase == ReadingKind.IMAGE_COMMENTS)
+            activeBounds(page)?.let { DynamicReadingPage.verticalMotion(page, it, checkNotNull(phase)) }
         else DynamicReadingPage.read(page)
         if (entered == null) {
             if (!atSource) return null
@@ -430,8 +432,8 @@ internal class DynamicReadingTransaction(
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-vertical")
         val status = gestureTool.submitDirect(service, page, request) { fresh ->
-            if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)
-                ?.takeIf { it.kind == surface.kind && !it.bottom }?.viewport
+            activeBounds(fresh)?.let { DynamicReadingPage.verticalMotion(fresh, it, surface.kind) }
+                ?.takeIf { !it.bottom }?.viewport
         }
         if (status != GestureStatus.COMPLETED) {
             failureReason = "DYNAMIC_VERTICAL_" + status.name
@@ -488,20 +490,28 @@ internal class DynamicReadingTransaction(
         return 0L
     }
 
+    private fun closeTarget(root: AccessibilityNodeInfo): Rect? {
+        val w = activeBounds(root) ?: return null
+        return when (phase ?: entered) {
+            ReadingKind.IMAGE, ReadingKind.IMAGE_COMMENTS -> DynamicReadingPage.imageClose(root, w)
+            ReadingKind.ORDINARY -> DynamicReadingPage.ordinaryClose(root, w)
+            ReadingKind.VIDEO -> DynamicReadingPage.videoClose(root, w)
+            null -> DynamicReadingPage.read(root)?.takeIf(::owns)?.close
+        }
+    }
+
     private fun finish(existing: AccessibilityNodeInfo? = null): DynamicDetailTransaction.Result? {
         retireAuxiliary()
         if (interrupted()) throw InterruptedException()
         val current = existing ?: readRoot() ?: return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
         if (activeBounds(current) == null) return run { pageUnconfirmed("DYNAMIC_RETURN_ROOT_UNAVAILABLE"); null }
         if (!sourceMatches(current)) {
-            val target = (if (phase == ReadingKind.IMAGE) activeBounds(current)?.let { DynamicReadingPage.imageClose(current, it) }
-                else DynamicReadingPage.read(current)?.takeIf(::owns)?.close) ?: run {
+            val target = closeTarget(current) ?: run {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
             }
             val boundary = currentChange()
             val status = gestureTool.tap(service, current, target) { fresh ->
-                if (phase == ReadingKind.IMAGE) activeBounds(fresh)?.let { DynamicReadingPage.imageClose(fresh, it) }
-                else DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close
+                closeTarget(fresh)
             }
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
