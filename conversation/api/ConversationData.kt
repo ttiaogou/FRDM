@@ -61,8 +61,6 @@ interface ConversationReplies {
 
     fun unknownTasks(scope: ConversationScope): List<ReplyTask>
 
-    fun recordExecutionStarted(scope: ConversationScope, taskId: String): ReplyTask
-
     fun prepare(
         scope: ConversationScope,
         taskId: String,
@@ -84,26 +82,9 @@ interface ConversationReplies {
         confirmedPrefix: Int
     ): ReplyTask
 
-    fun reserveDispatch(
-        scope: ConversationScope,
-        taskId: String,
-        index: Int,
-        text: String,
-        dispatchId: String
-    ): DispatchTicket
+    fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask
 
-    fun confirm(
-        ticket: DispatchTicket
-    ): ReplyTask
-
-    fun unresolvedDispatch(
-        scope: ConversationScope,
-        taskId: String
-    ): DispatchTicket?
-
-    fun confirmNotDispatched(
-        ticket: DispatchTicket
-    ): ReplyTask
+    fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask
 
     fun failBeforeDispatch(
         scope: ConversationScope,
@@ -861,16 +842,6 @@ class ConversationData internal constructor(
             immutable(state(now()).tasks.filter { it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN })
         }
 
-    override fun recordExecutionStarted(scope: ConversationScope, taskId: String): ReplyTask =
-        synchronized(lock) {
-            val at = now()
-            val s = state(at)
-            val t = find(s, scope, taskId)
-            val next = change(t, TaskState.EXECUTING, at)
-            replace(s, t, next)
-            next
-        }
-
     override fun prepare(
         scope: ConversationScope,
         taskId: String,
@@ -880,7 +851,7 @@ class ConversationData internal constructor(
         synchronized(lock) {
             val at = now();
             val s = state(at);
-            val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
+            val t = find(s, scope, taskId)
             if (t.request.replyTargets.isEmpty() && generation != null ||
                 t.request.replyTargets.isNotEmpty() && generation !in
                     setOf(ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK))
@@ -915,7 +886,7 @@ class ConversationData internal constructor(
     ): ReplyTask = synchronized(lock) {
         val at = now()
         val s = state(at)
-        val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
+        val t = find(s, scope, taskId)
         val targets = t.request.replyTargets.map { it.messageId }
         if (t.segments.isNotEmpty() || rejectedTargetIds.isEmpty() ||
             rejectedTargetIds.distinct().size != rejectedTargetIds.size ||
@@ -948,7 +919,7 @@ class ConversationData internal constructor(
         synchronized(lock) {
             val at = now();
             val s = state(at);
-            val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
+            val t = find(s, scope, taskId)
             val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
             val original = segment.originalText ?: fail(DataError.INVALID_EVIDENCE)
             if (segment.index != index || segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
@@ -967,129 +938,71 @@ class ConversationData internal constructor(
             next
         }
 
-    /** Persist SEND_UNKNOWN BEFORE any possible platform dispatch. The returned ticket is only
-     * data evidence; caller still needs actual runtime authorization and fresh page checks. */
-    override fun reserveDispatch(
-        scope: ConversationScope,
-        taskId: String,
-        index: Int,
-        text: String,
-        dispatchId: String
-    ): DispatchTicket =
+    override fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask =
         synchronized(lock) {
-            requireId(dispatchId)
-            val at = now();
-            val s = state(at);
-            val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
-            val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
-            if (segment.index != index || segment.state != SegmentState.PREPARED || segment.textHash != hashText(text))
-                fail(DataError.INVALID_EVIDENCE)
-            if (s.tasks.any { it.request.scope == scope && it.segments.any { x -> x.dispatchId == dispatchId } })
-                fail(DataError.CONFLICT)
-            val next = change(
-                t, TaskState.SEND_UNKNOWN, at,
-                segments = t.segments.map {
-                    if (it.index == index) ReplySegment(
-                        index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId,
-                        originalText = it.originalText,
-                        verifiedInputPrefix = it.originalText?.length ?: 0
-                    ) else it
-                }
-            )
-            replace(s, t, next);
-            DispatchTicket(scope, taskId, index, segment.textHash, dispatchId)
+            val at = now()
+            val s = state(at)
+            val t = find(s, scope, taskId)
+            val segment = t.segments.getOrNull(index) ?: fail(DataError.INVALID_EVIDENCE)
+            if (segment.state != SegmentState.PREPARED) fail(DataError.INVALID_STATE)
+            val next = change(t, TaskState.SEND_UNKNOWN, at, segments = t.segments.map {
+                if (it.index == index) ReplySegment(index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId,
+                    originalText = it.originalText, verifiedInputPrefix = it.verifiedInputPrefix) else it
+            })
+            replace(s, t, next)
+            next
         }
 
-    /** Only a fresh, independently confirmed receipt supplied by the transaction can resolve
-     * an unknown send; gesture completion alone is not a receipt. Exact repeat is idempotent. */
-    override fun confirm(
-        ticket: DispatchTicket
-    ): ReplyTask =
+    override fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask =
         synchronized(lock) {
-            val at = now();
-            val s = state(at);
-            val t = find(s, ticket.scope, ticket.taskId)
-            val segment = ticketSegment(t, ticket)
+            requireId(dispatchId)
+            val at = now()
+            val s = state(at)
+            val t = find(s, scope, taskId)
+            val segment = t.segments.getOrNull(index) ?: fail(DataError.INVALID_EVIDENCE)
             if (segment.state == SegmentState.CONFIRMED &&
-                segment.receiptId == ticket.dispatchId
+                segment.receiptId == dispatchId
             ) return@synchronized t
             if (s.tasks.any {
-                    it.request.scope == ticket.scope &&
+                    it.request.scope == scope &&
                         it.segments.any { x ->
-                            x.receiptId == ticket.dispatchId
+                            x.receiptId == dispatchId
                         }
                 }
             ) fail(DataError.CONFLICT)
-            if (t.state != TaskState.SEND_UNKNOWN || segment.state != SegmentState.SEND_UNKNOWN)
+            if (segment.state != SegmentState.PREPARED)
                 fail(DataError.INVALID_STATE)
             val updated = t.segments.map {
-                if (it.index == ticket.index)
+                if (it.index == index)
                     ReplySegment(
-                        it.index, it.textHash, SegmentState.CONFIRMED, it.dispatchId, ticket.dispatchId
+                        it.index, it.textHash, SegmentState.CONFIRMED, dispatchId, dispatchId
                     ) else it
             }
-            val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.EXECUTING
+            val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.FAILED
             val next = change(
                 t, status, at, segments = updated
             )
             // The existing durable visit binds the send to its actual main business.
             // A greeting or fixed reply must not contribute to the private-chat threshold.
             val privateVisit = status == TaskState.COMPLETED &&
-                ticket.scope.accountId == ConversationScope.LOCAL_PARTITION &&
+                scope.accountId == ConversationScope.LOCAL_PARTITION &&
                 s.visits.any { visit ->
-                    visit.owner == "private-messages" && visit.platform == ticket.scope.platform &&
-                        visit.contactId == ticket.scope.contactId &&
-                        (visit.replyTaskId ?: visit.taskId) == ticket.taskId
+                    visit.owner == "private-messages" && visit.platform == scope.platform &&
+                        visit.contactId == scope.contactId &&
+                        (visit.replyTaskId ?: visit.taskId) == taskId
                 }
-            val previous = s.privateReplies.singleOrNull { it.scope == ticket.scope }
-            // Exactly one authoritative SEND_UNKNOWN -> COMPLETED transition per task.
-            // The receipt ID is bound to the dispatch ticket; an
-            // old ticket cannot confirm a different dispatch, nor an expired missing task.
-            // Do not keep a second permanent receipt index alongside the task owner.
+            val previous = s.privateReplies.singleOrNull { it.scope == scope }
+            // Count only the completed task, atomically with its receipt.
             val ledgers = if (privateVisit) {
-                val old = previous ?: PrivateReplyLedger(ticket.scope, 0)
+                val old = previous ?: PrivateReplyLedger(scope, 0)
                 // The configuration's maximum threshold is Int.MAX_VALUE. Once reached,
                 // saturate instead of wrapping or rejecting an otherwise valid text receipt.
                 val updatedLedger = old.copy(count = if (old.count == Int.MAX_VALUE) old.count else old.count + 1)
-                s.privateReplies.filterNot { it.scope == ticket.scope } + updatedLedger
+                s.privateReplies.filterNot { it.scope == scope } + updatedLedger
             } else s.privateReplies
             // Publish count and authoritative send receipt in the same encrypted atomic write.
             persist(s.copy(tasks = s.tasks.map { if (it === t) next else it }, privateReplies = ledgers))
             next
-        }
-
-    /** Recovery can retrieve the unresolved reservation for read-only confirmation, never
-     * use it as permission to repeat the action. */
-    override fun unresolvedDispatch(
-        scope: ConversationScope,
-        taskId: String
-    ): DispatchTicket? =
-        synchronized(lock) {
-            val t = find(state(now()), scope, taskId)
-            val seg = t.segments.singleOrNull { it.state == SegmentState.SEND_UNKNOWN } ?: return@synchronized null
-            DispatchTicket(scope, taskId, seg.index, seg.textHash, checkNotNull(seg.dispatchId))
-        }
-
-    /** Only explicit platform evidence proving no dispatch is allowed here. An exception,
-     * timeout, missing message or absent callback is not such proof. */
-    override fun confirmNotDispatched(
-        ticket: DispatchTicket
-    ): ReplyTask =
-        synchronized(lock) {
-            val at = now();
-            val s = state(at);
-            val t = taskInState(s, ticket.scope, ticket.taskId, TaskState.SEND_UNKNOWN)
-            val seg = ticketSegment(t, ticket)
-            if (seg.state != SegmentState.SEND_UNKNOWN) fail(DataError.INVALID_STATE)
-            markFailed(
-                s, t, at,
-                t.segments.map {
-                    if (it.index == ticket.index) ReplySegment(
-                        it.index, it.textHash, SegmentState.PREPARED, originalText = it.originalText,
-                        verifiedInputPrefix = it.verifiedInputPrefix
-                    ) else it
-                }
-            )
         }
 
     override fun failBeforeDispatch(
@@ -1099,7 +1012,7 @@ class ConversationData internal constructor(
         synchronized(lock) {
             val at = now();
             val s = state(at);
-            val t = taskInState(s, scope, taskId, TaskState.EXECUTING)
+            val t = find(s, scope, taskId)
             markFailed(s, t, at)
         }
 
@@ -1135,25 +1048,6 @@ class ConversationData internal constructor(
         scope: ConversationScope,
         id: String
     ) = s.tasks.singleOrNull { it.request.scope == scope && it.request.taskId == id } ?: fail(DataError.NOT_FOUND)
-
-    private fun taskInState(
-        s: State,
-        scope: ConversationScope,
-        id: String,
-        status: TaskState
-    ): ReplyTask = find(s, scope, id).also { if (it.state != status) fail(DataError.INVALID_STATE) }
-
-    private fun ticketSegment(
-        t: ReplyTask,
-        ticket: DispatchTicket
-    ): ReplySegment {
-        val seg = t.segments.getOrNull(ticket.index) ?: fail(DataError.INVALID_EVIDENCE)
-        if (seg.dispatchId != ticket.dispatchId ||
-            seg.textHash != ticket.textHash
-        )
-            fail(DataError.INVALID_EVIDENCE)
-        return seg
-    }
 
     private fun change(
         t: ReplyTask,

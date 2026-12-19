@@ -247,9 +247,9 @@ internal class MessageTransactionImpl(
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
             return MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
         }
-        var executionStarted = false
+        var taskSelected = false
         var taskId = request.taskId
-        var dispatched = false
+        var pendingSend: Pair<Int, String>? = null
         var confirmedCount = 0
         var result: MessageResult
 
@@ -257,19 +257,28 @@ internal class MessageTransactionImpl(
             reason: String,
             outcome: MessageOutcome = MessageOutcome.RETRYABLE
         ): MessageResult {
-            if (executionStarted && !dispatched) {
+            if (taskSelected && pendingSend == null) {
                 data.failBeforeDispatch(scope, taskId)
-                executionStarted = false
+                taskSelected = false
             }
             return MessageResult(outcome, reason, confirmedCount)
+        }
+        fun recordUnknown(): MessageResult {
+            val (index, action) = checkNotNull(pendingSend)
+            try {
+                data.recordSendUnknown(scope, taskId, index, action)
+            } catch (e: Exception) {
+                RuntimeLog.fault("数据", "发送未知保存", "STORAGE_UNCONFIRMED", service)
+            }
+            return MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_UNCONFIRMED", confirmedCount)
         }
         try {
             result = run execution@{
                 var existing = data.task(scope, taskId)
                 if (request.readOnlyRecovery) {
                     if (existing?.state != TaskState.SEND_UNKNOWN) {
-                        RuntimeLog.normal("消息", "任务状态", "NO_UNKNOWN_RESERVATION")
-                        return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_RESERVATION")
+                        RuntimeLog.normal("消息", "任务状态", "NO_UNKNOWN_SEND")
+                        return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_SEND")
                     }
                     return@execution recover(taskId)
                 }
@@ -383,16 +392,14 @@ internal class MessageTransactionImpl(
                     if (segments.isEmpty() || segments.any { it.originalText == null }) {
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "NO_RECOVERABLE_DRAFT", confirmedCount)
                     }
-                    data.recordExecutionStarted(scope, taskId)
-                    executionStarted = true
+                    taskSelected = true
                     RuntimeLog.normal("消息", "草稿恢复", "SAVED_DRAFT; READY_FOR_INPUT")
                 } else {
                     if (!active()) {
                         RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
                     }
-                    data.recordExecutionStarted(scope, taskId)
-                    executionStarted = true
+                    taskSelected = true
                     // Generation consumes only detached conversation context.
                     releaseRoot()
                     var generation: ReplyTask.Generation? = null
@@ -421,7 +428,7 @@ internal class MessageTransactionImpl(
                                     data.rejectGeneration(scope, taskId,
                                         if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
                                         else ReplyTask.Generation.SAFETY_REJECTED, rejected)
-                                    executionStarted = false
+                                    taskSelected = false
                                     RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
                                     return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
                                 }
@@ -477,22 +484,22 @@ internal class MessageTransactionImpl(
                     }
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
-                    dispatched = true
-                    val ticket = data.reserveDispatch(scope, taskId, index, text, action)
                     val boundary = currentChange()
+                    pendingSend = index to action
                     val gesture = gestureTool.tap(service, ready, button, requestId = action,
                         durationMs = Random.nextLong(80, 121), description = "message-send")
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
-                        data.confirmNotDispatched(ticket)
-                        dispatched = false
-                        executionStarted = false
-                        return@execution MessageResult(MessageOutcome.FAILED, "NOT_DISPATCHED", confirmedCount)
+                        pendingSend = null
+                        return@execution failKnown("NOT_DISPATCHED", MessageOutcome.FAILED)
                     }
-                    verifyActualSend(previous, boundary, confirmedCount)?.let { return@execution it }
+                    verifyActualSend(previous, boundary, confirmedCount)?.let {
+                        pendingSend = null
+                        return@execution failKnown(it.reason, it.outcome)
+                    }
                     RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
-                    data.confirm(ticket)
+                    pendingSend = null
                     confirmedCount++
-                    dispatched = false
+                    data.recordSent(scope, taskId, index, action)
                     RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     // History intake cannot adjudicate an already recorded receipt.
                     try {
@@ -503,14 +510,14 @@ internal class MessageTransactionImpl(
                         RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
                     }
                 }
-                executionStarted = false
+                taskSelected = false
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
             result = try {
-                if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "INTERRUPTED_AFTER_RESERVATION", confirmedCount)
+                if (pendingSend != null) recordUnknown()
                 else failKnown("INTERRUPTED", MessageOutcome.CANCELLED)
             } catch (failure: Exception) {
                 RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
@@ -522,7 +529,7 @@ internal class MessageTransactionImpl(
                     RuntimeLog.fault("数据", "消息事务", e.code.name, service)
                 else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
             }
-            result = if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "RESERVATION_OR_SEND_UNCERTAIN", confirmedCount)
+            result = if (pendingSend != null) recordUnknown()
             else try {
                 failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
             } catch (failure: Exception) {
@@ -568,8 +575,8 @@ internal class MessageTransactionImpl(
     private fun recover(
         taskId: String
     ): MessageResult {
-        val result = if (data.unresolvedDispatch(scope, taskId) == null)
-            MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION")
+        val result = if (data.task(scope, taskId)?.state != TaskState.SEND_UNKNOWN)
+            MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_SEND")
         else MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
         RuntimeLog.normal("消息", "恢复结果", "${result.outcome}: ${result.reason}")
         return result

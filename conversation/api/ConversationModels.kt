@@ -292,12 +292,3 @@ class ReplyTask internal constructor(
         if (state == TaskState.COMPLETED && segments.isNotEmpty()) request.replyTargets else emptyList()
 }
 
-/** Durable write-ahead ticket; does not authorize a platform action. */
-class DispatchTicket internal constructor(
-    val scope: ConversationScope,
-    val taskId: String,
-    val index: Int,
-    val textHash: String,
-    val dispatchId: String
-)
-
