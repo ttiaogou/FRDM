@@ -13,7 +13,6 @@ import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
-import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
@@ -253,7 +252,7 @@ class PrivateMessagesBusiness(
         when (progress.interception) {
             PrivateReplyFollowUps.Status.COMPLETED -> {
                 if (request.taskId in progress.unresolvedTextTaskIds)
-                    request = MessageRequest(request.taskId, request.mode, resumeOnly = true, readOnlyRecovery = true)
+                    request = MessageRequest(request.taskId, request.includeHistory, resumeOnly = true, readOnlyRecovery = true)
                 else return returnToList(MessageOutcome.NO_REPLY)
             }
             PrivateReplyFollowUps.Status.PENDING ->
@@ -320,7 +319,7 @@ class PrivateMessagesBusiness(
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
             val request = MessageRequest(
                 visit.replyTaskId ?: visit.taskId,
-                MessageMode.Generated(includeHistory = true),
+                true,
                 resumeOnly
             )
             val child = try {

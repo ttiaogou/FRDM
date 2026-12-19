@@ -20,7 +20,6 @@ import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
-import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
@@ -384,7 +383,7 @@ class ReceivedGreetingsBusiness(
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
             dynamicCountThreshold = if (visit.contactId == null) 10 else null)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
-            MessageMode.Generated(includeHistory = false),
+            false,
             resumeOnly = changed)
         val child = createConversation(entry)
         if (!current(page)) {

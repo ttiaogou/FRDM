@@ -487,7 +487,6 @@ internal object ConversationCodec {
                 seg.originalText?.let { text ->
                     check(
                         seg.state != SegmentState.CONFIRMED &&
-                            text.isNotBlank() &&
                             hashText(text) == seg.textHash
                     )
                 }

@@ -30,17 +30,9 @@ interface MessageTarget {
     fun latestPosition(page: AccessibilityNodeInfo): Boolean?
 }
 
-sealed interface MessageMode {
-    class Fixed(
-        val text: String
-    ) : MessageMode
-
-    class Generated(val includeHistory: Boolean) : MessageMode
-}
-
 class MessageRequest(
     val taskId: String,
-    val mode: MessageMode,
+    val includeHistory: Boolean,
     val resumeOnly: Boolean = false,
     val readOnlyRecovery: Boolean = false
 )
@@ -282,7 +274,7 @@ internal class MessageTransactionImpl(
                 var continuedTaskId: String? = null
                 if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
                     val terminal = checkNotNull(existing)
-                    if (request.mode is MessageMode.Generated && data.hasPendingReply(scope, taskId)) {
+                    if (data.hasPendingReply(scope, taskId)) {
                         continuedTaskId = taskId
                         taskId = UUID.randomUUID().toString()
                         existing = null
@@ -294,7 +286,7 @@ internal class MessageTransactionImpl(
                     }
                 }
                 if (request.resumeOnly && existing == null && continuedTaskId == null &&
-                    (request.mode !is MessageMode.Generated || !data.hasPendingReply(scope, taskId))) {
+                    !data.hasPendingReply(scope, taskId)) {
                     RuntimeLog.normal("消息", "任务恢复", "RECOVERY_REQUIRES_ORIGINAL_TASK")
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
                 }
@@ -302,17 +294,15 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "任务状态", "EXISTING_TASK_NOT_REPLAYED")
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
                 }
-                val generated = (request.mode as? MessageMode.Generated)
-                    ?.takeUnless { existing?.state == TaskState.FAILED || existing?.segments?.isNotEmpty() == true }
-                val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
+                val freshIntake = existing == null && continuedTaskId == null && !request.resumeOnly
                 val initial = if (existing?.state == TaskState.FAILED || existing?.segments?.isNotEmpty() == true) null else
-                    frame(taskId, freshIntake = freshIntake, replyRequested = generated != null)
+                    frame(taskId, freshIntake = freshIntake, replyRequested = true)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
                 if (initial != null)
                     RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
-                if (initial != null && generated != null && existing == null &&
+                if (initial != null && existing == null &&
                     (initial.replySettled && initial.replyTargets.isEmpty() ||
                         freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
                         initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
@@ -325,33 +315,27 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "无需回复", reason)
                     return@execution MessageResult(MessageOutcome.NO_REPLY, reason)
                 }
-                val mode = request.mode
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
                 if (initial != null) {
-                    val targets = when (mode) {
-                        is MessageMode.Fixed -> emptyList()
-                        is MessageMode.Generated -> {
-                            val selectedTargets = initial.replyTargets
-                            if (selectedTargets.isEmpty()) {
-                                val reason = when {
-                                    freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
-                                    else -> "NO_REPLY_TARGETS"
-                                }
-                                RuntimeLog.normal("消息", "回复目标", reason)
-                                return@execution MessageResult(MessageOutcome.RETRYABLE, reason)
-                            }
-                            val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
-                            val stored = initial.context
-                            context = if (mode.includeHistory && initial.existingContact) stored
-                            else stored.filter { it.stableMessageId in ids }
-                            replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
-                                val message = context[index]
-                                message.stableMessageId in ids
-                            }
-                            selectedTargets
+                    val selectedTargets = initial.replyTargets
+                    if (selectedTargets.isEmpty()) {
+                        val reason = when {
+                            freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
+                            else -> "NO_REPLY_TARGETS"
                         }
+                        RuntimeLog.normal("消息", "回复目标", reason)
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, reason)
                     }
+                    val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
+                    val stored = initial.context
+                    context = if (request.includeHistory && initial.existingContact) stored
+                    else stored.filter { it.stableMessageId in ids }
+                    replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
+                        val message = context[index]
+                        message.stableMessageId in ids
+                    }
+                    val targets = selectedTargets
                     existing = data.enqueue(ReplyRequest(scope, taskId, targets), continuedTaskId)
                     taskId = checkNotNull(existing).request.taskId
                 }
@@ -393,51 +377,45 @@ internal class MessageTransactionImpl(
                     taskSelected = true
                     // Generation consumes only detached conversation context.
                     releaseRoot()
-                    var generation: ReplyTask.Generation? = null
-                    val draft = when (mode) {
-                        is MessageMode.Fixed -> listOf(mode.text)
-                        is MessageMode.Generated -> {
-                            val aiRequest = AiRequest(
-                                context.map {
-                                    AiMessage(
-                                        if (it.direction ==
-                                            Direction.INCOMING
-                                        ) AiRole.USER else AiRole.ASSISTANT,
-                                        it.text, it.precedingText
-                                    )
-                                }, replyTargetIndices
+                    val aiRequest = AiRequest(
+                        context.map {
+                            AiMessage(
+                                if (it.direction ==
+                                    Direction.INCOMING
+                                ) AiRole.USER else AiRole.ASSISTANT,
+                                it.text, it.precedingText
                             )
-                            val decision = ai.generate(aiRequest)
-                            if (decision is AiResult.Failure) {
-                                if (decision.code == AiError.SAFETY_BLOCKED) {
-                                    val inputRejected = decision.blockedTargetIndices.isNotEmpty()
-                                    val rejected = if (inputRejected) context.indices
-                                        .filter { it in decision.blockedTargetIndices }
-                                        .map { checkNotNull(context[it].stableMessageId) }
-                                    else task.request.replyTargets.map { it.messageId }
-                                    data.rejectGeneration(scope, taskId,
-                                        if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
-                                        else ReplyTask.Generation.SAFETY_REJECTED, rejected)
-                                    taskSelected = false
-                                    RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
-                                    return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
-                                }
-                                if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
-                                else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
-                                return@execution failKnown("AI_" + decision.code.name,
-                                    if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
-                            }
-                            decision as AiResult.Decision
-                            if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
-                            else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
-                            generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
-                                else ReplyTask.Generation.REMOTE
-                            decision.draft
-                                .lines()
-                                .filter { it.isNotBlank() }
-                                .map { it.trim() }
+                        }, replyTargetIndices
+                    )
+                    val decision = ai.generate(aiRequest)
+                    if (decision is AiResult.Failure) {
+                        if (decision.code == AiError.SAFETY_BLOCKED) {
+                            val inputRejected = decision.blockedTargetIndices.isNotEmpty()
+                            val rejected = if (inputRejected) context.indices
+                                .filter { it in decision.blockedTargetIndices }
+                                .map { checkNotNull(context[it].stableMessageId) }
+                            else task.request.replyTargets.map { it.messageId }
+                            data.rejectGeneration(scope, taskId,
+                                if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
+                                else ReplyTask.Generation.SAFETY_REJECTED, rejected)
+                            taskSelected = false
+                            RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
+                            return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
                         }
+                        if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
+                        else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
+                        return@execution failKnown("AI_" + decision.code.name,
+                            if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
                     }
+                    decision as AiResult.Decision
+                    if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
+                    else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
+                    val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
+                        else ReplyTask.Generation.REMOTE
+                    val draft = decision.draft
+                        .lines()
+                        .filter { it.isNotBlank() }
+                        .map { it.trim() }
                     segments = data
                         .prepare(
                             scope, taskId, draft, generation = generation

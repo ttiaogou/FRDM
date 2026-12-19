@@ -799,9 +799,6 @@ class ConversationData internal constructor(
             val at = now();
             val s = state(at);
             val t = find(s, scope, taskId)
-            if (segments.isEmpty() ||
-                segments.any { it.isBlank() }
-            ) fail(DataError.INVALID_EVIDENCE)
             val hashes = segments.map(::hashText)
             if (t.segments.isNotEmpty()) {
                 if (t.segments.map { it.textHash } != hashes || t.generation != generation) fail(DataError.CONFLICT)
