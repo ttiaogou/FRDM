@@ -133,26 +133,18 @@ internal class PersonalDynamicTransaction(
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
-    @Suppress("DEPRECATION")
-    private fun readRoot(): AccessibilityNodeInfo? {
-        if (interrupted()) return null
-        val root = service.rootInActiveWindow ?: return null
-        var kept = false
-        try {
-            if (interrupted() || !nativeActive(root)) return null
-            kept = true
-            return root.owned()
-        } finally { if (!kept) root.recycle() }
-    }
-
     private fun <T : Any> awaitControl(read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T>? {
         while (!interrupted()) {
             val boundary = currentChange()
-            val page = readRoot()
+            val page = service.rootInActiveWindow.owned()
             if (page != null) {
-                val value = read(page)
-                if (value != null) return page to value
-                val departed = selectedMainTab(page) != null
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable) {
+                    val value = read(page)
+                    if (value != null) return page to value
+                }
+                val departed = otherApplication || (usable && selectedMainTab(page) != null)
                 roots.remove(page)
                 page.recycle()
                 if (departed) {

@@ -81,10 +81,12 @@ internal class ImageSendTransaction(
         var boundary = after
         while (active()) {
             val observed = currentChange()
-            val page = readRoot()
+            val page = service.rootInActiveWindow.owned()
             if (page != null) {
-                if (accept(page)) return page
-                val departed = selectedMainTab(page) != null
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable && accept(page)) return page
+                val departed = otherApplication || (usable && selectedMainTab(page) != null)
                 roots.remove(page)
                 page.recycle()
                 if (departed) {

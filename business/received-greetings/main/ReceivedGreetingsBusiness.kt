@@ -206,6 +206,10 @@ class ReceivedGreetingsBusiness(
             val page = service.rootInActiveWindow ?: return null
             var delivered = false
             try {
+                if (page.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
+                    stopRound("ROUND_DEFERRED")
+                    return null
+                }
                 if (!nativeActive(page)) return null
                 val source = if (!GreetingList.matches(page)) false else {
                     var rejection: String? = null

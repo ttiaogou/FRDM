@@ -224,7 +224,6 @@ internal class ProfileTransaction(
     private fun interrupted() = Thread.currentThread().isInterrupted
 
     private var entryMainTab: String? = null
-    private var profileControlObserved = false
 
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
@@ -241,18 +240,20 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun <T : Any> awaitControl(read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T>? {
+    private fun <T : Any> awaitControl(entering: Boolean = false, read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T>? {
         while (!interrupted()) {
             val boundary = currentChange()
-            val page = readRoot()
+            val page = service.rootInActiveWindow.owned()
             if (page != null) {
-                val value = read(page)
-                if (value != null) {
-                    profileControlObserved = true
-                    return page to value
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable) {
+                    val value = read(page)
+                    if (value != null) return page to value
                 }
-                val departed = selectedMainTab(page)?.let { profileControlObserved || it != entryMainTab } == true ||
-                    (profileControlObserved && origin(page))
+                val departed = otherApplication || (usable && (
+                    selectedMainTab(page)?.let { !entering || it != entryMainTab } == true ||
+                        (!entering && origin(page))))
                 roots.remove(page)
                 page.recycle()
                 if (departed) {
@@ -285,7 +286,6 @@ internal class ProfileTransaction(
                 return@withRoots false
             }
             entryMainTab = selectedMainTab(source)
-            profileControlObserved = false
             RuntimeLog.normal("资料", "入口目标", "头像入口已识别")
             if (gestureTool.tap(service, source, entryTarget) != GestureStatus.COMPLETED) {
                 report("PROFILE_ENTRY_ACTION_UNCONFIRMED", "FAULT")
@@ -296,7 +296,7 @@ internal class ProfileTransaction(
     }
 
     fun captureIdentity(): ProfileResult = withRoots {
-            val (current, initial) = awaitControl { profileShell(it)?.use(::profileId) }
+            val (current, initial) = awaitControl(entering = true) { profileShell(it)?.use(::profileId) }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
@@ -340,7 +340,7 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl { profileShell(it)?.use(::personalDynamicTab)?.count }
+                val (page, count) = awaitControl(entering = true) { profileShell(it)?.use(::personalDynamicTab)?.count }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED")
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {

@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
@@ -149,14 +150,7 @@ internal class MessageTransactionImpl(
     private fun readRoot(): AccessibilityNodeInfo? {
         releaseRoot()
         if (!active()) return null
-        val root = service.rootInActiveWindow ?: return null
-        var retained = false
-        try {
-            if (activeBounds(root) == null) return null
-            currentRoot = root
-            retained = true
-            return root
-        } finally { if (!retained) root.recycle() }
+        return service.rootInActiveWindow?.also { currentRoot = it }
     }
 
     /** Wait only for native changes when this step has no usable node. */
@@ -165,8 +159,10 @@ internal class MessageTransactionImpl(
             val boundary = currentChange()
             val page = readRoot()
             if (page != null) {
-                resolve(page)?.let { return it }
-                if (selectedMainTab(page) != null) {
+                if (activeBounds(page) != null) {
+                    resolve(page)?.let { return it }
+                }
+                if (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null) {
                     RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED")
                     releaseRoot()
                     return null
@@ -504,14 +500,14 @@ internal class MessageTransactionImpl(
         while (active()) {
             val observed = currentChange()
             val page = readRoot()
-            if (page != null && target.matches(page)) {
+            if (page != null && activeBounds(page) != null && target.matches(page)) {
                 if (MessageParser.newOutgoingSendFailed(page, previous)) {
                     RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
                     return MessageResult(MessageOutcome.FAILED, "SEND_EXPLICIT_FAILURE", confirmedCount)
                 }
                 if (MessageParser.newOutgoingNodeId(page, previous) != null)
                     return null
-            } else if (page != null && selectedMainTab(page) != null) {
+            } else if (page != null && (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null)) {
                 RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED; SEND_UNCONFIRMED")
                 releaseRoot()
                 return MessageResult(MessageOutcome.SEND_UNKNOWN, "PAGE_DEPARTED", confirmedCount)

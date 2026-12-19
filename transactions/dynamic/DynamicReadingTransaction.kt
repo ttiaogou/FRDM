@@ -6,6 +6,7 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
@@ -121,11 +122,13 @@ internal class DynamicReadingTransaction(
         var boundary = after
         while (!interrupted()) {
             val observed = currentChange()
-            val page = readRoot()
+            val page = service.rootInActiveWindow.owned()
             try {
                 if (page != null) {
-                    if (accept(page)) return true
-                    if (departed(page)) {
+                    val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                    val usable = !otherApplication && activeBounds(page) != null
+                    if (usable && accept(page)) return true
+                    if (otherApplication || (usable && departed(page))) {
                         failureReason = "PAGE_DEPARTED"
                         report("PAGE_DEPARTED", "NORMAL")
                         return false

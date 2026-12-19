@@ -406,11 +406,14 @@ internal class ConversationTransactionImpl(
         var boundary = after
         while (!interrupted()) {
             val observed = currentChange()
-            val page = readRoot()
+            val page = service.rootInActiveWindow.owned()
             if (page != null) {
-                if (accept(page)) return true
-                val departed = selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true ||
-                    chatSurface(page)?.let { it.title != normalizedName(selected.peerName) } == true
+                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
+                val usable = !otherApplication && nativeActive(page)
+                if (usable && accept(page)) return true
+                val departed = otherApplication || (usable && (
+                    selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true ||
+                        chatSurface(page)?.title?.let { it != normalizedName(selected.peerName) } == true))
                 roots.remove(page)
                 page.recycle()
                 if (departed) return false
