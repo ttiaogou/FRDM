@@ -153,7 +153,7 @@ class AiModelSystem internal constructor(
                         if (decision.draft != null && AiProtocol.blockedDraft(decision.draft)) {
                             return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt, metadata = response.metadata)
                         }
-                        if (decision.action == AiAction.REPLY && !decision.draft.isNullOrBlank())
+                        if (decision.draft != null)
                             return AiResult.Decision(
                                 decision.reason, decision.detail,
                                 decision.draft, response.metadata, attempt

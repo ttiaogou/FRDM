@@ -409,8 +409,7 @@ internal class MessageTransactionImpl(
                             )
                             val decision = ai.generate(aiRequest)
                             if (decision is AiResult.Failure) {
-                                if (decision.code == AiError.SAFETY_BLOCKED &&
-                                    (decision.blockedTargetIndices.isNotEmpty() || decision.attempts > 0)) {
+                                if (decision.code == AiError.SAFETY_BLOCKED) {
                                     val inputRejected = decision.blockedTargetIndices.isNotEmpty()
                                     val rejected = if (inputRejected) context.indices
                                         .filter { it in decision.blockedTargetIndices }
