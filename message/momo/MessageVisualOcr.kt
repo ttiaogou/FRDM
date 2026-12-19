@@ -81,9 +81,10 @@ internal object MessageVisualOcr {
                 it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION)
             }
             val evidence = completed.mapNotNull { it.ocrEvidence }
+            val failures = evidence.map { it.executionFailure }
             val batch = when {
-                evidence.all { it.executionFailure == null } -> OcrBatchStatus.COMPLETE
-                evidence.any { it.executionFailure == null || it.lines.isNotEmpty() } -> OcrBatchStatus.PARTIAL
+                failures.all { it == null } -> OcrBatchStatus.COMPLETE
+                failures.any { it == null } || evidence.any { it.lines.isNotEmpty() } -> OcrBatchStatus.PARTIAL
                 else -> OcrBatchStatus.FAILED
             }
             return MessageObservation(
@@ -107,14 +108,13 @@ internal object MessageVisualOcr {
         batch
     )
 
-    internal fun update(
+    private fun update(
         row: MessageRow,
         p: Projection
     ): MessageRow {
         // A usable text projection or positively classified nontext content is
         // independent of whether every original graphic contributed to the body.
-        val resolved = row.structureConfirmed &&
-            (p.text != null || p.quality == ContentQuality.NOT_TEXT)
+        val resolved = p.text != null || p.quality == ContentQuality.NOT_TEXT
         return MessageRow(
             row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
             row.directionEvidence, p.kind, if (resolved) RowStatus.CONFIRMED else RowStatus.UNRESOLVED,
