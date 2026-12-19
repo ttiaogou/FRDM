@@ -248,12 +248,11 @@ class PrivateMessagesBusiness(
         val settings = configuration.read()
         executeFollowUps(target, settings)?.let { return followUpFailure(it) }
         val progress = followUps.privateReplyProgress(target.scope)
-        var request = initialRequest
+        val request = initialRequest
         when (progress.interception) {
             PrivateReplyFollowUps.Status.COMPLETED -> {
-                if (request.taskId in progress.unresolvedTextTaskIds)
-                    request = MessageRequest(request.taskId, request.includeHistory, resumeOnly = true, readOnlyRecovery = true)
-                else return returnToList(MessageOutcome.NO_REPLY)
+                return returnToList(if (request.taskId in progress.unresolvedTextTaskIds)
+                    MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
             }
             PrivateReplyFollowUps.Status.PENDING ->
                 if (settings != null && settings.interception > 0) return returnToList(MessageOutcome.RETRYABLE)
@@ -316,16 +315,15 @@ class PrivateMessagesBusiness(
                 RuntimeLog.fault("私聊", "访问记录", failure.javaClass.simpleName, service)
                 return false
             }
-            val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
+            val changedHistoricalRow = selected.historical && visit.rowKey != selected.hint.rowKey
             val request = MessageRequest(
                 visit.replyTaskId ?: visit.taskId,
-                true,
-                resumeOnly
+                true
             )
             val child = try {
                 // A changed historical row must recapture the expected ID; a local name hit
                 // must not replace an already bound visit or choose between visible same-name rows.
-                val matched = if (resumeOnly || !inbox.uniqueNickname(selected.hint.name)) null
+                val matched = if (changedHistoricalRow || !inbox.uniqueNickname(selected.hint.name)) null
                 else data.lookupContactId(visit.platform, selected.hint.name)
                     ?.takeIf { visit.contactId == null || visit.contactId == it }
                 if (matched != null) data.bindVisit(visit, matched)

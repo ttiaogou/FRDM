@@ -32,9 +32,7 @@ interface MessageTarget {
 
 class MessageRequest(
     val taskId: String,
-    val includeHistory: Boolean,
-    val resumeOnly: Boolean = false,
-    val readOnlyRecovery: Boolean = false
+    val includeHistory: Boolean
 )
 
 enum class MessageOutcome {
@@ -259,13 +257,6 @@ internal class MessageTransactionImpl(
         try {
             result = run execution@{
                 var existing = data.task(scope, taskId)
-                if (request.readOnlyRecovery) {
-                    if (existing?.state != TaskState.SEND_UNKNOWN) {
-                        RuntimeLog.normal("消息", "任务状态", "NO_UNKNOWN_SEND")
-                        return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_SEND")
-                    }
-                    return@execution recover()
-                }
                 if (existing?.state == TaskState.INTERCEPTED) {
                     RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
@@ -285,13 +276,8 @@ internal class MessageTransactionImpl(
                         else MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", terminal.segments.size)
                     }
                 }
-                if (request.resumeOnly && existing == null && continuedTaskId == null &&
-                    !data.hasPendingReply(scope, taskId)) {
-                    RuntimeLog.normal("消息", "任务恢复", "RECOVERY_REQUIRES_ORIGINAL_TASK")
-                    return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
-                }
-                val freshIntake = existing == null && continuedTaskId == null && !request.resumeOnly
-                val initial = if (existing?.state == TaskState.FAILED || existing?.segments?.isNotEmpty() == true) null else
+                val freshIntake = existing == null && continuedTaskId == null
+                val initial = if (existing?.segments?.isNotEmpty() == true) null else
                     frame(taskId, freshIntake = freshIntake, replyRequested = true)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
                 if (initial != null)
@@ -350,7 +336,7 @@ internal class MessageTransactionImpl(
                 }
                 val task = checkNotNull(existing)
                 val segments: List<ReplySegment>
-                if (task.state == TaskState.FAILED || task.segments.isNotEmpty()) {
+                if (task.segments.isNotEmpty()) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
                     if (!active()) {
                         RuntimeLog.normal("消息", "草稿恢复", "INTERRUPTED; SAVED_DRAFT; CANCELLED")

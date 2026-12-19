@@ -383,8 +383,7 @@ class ReceivedGreetingsBusiness(
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
             dynamicCountThreshold = if (visit.contactId == null) 10 else null)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
-            false,
-            resumeOnly = changed)
+            false)
         val child = createConversation(entry)
         if (!current(page)) {
             // No child has been invoked; preserve the original never-opened intent rule.
