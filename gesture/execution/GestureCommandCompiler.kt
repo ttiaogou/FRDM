@@ -129,7 +129,6 @@ internal class GestureCommandCompiler(
 
         return when (val intent = request.intent) {
             is GestureIntent.Tap -> {
-                if (!isValidDuration(intent.durationMs)) return null
                 val allowedDisplay = intersectDisplay(systemGestureSafeBounds, intent.displayBounds) ?: return null
                 val tap = compileTapPath(intent.preferredBounds, intent.targetBounds, allowedDisplay) ?: return null
                 GestureCommand(
@@ -147,8 +146,6 @@ internal class GestureCommandCompiler(
                 )
             }
             is GestureIntent.DoubleTap -> {
-                if (!isValidDuration(intent.durationMs)) return null
-                if (intent.intervalMs <= 0L || intent.intervalMs > MAX_STROKE_DELAY_MS) return null
                 val allowedDisplay = intersectDisplay(systemGestureSafeBounds, intent.displayBounds) ?: return null
                 val tap = compileTapPath(intent.preferredBounds, intent.targetBounds, allowedDisplay) ?: return null
                 GestureCommand(
@@ -173,7 +170,6 @@ internal class GestureCommandCompiler(
                 )
             }
             is GestureIntent.VerticalSwipe -> {
-                if (!isValidDuration(intent.durationMs)) return null
                 val viewport = intersect(intent.viewport, systemGestureSafeBounds, systemGestureSafeBounds) ?: return null
                 compileDynamicSwipe(
                     requestId = request.id,
@@ -186,7 +182,6 @@ internal class GestureCommandCompiler(
                 )
             }
             is GestureIntent.CurvedSwipe -> {
-                if (!isValidDuration(intent.durationMs)) return null
                 val viewport = intersect(intent.viewport, systemGestureSafeBounds, systemGestureSafeBounds) ?: return null
                 compileDynamicSwipe(
                     requestId = request.id,
@@ -199,10 +194,6 @@ internal class GestureCommandCompiler(
                 )
             }
             is GestureIntent.DirectionalSwipe -> {
-                if (!isValidDuration(intent.durationMs) ||
-                    !intent.angleDegrees.isFinite() ||
-                    intent.angleDegrees !in -180f..180f
-                ) return null
                 val viewport = intersect(intent.viewport, systemGestureSafeBounds, systemGestureSafeBounds) ?: return null
                 compileDynamicSwipe(
                     requestId = request.id,
@@ -226,7 +217,6 @@ internal class GestureCommandCompiler(
                 )
             }
             is GestureIntent.CalibrationSwipe -> {
-                if (!isValidDuration(intent.durationMs)) return null
                 val region = intersect(intent.region, systemGestureSafeBounds, systemGestureSafeBounds) ?: return null
                 compileDynamicSwipe(
                     requestId = request.id,
@@ -443,8 +433,6 @@ internal class GestureCommandCompiler(
         return CompiledTap(commands, validationRegion)
     }
 
-    private fun isValidDuration(durationMs: Long): Boolean = durationMs in MIN_STROKE_DURATION_MS..MAX_STROKE_DURATION_MS
-
     private fun intersectDisplay(
         currentSafeDisplay: ScreenRect,
         requestedDisplay: ScreenRect?
@@ -471,8 +459,5 @@ internal class GestureCommandCompiler(
             com.freedom.core.accessibility.gesture.GestureTrajectoryKind.QUADRATIC_BEZIER_2D_TREMOR,
             com.freedom.core.accessibility.gesture.GestureTrajectoryKind.RANDOM_PHASE_2D_TREMOR
         )
-        const val MIN_STROKE_DURATION_MS = 1L
-        const val MAX_STROKE_DURATION_MS = 60_000L
-        const val MAX_STROKE_DELAY_MS = 60_000L
     }
 }

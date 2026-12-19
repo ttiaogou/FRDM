@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** One authenticated snapshot for history, claims, receipts, visits, contact identities and round progress. */
+/** One authenticated snapshot for history, tasks, receipts, visits, contact identities and round progress. */
 internal class EncryptedConversationStorage(
     context: Context
 ) : ConversationStorage {
@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(15);
+            d.writeInt(20);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -164,11 +164,8 @@ internal object ConversationCodec {
                     d.writeUTF(target.revision)
                 }
                 d.writeUTF(t.state.name);
-                d.nullable(t.claimId);
-                d.writeInt(t.attempt)
                 d.writeLong(t.createdAtMillis);
                 d.writeLong(t.updatedAtMillis);
-                d.writeLong(t.cooldownUntilMillis)
                 d.writeInt(t.segments.size)
                 t.segments.forEach { s ->
                     d.writeInt(s.index);
@@ -176,30 +173,12 @@ internal object ConversationCodec {
                     d.writeUTF(s.state.name)
                     d.nullable(s.dispatchId);
                     d.nullable(s.receiptId)
-                    d.nullable(s.confirmedMessageId);
-                    d.nullable(s.confirmedRevision)
-                    d.writeBoolean(s.baseline != null)
-                    s.baseline?.let { baseline ->
-                        d.writeInt(baseline.rows.size)
-                        baseline.rows.forEach { row ->
-                            d.writeUTF(row.messageId);
-                            d.writeUTF(row.revision)
-                        }
-                    }
-                    d.nullable(s.originalText)
-                    d.writeBoolean(s.inputSeed != null);
-                    s.inputSeed?.let(d::writeLong)
-                    d.writeInt(s.verifiedInputPrefix)
-                }
-                d.writeBoolean(t.continuationBaseline != null)
-                t.continuationBaseline?.let { baseline ->
-                    d.writeInt(baseline.rows.size)
-                    baseline.rows.forEach { row ->
-                        d.writeUTF(row.messageId);
-                        d.writeUTF(row.revision)
+                    d.writeBoolean(s.originalText != null)
+                    s.originalText?.let { text ->
+                        d.writeInt(text.length)
+                        d.writeChars(text)
                     }
                 }
-                d.nullable(t.continuationProjection)
                 d.nullable(t.generation?.name)
                 d.writeInt(t.rejectedTargetIds.size)
                 t.rejectedTargetIds.forEach(d::writeUTF)
@@ -245,7 +224,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version in 1..15)
+        check(version in 1..20)
         if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
         // Two independent historical candidates reused these numbers. Accept
         // only one complete authenticated, validated layout; never guess.
@@ -258,7 +237,7 @@ internal object ConversationCodec {
     private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
         DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..15)
+            check(version in 1..20)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -302,40 +281,52 @@ internal object ConversationCodec {
                     if (id == null) emptyList() else listOf(BaselineRow(id, checkNotNull(revision)))
                 }
                 val request = ReplyRequest(scope, taskId, targets)
-                val state = TaskState.valueOf(d.readUTF());
-                val claim = d.nullable();
-                val attempt = d.readInt()
+                val storedState = d.readUTF()
+                val state = when {
+                    storedState == "FAILED" -> TaskState.PENDING
+                    storedState == "EXECUTING" && version <= 18 -> TaskState.PENDING
+                    else -> TaskState.valueOf(storedState)
+                }
+                if (version <= 17) { d.nullable(); d.readInt() }
                 val created = d.readLong();
                 val updated = d.readLong();
-                val cooldown = d.readLong()
-                val segments = List(d.count(MAX_SEGMENTS)) {
+                if (version <= 17) d.readLong()
+                val segments = List(d.count(d.available() / 4)) {
                     val index = d.readInt();
                     val hash = d.readUTF();
                     val status = SegmentState.valueOf(d.readUTF())
                     val dispatch = d.nullable();
                     val receipt = d.nullable();
-                    val message = d.nullable();
-                    val revision = d.nullable()
-                    val baseline = if (version >= 2 && d.readBoolean()) SendBaseline(
-                        List(d.count(MAX_MESSAGES)) {
-                            BaselineRow(d.readUTF(), d.readUTF())
+                    if (version <= 16) {
+                        d.nullable()
+                        d.nullable()
+                        if (version >= 2 && d.readBoolean()) repeat(d.count(MAX_MESSAGES)) {
+                            d.readUTF(); d.readUTF()
                         }
-                    ) else null
-                    val original = if (version >= 4) d.nullable() else null
-                    val seed = if (version >= 4 && d.readBoolean()) d.readLong() else null
-                    val prefix = if (version >= 4) d.readInt() else 0
-                    ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline, original, seed, prefix)
-                }
-                val continuation = if (version >= 4 && d.readBoolean()) SendBaseline(
-                    List(d.count(MAX_MESSAGES)) {
-                        BaselineRow(d.readUTF(), d.readUTF())
                     }
-                ) else null
-                val projection = if (version >= 4) d.nullable() else null
+                    val original = when {
+                        version >= 19 -> if (d.readBoolean()) {
+                            val length = d.count(d.available() / 2)
+                            String(CharArray(length) { d.readChar() })
+                        } else null
+                        version >= 4 -> d.nullable()
+                        else -> null
+                    }
+                    // Consume the retired seed only in historical layouts.
+                    if (version in 4..15 && d.readBoolean()) d.readLong()
+                    // Consume retired input progress in historical layouts only.
+                    if (version in 4..19) d.readInt()
+                    ReplySegment(index, hash, status, dispatch, receipt, original)
+                }
+                if (version in 4..16) {
+                    if (d.readBoolean()) repeat(d.count(MAX_MESSAGES)) {
+                        d.readUTF(); d.readUTF()
+                    }
+                    d.nullable()
+                }
                 val generation = if (messageLayout && version >= 11) d.nullable()?.let { ReplyTask.Generation.valueOf(it) } else null
                 val rejected = if (messageLayout && version >= 11) List(d.count(30)) { d.readUTF() } else emptyList()
-                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection,
-                    generation, rejected)
+                ReplyTask(request, state, created, updated, segments, generation, rejected)
             }
             val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
                 val owner = d.readUTF()
@@ -471,11 +462,8 @@ internal object ConversationCodec {
         }
         s.tasks.forEach { t ->
             check(
-                t.attempt >= 0 &&
                     t.createdAtMillis > 0 &&
-                    t.updatedAtMillis >= t.createdAtMillis &&
-                    t.cooldownUntilMillis >= 0 &&
-                    t.segments.size <= MAX_SEGMENTS
+                    t.updatedAtMillis >= t.createdAtMillis
             )
             val targetIds = t.request.replyTargets.map { it.messageId }
             check(t.rejectedTargetIds.distinct().size == t.rejectedTargetIds.size &&
@@ -483,52 +471,30 @@ internal object ConversationCodec {
             when (t.generation) {
                 null -> check(t.rejectedTargetIds.isEmpty())
                 ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK ->
-                    check(targetIds.isNotEmpty() && t.segments.isNotEmpty() && t.rejectedTargetIds.isEmpty())
-                ReplyTask.Generation.INPUT_REJECTED ->
-                    check(t.safetyTerminal && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
-                ReplyTask.Generation.SAFETY_REJECTED ->
-                    check(t.safetyTerminal && t.segments.isEmpty() && targetIds.isNotEmpty() &&
-                        t.rejectedTargetIds.toSet() == targetIds.toSet())
+                    check(t.segments.isNotEmpty() && t.rejectedTargetIds.isEmpty())
+                ReplyTask.Generation.INPUT_REJECTED, ReplyTask.Generation.SAFETY_REJECTED ->
+                    check(t.state == TaskState.PENDING && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
             }
-            check((t.continuationBaseline == null) == (t.continuationProjection == null))
-            t.continuationProjection?.let(::requireHash)
-            t.claimId?.let(::requireId)
             if (t.state == TaskState.INTERCEPTED) {
-                check((t.attempt == 0) == (t.claimId == null))
-                check(t.continuationBaseline == null && t.continuationProjection == null)
                 check(t.segments.none { it.state == SegmentState.SEND_UNKNOWN || it.originalText != null })
                 check(t.segments.isEmpty() || t.segments.any { it.state == SegmentState.PREPARED })
-            } else {
-                check((t.state != TaskState.PENDING) == (t.claimId != null))
-                check((t.attempt == 0) == (t.state == TaskState.PENDING))
             }
             check(t.segments.map { it.index } == t.segments.indices.toList())
-            var unconfirmed = false
             t.segments.forEach { seg ->
                 requireHash(seg.textHash);
                 seg.dispatchId?.let(::requireId);
                 seg.receiptId?.let(::requireId)
-                check((seg.originalText == null) == (seg.inputSeed == null))
-                check(seg.verifiedInputPrefix in 0..(seg.originalText?.length ?: 0))
                 seg.originalText?.let { text ->
                     check(
                         seg.state != SegmentState.CONFIRMED &&
-                            text.isNotBlank() &&
-                            text.length <= 2000 &&
                             hashText(text) == seg.textHash
                     )
                 }
-                check(!unconfirmed || seg.state == SegmentState.PREPARED)
                 when (seg.state) {
-                    SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null && seg.baseline == null)
+                    SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null)
                     SegmentState.SEND_UNKNOWN -> check(seg.dispatchId != null && seg.receiptId == null)
                     SegmentState.CONFIRMED -> check(seg.dispatchId != null && seg.receiptId != null)
                 }
-                check(seg.confirmedMessageId == null || seg.state == SegmentState.CONFIRMED)
-                check(seg.confirmedRevision == null || seg.state == SegmentState.CONFIRMED)
-                seg.confirmedMessageId?.let(::requireId)
-                seg.confirmedRevision?.let(::requireHash)
-                if (seg.state != SegmentState.CONFIRMED) unconfirmed = true
             }
             check((t.state == TaskState.SEND_UNKNOWN) == t.segments.any { it.state == SegmentState.SEND_UNKNOWN })
             check(t.state != TaskState.COMPLETED || t.segments.all { it.state == SegmentState.CONFIRMED })

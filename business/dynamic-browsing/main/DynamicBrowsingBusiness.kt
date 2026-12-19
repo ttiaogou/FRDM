@@ -92,9 +92,7 @@ class DynamicBrowsingBusiness(
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = gesture.submitDirect(service, page, request) { fresh ->
-                DynamicFeed.scrollRegion(fresh)
-            }
+            val result = gesture.submitDirect(service, page, request)
             if (result == GestureStatus.NOT_DISPATCHED) return ListStep.Waiting
             if (result != GestureStatus.COMPLETED) {
                 report("DYNAMIC_SCROLL_RESULT_UNCONFIRMED", "FAULT")
@@ -126,9 +124,7 @@ class DynamicBrowsingBusiness(
                 return
             }
             RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
-            val status = gesture.tap(service, page, target) { fresh ->
-                DynamicFeed.nearbyControl(fresh)
-            }
+            val status = gesture.tap(service, page, target)
             if (status != GestureStatus.COMPLETED) {
                 finishTask("DYNAMIC_EXIT_ACTION_UNCONFIRMED", "FAULT")
                 return

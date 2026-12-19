@@ -30,19 +30,9 @@ interface MessageTarget {
     fun latestPosition(page: AccessibilityNodeInfo): Boolean?
 }
 
-sealed interface MessageMode {
-    class Fixed(
-        val text: String
-    ) : MessageMode
-
-    class Generated(val includeHistory: Boolean) : MessageMode
-}
-
 class MessageRequest(
     val taskId: String,
-    val mode: MessageMode,
-    val resumeOnly: Boolean = false,
-    val readOnlyRecovery: Boolean = false
+    val includeHistory: Boolean
 )
 
 enum class MessageOutcome {
@@ -53,7 +43,7 @@ enum class MessageOutcome {
     RETRYABLE,
     CANCELLED,
     SEND_UNKNOWN,
-    IN_PROGRESS,
+    HISTORICAL_SEND_UNKNOWN,
     IDENTITY_UNAVAILABLE
 }
 
@@ -186,12 +176,15 @@ internal class MessageTransactionImpl(
         page: AccessibilityNodeInfo
     ): MessageObservation {
         val native = MessageParser.parse(page)
-        if (!MessageParser.needsOcr(native))
+        val candidates = MessageParser.ocrCandidates(native)
+        if (candidates.isEmpty())
             return native
-        val windowBounds = activeBounds(page)
         fun complete(image: Bitmap?, source: Rect) =
-            MessageParser.complete(native, image, source, ocr)
-        if (windowBounds == null) return complete(null, Rect())
+            MessageParser.complete(native, candidates, image, source, ocr)
+        val window = page.window ?: return complete(null, Rect())
+        val windowBounds = try { Rect().also { window.getBoundsInScreen(it) } }
+        finally { window.recycle() }
+        if (windowBounds.isEmpty) return complete(null, windowBounds)
         val windowId = page.windowId
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds)
         return captureNative(service, windowId, windowBounds,
@@ -209,31 +202,20 @@ internal class MessageTransactionImpl(
     }
 
 
-    /** The admitted, stored message context no longer needs a live page for generation.
-     * The business selects the conversation and editor before input and send. */
-    internal fun generationRequest(
-        taskId: String,
-        messages: List<AiMessage>,
-        replyTargetIndices: Set<Int>
-    ): AiRequest = AiRequest(
-        UUID.randomUUID().toString(), taskId, messages, replyTargetIndices
-    )
-
     private fun frame(
         taskId: String,
-        freshIntake: Boolean = false,
-        replyRequested: Boolean = false
+        freshIntake: Boolean
     ): Frame? {
         val observed = awaitNode { page ->
             if (target.latestPosition(page) != true) null
-            else observeMessages(page).takeIf { it.chatCandidate }
+            else observeMessages(page).takeIf { it.listBounds != null }
         }
         val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
         val currentRange = if (freshIntake) currentReplyRange(raw) else null
         val evidence = data.reconcileLatest(scope, raw,
             replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
-            replyRequested = replyRequested,
-            replyTaskId = taskId.takeIf { replyRequested })
+            replyRequested = true,
+            replyTaskId = taskId)
         if (evidence == null) {
             RuntimeLog.fault("消息", "采集未完成", "FRAME_ALIGNMENT_REJECTED", service)
             releaseRoot()
@@ -247,42 +229,34 @@ internal class MessageTransactionImpl(
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
             return MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
         }
-        var claim: String? = null
         var taskId = request.taskId
-        var dispatched = false
+        var pendingSend = false
         var confirmedCount = 0
         var result: MessageResult
 
-        fun failKnown(
-            reason: String,
-            outcome: MessageOutcome = MessageOutcome.RETRYABLE
-        ): MessageResult {
-            val owner = claim
-            if (owner != null && !dispatched) {
-                data.failBeforeDispatch(scope, taskId, owner)
-                claim = null
+        fun recordNotSent(index: Int, action: String) {
+            pendingSend = false
+            try {
+                data.recordNotSent(scope, taskId, index, action)
+            } catch (e: Exception) {
+                RuntimeLog.fault("数据", "未发送事实保存", "STORAGE_UNCONFIRMED", service)
             }
-            return MessageResult(outcome, reason, confirmedCount)
         }
+        fun unknownResult() = MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_UNCONFIRMED", confirmedCount)
         try {
             result = run execution@{
                 var existing = data.task(scope, taskId)
-                if (request.readOnlyRecovery) {
-                    if (existing?.state != TaskState.SEND_UNKNOWN) {
-                        RuntimeLog.normal("消息", "任务状态", "NO_UNKNOWN_RESERVATION")
-                        return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_RESERVATION")
-                    }
-                    return@execution recover(taskId)
-                }
                 if (existing?.state == TaskState.INTERCEPTED) {
                     RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
                 }
-                if (existing?.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
+                if (existing?.state == TaskState.SEND_UNKNOWN) return@execution MessageResult(MessageOutcome.HISTORICAL_SEND_UNKNOWN, "HISTORICAL_SEND_UNKNOWN").also {
+                    RuntimeLog.normal("消息", "任务状态", it.reason)
+                }
                 var continuedTaskId: String? = null
                 if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
                     val terminal = checkNotNull(existing)
-                    if (request.mode is MessageMode.Generated && data.hasPendingReply(scope, taskId)) {
+                    if (data.hasPendingReply(scope, taskId)) {
                         continuedTaskId = taskId
                         taskId = UUID.randomUUID().toString()
                         existing = null
@@ -293,26 +267,15 @@ internal class MessageTransactionImpl(
                         else MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", terminal.segments.size)
                     }
                 }
-                if (request.resumeOnly && existing == null && continuedTaskId == null &&
-                    (request.mode !is MessageMode.Generated || !data.hasPendingReply(scope, taskId))) {
-                    RuntimeLog.normal("消息", "任务恢复", "RECOVERY_REQUIRES_ORIGINAL_TASK")
-                    return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
-                }
-                if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED)) {
-                    RuntimeLog.normal("消息", "任务状态", "EXISTING_TASK_NOT_REPLAYED")
-                    return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
-                }
-                val generated = (request.mode as? MessageMode.Generated)
-                    ?.takeUnless { existing?.state == TaskState.FAILED }
-                val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
-                val initial = if (existing?.state == TaskState.FAILED) null else
-                    frame(taskId, freshIntake = freshIntake, replyRequested = generated != null)
+                val freshIntake = existing == null && continuedTaskId == null
+                val initial = if (existing?.segments?.isNotEmpty() == true) null else
+                    frame(taskId, freshIntake = freshIntake)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
                 if (initial != null)
                     RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
-                if (initial != null && generated != null && existing == null &&
+                if (initial != null && existing == null &&
                     (initial.replySettled && initial.replyTargets.isEmpty() ||
                         freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
                         initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
@@ -325,134 +288,102 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "无需回复", reason)
                     return@execution MessageResult(MessageOutcome.NO_REPLY, reason)
                 }
-                val mode = request.mode
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
                 if (initial != null) {
-                    val targets = when (mode) {
-                        is MessageMode.Fixed -> emptyList()
-                        is MessageMode.Generated -> {
-                            val selectedTargets = initial.replyTargets
-                            if (selectedTargets.isEmpty()) {
-                                val reason = when {
-                                    freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
-                                    initial.currentRange?.any { it.qualifiedText() != null } == true -> "CONTEXT_NOT_CURRENT"
-                                    else -> "CURRENT_TEXT_NOT_PROVEN"
-                                }
-                                RuntimeLog.normal("消息", "回复目标", reason)
-                                return@execution MessageResult(MessageOutcome.RETRYABLE, reason)
-                            }
-                            val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
-                            val stored = initial.context
-                            context = if (mode.includeHistory && initial.existingContact) stored
-                            else stored.filter { it.stableMessageId in ids }
-                            replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
-                                val message = context[index]
-                                message.stableMessageId in ids
-                            }
-                            selectedTargets
+                    val selectedTargets = initial.replyTargets
+                    if (selectedTargets.isEmpty()) {
+                        val reason = when {
+                            freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
+                            else -> "NO_REPLY_TARGETS"
                         }
+                        RuntimeLog.normal("消息", "回复目标", reason)
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, reason)
                     }
-                    existing = data.enqueue(ReplyRequest(scope, taskId, targets), continuedTaskId)
-                    taskId = checkNotNull(existing).request.taskId
+                    val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
+                    val stored = initial.context
+                    context = if (request.includeHistory && initial.existingContact) stored
+                    else stored.filter { it.stableMessageId in ids }
+                    replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
+                        val message = context[index]
+                        message.stableMessageId in ids
+                    }
+                    val enqueued = data.enqueue(ReplyRequest(scope, taskId, selectedTargets), continuedTaskId)
+                    existing = enqueued
+                    taskId = enqueued.request.taskId
+                    if (enqueued.state == TaskState.SEND_UNKNOWN) return@execution MessageResult(MessageOutcome.HISTORICAL_SEND_UNKNOWN, "HISTORICAL_SEND_UNKNOWN").also {
+                    RuntimeLog.normal("消息", "任务状态", it.reason)
                 }
-                // enqueue may bind this visit to an earlier canonical FAILED task.
-                // Both direct historical entry and that alias use the SAME saved
-                // checkpoint and resume path, never a second model request.
+                    if (enqueued.state == TaskState.INTERCEPTED) {
+                        RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
+                        return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
+                    }
+                    if (enqueued.safetyTerminal) {
+                        RuntimeLog.normal("消息", "任务状态", "DURABLE_SAFETY_REJECTION")
+                        return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
+                    }
+                    if (enqueued.state == TaskState.COMPLETED) {
+                        RuntimeLog.normal("消息", "任务状态", "DURABLE_COMPLETION")
+                        return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", enqueued.segments.size)
+                    }
+                }
                 val task = checkNotNull(existing)
-                if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
-                if (task.state == TaskState.INTERCEPTED) {
-                    RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
-                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
+                confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
+                if (!active()) {
+                    RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
+                    return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
                 }
-                if (task.safetyTerminal) {
-                    RuntimeLog.normal("消息", "任务状态", "DURABLE_SAFETY_REJECTION")
-                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
-                }
-                if (task.state == TaskState.COMPLETED) {
-                    RuntimeLog.normal("消息", "任务状态", "DURABLE_COMPLETION")
-                    return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
-                }
-                val owner: String
                 val segments: List<ReplySegment>
-                if (task.state == TaskState.FAILED) {
-                    confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
-                    if (!active()) {
-                        RuntimeLog.normal("消息", "草稿恢复", "INTERRUPTED; SAVED_DRAFT; CANCELLED")
-                        return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
+                if (task.segments.isNotEmpty()) {
+                    segments = task.segments.filter { it.state == SegmentState.PREPARED }
+                    if (segments.isEmpty() || segments.any { it.originalText == null }) {
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, "NO_RECOVERABLE_DRAFT", confirmedCount)
                     }
-                    val resumed = data.resumeKnownFailure(scope, taskId, task.claimId)
-                    if (!resumed.acquired) {
-                        RuntimeLog.normal("消息", "草稿恢复", "TASK_NOT_CLAIMED; CLAIM_NOT_ACQUIRED; DEFERRED")
-                        return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED", confirmedCount)
-                    }
-                    owner = checkNotNull(resumed.task.claimId)
-                    claim = owner
-                    segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
-                    RuntimeLog.normal("消息", "草稿恢复", "REMAINDER_CLAIM_ACQUIRED; CLAIM_ACQUIRED; READY_FOR_INPUT")
+                    RuntimeLog.normal("消息", "草稿恢复", "SAVED_DRAFT; READY_FOR_INPUT")
                 } else {
-                    if (!active()) {
-                        RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
-                        return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
-                    }
-                    val acquired = data.claim(scope, taskId)
-                    if (!acquired.acquired) {
-                        RuntimeLog.normal("消息", "任务状态", "TASK_NOT_CLAIMED")
-                        return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
-                    }
-                    owner = checkNotNull(acquired.task.claimId)
-                    claim = owner
                     // Generation consumes only detached conversation context.
                     releaseRoot()
-                    var generation: ReplyTask.Generation? = null
-                    val draft = when (mode) {
-                        is MessageMode.Fixed -> listOf(mode.text)
-                        is MessageMode.Generated -> {
-                            val aiRequest = generationRequest(
-                                taskId, context.map {
-                                    AiMessage(
-                                        if (it.direction ==
-                                            Direction.INCOMING
-                                        ) AiRole.USER else AiRole.ASSISTANT,
-                                        it.text, it.precedingText
-                                    )
-                                }, replyTargetIndices
+                    val aiRequest = AiRequest(
+                        context.map {
+                            AiMessage(
+                                if (it.direction ==
+                                    Direction.INCOMING
+                                ) AiRole.USER else AiRole.ASSISTANT,
+                                it.text, it.precedingText
                             )
-                            val decision = ai.generate(aiRequest)
-                            if (decision is AiResult.Failure) {
-                                if (decision.code == AiError.SAFETY_BLOCKED &&
-                                    (decision.blockedTargetIndices.isNotEmpty() || decision.attempts > 0)) {
-                                    val inputRejected = decision.blockedTargetIndices.isNotEmpty()
-                                    val rejected = if (inputRejected) context.indices
-                                        .filter { it in decision.blockedTargetIndices }
-                                        .map { checkNotNull(context[it].stableMessageId) }
-                                    else task.request.replyTargets.map { it.messageId }
-                                    data.rejectGeneration(scope, taskId, owner,
-                                        if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
-                                        else ReplyTask.Generation.SAFETY_REJECTED, rejected)
-                                    claim = null
-                                    RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
-                                    return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
-                                }
-                                if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
-                                else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
-                                return@execution failKnown("AI_" + decision.code.name,
-                                    if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
-                            }
-                            decision as AiResult.Decision
-                            if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
-                            else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
-                            generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
-                                else ReplyTask.Generation.REMOTE
-                            decision.draft
-                                .lines()
-                                .filter { it.isNotBlank() }
-                                .map { it.trim() }
+                        }, replyTargetIndices
+                    )
+                    val decision = ai.generate(aiRequest)
+                    if (decision is AiResult.Failure) {
+                        if (decision.code == AiError.SAFETY_BLOCKED) {
+                            val inputRejected = decision.blockedTargetIndices.isNotEmpty()
+                            val rejected = if (inputRejected) context.indices
+                                .filter { it in decision.blockedTargetIndices }
+                                .map { checkNotNull(context[it].stableMessageId) }
+                            else task.request.replyTargets.map { it.messageId }
+                            data.rejectGeneration(scope, taskId,
+                                if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
+                                else ReplyTask.Generation.SAFETY_REJECTED, rejected)
+                            RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
+                            return@execution MessageResult(MessageOutcome.NO_REPLY, "AI_SAFETY_REJECTED")
                         }
+                        if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
+                        else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
+                        return@execution MessageResult(if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
+                            "AI_" + decision.code.name, confirmedCount)
                     }
+                    decision as AiResult.Decision
+                    if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
+                    else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
+                    val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
+                        else ReplyTask.Generation.REMOTE
+                    val draft = decision.draft
+                        .lines()
+                        .filter { it.isNotBlank() }
+                        .map { it.trim() }
                     segments = data
                         .prepare(
-                            scope, taskId, owner, draft, generation = generation
+                            scope, taskId, draft, generation = generation
                         ).segments
                 }
                 for (segment in segments) {
@@ -460,88 +391,89 @@ internal class MessageTransactionImpl(
                     val text = checkNotNull(segment.originalText)
                     val entered = awaitNode { page ->
                         if (!target.matches(page)) null
-                        else MomoComposer.resolve(page)?.use { controls ->
-                            val prefix = text.take(segment.verifiedInputPrefix)
-                            RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                            input.enter(controls.editor, text, expectedPrefix = prefix,
-                                seed = segment.inputSeed)
+                        else MomoComposer.resolveEditor(page)?.let { editor ->
+                            try {
+                                RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
+                                input.enter(editor, text)
+                            } finally { editor.recycle() }
                         }
                     }
                     val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"
                     if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
                     else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
-                    if (entered.confirmedUtf16Length > 0)
-                        data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
-                        return@execution failKnown("INPUT_" + entered.status.name,
-                            if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
+                        return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
+                            "INPUT_" + entered.status.name, confirmedCount)
                     val button = awaitNode { page ->
                         if (!target.matches(page)) null
-                        else MomoComposer.resolve(page)?.use { controls -> controls.send?.let { Rect(it) } }
+                        else MomoComposer.resolveSend(page)
                     }
                     val ready = checkNotNull(currentRoot)
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: run {
                         RuntimeLog.fault("消息", "执行目标", "OUTGOING_NODE_ID_UNAVAILABLE", service)
-                        return@execution failKnown("OUTGOING_NODE_ID_UNAVAILABLE", MessageOutcome.FAILED)
+                        return@execution MessageResult(MessageOutcome.FAILED, "OUTGOING_NODE_ID_UNAVAILABLE", confirmedCount)
                     }
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
-                    dispatched = true
-                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, null)
-                    val boundary = currentChange()
-                    val gesture = gestureTool.tap(service, ready, button, requestId = action,
-                        durationMs = Random.nextLong(80, 121), description = "message-send") { fresh ->
-                        if (!target.matches(fresh)) null
-                        else MomoComposer.resolve(fresh)?.use { it.send }
+                    // Persist uncertainty before the irreversible physical action.
+                    try {
+                        data.recordSendUnknown(scope, taskId, index, action)
+                    } catch (e: Exception) {
+                        RuntimeLog.fault("数据", "发送前事实保存", "STORAGE_UNCONFIRMED", service)
+                        return@execution MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED", confirmedCount)
                     }
+                    val boundary = currentChange()
+                    pendingSend = true
+                    val gesture = gestureTool.tap(service, ready, button, requestId = action,
+                        durationMs = Random.nextLong(80, 121), description = "message-send")
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
-                        data.confirmNotDispatched(ticket)
-                        dispatched = false
-                        claim = null
+                        recordNotSent(index, action)
                         return@execution MessageResult(MessageOutcome.FAILED, "NOT_DISPATCHED", confirmedCount)
                     }
-                    verifyActualSend(previous, boundary, confirmedCount)?.let { return@execution it }
-                    RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
-                    data.confirm(ticket, SendReceipt(ticket.dispatchId, null, null), null, null)
+                    verifyActualSend(previous, boundary, confirmedCount)?.let {
+                        recordNotSent(index, action)
+                        return@execution it
+                    }
+                    pendingSend = false
                     confirmedCount++
-                    dispatched = false
-                    RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
+                    RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
+                    val saved = try {
+                        data.recordSent(scope, taskId, index, action)
+                        true
+                    } catch (e: Exception) {
+                        RuntimeLog.fault("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
+                        false
+                    }
+                    if (saved)
+                        RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     // History intake cannot adjudicate an already recorded receipt.
                     try {
-                        if (data.reconcileLatest(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
-                                UUID.randomUUID().toString(), System.currentTimeMillis())) == null)
+                        if (!data.reconcileHistory(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
+                                UUID.randomUUID().toString(), System.currentTimeMillis())))
                             RuntimeLog.fault("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED", service)
                     } catch (e: Exception) {
                         RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
                     }
                 }
-                claim = null
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
-            result = try {
-                if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "INTERRUPTED_AFTER_RESERVATION", confirmedCount)
-                else failKnown("INTERRUPTED", MessageOutcome.CANCELLED)
-            } catch (failure: Exception) {
-                RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
-                MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED")
-            }
+            result = if (pendingSend) unknownResult()
+            else MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
+        } catch (_: java.util.concurrent.CancellationException) {
+            RuntimeLog.normal("消息", "事务中断", "CANCELLED")
+            result = if (pendingSend) unknownResult()
+            else MessageResult(MessageOutcome.CANCELLED, "CANCELLED", confirmedCount)
         } catch (e: Exception) {
-            runCatching {
-                if (e is ConversationDataException)
-                    RuntimeLog.fault("数据", "消息事务", e.code.name, service)
-                else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
-            }
-            result = if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "RESERVATION_OR_SEND_UNCERTAIN", confirmedCount)
-            else try {
-                failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
-            } catch (failure: Exception) {
-                RuntimeLog.fault("数据", "消息任务保存", "STORAGE_UNCONFIRMED; ${failure.javaClass.simpleName}", service)
-                MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED")
-            }
+            if (e is ConversationDataException)
+                RuntimeLog.fault("数据", "消息事务", e.code.name, service)
+            else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
+            result = if (pendingSend) unknownResult()
+            else MessageResult(MessageOutcome.FAILED,
+                if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", confirmedCount)
         }
         try {
             return result
@@ -578,13 +510,4 @@ internal class MessageTransactionImpl(
         throw InterruptedException()
     }
 
-    private fun recover(
-        taskId: String
-    ): MessageResult {
-        val result = if (data.unresolvedDispatch(scope, taskId) == null)
-            MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION")
-        else MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
-        RuntimeLog.normal("消息", "恢复结果", "${result.outcome}: ${result.reason}")
-        return result
-    }
 }

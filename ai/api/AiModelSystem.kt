@@ -55,7 +55,7 @@ class AiModelSystem internal constructor(
                                 }.trim()
                     }
                     StoredSettings(
-                        next, key, previous.personalization, previous.revision + 1
+                        next, key, previous.personalization
                     )
                 }.publicSettings()
         }
@@ -65,7 +65,7 @@ class AiModelSystem internal constructor(
             repository
                 .update { previous ->
                     StoredSettings(
-                        previous.model, previous.key, value, previous.revision + 1
+                        previous.model, previous.key, value
                     )
                 }.publicSettings()
         }
@@ -80,14 +80,9 @@ class AiModelSystem internal constructor(
 
         fun active() = !Thread.currentThread().isInterrupted
         if (!active()) return AiResult.Failure(AiError.CANCELLED)
-        if (request.requestId.isBlank() ||
-            request.requestId.length > 256 ||
-            request.taskId.isBlank() ||
-            request.taskId.length > 256 ||
-            messages.isEmpty() ||
-            messages.size > 30 ||
+        if (messages.isEmpty() ||
             request.replyTargetIndices.isEmpty() ||
-            request.replyTargetIndices.any { messages.getOrNull(it)?.role != AiRole.USER }
+            request.replyTargetIndices.any { it !in messages.indices }
         )
             return AiResult.Failure(AiError.INVALID_CONTEXT)
         val validated = messages.map { message ->
@@ -122,43 +117,22 @@ class AiModelSystem internal constructor(
         }
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
 
-        fun validity(): AiError? {
-            if (!active()) return AiError.CANCELLED
-            val live = try {
-                synchronized(lock) { repository.load() }
-            } catch (_: Exception) {
-                return AiError.CONFIG_STORAGE_FAILED
-            }
-            if (!ready(live)) return AiError.NOT_CONFIGURED
-            if (!live.model.same(snapshot.model) || live.key != snapshot.key || live.revision != snapshot.revision)
-                return AiError.CANCELLED
-            return null
-        }
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext, safeTargets)
         for (attempt in 1..3) {
-            validity()?.let {
-                return AiResult.Failure(it, attempt - 1)
-            }
+            if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt - 1)
             // Retain the proven strict-to-simple protocol; the third submission uses
             // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
             val payload = payloadFor(mode)
             val response = try {
-                transport.call(snapshot, payload) { validity() == null }
+                transport.call(snapshot, payload)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             } catch (_: Exception) {
-                WireResult.Error(AiError.TRANSPORT, true)
+                WireResult.Error(AiError.TRANSPORT)
             }
-            val invalidAfterTransport = validity()
-            val metadata = when (response) {
-                is WireResult.Body -> response.metadata
-                is WireResult.Error -> response.metadata
-            }
-            if (invalidAfterTransport != null) {
-                return AiResult.Failure(invalidAfterTransport, attempt)
-            }
+            if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
             when (response) {
                 is WireResult.Error -> {
                     if (response.code in setOf(
@@ -166,31 +140,24 @@ class AiModelSystem internal constructor(
                             AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED
                         )
                     )
-                        return AiResult.Failure(response.code, attempt, response.transient, metadata)
+                        return AiResult.Failure(response.code, attempt)
                 }
                 is WireResult.Body -> {
-                    val parsed = AiProtocol.parseDetailed(response.text, mode)
-                    val decision = parsed.decision
-                    if (decision != null) {
-                        if (decision.draft != null && AiProtocol.blockedDraft(decision.draft)) {
-                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt, metadata = response.metadata)
+                    val draft = AiProtocol.parseReply(response.text, mode)
+                    if (draft != null) {
+                        if (AiProtocol.blockedDraft(draft)) {
+                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
                         }
-                        if (decision.action == AiAction.REPLY && !decision.draft.isNullOrBlank())
-                            return AiResult.Decision(
-                                decision.reason, decision.detail,
-                                decision.draft, response.metadata, attempt
-                            )
+                        return AiResult.Decision(draft, attempt)
                     }
                 }
             }
             if (attempt == 3) {
-                validity()?.let {
-                    return AiResult.Failure(it, attempt)
-                }
+                if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
                 // Local text policy, not another provider or a successful remote response.
                 return AiResult.Decision(
-                    "LOCAL_FALLBACK", null, "？？？",
-                    AiMetadata(snapshot.model.provider, snapshot.model.model), attempt, localFallback = true
+                    "？？？",
+                    attempt, localFallback = true
                 )
             }
             // Reuse the existing retry interval for both retry opportunities.

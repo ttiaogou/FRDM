@@ -83,8 +83,6 @@ class MessageOcrEvidence(
     val visualRegions: List<Rect>,
     val failure: OcrFailure?
 ) {
-    val includedLineIndices: List<Int> get() = lines.filter { it.projectedText != null }.map { it.index }
-    val excludedLineIndices: List<Int> get() = lines.filter { it.projectedText == null }.map { it.index }
     val projectionConfidence: Float? get() = lines.mapNotNull { it.projectionConfidence }.minOrNull()
 
     /** Empty, ambiguous and low-confidence content are not OCR execution failures. */
@@ -111,7 +109,6 @@ class MessageRow internal constructor(
     val tokens: List<MessageToken>,
     /** Ordinary text and text-bearing labels; other content remains in ordered tokens. */
     val textProjection: String?,
-    val timeLabel: String?,
     /** Provisional visual identity; must not be used as a cross-viewport message ID. */
     val visualIdentity: String,
     val contentRevision: String,
@@ -128,31 +125,15 @@ class MessageRow internal constructor(
 
 class MessageObservation internal constructor(
     val id: MessageObservationId,
-    val chatCandidate: Boolean,
     val status: ObservationStatus,
     val listBounds: Rect?,
     val rows: List<MessageRow>,
     val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED
-) {
-    /** Content uncertainty alone does not invalidate the structural observation.
-     * Truncated, stale, foreign or ambiguous rows cannot enter the transaction. */
-    val structureComplete: Boolean get() = chatCandidate &&
-        listBounds != null &&
-        status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) &&
-        ocrStatus != OcrBatchStatus.STALE &&
-        rows.all { it.structureConfirmed }
-
-}
-
-/** Read-only chat structure; no live node is retained. */
-class ChatPageStructure internal constructor(
-    val title: String?, val atLatest: Boolean
 )
 
 /** The task supplies the actual native root or authorized image.
  * Caller owns the root and bitmap; this tool only interprets message evidence. */
 object MessageParser {
-    fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? = MomoMessages.chatPageStructure(root)
     fun nativeSendFailed(icon: AccessibilityNodeInfo, hasStatusAnimation: Boolean): Boolean =
         hasStatusAnimation && icon.isClickable && icon.isFocusable &&
             icon.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
@@ -166,17 +147,16 @@ object MessageParser {
 
     fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 
-    fun needsOcr(native: MessageObservation): Boolean =
-        MessageVisualOcr.recognitionCandidates(native).isNotEmpty()
+    fun ocrCandidates(native: MessageObservation): List<MessageRow> =
+        MessageVisualOcr.recognitionCandidates(native)
 
     /** Source bounds describe the supplied bitmap in screen coordinates. */
     fun complete(
-        native: MessageObservation, image: Bitmap?, sourceBounds: Rect,
+        native: MessageObservation, candidates: List<MessageRow>, image: Bitmap?, sourceBounds: Rect,
         ocr: OcrRecognition
-    ): MessageObservation = MessageVisualOcr.complete(native, image, sourceBounds, ocr)
+    ): MessageObservation = MessageVisualOcr.complete(native, candidates, image, sourceBounds, ocr)
 
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
-    fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean,
-                    callerCurrent: () -> Boolean): ImageStatus =
-        MessageVisualOcr.imageStatus(image, sourceBounds, region, clickable, callerCurrent)
+    fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean): ImageStatus =
+        MessageVisualOcr.imageStatus(image, sourceBounds, region, clickable)
 }

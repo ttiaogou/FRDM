@@ -13,7 +13,6 @@ import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
-import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
@@ -169,7 +168,19 @@ class PrivateMessagesBusiness(
         return if (Inbox.matches(page) { reason = it }) null else reason
     }
 
-    private fun executeFollowUps(target: MessageTarget, settings: PrivateReplyConfiguration.Settings?): Pair<PrivateFollowUpResult, Boolean>? {
+    private fun executeFollowUps(
+        target: MessageTarget, settings: PrivateReplyConfiguration.Settings?,
+        returnToList: (MessageOutcome) -> Pair<MessageOutcome, Boolean>
+    ): Pair<MessageOutcome, Boolean>? {
+        fun failure(result: PrivateFollowUpResult, image: Boolean): Pair<MessageOutcome, Boolean> {
+            val outcome = when (result.status) {
+                PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
+                PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
+                else -> MessageOutcome.FAILED
+            }
+            if (image || !result.returnedToParent) return outcome to false
+            return returnToList(outcome)
+        }
         val scope = target.scope
         val store = followUps
         repeat(2) {
@@ -179,17 +190,12 @@ class PrivateMessagesBusiness(
                 val image = progress.image == PrivateReplyFollowUps.Status.PENDING
                 if (image) {
                     if (settings.image == 0 && progress.imageAttempt == null) return null
-                    if (progress.imageAttempt == null && settings.resources.size != 1)
-                        return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "IMAGE_RESOURCE_COUNT_UNAVAILABLE") to true
+                    if (progress.imageAttempt == null && settings.resources.size != 1) {
+                        report("IMAGE_RESOURCE_COUNT_UNAVAILABLE", FactNature.FAULT)
+                        return MessageOutcome.FAILED to false
+                    }
                 } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
                     settings.interception == 0) return null
-                val page = service.rootInActiveWindow
-                val confirmed = try {
-                    page != null && nativeActive(page) && target.matches(page)
-                } finally { page?.recycle() }
-                if (!confirmed)
-                    return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED") to image
-
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
                     target::matches, currentChange, awaitChange)
@@ -199,10 +205,11 @@ class PrivateMessagesBusiness(
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
                 val status = if ((child as? ImageSendTransaction)?.checkpoint != null)
                     PrivateFollowUpResult.Status.UNKNOWN else PrivateFollowUpResult.Status.FAILED
-                return PrivateFollowUpResult(status, false, "FOLLOW_UP_DATA_${failure.code}") to (child is ImageSendTransaction)
+                report("FOLLOW_UP_DATA_${failure.code}", FactNature.FAULT)
+                return (if (status == PrivateFollowUpResult.Status.UNKNOWN) MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
             }
             val image = child is ImageSendTransaction
-            if (!receipt.finished) return receipt to image
+            if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt, image)
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
                 if (image && (settings == null || settings.interception > 0) &&
@@ -210,16 +217,20 @@ class PrivateMessagesBusiness(
                     try {
                         store.withdrawPrivateFollowUps(scope, image = false, interception = true)
                     } catch (_: ConversationDataException) {
-                        return receipt.copy(reason = "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED") to image
+                        report("IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED", FactNature.FAULT)
                     }
                 }
-                return receipt to image
+                return failure(receipt, image)
             }
             val recorded = try {
                 store.completePrivateFollowUp(scope, image, checkpoint)
             } catch (_: ConversationDataException) { false }
-            if (!recorded)
-                return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "FOLLOW_UP_RECORD_UNCONFIRMED") to image
+            if (!recorded) {
+                report("FOLLOW_UP_RECORD_UNCONFIRMED", FactNature.FAULT)
+                // The child completed; only the durable visit cannot advance.
+                return if (image) MessageOutcome.FAILED to false
+                else returnToList(MessageOutcome.FAILED)
+            }
         }
         return null
     }
@@ -231,30 +242,16 @@ class PrivateMessagesBusiness(
         }
         target ?: return MessageOutcome.FAILED to false
         fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
-            val returned = child.returnToList() == true
-            if (!returned) report("CONVERSATION_RETURN_UNCONFIRMED", FactNature.FAULT)
-            return outcome to returned
-        }
-        fun followUpFailure(failure: Pair<PrivateFollowUpResult, Boolean>): Pair<MessageOutcome, Boolean> {
-            val (result, image) = failure
-            report(result.reason, FactNature.FAULT)
-            val outcome = when (result.status) {
-                PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
-                PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
-                else -> MessageOutcome.FAILED
-            }
-            if (image || !result.returnedToParent) return outcome to false
-            return returnToList(outcome)
+            return outcome to (child.returnToList() == true)
         }
         val settings = configuration.read()
-        executeFollowUps(target, settings)?.let { return followUpFailure(it) }
+        executeFollowUps(target, settings, ::returnToList)?.let { return it }
         val progress = followUps.privateReplyProgress(target.scope)
-        var request = initialRequest
+        val request = initialRequest
         when (progress.interception) {
             PrivateReplyFollowUps.Status.COMPLETED -> {
-                if (request.taskId in progress.unresolvedTextTaskIds)
-                    request = MessageRequest(request.taskId, request.mode, resumeOnly = true, readOnlyRecovery = true)
-                else return returnToList(MessageOutcome.NO_REPLY)
+                return returnToList(if (request.taskId in progress.unresolvedTextTaskIds)
+                    MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
             }
             PrivateReplyFollowUps.Status.PENDING ->
                 if (settings != null && settings.interception > 0) return returnToList(MessageOutcome.RETRYABLE)
@@ -262,12 +259,12 @@ class PrivateMessagesBusiness(
         }
         val result = createMessage(target).execute(request)
         if (Thread.currentThread().isInterrupted || result.outcome in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
-            result.outcome == MessageOutcome.SEND_UNKNOWN && result.reason != "READ_ONLY_RECOVERY_UNCONFIRMED")
+            result.outcome == MessageOutcome.SEND_UNKNOWN)
             return result.outcome to false
         if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
             val latest = configuration.read()
             if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
-            executeFollowUps(target, latest)?.let { return followUpFailure(it) }
+            executeFollowUps(target, latest, ::returnToList)?.let { return it }
             if (latest != null && latest.interception > 0 &&
                 followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
                 return returnToList(MessageOutcome.RETRYABLE)
@@ -286,9 +283,7 @@ class PrivateMessagesBusiness(
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
-        val status = gesture.submitDirect(service, inbox.page, request) { fresh ->
-            list(fresh)?.scrollRegion
-        }
+        val status = gesture.submitDirect(service, inbox.page, request)
         if (status != GestureStatus.COMPLETED) {
             report("SCROLL_ACTION_${status.name}", FactNature.FAULT)
             return false
@@ -319,16 +314,15 @@ class PrivateMessagesBusiness(
                 RuntimeLog.fault("私聊", "访问记录", failure.javaClass.simpleName, service)
                 return false
             }
-            val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
+            val changedHistoricalRow = selected.historical && visit.rowKey != selected.hint.rowKey
             val request = MessageRequest(
                 visit.replyTaskId ?: visit.taskId,
-                MessageMode.Generated(includeHistory = true),
-                resumeOnly
+                true
             )
             val child = try {
                 // A changed historical row must recapture the expected ID; a local name hit
                 // must not replace an already bound visit or choose between visible same-name rows.
-                val matched = if (resumeOnly || !inbox.uniqueNickname(selected.hint.name)) null
+                val matched = if (changedHistoricalRow || !inbox.uniqueNickname(selected.hint.name)) null
                 else data.lookupContactId(visit.platform, selected.hint.name)
                     ?.takeIf { visit.contactId == null || visit.contactId == it }
                 if (matched != null) data.bindVisit(visit, matched)

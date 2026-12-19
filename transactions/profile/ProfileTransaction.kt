@@ -273,9 +273,7 @@ internal class ProfileTransaction(
                 return@withRoots false
             }
             RuntimeLog.normal("资料", "入口目标", "头像入口已识别")
-            if (gestureTool.tap(service, source, entryTarget) { fresh ->
-                    avatar(fresh)
-                } != GestureStatus.COMPLETED) {
+            if (gestureTool.tap(service, source, entryTarget) != GestureStatus.COMPLETED) {
                 report("PROFILE_ENTRY_ACTION_UNCONFIRMED", "FAULT")
                 return@withRoots false
             }
@@ -299,9 +297,7 @@ internal class ProfileTransaction(
                         (coordinates.widthPixels * .95f).toInt(),
                         (coordinates.heightPixels * .85f).toInt()
                     )
-                    if (gestureTool.swipeUp(service, checkNotNull(current), viewport) { fresh ->
-                        viewport.takeIf { profilePagePresent(fresh) }
-                    } != GestureStatus.COMPLETED) {
+                    if (gestureTool.swipeUp(service, checkNotNull(current), viewport) != GestureStatus.COMPLETED) {
                         report("PROFILE_ID_SCROLL_FAILED", "FAULT")
                         return@withRoots ProfileResult(ProfileOutcome.MISSING)
                     }
@@ -358,9 +354,7 @@ internal class ProfileTransaction(
     override fun returnFromProfile(): Boolean = withRoots {
         val (page, backTarget) = awaitControl { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
-        if (gestureTool.tap(service, page, backTarget) { fresh ->
-                profileShell(fresh)?.use { profileBackControl(it.tree) }
-            } != GestureStatus.COMPLETED) {
+        if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
             report("PROFILE_RETURN_ACTION_UNCONFIRMED", "FAULT")
             return@withRoots false
         }

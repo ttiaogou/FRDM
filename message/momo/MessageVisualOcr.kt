@@ -1,7 +1,6 @@
 package com.freedom.message.momo
 
 import android.graphics.Bitmap
-import android.os.SystemClock
 import android.graphics.Rect
 import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
@@ -11,13 +10,12 @@ import com.freedom.message.momo.MomoMessages.digest
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrLineResult
 import java.util.Collections
+import java.util.concurrent.CancellationException
 import kotlin.math.ceil
 import kotlin.math.floor
 
 /** Current platform crop and recognition adapter; interpretation belongs to ContentSeparation. */
 internal object MessageVisualOcr {
-    private const val MAX_TARGETS = 20
-    private const val BATCH_MS = 60_000L
 
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
@@ -26,28 +24,21 @@ internal object MessageVisualOcr {
 
     fun complete(
         native: MessageObservation,
+        candidates: List<MessageRow>,
         image: Bitmap?,
         sourceBounds: Rect,
         ocr: OcrRecognition
     ): MessageObservation {
-        val candidates = recognitionCandidates(native)
-        if (candidates.isEmpty()) return native
-        val deadline = SystemClock.elapsedRealtime() + BATCH_MS
         if (image == null)
             return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         run {
             val completed = ArrayList<MessageRow>()
-            var attempted = 0
-            // Spend the existing bounded recognition budget on the most recent message rows first.
-            // Keep original ordered slots, including structurally excluded and unattempted rows.
+            // Recognize the most recent message rows first and preserve original row order.
             for (row in native.rows.asReversed()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val area = row.ocrRegion
                 if (row !in candidates || area == null) {
                     completed += row;
-                    continue
-                }
-                if (attempted++ >= MAX_TARGETS || SystemClock.elapsedRealtime() >= deadline) {
-                    completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
                     continue
                 }
                 val box = pixelRegion(sourceBounds, image.width, image.height, area)
@@ -66,11 +57,10 @@ internal object MessageVisualOcr {
                 val projection = try {
                     val full = Rect(0, 0, crop.width, crop.height)
                     fun recognize(rect: Rect): List<OcrLineResult> {
-                        check(SystemClock.elapsedRealtime() < deadline)
                         val image = if (rect == full) crop else
                             Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
-                            return ocr.recognize(image, requestDeadlineElapsedMs = deadline)
+                            return ocr.recognize(image)
                         } finally {
                             if (image !== crop) image.recycle()
                         }
@@ -79,9 +69,11 @@ internal object MessageVisualOcr {
                     crop.getPixels(values, 0, crop.width, 0, 0, crop.width, crop.height)
                     val pixels = ContentSeparation.Pixels(crop.width, crop.height, values)
                     ContentSeparation.project(pixels, recognize(full), ::recognize)
-                } catch (
-                    _: Exception
-                ) {
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (interrupted: InterruptedException) {
+                    throw interrupted
+                } catch (_: Exception) {
                     ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED)
                 } finally {
                     if (crop !== image) crop.recycle()
@@ -93,13 +85,14 @@ internal object MessageVisualOcr {
                 it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION)
             }
             val evidence = completed.mapNotNull { it.ocrEvidence }
+            val failures = evidence.map { it.executionFailure }
             val batch = when {
-                evidence.all { it.executionFailure == null } -> OcrBatchStatus.COMPLETE
-                evidence.any { it.executionFailure == null || it.lines.isNotEmpty() } -> OcrBatchStatus.PARTIAL
+                failures.all { it == null } -> OcrBatchStatus.COMPLETE
+                failures.any { it == null } || evidence.any { it.lines.isNotEmpty() } -> OcrBatchStatus.PARTIAL
                 else -> OcrBatchStatus.FAILED
             }
             return MessageObservation(
-                native.id, native.chatCandidate,
+                native.id,
                 if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
                 native.listBounds, frozen(completed), batch
             )
@@ -112,26 +105,25 @@ internal object MessageVisualOcr {
         reason: OcrFailure,
         batch: OcrBatchStatus
     ) = MessageObservation(
-        native.id, native.chatCandidate,
+        native.id,
         ObservationStatus.PARTIAL,
         native.listBounds,
         frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
         batch
     )
 
-    internal fun update(
+    private fun update(
         row: MessageRow,
         p: Projection
     ): MessageRow {
         // A usable text projection or positively classified nontext content is
         // independent of whether every original graphic contributed to the body.
-        val resolved = row.structureConfirmed &&
-            (p.text != null || p.quality == ContentQuality.NOT_TEXT)
+        val resolved = p.text != null || p.quality == ContentQuality.NOT_TEXT
         return MessageRow(
             row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
             row.directionEvidence, p.kind, if (resolved) RowStatus.CONFIRMED else RowStatus.UNRESOLVED,
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
-            p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.timeLabel, row.visualIdentity,
+            p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.visualIdentity,
             p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
         )
     }
@@ -156,17 +148,16 @@ internal object MessageVisualOcr {
 
     /** Interpret the supplied actual image, without requesting another screenshot. */
     internal fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect,
-                             clickable: Boolean, callerCurrent: () -> Boolean): MessageParser.ImageStatus {
+                             clickable: Boolean): MessageParser.ImageStatus {
         val unknown = MessageParser.ImageStatus.UNKNOWN
-        if (!callerCurrent() || !contains(sourceBounds, region) ||
-            region.width() > 160 || region.height() > 160) return unknown
+        if (region.width() > 160 || region.height() > 160) return unknown
         val box = pixelRegion(sourceBounds, image.width, image.height, region) ?: return unknown
         val width = box.width()
         val height = box.height()
         if (width > 160 || height > 160) return unknown
         val pixels = IntArray(width * height)
         image.getPixels(pixels, 0, width, box.left, box.top, width, height)
-        return if (callerCurrent()) classifyImageStatus(pixels, clickable) else unknown
+        return classifyImageStatus(pixels, clickable)
     }
 
     /** PP-DEV positive color proof; conflicting colors or flags remain unknown. */

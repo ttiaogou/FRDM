@@ -20,7 +20,6 @@ import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
-import com.freedom.transactions.message.MessageMode
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
@@ -230,9 +229,7 @@ class ReceivedGreetingsBusiness(
         val boundary = currentChange()
         val status = try {
             val target = GreetingList.backControl(source) ?: return null
-            gesture.tap(service, source, target) { fresh ->
-                if (GreetingList.matches(fresh)) GreetingList.backControl(fresh) else null
-            }
+            gesture.tap(service, source, target)
         } finally {
             source.recycle()
         }
@@ -292,9 +289,7 @@ class ReceivedGreetingsBusiness(
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        return gesture.submitDirect(service, page, request) { fresh ->
-            GreetingList.read(fresh)?.let(::scrollTarget)
-        } == GestureStatus.COMPLETED
+        return gesture.submitDirect(service, page, request) == GestureStatus.COMPLETED
     }
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
@@ -388,15 +383,14 @@ class ReceivedGreetingsBusiness(
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
             dynamicCountThreshold = if (visit.contactId == null) 10 else null)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
-            MessageMode.Generated(includeHistory = false),
-            resumeOnly = changed)
+            false)
         val child = createConversation(entry)
-        if (!current(page)) {
-            // No child has been invoked; preserve the original never-opened intent rule.
+        val (target, failure) = child.enter()
+        if (failure?.reason == "SOURCE_NOT_CONFIRMED") {
+            // The child did not enter; preserve the never-opened intent rule.
             if (existing == null) runCatching { visits.clearVisit(visit) }
             return false
         }
-        val (target, failure) = child.enter()
         val outcome: MessageOutcome
         val returned: Boolean
         if (failure != null) {
@@ -406,7 +400,7 @@ class ReceivedGreetingsBusiness(
             val result = createMessage(target).execute(request)
             outcome = result.outcome
             returned = result.outcome !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) &&
-                (result.outcome != MessageOutcome.SEND_UNKNOWN || result.reason == "READ_ONLY_RECOVERY_UNCONFIRMED") &&
+                result.outcome != MessageOutcome.SEND_UNKNOWN &&
                 !Thread.currentThread().isInterrupted && child.returnToList() == true
         } else {
             outcome = MessageOutcome.FAILED

@@ -33,8 +33,8 @@ internal class GesturePolicyValidator(
     }
 
     /**
-     * The only production transition that can issue ApprovedGestureCommand. Validation is repeated
-     * by the coordinator immediately before visualization/dispatch to catch stale live context.
+     * The only production transition that can issue ApprovedGestureCommand. Only live coordinate context is checked again
+     * by the coordinator before dispatch.
      */
     fun validateAndApprove(command: GestureCommand): GestureCommandValidationResult {
         val failure = validate(command)
@@ -116,6 +116,10 @@ internal class GesturePolicyValidator(
             com.freedom.core.accessibility.gesture.GestureIntentAxis.FREE_ANGLE -> true
         }
     }
+
+    fun coordinatesCurrent(command: GestureCommand): Boolean =
+        runCatching { displayMetrics().toGestureCoordinateContext() }.getOrNull() ==
+            command.executionContext.coordinateContext
 
     fun validate(command: GestureCommand): String? {
         if (command.id.isBlank()) return "command_id_is_blank"

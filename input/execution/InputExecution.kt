@@ -19,7 +19,7 @@ internal class InputExecution(
     /** Refresh only the selected native editor. Check real identity and active window;
      * no page snapshot, node search, version, retry, or connection state. */
     @Suppress("DEPRECATION")
-    private fun editorStatus(target: AccessibilityNodeInfo): InputStatus? {
+    private fun editorStatus(target: AccessibilityNodeInfo, checkAncestry: Boolean): InputStatus? {
         val pkg = target.packageName?.toString() ?: return InputStatus.TARGET_LOST
         val windowId = target.windowId
         val viewId = target.viewIdResourceName
@@ -32,6 +32,7 @@ internal class InputExecution(
         val window = target.window ?: return InputStatus.READ_UNAVAILABLE
         try {
             if (!window.isActive || window.id != windowId) return InputStatus.TARGET_LOST
+            if (!checkAncestry) return null
             // The existing password/nested-editor boundary is real data safety,
             // not a second conversation selector. Only inspect this editor's ancestors.
             val root = window.root ?: return InputStatus.READ_UNAVAILABLE
@@ -40,11 +41,9 @@ internal class InputExecution(
                     return InputStatus.TARGET_LOST
                 if (target == root) return null
                 var parent = target.parent
-                var depth = 0
                 while (parent != null) {
                     val node = parent
                     try {
-                        if (++depth > 32) return InputStatus.READ_UNAVAILABLE
                         if (node.packageName?.toString() != pkg || node.windowId != windowId ||
                             node.isPassword || node.isEditable
                         ) return InputStatus.TARGET_LOST
@@ -68,21 +67,18 @@ internal class InputExecution(
 
     fun enter(
         target: AccessibilityNodeInfo,
-        expectedPrefix: String,
-        text: String,
-        seed: Long? = null
+        text: String
     ): InputResult {
         var confirmed = 0
-        var attempted = 0
         var unverified = false
-        var expected = expectedPrefix
+        var expected = ""
 
-        fun result(status: InputStatus): InputResult = InputResult(status, confirmed, attempted, unverified)
+        fun result(status: InputStatus): InputResult = InputResult(status, confirmed)
 
-        fun verify(value: String, allowEmpty: Boolean = false): InputResult? {
+        fun verify(value: String, initial: Boolean = false): InputResult? {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val observed = try {
-                editorStatus(target)?.let { status ->
+                editorStatus(target, initial)?.let { status ->
                     return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
                         InputStatus.UNKNOWN else status)
                 }
@@ -92,18 +88,18 @@ internal class InputExecution(
             }
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
-            if (observed != value && !(allowEmpty && observed.isEmpty())) return result(InputStatus.CONTENT_CONFLICT)
+            if (initial) {
+                if (!text.startsWith(observed)) return result(InputStatus.CONTENT_CONFLICT)
+                expected = observed
+            } else if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
             confirmed = observed.length
             unverified = false
             return null
         }
 
-        verify(expected, allowEmpty = true)?.let { return it }
-        if (confirmed == 0) expected = ""
-        val segments = (
-            if (seed == null) InputSegments.remaining(text, expected, chooseChunk)
-            else InputSegments.seededRemaining(text, expected, seed)
-        ) ?: return InputResult(InputStatus.INVALID_REQUEST)
+        verify(expected, initial = true)?.let { return it }
+        val segments = InputSegments.remaining(text, expected, chooseChunk)
+            ?: return InputResult(InputStatus.INVALID_REQUEST)
         for (segment in segments) {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val next = expected + segment
@@ -115,7 +111,6 @@ internal class InputExecution(
             if (delay !in 500L..900L)
                 return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-            attempted++
             // User edits and conversation changes can occur after the last readback.
             // Compare the actual draft immediately before each native write.
             verify(expected)?.let { return it }
@@ -187,19 +182,6 @@ internal object InputSegments {
             index += take
         }
         return segments
-    }
-
-    /** The same saved random seed reconstructs the original plan, not a new suffix plan. */
-    fun seededRemaining(
-        text: String,
-        prefix: String,
-        seed: Long
-    ): List<String>? {
-        if (!text.startsWith(prefix)) return null
-        val random = Random(seed)
-        val plan = remaining(text, "") { choices -> choices[random.nextInt(choices.size)] } ?: return null
-        val boundary = plan.runningFold(0) { length, chunk -> length + chunk.length }.indexOf(prefix.length)
-        return if (boundary < 0) null else plan.drop(boundary)
     }
 
     private fun validUtf16(value: String): Boolean {

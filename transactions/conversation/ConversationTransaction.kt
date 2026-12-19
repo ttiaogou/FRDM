@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationScope
 import com.freedom.gesture.api.*
 import com.freedom.message.api.*
+import com.freedom.message.momo.MomoMessages
 import com.freedom.transactions.message.*
 import com.freedom.transactions.page.*
 import com.freedom.transactions.profile.*
@@ -134,8 +135,62 @@ internal fun chatBackControl(tree: PageTree): Rect? {
     return matches.singleOrNull()?.node?.bounds
 }
 
+internal class ChatPageStructure(val title: String?, val atLatest: Boolean)
+
+@Suppress("DEPRECATION")
+private fun chatWindowBounds(root: AccessibilityNodeInfo): Rect? {
+    val window = root.window ?: return null
+    try {
+        return Rect().also { window.getBoundsInScreen(it) }.takeIf(MomoMessages::good)
+    } finally { window.recycle() }
+}
+
+/** Positive alternatives stop at the first complete route. Unknown anchors are not absence. */
+private fun chatCandidate(read: MomoMessages.ChatRead, bounds: Rect, titles: List<MomoMessages.Entry>, lists: List<MomoMessages.Entry>): Boolean? {
+    var unknown = false
+    fun has(id: String, predicate: (MomoMessages.Entry) -> Boolean = { true }): Boolean {
+        val entries = read.find(id)
+        if (entries == null) {
+            unknown = true
+            return false
+        }
+        return entries.any { MomoMessages.contains(bounds, it.node.bounds) && predicate(it) }
+    }
+    val editor by lazy { has("message_ed_msgeditor") }
+    if (titles.any { MomoMessages.contains(bounds, it.node.bounds) } && editor) return true
+    if (lists.isNotEmpty() && (has("chat_toolbar_avatar") || has("message_editor_gallery"))) return true
+    if (has("paper_single_chat_bottom_container") &&
+        has("message_layout_editor_text") { e -> e.parents.any { MomoMessages.resource(it) == "message_editor_gallery" } } &&
+        (editor || has("message_btn_openemotes"))) return true
+    return if (unknown) null else false
+}
+
+private fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? {
+    val bounds = chatWindowBounds(root) ?: return null
+    return MomoMessages.ChatRead(root).use { read ->
+        val titles = read.find("chat_user_name") ?: return@use null
+        val lists = read.find("message_chat_recycler_view") ?: return@use null
+        if (chatCandidate(read, bounds, titles, lists) != true) return@use null
+        val title = titles.filter { MomoMessages.visible(it) && MomoMessages.contains(bounds, it.node.bounds) }
+            .singleOrNull { MomoMessages.cls(it.node, "TextView") }?.node
+        val list = lists.filter(MomoMessages::visible).singleOrNull()?.node
+        val atLatest = list?.let { !it.canScrollForward && (it.canScrollBackward || !it.isScrollable) } == true
+        val label = title?.let {
+            it.text?.toString()?.trim()?.takeIf { text -> text.isNotBlank() }
+                ?: it.contentDescription?.toString()?.trim().orEmpty()
+        }
+        ChatPageStructure(label, atLatest)
+    }
+}
+
+private val AccessibilityNodeInfo.canScrollForward: Boolean
+    get() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+private val AccessibilityNodeInfo.canScrollBackward: Boolean
+    get() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
+
+
 internal fun chatSurface(page: AccessibilityNodeInfo): ChatSurface? {
-    val structure = MessageParser.chatPageStructure(page) ?: return null
+    val structure = chatPageStructure(page) ?: return null
     val name = structure.title?.let(::normalizedName)?.let {
         if (it.startsWith("与") && it.endsWith("对话")) it.removePrefix("与").removeSuffix("对话").trim() else it
     }?.takeIf { it.isNotBlank() }
@@ -277,7 +332,9 @@ internal class ConversationTransactionImpl(
             if (selected.captureListAvatar) {
                 captureIdentity(selected.sourceMatches, selected::avatarBounds)?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
-                    return null to failure(it.reason, it.outcome)
+                    return null to ConversationResult(it.outcome, it.reason,
+                        returnedToParent = readRoot(selected.sourceMatches) != null,
+                        finished = it.finished, returnReason = it.returnReason)
                 }
             }
             val page = readRoot(selected.sourceMatches) ?: return null to failure("SOURCE_NOT_CONFIRMED")
@@ -285,11 +342,7 @@ internal class ConversationTransactionImpl(
                 ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
             RuntimeLog.normal("会话", "入口目标", "会话入口已识别")
             val boundary = currentChange()
-            val status = gestureTool.tap(service, page, region) { fresh ->
-                if (selected.sourceMatches(fresh))
-                    PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
-                else null
-            }
+            val status = gestureTool.tap(service, page, region)
             if (status != GestureStatus.COMPLETED) {
                 report("ENTRY_NO_PROGRESS", "FAULT")
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
@@ -299,7 +352,9 @@ internal class ConversationTransactionImpl(
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
-                    return null to failure(it.reason, it.outcome)
+                    return null to ConversationResult(it.outcome, it.reason,
+                        returnedToParent = readRoot(selected.sourceMatches) != null,
+                        finished = it.finished, returnReason = it.returnReason)
                 }
             }
             val current = readRoot()?.let(::sameChat) ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
@@ -370,9 +425,7 @@ internal class ConversationTransactionImpl(
         }
         RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
         val boundary = currentChange()
-        val status = gestureTool.tap(service, page, control) { fresh ->
-            PageTree.read(fresh)?.use(::chatBackControl)
-        }
+        val status = gestureTool.tap(service, page, control)
         if (status == GestureStatus.COMPLETED) {
             awaitPage(boundary, selected.sourceMatches)
             report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")

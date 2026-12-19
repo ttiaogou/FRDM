@@ -36,8 +36,7 @@ private fun permitsWindow(service: AccessibilityService, windowId: Int, type: In
 private fun GestureApi.perform(
     service: AccessibilityService,
     page: AccessibilityNodeInfo,
-    request: GestureIntentRequest,
-    locateTarget: (AccessibilityNodeInfo) -> Rect?
+    request: GestureIntentRequest
 ): GestureStatus {
     val expectedPackage = page.packageName?.toString()
     if (expectedPackage.isNullOrBlank()) {
@@ -62,22 +61,14 @@ private fun GestureApi.perform(
             return GestureStatus.NOT_DISPATCHED
         }
     } finally { window.recycle() }
-    val guard = GestureRequestGuard { actual, trajectory, segment, dispatch ->
+    val guard = GestureRequestGuard { actual, trajectory, _, dispatch ->
         if (actual !== request) return@GestureRequestGuard false
         val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
-        if (segment == 0) {
-            val fresh = service.rootInActiveWindow ?: return@GestureRequestGuard false
-            try {
-                if (fresh.windowId != windowId || fresh.packageName?.toString() != expectedPackage) return@GestureRequestGuard false
-                val target = locateTarget(fresh) ?: return@GestureRequestGuard false
-                if (area.isEmpty || !target.contains(area)) return@GestureRequestGuard false
-            } finally { fresh.recycle() }
-        }
         if (!permitsWindow(service, windowId, type, bounds, area, expectedPackage)) return@GestureRequestGuard false
         dispatch { }
     }
     return try {
-        submitAndAwait(request, guard, GestureListener { }, 8_000L)
+        submitAndAwait(request, guard, 8_000L)
     } catch (interrupted: InterruptedException) {
         throw interrupted
     } catch (failure: RuntimeException) {
@@ -89,8 +80,7 @@ private fun GestureApi.perform(
 fun GestureApi.tap(service: AccessibilityService, page: AccessibilityNodeInfo,
                    target: Rect,
                    requestId: String = java.util.UUID.randomUUID().toString(), durationMs: Long = 90L,
-                   description: String = "transaction-tap",
-                   locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
+                   description: String = "transaction-tap"): GestureStatus {
     if (target.isEmpty) {
         RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty target", service)
         return GestureStatus.NOT_DISPATCHED
@@ -102,12 +92,11 @@ fun GestureApi.tap(service: AccessibilityService, page: AccessibilityNodeInfo,
     }
     return perform(service, page,
         GestureIntentRequest(requestId, GestureIntent.Tap(rect, rect, durationMs),
-            GestureExecutionContext(coordinates), description), locateTarget = locateTarget)
+            GestureExecutionContext(coordinates), description))
 }
 
 fun GestureApi.swipeUp(service: AccessibilityService, page: AccessibilityNodeInfo,
-                        viewport: Rect, description: String = "profile-id-scroll",
-                        locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
+                        viewport: Rect, description: String = "profile-id-scroll"): GestureStatus {
     if (viewport.isEmpty) {
         RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty viewport", service)
         return GestureStatus.NOT_DISPATCHED
@@ -120,11 +109,10 @@ fun GestureApi.swipeUp(service: AccessibilityService, page: AccessibilityNodeInf
     return perform(service, page,
         GestureIntentRequest(java.util.UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520L),
-            GestureExecutionContext(coordinates), description), locateTarget = locateTarget)
+            GestureExecutionContext(coordinates), description))
 }
 
 fun GestureApi.submitDirect(service: AccessibilityService, page: AccessibilityNodeInfo,
-                            request: GestureIntentRequest,
-                            locateTarget: (AccessibilityNodeInfo) -> Rect?): GestureStatus =
-    perform(service, page, request, locateTarget)
+                            request: GestureIntentRequest): GestureStatus =
+    perform(service, page, request)
 

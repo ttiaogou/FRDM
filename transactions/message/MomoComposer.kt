@@ -12,66 +12,52 @@ internal object MomoComposer {
     private const val LAYOUT = "$MOMO:id/editor_layout"
     private const val SEND = "$MOMO:id/message_btn_sendtext"
 
-    /** The caller owns this selected native editor until close. No page snapshot is retained. */
-    internal class Controls(
-        val editor: AccessibilityNodeInfo,
-        val send: Rect?
-    ) : AutoCloseable {
-        override fun close() { editor.recycle() }
+    private fun windowBounds(root: AccessibilityNodeInfo): Rect? {
+        val window = root.window ?: return null
+        return try {
+            Rect().also { window.getBoundsInScreen(it) }.takeUnless { it.isEmpty }
+        } finally { window.recycle() }
     }
 
-    fun resolve(root: AccessibilityNodeInfo): Controls? {
-        if (root.packageName?.toString() != MOMO) return null
-        val window = root.window ?: return null
-        val bounds = try {
-            if (!window.isActive || window.id != root.windowId) return null
-            Rect().also { window.getBoundsInScreen(it) }
-        } finally { window.recycle() }
-        if (bounds.isEmpty) return null
+    private fun usable(node: AccessibilityNodeInfo, root: AccessibilityNodeInfo, bounds: Rect) =
+        node.packageName?.toString() == MOMO && node.windowId == root.windowId &&
+            node.isVisibleToUser && node.isEnabled && inside(bounds, node.bounds())
 
-        fun usable(node: AccessibilityNodeInfo) =
-            node.packageName?.toString() == MOMO && node.windowId == root.windowId &&
-                node.isVisibleToUser && node.isEnabled && inside(bounds, node.bounds())
-
+    /** The caller owns the returned native editor. */
+    fun resolveEditor(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val bounds = windowBounds(root) ?: return null
         val editors = root.findAccessibilityNodeInfosByViewId(EDITOR)
         var retained: AccessibilityNodeInfo? = null
         try {
             val editor = editors.singleOrNull() ?: return null
-            val editorBounds = editor.bounds()
-            if (!usable(editor) || !editor.isEditable || editor.isPassword ||
+            if (!usable(editor, root, bounds) || !editor.isEditable || editor.isPassword ||
                 editor.className?.toString() != "android.widget.EditText") return null
             val parent = editor.parent ?: return null
             try {
-                val parentBounds = parent.bounds()
                 if (parent.viewIdResourceName != LAYOUT || !parent.isVisibleToUser ||
-                    !inside(parentBounds, editorBounds) || !withinRoot(parent, root)) return null
-
-                val buttons = root.findAccessibilityNodeInfosByViewId(SEND)
-                val send = try {
-                    val button = buttons.singleOrNull()
-                    button?.let {
-                        val owner = it.parent
-                        val sameParent = try { owner == parent } finally { owner?.recycle() }
-                        val buttonBounds = it.bounds()
-                        buttonBounds.takeIf { box ->
-                            sameParent && usable(it) && it.isClickable && !it.isEditable && !it.isPassword &&
-                                it.className?.toString() == "android.widget.Button" &&
-                                inside(parentBounds, box) &&
-                                (editorBounds.right <= box.left || box.right <= editorBounds.left ||
-                                    editorBounds.bottom <= box.top || box.bottom <= editorBounds.top) &&
-                                listOfNotNull(it.text, it.contentDescription).joinToString(" ").trim().let { label ->
-                                    label.isBlank() || label.contains("发送") || label.contains("send", ignoreCase = true)
-                                }
-                        }
-                    }
-                } finally { buttons.forEach { it.recycle() } }
-
+                    !inside(parent.bounds(), editor.bounds())) return null
                 retained = editor
-                return Controls(editor, send)
+                return editor
             } finally { parent.recycle() }
-        } finally {
-            editors.forEach { if (it !== retained) it.recycle() }
-        }
+        } finally { editors.forEach { if (it !== retained) it.recycle() } }
+    }
+
+    fun resolveSend(root: AccessibilityNodeInfo): Rect? {
+        val bounds = windowBounds(root) ?: return null
+        val buttons = root.findAccessibilityNodeInfosByViewId(SEND)
+        try {
+            val button = buttons.singleOrNull() ?: return null
+            if (!usable(button, root, bounds) || !button.isClickable || button.isEditable ||
+                button.isPassword || button.className?.toString() != "android.widget.Button") return null
+            val parent = button.parent ?: return null
+            try {
+                val box = button.bounds()
+                if (parent.viewIdResourceName != LAYOUT || !parent.isVisibleToUser ||
+                    !inside(parent.bounds(), box) || !withinRoot(parent, root)) return null
+                val label = listOfNotNull(button.text, button.contentDescription).joinToString(" ").trim()
+                return box.takeIf { label.isBlank() || label.contains("发送") || label.contains("send", ignoreCase = true) }
+            } finally { parent.recycle() }
+        } finally { buttons.forEach { it.recycle() } }
     }
 
     private fun AccessibilityNodeInfo.bounds() = Rect().also { getBoundsInScreen(it) }
@@ -84,7 +70,7 @@ internal object MomoComposer {
         var node = parent
         var owned = false
         try {
-            repeat(32) {
+            while (true) {
                 if (node.packageName?.toString() != MOMO || node.windowId != root.windowId ||
                     node.isPassword || node.isEditable) return false
                 if (node == root) return true
@@ -93,7 +79,6 @@ internal object MomoComposer {
                 node = next
                 owned = true
             }
-            return false
         } finally { if (owned) node.recycle() }
     }
 }

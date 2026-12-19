@@ -194,11 +194,9 @@ class MessageEvidence(
  * Such rows are not a send baseline or newly saved identities. */
 class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
-    internal val contextProjection: Lazy<List<ContextMessage>>,
+    contextProjection: Lazy<List<ContextMessage>>,
     val existingContact: Boolean,
     replyRows: List<MessageEvidence> = emptyList(),
-    /** The data owner proved the admitted result still applies to this continuation. */
-    val reused: Boolean = false,
     /** The identified intake has only previously settled or nonreply media rows. */
     val replySettled: Boolean = false,
     replyTargets: List<BaselineRow> = emptyList()
@@ -220,11 +218,11 @@ class ContextMessage internal constructor(
     val precedingText: String? = null
 )
 
-enum class TaskState { PENDING, EXECUTING, COMPLETED, FAILED, SEND_UNKNOWN, INTERCEPTED }
+enum class TaskState { PENDING, COMPLETED, SEND_UNKNOWN, INTERCEPTED }
 
 enum class SegmentState { PREPARED, SEND_UNKNOWN, CONFIRMED }
 
-enum class DataError { CAPACITY, STORAGE_FAILED, INVALID_EVIDENCE, CONFLICT, INVALID_STATE, COOLDOWN, NOT_FOUND }
+enum class DataError { CAPACITY, STORAGE_FAILED, INVALID_EVIDENCE, CONFLICT, INVALID_STATE, NOT_FOUND }
 
 class ConversationDataException(
     val code: DataError
@@ -258,42 +256,22 @@ data class BaselineRow(
     }
 }
 
-class SendBaseline(
-    rows: List<BaselineRow>
-) {
-    val rows = immutable(rows)
-
-    init {
-        require(rows.size <= MAX_MESSAGES && rows.map { it.messageId }.distinct().size == rows.size)
-    }
-}
-
 class ReplySegment internal constructor(
     val index: Int,
     val textHash: String,
     val state: SegmentState,
     val dispatchId: String? = null,
     val receiptId: String? = null,
-    val confirmedMessageId: String? = null,
-    val confirmedRevision: String? = null,
-    val baseline: SendBaseline? = null,
     /** Only unconfirmed segments retain original text in the encrypted snapshot. */
-    val originalText: String? = null,
-    val inputSeed: Long? = null,
-    val verifiedInputPrefix: Int = 0
+    val originalText: String? = null
 )
 
 class ReplyTask internal constructor(
     val request: ReplyRequest,
     val state: TaskState,
-    val claimId: String?,
-    val attempt: Int,
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
-    val cooldownUntilMillis: Long,
     segments: List<ReplySegment>,
-    val continuationBaseline: SendBaseline? = null,
-    val continuationProjection: String? = null,
     val generation: Generation? = null,
     rejectedTargetIds: List<String> = emptyList()
 ) {
@@ -301,7 +279,7 @@ class ReplyTask internal constructor(
 
     val segments = immutable(segments)
     val rejectedTargetIds = immutable(rejectedTargetIds)
-    val safetyTerminal: Boolean get() = state == TaskState.FAILED &&
+    val safetyTerminal: Boolean get() =
         generation in setOf(Generation.INPUT_REJECTED, Generation.SAFETY_REJECTED)
     internal val reservedTargets: List<BaselineRow> get() =
         if (generation == Generation.INPUT_REJECTED)
@@ -311,31 +289,3 @@ class ReplyTask internal constructor(
         if (state == TaskState.COMPLETED && segments.isNotEmpty()) request.replyTargets else emptyList()
 }
 
-class ClaimResult internal constructor(
-    val task: ReplyTask,
-    val acquired: Boolean
-)
-
-/** Durable write-ahead ticket; does not authorize a platform action. */
-class DispatchTicket internal constructor(
-    val scope: ConversationScope,
-    val taskId: String,
-    val claimId: String,
-    val index: Int,
-    val textHash: String,
-    val dispatchId: String,
-    val baseline: SendBaseline? = null
-)
-
-/** Actual send evidence; historical occurrence identity is optional. */
-class SendReceipt(
-    val receiptId: String,
-    val observedMessageId: String?,
-    val observedRevision: String?
-) {
-    init {
-        requireId(receiptId);
-        observedMessageId?.let(::requireId);
-        observedRevision?.let(::requireHash)
-    }
-}

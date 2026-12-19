@@ -62,7 +62,7 @@ internal class InterceptionTransaction(
 
     private fun click(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?): Boolean {
         val target = locate(page) ?: return false
-        return gestureTool.tap(service, page, target, locateTarget = locate) == GestureStatus.COMPLETED
+        return gestureTool.tap(service, page, target) == GestureStatus.COMPLETED
     }
 
     private fun move(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?,
@@ -99,7 +99,8 @@ internal class InterceptionTransaction(
     override fun executeWorker(): PrivateFollowUpResult {
         try {
             if (!active()) return handBack(null)
-            val chat = readRoot(parentMatches) ?: return finishUnavailable("INTERCEPTION_CHAT_UNCONFIRMED")
+            val chat = readRoot(parentMatches) ?: return handBack(null,
+                PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
             if (InterceptionPage.avatar(chat) == null)
                 return handBack(chat, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
