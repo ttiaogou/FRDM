@@ -148,9 +148,28 @@ internal fun profileId(surface: ProfileSurface): IdRead {
 internal typealias ProfileOutcome = ProfileVisitTransaction.Outcome
 internal typealias ProfileResult = ProfileVisitTransaction.Result
 
-internal data class PersonalTab(val label: String, val bounds: Rect?, val selected: Boolean) {
-    val count: Int? get() = Regex("""^动态\s*(\d*)$""").matchEntire(label)?.groupValues?.get(1)
+private fun dynamicCount(label: String): Int? =
+    Regex("""^动态\s*(\d*)$""").matchEntire(label)?.groupValues?.get(1)
         ?.let { if (it.isEmpty()) 0 else it.toIntOrNull() }
+
+internal data class PersonalTab(val label: String, val bounds: Rect?, val selected: Boolean) {
+    val count: Int? get() = dynamicCount(label)
+}
+
+/** Read only the dynamic title needed by the count decision. */
+@Suppress("DEPRECATION")
+private fun personalDynamicCount(page: AccessibilityNodeInfo): Int? {
+    val titles = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+    try {
+        for (title in titles) {
+            if (!title.isVisibleToUser) continue
+            val label = title.text?.toString()?.trim()
+                ?: title.contentDescription?.toString()?.trim().orEmpty()
+            val count = dynamicCount(label)
+            if (count != null) return count
+        }
+        return null
+    } finally { titles.forEach { it.recycle() } }
 }
 
 private fun profileTabTitles(surface: ProfileSurface): Triple<Entry, List<Entry>, List<Entry>>? {
@@ -333,7 +352,7 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl { profileShell(it)?.use(::personalDynamicTab)?.count }
+                val (page, count) = awaitControl(::personalDynamicCount)
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {
                     val windowId = page.windowId
