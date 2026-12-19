@@ -194,11 +194,9 @@ class MessageEvidence(
  * Such rows are not a send baseline or newly saved identities. */
 class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
-    internal val contextProjection: Lazy<List<ContextMessage>>,
+    contextProjection: Lazy<List<ContextMessage>>,
     val existingContact: Boolean,
     replyRows: List<MessageEvidence> = emptyList(),
-    /** The data owner proved the admitted result still applies to this continuation. */
-    val reused: Boolean = false,
     /** The identified intake has only previously settled or nonreply media rows. */
     val replySettled: Boolean = false,
     replyTargets: List<BaselineRow> = emptyList()

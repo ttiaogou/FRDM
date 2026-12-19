@@ -46,7 +46,6 @@ interface ConversationReplies {
         evidence: List<MessageEvidence>,
         replyRowIndices: Set<Int>? = null,
         replyRequested: Boolean = false,
-        admitted: LatestObservation? = null,
         replyTaskId: String? = null
     ): LatestObservation?
 
@@ -336,7 +335,6 @@ class ConversationData internal constructor(
         evidence: List<MessageEvidence>,
         replyRowIndices: Set<Int>?,
         replyRequested: Boolean,
-        admitted: LatestObservation?,
         replyTaskId: String?
     ): LatestObservation? =
         synchronized(lock) {
@@ -408,45 +406,6 @@ class ConversationData internal constructor(
                         a.quality == Quality.NOT_TEXT && b.quality == Quality.NOT_TEXT ||
                         a.qualifiedText()?.let { it == b.qualifiedText() } == true
                 )
-
-            // A continuation may consume its already admitted data only when the
-            // stored latest chain and the actual fresh ordered evidence agree.
-            // With equal lengths, a different full-tail alignment must end at
-            // an earlier occurrence of the last row. A unique exact last row
-            // and an actual anchor therefore prove the original alignment
-            // without enumerating historical offsets or assigning any new IDs.
-            if (admitted != null && !replyRequested && chain.isNotEmpty() &&
-                previous.size == current.size && admitted.rows.size == current.size &&
-                previous.zip(admitted.rows).all { (stored, accepted) ->
-                    stored.stableMessageId != null && stored.stableMessageId == accepted.stableMessageId &&
-                        exact(stored, accepted) && stored.rawText == accepted.rawText &&
-                        stored.textProjection == accepted.textProjection &&
-                        stored.quality == accepted.quality && stored.projectionCoverage == accepted.projectionCoverage &&
-                        stored.projectionConfidence == accepted.projectionConfidence
-                } &&
-                admitted.rows.zip(current).all { (accepted, fresh) ->
-                    exact(accepted, fresh) &&
-                        accepted.directionEvidence == fresh.directionEvidence &&
-                        accepted.rawText == fresh.rawText && !fresh.rawText.isNullOrBlank() &&
-                        accepted.textProjection == fresh.textProjection &&
-                        accepted.quality == fresh.quality &&
-                        accepted.projectionCoverage == fresh.projectionCoverage &&
-                        accepted.projectionConfidence == fresh.projectionConfidence &&
-                        (fresh.kind == Kind.TEXT && fresh.qualifiedText() != null ||
-                            fresh.kind == Kind.EMOJI && fresh.quality == Quality.NOT_TEXT)
-                } &&
-                current.dropLast(1).none { exact(previous.last(), it) } &&
-                previous.zip(current).any { (stored, fresh) -> anchor(stored, fresh) }
-            ) {
-                // Row indexes are observation-local, not durable identity. If
-                // an unrelated prefix shifts the slots, preserve the original
-                // identities but return the current row metadata to the caller.
-                val rows = admitted.rows.zip(current).map { (accepted, fresh) ->
-                    if (accepted.rowIndex == fresh.rowIndex) accepted
-                    else fresh.withLocalIdentity(checkNotNull(accepted.stableMessageId))
-                }
-                return@synchronized LatestObservation(rows, admitted.contextProjection, true, reused = true)
-            }
 
             // The caller selects the fresh range from the current authorized snapshot.
             val rangeStart = current.indexOfFirst { it in requested }
