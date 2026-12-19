@@ -173,7 +173,7 @@ class ConversationData internal constructor(
         val tasks = existing.tasks.filterNot { t ->
             (
                 t.state == TaskState.COMPLETED || t.state == TaskState.INTERCEPTED ||
-                    t.state in setOf(TaskState.PENDING, TaskState.FAILED) &&
+                    t.state == TaskState.PENDING &&
                     t.segments.none { it.state == SegmentState.CONFIRMED }
             ) &&
                 elapsed(at, t.updatedAtMillis) &&
@@ -352,8 +352,7 @@ class ConversationData internal constructor(
             val reservedIds = reserved.mapTo(HashSet()) { it.messageId }
             val pending = saved?.pendingReplyIds.orEmpty()
             val liveTask = scopedTasks.any {
-                !it.safetyTerminal && it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN) ||
-                    it.state == TaskState.FAILED && it.segments.any { segment -> segment.state == SegmentState.PREPARED }
+                !it.safetyTerminal && it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN)
             }
             // A read-only current fact does not require durable occurrence identities.
             // Null range remains unknown; it is never proof of no reply.
@@ -477,7 +476,7 @@ class ConversationData internal constructor(
                 it.request.replyTargets.isNotEmpty() &&
                     (it.state == TaskState.SEND_UNKNOWN ||
                         replyRequested && it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal ||
-                        it.state in setOf(TaskState.PENDING, TaskState.FAILED) &&
+                        it.state == TaskState.PENDING &&
                         it.segments.any { segment -> segment.state == SegmentState.PREPARED })
             }
             val selected = when {
@@ -496,7 +495,7 @@ class ConversationData internal constructor(
             val candidates = if (!replyRequested) emptyList() else {
                 val pendingSet = pendingIds.toHashSet()
                 val available = linked.filter { it.stableMessageId in pendingSet }
-                val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING }
+                val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal }
                 val selectedIds = selectedRows.mapNotNullTo(HashSet()) { it.stableMessageId }
                 val alias = scopedTasks.filter { task -> task.reservedTargets.any { it.messageId in selectedIds } }
                     .singleOrNull()
@@ -630,7 +629,7 @@ class ConversationData internal constructor(
     /** The existing continuation proof also determines whether a missing
      * locator still owns a resumable saved draft. No new page or replay authority. */
     private fun recoverableDraft(task: ReplyTask): Boolean =
-        task.state in setOf(TaskState.FAILED, TaskState.PENDING) &&
+        task.state == TaskState.PENDING &&
             task.segments.any { it.state == SegmentState.PREPARED } &&
             task.segments.none { it.state == SegmentState.PREPARED && it.originalText == null }
 
@@ -752,7 +751,7 @@ class ConversationData internal constructor(
         val tasks = s.tasks.map { task ->
             if (task.request.scope == scope && task.request.taskId in privateTaskIds &&
                 task.request.taskId !in otherTaskIds && !task.safetyTerminal &&
-                task.state in setOf(TaskState.PENDING, TaskState.FAILED)) {
+                task.state == TaskState.PENDING) {
                 change(task, TaskState.INTERCEPTED, at,
                     segments = task.segments.map { segment ->
                         if (segment.state == SegmentState.PREPARED)

@@ -283,7 +283,11 @@ internal object ConversationCodec {
                 }
                 val request = ReplyRequest(scope, taskId, targets)
                 val storedState = d.readUTF()
-                val state = if (storedState == "EXECUTING" && version <= 18) TaskState.FAILED else TaskState.valueOf(storedState)
+                val state = when {
+                    storedState == "FAILED" -> TaskState.PENDING
+                    storedState == "EXECUTING" && version <= 18 -> TaskState.PENDING
+                    else -> TaskState.valueOf(storedState)
+                }
                 if (version <= 17) { d.nullable(); d.readInt() }
                 val created = d.readLong();
                 val updated = d.readLong();
@@ -468,10 +472,8 @@ internal object ConversationCodec {
                 null -> check(t.rejectedTargetIds.isEmpty())
                 ReplyTask.Generation.REMOTE, ReplyTask.Generation.LOCAL_FALLBACK ->
                     check(t.segments.isNotEmpty() && t.rejectedTargetIds.isEmpty())
-                ReplyTask.Generation.INPUT_REJECTED ->
-                    check(t.state in setOf(TaskState.PENDING, TaskState.FAILED) && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
-                ReplyTask.Generation.SAFETY_REJECTED ->
-                    check(t.state in setOf(TaskState.PENDING, TaskState.FAILED) && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
+                ReplyTask.Generation.INPUT_REJECTED, ReplyTask.Generation.SAFETY_REJECTED ->
+                    check(t.state == TaskState.PENDING && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
             }
             if (t.state == TaskState.INTERCEPTED) {
                 check(t.segments.none { it.state == SegmentState.SEND_UNKNOWN || it.originalText != null })
