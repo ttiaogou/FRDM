@@ -93,6 +93,9 @@ internal class GestureEngine(
         } catch (interrupted: InterruptedException) {
             cancelEntry(entry)
             throw interrupted
+        } catch (failure: RuntimeException) {
+            cancelEntry(entry)
+            throw failure
         }
     }
 

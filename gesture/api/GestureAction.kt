@@ -81,7 +81,6 @@ private fun GestureApi.perform(
     } catch (interrupted: InterruptedException) {
         throw interrupted
     } catch (failure: RuntimeException) {
-        cancel(request.id)
         RuntimeLog.fault("手势", request.description, "调用异常: ${failure.javaClass.simpleName}; UNKNOWN", service)
         GestureStatus.UNKNOWN
     }

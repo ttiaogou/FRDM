@@ -373,7 +373,7 @@ internal class ImageSendTransaction(
 
         } catch (e: ConversationDataException) {
             return finishUnavailable("IMAGE_DATA_" + e.code.name,
-                if (checkpoint == null && restoredCheckpoint == null)
+                if (sendStatus == null && restoredCheckpoint == null)
                     PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
