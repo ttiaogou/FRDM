@@ -188,10 +188,12 @@ internal class MessageTransactionImpl(
         val candidates = MessageParser.ocrCandidates(native)
         if (candidates.isEmpty())
             return native
-        val windowBounds = activeBounds(page)
         fun complete(image: Bitmap?, source: Rect) =
             MessageParser.complete(native, candidates, image, source, ocr)
-        if (windowBounds == null) return complete(null, Rect())
+        val window = page.window ?: return complete(null, Rect())
+        val windowBounds = try { Rect().also { window.getBoundsInScreen(it) } }
+        finally { window.recycle() }
+        if (windowBounds.isEmpty) return complete(null, windowBounds)
         val windowId = page.windowId
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds)
         return captureNative(service, windowId, windowBounds,
