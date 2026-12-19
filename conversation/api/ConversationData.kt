@@ -49,6 +49,8 @@ interface ConversationReplies {
         replyTaskId: String? = null
     ): LatestObservation?
 
+    fun reconcileHistory(scope: ConversationScope, evidence: List<MessageEvidence>): Boolean
+
     fun enqueue(request: ReplyRequest, continuedTaskId: String? = null): ReplyTask
 
     fun hasPendingReply(scope: ConversationScope, taskId: String): Boolean
@@ -332,7 +334,19 @@ class ConversationData internal constructor(
         replyRowIndices: Set<Int>?,
         replyRequested: Boolean,
         replyTaskId: String?
-    ): LatestObservation? =
+    ): LatestObservation? = reconcile(scope, evidence, replyRowIndices, replyRequested, replyTaskId) { it() }
+
+    override fun reconcileHistory(scope: ConversationScope, evidence: List<MessageEvidence>): Boolean =
+        reconcile(scope, evidence, null, false, null) { true } ?: false
+
+    private fun <T> reconcile(
+        scope: ConversationScope,
+        evidence: List<MessageEvidence>,
+        replyRowIndices: Set<Int>?,
+        replyRequested: Boolean,
+        replyTaskId: String?,
+        project: (() -> LatestObservation) -> T
+    ): T? =
         synchronized(lock) {
             val at = now();
             val s = state(at)
@@ -359,7 +373,7 @@ class ConversationData internal constructor(
             val currentOnly = replyRequested && pending.isEmpty() && !liveTask &&
                 (replyRowIndices == null || requested.all { it.nonReplyMedia })
             if (current.isEmpty()) return@synchronized if (currentOnly || history.isEmpty() && !replyRequested)
-                LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty()) else null
+                project { LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty()) } else null
 
             val chain = saved
                 ?.latestChainStart
@@ -463,7 +477,7 @@ class ConversationData internal constructor(
                     if (conflict >= rangeStart || detached.isEmpty()) {
                         // Accept current facts even when a durable task association is ambiguous.
                         // No new IDs, pending obligations or send baseline may be invented.
-                        return@synchronized LatestObservation(current, lazyOf(emptyList()), history.isNotEmpty())
+                        return@synchronized project { LatestObservation(current, lazyOf(emptyList()), history.isNotEmpty()) }
                     }
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
@@ -492,49 +506,52 @@ class ConversationData internal constructor(
             val mediaIds = linked.filter { it.nonReplyMedia }.mapNotNullTo(HashSet()) { it.stableMessageId }
             val pendingIds = (saved?.pendingReplyIds.orEmpty() + selectedRows.mapNotNull { it.stableMessageId })
                 .distinct().filterNot { it in reservedIds || it in mediaIds }
-            val candidates = if (!replyRequested) emptyList() else {
-                val pendingSet = pendingIds.toHashSet()
-                val available = linked.filter { it.stableMessageId in pendingSet }
-                val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal }
-                val selectedIds = selectedRows.mapNotNullTo(HashSet()) { it.stableMessageId }
-                val alias = scopedTasks.filter { task -> task.reservedTargets.any { it.messageId in selectedIds } }
-                    .singleOrNull()
-                when {
-                    own != null -> linked.filter { row -> own.request.replyTargets.any { it.messageId == row.stableMessageId } }
-                    available.any { it.qualifiedText() != null } -> linked.filter {
-                        it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia
-                    }
-                    alias != null && alias.reservedTargets.isNotEmpty() && alias.reservedTargets.all { target ->
-                        linked.any { it.stableMessageId == target.messageId && it.qualifiedText() != null }
-                    } -> linked.filter { row -> alias.reservedTargets.any { it.messageId == row.stableMessageId } }
-                    else -> linked.filter { it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia }
-                }
-            }
-            val targets = candidates.filter {
-                it.direction == Direction.INCOMING && it.qualifiedText() != null && it.stableMessageId != null
-            }.take(30).map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
-            val targetIds = targets.mapTo(HashSet()) { it.messageId }
-            val replyRows = candidates.filter { it.qualifiedText() == null || it.stableMessageId in targetIds }
-            val settled = if (!replyRequested || pendingIds.isNotEmpty()) false else {
-                val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
-                    .flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
-                selectedRows.any { it.stableMessageId in settledIds } &&
-                    selectedRows.all { it.nonReplyMedia || it.stableMessageId in settledIds }
-            }
-            // The immutable linked snapshot is also the context source.
-            // Only a caller consuming context needs this projection, never a
-            // pre-input, pre-send or receipt frame merely aligning identities.
-            val context = lazy {
-                var precedingText: String? = null
-                val allContext = linked.mapIndexedNotNull { i, row ->
-                    row.qualifiedText()?.let { text ->
-                        ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
-                            i >= past.size, precedingText).also { precedingText = text }
+            val result = project {
+                val candidates = if (!replyRequested) emptyList() else {
+                    val pendingSet = pendingIds.toHashSet()
+                    val available = linked.filter { it.stableMessageId in pendingSet }
+                    val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal }
+                    val selectedIds = selectedRows.mapNotNullTo(HashSet()) { it.stableMessageId }
+                    val alias = scopedTasks.filter { task -> task.reservedTargets.any { it.messageId in selectedIds } }
+                        .singleOrNull()
+                    when {
+                        own != null -> linked.filter { row -> own.request.replyTargets.any { it.messageId == row.stableMessageId } }
+                        available.any { it.qualifiedText() != null } -> linked.filter {
+                            it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia
+                        }
+                        alias != null && alias.reservedTargets.isNotEmpty() && alias.reservedTargets.all { target ->
+                            linked.any { it.stableMessageId == target.messageId && it.qualifiedText() != null }
+                        } -> linked.filter { row -> alias.reservedTargets.any { it.messageId == row.stableMessageId } }
+                        else -> linked.filter { it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia }
                     }
                 }
-                val backgroundIds = allContext.filterNot { it.stableMessageId in targetIds }
-                    .takeLast(30 - targetIds.size).mapNotNullTo(HashSet()) { it.stableMessageId }
-                immutable(allContext.filter { it.stableMessageId in targetIds || it.stableMessageId in backgroundIds })
+                val targets = candidates.filter {
+                    it.direction == Direction.INCOMING && it.qualifiedText() != null && it.stableMessageId != null
+                }.take(30).map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
+                val targetIds = targets.mapTo(HashSet()) { it.messageId }
+                val replyRows = candidates.filter { it.qualifiedText() == null || it.stableMessageId in targetIds }
+                val settled = if (!replyRequested || pendingIds.isNotEmpty()) false else {
+                    val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
+                        .flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
+                    selectedRows.any { it.stableMessageId in settledIds } &&
+                        selectedRows.all { it.nonReplyMedia || it.stableMessageId in settledIds }
+                }
+                // The immutable linked snapshot is also the context source.
+                // Only a caller consuming context needs this projection, never a
+                // pre-input, pre-send or receipt frame merely aligning identities.
+                val context = lazy {
+                    var precedingText: String? = null
+                    val allContext = linked.mapIndexedNotNull { i, row ->
+                        row.qualifiedText()?.let { text ->
+                            ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
+                                i >= past.size, precedingText).also { precedingText = text }
+                        }
+                    }
+                    val backgroundIds = allContext.filterNot { it.stableMessageId in targetIds }
+                        .takeLast(30 - targetIds.size).mapNotNullTo(HashSet()) { it.stableMessageId }
+                    immutable(allContext.filter { it.stableMessageId in targetIds || it.stableMessageId in backgroundIds })
+                }
+                LatestObservation(mapped, context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
             }
 
             val unchanged = chain.isNotEmpty() &&
@@ -554,7 +571,7 @@ class ConversationData internal constructor(
                 val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId, pendingIds)
                 persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
             }
-            LatestObservation(mapped, context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
+            result
         }
 
     private fun pendingFor(s: State, visit: VisitCheckpoint): Boolean =

@@ -450,8 +450,8 @@ internal class MessageTransactionImpl(
                         RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     // History intake cannot adjudicate an already recorded receipt.
                     try {
-                        if (data.reconcileLatest(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
-                                UUID.randomUUID().toString(), System.currentTimeMillis())) == null)
+                        if (!data.reconcileHistory(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
+                                UUID.randomUUID().toString(), System.currentTimeMillis())))
                             RuntimeLog.fault("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED", service)
                     } catch (e: Exception) {
                         RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
