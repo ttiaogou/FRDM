@@ -93,9 +93,6 @@ internal class InputExecution(
             if (delay !in 500L..900L)
                 return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-            // User edits and conversation changes can occur after the last readback.
-            // Compare the actual draft immediately before each native write.
-            verify(expected)?.let { return it }
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
