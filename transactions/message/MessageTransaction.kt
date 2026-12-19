@@ -398,7 +398,8 @@ internal class MessageTransactionImpl(
                             } finally { editor.recycle() }
                         }
                     }
-                    val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"
+                    val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}" +
+                        (entered.detail?.let { "; detail=$it" } ?: "")
                     if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
                     else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                     if (entered.status != InputStatus.COMPLETE)

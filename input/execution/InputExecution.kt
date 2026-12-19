@@ -17,13 +17,13 @@ internal class InputExecution(
 
     /** Read the selected native editor; retain physical availability and protected-field checks. */
     @Suppress("DEPRECATION")
-    private fun editorStatus(target: AccessibilityNodeInfo, checkAncestry: Boolean): InputStatus? {
-        if (!target.refresh()) return InputStatus.READ_UNAVAILABLE
+    private fun editorStatus(target: AccessibilityNodeInfo, checkAncestry: Boolean): Pair<InputStatus, String>? {
+        if (!target.refresh()) return InputStatus.READ_UNAVAILABLE to "REFRESH_FALSE"
         if (!target.isEnabled || !target.isEditable || target.isPassword)
-            return InputStatus.TARGET_LOST
-        val window = target.window ?: return InputStatus.READ_UNAVAILABLE
+            return InputStatus.TARGET_LOST to "EDITOR_UNAVAILABLE"
+        val window = target.window ?: return InputStatus.READ_UNAVAILABLE to "WINDOW_NULL"
         try {
-            if (!window.isActive) return InputStatus.TARGET_LOST
+            if (!window.isActive) return InputStatus.TARGET_LOST to "WINDOW_INACTIVE"
         } finally {
             window.recycle()
         }
@@ -33,7 +33,7 @@ internal class InputExecution(
             while (parent != null) {
                 val node = parent
                 try {
-                    if (node.isPassword || node.isEditable) return InputStatus.TARGET_LOST
+                    if (node.isPassword || node.isEditable) return InputStatus.TARGET_LOST to "PROTECTED_ANCESTOR"
                     parent = node.parent
                 } finally {
                     node.recycle()
@@ -54,21 +54,22 @@ internal class InputExecution(
         var unverified = false
         var expected = ""
 
-        fun result(status: InputStatus): InputResult = InputResult(status, confirmed)
+        fun result(status: InputStatus, detail: String? = null): InputResult = InputResult(status, confirmed, detail)
 
         fun verify(value: String, initial: Boolean = false): InputResult? {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val observed = try {
-                editorStatus(target, initial)?.let { status ->
+                editorStatus(target, initial)?.let { (status, detail) ->
                     return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
-                        InputStatus.UNKNOWN else status)
+                        InputStatus.UNKNOWN else status, detail)
                 }
                 actualText(target)
-            } catch (_: RuntimeException) {
-                null
+            } catch (e: RuntimeException) {
+                return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE,
+                    "READ_EXCEPTION:${e.javaClass.simpleName}")
             }
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-            if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
+            if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE, "TEXT_NULL")
             if (initial) {
                 if (!text.startsWith(observed)) return result(InputStatus.CONTENT_CONFLICT)
                 expected = observed
@@ -92,17 +93,17 @@ internal class InputExecution(
             unverified = true
             val accepted = try {
                 target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
-            } catch (_: RuntimeException) {
-                return result(InputStatus.UNKNOWN)
+            } catch (e: RuntimeException) {
+                return result(InputStatus.UNKNOWN, "SET_TEXT_EXCEPTION:${e.javaClass.simpleName}")
             }
-            if (!accepted) return result(InputStatus.UNKNOWN)
+            if (!accepted) return result(InputStatus.UNKNOWN, "SET_TEXT_FALSE")
             try {
                 pause(delay)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return result(InputStatus.CANCELLED)
-            } catch (_: RuntimeException) {
-                return result(InputStatus.UNKNOWN)
+            } catch (e: RuntimeException) {
+                return result(InputStatus.UNKNOWN, "DWELL_EXCEPTION:${e.javaClass.simpleName}")
             }
             verify(next)?.let { return it }
             expected = next

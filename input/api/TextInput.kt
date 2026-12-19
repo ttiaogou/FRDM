@@ -18,7 +18,8 @@ enum class InputStatus {
 /** Last verified prefix length is historical evidence, not proof that it is still visible. */
 data class InputResult(
     val status: InputStatus,
-    val confirmedUtf16Length: Int = 0
+    val confirmedUtf16Length: Int = 0,
+    val detail: String? = null
 )
 
 /** Independent input tool. The task selects the actual editor in its own conversation.
