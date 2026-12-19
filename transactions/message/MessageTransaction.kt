@@ -463,8 +463,7 @@ internal class MessageTransactionImpl(
                         else MomoComposer.resolve(page)?.use { controls ->
                             val prefix = text.take(segment.verifiedInputPrefix)
                             RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                            input.enter(controls.editor, text, expectedPrefix = prefix,
-                                seed = segment.inputSeed)
+                            input.enter(controls.editor, text, expectedPrefix = prefix)
                         }
                     }
                     val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"

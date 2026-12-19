@@ -962,8 +962,7 @@ class ConversationData internal constructor(
                 t, t.state, at,
                 segments = hashes.mapIndexed { i, h ->
                     ReplySegment(
-                        i, h, SegmentState.PREPARED, originalText = segments[i],
-                        inputSeed = kotlin.random.Random.nextLong()
+                        i, h, SegmentState.PREPARED, originalText = segments[i]
                     )
                 },
                 baseline = baseline, projection = projection, generation = generation
@@ -1026,7 +1025,7 @@ class ConversationData internal constructor(
                 segments = t.segments.map {
                     if (it.index == index) ReplySegment(
                         index, it.textHash, SegmentState.PREPARED,
-                        originalText = original, inputSeed = it.inputSeed, verifiedInputPrefix = confirmedPrefix
+                        originalText = original, verifiedInputPrefix = confirmedPrefix
                     ) else it
                 }
             )
@@ -1060,7 +1059,7 @@ class ConversationData internal constructor(
                 segments = t.segments.map {
                     if (it.index == index) ReplySegment(
                         index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId, baseline = baseline,
-                        originalText = it.originalText, inputSeed = it.inputSeed,
+                        originalText = it.originalText,
                         verifiedInputPrefix = it.originalText?.length ?: 0
                     ) else it
                 }
@@ -1169,7 +1168,7 @@ class ConversationData internal constructor(
                 t.segments.map {
                     if (it.index == ticket.index) ReplySegment(
                         it.index, it.textHash, SegmentState.PREPARED, originalText = it.originalText,
-                        inputSeed = it.inputSeed, verifiedInputPrefix = it.verifiedInputPrefix
+                        verifiedInputPrefix = it.verifiedInputPrefix
                     ) else it
                 }
             )

@@ -279,7 +279,6 @@ class ReplySegment internal constructor(
     val baseline: SendBaseline? = null,
     /** Only unconfirmed segments retain original text in the encrypted snapshot. */
     val originalText: String? = null,
-    val inputSeed: Long? = null,
     val verifiedInputPrefix: Int = 0
 )
 

@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(15);
+            d.writeInt(16);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -187,8 +187,6 @@ internal object ConversationCodec {
                         }
                     }
                     d.nullable(s.originalText)
-                    d.writeBoolean(s.inputSeed != null);
-                    s.inputSeed?.let(d::writeLong)
                     d.writeInt(s.verifiedInputPrefix)
                 }
                 d.writeBoolean(t.continuationBaseline != null)
@@ -245,7 +243,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version in 1..15)
+        check(version in 1..16)
         if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
         // Two independent historical candidates reused these numbers. Accept
         // only one complete authenticated, validated layout; never guess.
@@ -258,7 +256,7 @@ internal object ConversationCodec {
     private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
         DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..15)
+            check(version in 1..16)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -322,9 +320,10 @@ internal object ConversationCodec {
                         }
                     ) else null
                     val original = if (version >= 4) d.nullable() else null
-                    val seed = if (version >= 4 && d.readBoolean()) d.readLong() else null
+                    // Consume the retired seed only in historical layouts.
+                    if (version in 4..15 && d.readBoolean()) d.readLong()
                     val prefix = if (version >= 4) d.readInt() else 0
-                    ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline, original, seed, prefix)
+                    ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline, original, prefix)
                 }
                 val continuation = if (version >= 4 && d.readBoolean()) SendBaseline(
                     List(d.count(MAX_MESSAGES)) {
@@ -508,7 +507,6 @@ internal object ConversationCodec {
                 requireHash(seg.textHash);
                 seg.dispatchId?.let(::requireId);
                 seg.receiptId?.let(::requireId)
-                check((seg.originalText == null) == (seg.inputSeed == null))
                 check(seg.verifiedInputPrefix in 0..(seg.originalText?.length ?: 0))
                 seg.originalText?.let { text ->
                     check(

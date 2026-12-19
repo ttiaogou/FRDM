@@ -68,8 +68,7 @@ internal class InputExecution(
     fun enter(
         target: AccessibilityNodeInfo,
         expectedPrefix: String,
-        text: String,
-        seed: Long? = null
+        text: String
     ): InputResult {
         var confirmed = 0
         var unverified = false
@@ -98,10 +97,8 @@ internal class InputExecution(
 
         verify(expected, allowEmpty = true, checkAncestry = true)?.let { return it }
         if (confirmed == 0) expected = ""
-        val segments = (
-            if (seed == null) InputSegments.remaining(text, expected, chooseChunk)
-            else InputSegments.seededRemaining(text, expected, seed)
-        ) ?: return InputResult(InputStatus.INVALID_REQUEST)
+        val segments = InputSegments.remaining(text, expected, chooseChunk)
+            ?: return InputResult(InputStatus.INVALID_REQUEST)
         for (segment in segments) {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val next = expected + segment
@@ -184,19 +181,6 @@ internal object InputSegments {
             index += take
         }
         return segments
-    }
-
-    /** The same saved random seed reconstructs the original plan, not a new suffix plan. */
-    fun seededRemaining(
-        text: String,
-        prefix: String,
-        seed: Long
-    ): List<String>? {
-        if (!text.startsWith(prefix)) return null
-        val random = Random(seed)
-        val plan = remaining(text, "") { choices -> choices[random.nextInt(choices.size)] } ?: return null
-        val boundary = plan.runningFold(0) { length, chunk -> length + chunk.length }.indexOf(prefix.length)
-        return if (boundary < 0) null else plan.drop(boundary)
     }
 
     private fun validUtf16(value: String): Boolean {

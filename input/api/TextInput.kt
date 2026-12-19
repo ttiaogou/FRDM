@@ -30,7 +30,6 @@ class TextInput {
     fun enter(
         target: AccessibilityNodeInfo,
         text: String,
-        expectedPrefix: String = "",
-        seed: Long? = null
-    ): InputResult = execution.enter(target, expectedPrefix, text, seed)
+        expectedPrefix: String = ""
+    ): InputResult = execution.enter(target, expectedPrefix, text)
 }
