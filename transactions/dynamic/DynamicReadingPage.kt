@@ -27,10 +27,7 @@ internal data class ReadingSurface(
     val images: Int? = null,
     val commentCount: Int? = null,
     val likes: Int? = null,
-    val progress: List<Pair<Rect, Int>> = emptyList(),
-    // The structural identity and close control may be proven even when
-    // the reading plan, progress or image position cannot be consumed.
-    val readingEvidenceComplete: Boolean = true
+    val progress: List<Pair<Rect, Int>> = emptyList()
 )
 
 private fun AccessibilityNodeInfo.control() = usable() && !isEditable && !isPassword

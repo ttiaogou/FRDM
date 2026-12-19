@@ -203,23 +203,11 @@ internal class DynamicReadingTransaction(
         if (surface.kind == ReadingKind.VIDEO) {
             done(finish(existing = page))
         }
-        if (!surface.readingEvidenceComplete && (phase == null || surface.kind == ReadingKind.IMAGE)) {
-            // Before preparation, missing content cannot create a reading plan.
-            // Once the existing interval is running, its expiry is independent
-            // of content completeness. The verified close still needs a live page.
-            if (phase == null) return pageUnconfirmed("DYNAMIC_READING_EVIDENCE_UNAVAILABLE")
-            val remaining = deadline - clock()
-            if (remaining > 0) return remaining
-            report("DYNAMIC_READING_EVIDENCE_UNAVAILABLE", "FAULT")
-            done(finish(existing = page))
-        }
-        if (phase == null && !plan(page, surface)) return null
-        var now = clock()
         if (phase != surface.kind) {
             retireAuxiliary()
-            if (now < deadline) return deadline - now
-            done(finish(existing = page))
+            if (!plan(page, surface)) return null
         }
+        var now = clock()
         if (now < deadline) consumeAuxiliary(surface, now)
         now = clock()
         val remaining = readingInterval - (now - readingSince)
