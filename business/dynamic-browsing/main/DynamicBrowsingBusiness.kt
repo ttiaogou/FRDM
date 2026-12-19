@@ -9,7 +9,6 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.*
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
@@ -87,20 +86,14 @@ class DynamicBrowsingBusiness(
             val coordinates = gesture.coordinates() ?: return ListStep.Waiting
             RuntimeLog.normal("动态首页", "列表滑动目标", "滑动区域已识别")
             val actionId = UUID.randomUUID().toString()
-            val checkpoint = ActionStep()
             val request = GestureIntentRequest(
                 actionId,
                 GestureIntent.VerticalSwipe(ScreenRect(target.left, target.top, target.right, target.bottom),
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "dynamic-list-scroll"
             )
-            val result = try {
-                gesture.submitDirect(service, page, request, checkpoint) { fresh ->
-                    DynamicFeed.scrollRegion(fresh)
-                }
-            } catch (interrupted: InterruptedException) {
-                gesture.retire(checkpoint)
-                throw interrupted
+            val result = gesture.submitDirect(service, page, request) { fresh ->
+                DynamicFeed.scrollRegion(fresh)
             }
             if (result == GestureStatus.NOT_DISPATCHED) return ListStep.Waiting
             if (result != GestureStatus.COMPLETED) {
@@ -118,7 +111,6 @@ class DynamicBrowsingBusiness(
             finishTask("ROUND_DEFERRED")
             return
         }
-        val step = ActionStep()
         try {
             if (!nativeActive(page)) {
                 finishTask("ROUND_DEFERRED")
@@ -134,16 +126,13 @@ class DynamicBrowsingBusiness(
                 return
             }
             RuntimeLog.normal("动态首页", "切换附近目标", "附近入口已识别")
-            val status = gesture.tap(service, page, target, step) { fresh ->
+            val status = gesture.tap(service, page, target) { fresh ->
                 DynamicFeed.nearbyControl(fresh)
             }
             if (status != GestureStatus.COMPLETED) {
                 finishTask("DYNAMIC_EXIT_ACTION_UNCONFIRMED", "FAULT")
                 return
             }
-        } catch (interrupted: InterruptedException) {
-            gesture.retire(step)
-            throw interrupted
         } finally {
             page.recycle()
         }

@@ -9,7 +9,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.os.Looper
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.*
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.PersonalDynamicTransaction
 
@@ -264,8 +263,6 @@ internal class ProfileTransaction(
             report("PROFILE_WORKER_REQUIRED", "FAULT")
             return@withRoots false
         }
-        val entry = ActionStep()
-        try {
             val source = page ?: readRoot(accept = origin)
                 ?: run {
                     report("PROFILE_SOURCE_UNAVAILABLE", "FAULT")
@@ -276,7 +273,7 @@ internal class ProfileTransaction(
                 return@withRoots false
             }
             RuntimeLog.normal("资料", "入口目标", "头像入口已识别")
-            if (gestureTool.tap(service, source, entryTarget, entry) { fresh ->
+            if (gestureTool.tap(service, source, entryTarget) { fresh ->
                     avatar(fresh)
                 } != GestureStatus.COMPLETED) {
                 report("PROFILE_ENTRY_ACTION_UNCONFIRMED", "FAULT")
@@ -284,12 +281,9 @@ internal class ProfileTransaction(
             }
             report("PROFILE_ENTRY_ACTION_COMPLETED", "NORMAL")
             true
-        } finally { gestureTool.retire(entry) }
     }
 
     fun captureIdentity(): ProfileResult = withRoots {
-        val scroll = ActionStep()
-        try {
             val (current, initial) = awaitControl { profileShell(it)?.use(::profileId) }
             var found = initial
 
@@ -305,7 +299,7 @@ internal class ProfileTransaction(
                         (coordinates.widthPixels * .95f).toInt(),
                         (coordinates.heightPixels * .85f).toInt()
                     )
-                    if (gestureTool.swipeUp(service, checkNotNull(current), viewport, scroll) { fresh ->
+                    if (gestureTool.swipeUp(service, checkNotNull(current), viewport) { fresh ->
                         viewport.takeIf { profilePagePresent(fresh) }
                     } != GestureStatus.COMPLETED) {
                         report("PROFILE_ID_SCROLL_FAILED", "FAULT")
@@ -330,7 +324,6 @@ internal class ProfileTransaction(
                 identity.contactId?.let(onCapturedIdentity)
                 if (identity.outcome == ProfileOutcome.CONFLICT) report("PROFILE_ID_CONFLICT", "FAULT")
                 identity
-        } finally { gestureTool.retire(scroll) }
     }
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
@@ -363,11 +356,9 @@ internal class ProfileTransaction(
     }
 
     override fun returnFromProfile(): Boolean = withRoots {
-        val back = ActionStep()
-        try {
         val (page, backTarget) = awaitControl { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
-        if (gestureTool.tap(service, page, backTarget, back) { fresh ->
+        if (gestureTool.tap(service, page, backTarget) { fresh ->
                 profileShell(fresh)?.use { profileBackControl(it.tree) }
             } != GestureStatus.COMPLETED) {
             report("PROFILE_RETURN_ACTION_UNCONFIRMED", "FAULT")
@@ -375,6 +366,5 @@ internal class ProfileTransaction(
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
         true
-        } finally { gestureTool.retire(back) }
     }
 }

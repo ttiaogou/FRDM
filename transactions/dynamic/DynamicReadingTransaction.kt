@@ -34,7 +34,6 @@ import com.freedom.reading.Richness
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import com.freedom.reading.TimedSwipe
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.screenshot.captureNative
 import java.util.UUID
 import java.util.concurrent.FutureTask
@@ -417,7 +416,7 @@ internal class DynamicReadingTransaction(
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-vertical")
-        val status = gestureTool.submitDirect(service, page, request, ActionStep()) { fresh ->
+        val status = gestureTool.submitDirect(service, page, request) { fresh ->
             if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)
                 ?.takeIf { it.kind == surface.kind && !it.bottom }?.viewport
         }
@@ -432,14 +431,8 @@ internal class DynamicReadingTransaction(
 
     private fun enter(page: AccessibilityNodeInfo, region: Rect): Long? {
         val boundary = currentChange()
-        val step = ActionStep()
-        val status = try {
-            gestureTool.tap(service, page, region, step) { fresh ->
-                if (sourceMatches(fresh)) locateRegions(fresh)?.singleOrNull { it == region } else null
-            }
-        } catch (e: InterruptedException) {
-            gestureTool.retire(step)
-            throw e
+        val status = gestureTool.tap(service, page, region) { fresh ->
+            if (sourceMatches(fresh)) locateRegions(fresh)?.singleOrNull { it == region } else null
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_ENTRY_" + status.name)
@@ -457,16 +450,10 @@ internal class DynamicReadingTransaction(
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
             GestureExecutionContext(coordinates), "dynamic-horizontal")
-        val step = ActionStep()
-        val status = try {
-            gestureTool.submitDirect(service, page, request, step) { fresh ->
-                DynamicReadingPage.read(fresh)?.takeIf {
-                    it.kind == ReadingKind.IMAGE && it.position?.current == current && it.position?.total == total
-                }?.viewport
-            }
-        } catch (e: InterruptedException) {
-            gestureTool.retire(step)
-            throw e
+        val status = gestureTool.submitDirect(service, page, request) { fresh ->
+            DynamicReadingPage.read(fresh)?.takeIf {
+                it.kind == ReadingKind.IMAGE && it.position?.current == current && it.position?.total == total
+            }?.viewport
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_HORIZONTAL_" + status.name)
@@ -476,14 +463,8 @@ internal class DynamicReadingTransaction(
 
     private fun enterComments(page: AccessibilityNodeInfo, target: Rect): Long? {
         val boundary = currentChange()
-        val step = ActionStep()
-        val status = try {
-            gestureTool.tap(service, page, target, step) { fresh ->
-                DynamicReadingPage.read(fresh)?.takeIf { it.kind == ReadingKind.IMAGE }?.commentControl
-            }
-        } catch (e: InterruptedException) {
-            gestureTool.retire(step)
-            throw e
+        val status = gestureTool.tap(service, page, target) { fresh ->
+            DynamicReadingPage.read(fresh)?.takeIf { it.kind == ReadingKind.IMAGE }?.commentControl
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
@@ -505,14 +486,8 @@ internal class DynamicReadingTransaction(
                 return run { pageUnconfirmed("DYNAMIC_RETURN_CONTROL_UNAVAILABLE"); null }
             }
             val boundary = currentChange()
-            val step = ActionStep()
-            val status = try {
-                gestureTool.tap(service, current, target, step) { fresh ->
-                    DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close
-                }
-            } catch (interrupted: InterruptedException) {
-                gestureTool.retire(step)
-                throw interrupted
+            val status = gestureTool.tap(service, current, target) { fresh ->
+                DynamicReadingPage.read(fresh)?.takeIf(::owns)?.close
             }
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }

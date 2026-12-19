@@ -19,7 +19,6 @@ import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
 import com.freedom.gesture.api.*
 import com.freedom.transactions.profile.ProfileVisitTransaction
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.ProfileSurface
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
@@ -222,13 +221,8 @@ internal class PersonalDynamicTransaction(
                 parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
             }
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
-            val step = ActionStep()
-            val status = try {
-                gestureTool.tap(service, page, checkNotNull(tab.bounds), step) { fresh ->
-                    parentSurface(fresh)?.use(::personalDynamicTab)?.takeUnless { it.selected }?.bounds
-                }
-            } finally {
-                gestureTool.retire(step)
+            val status = gestureTool.tap(service, page, checkNotNull(tab.bounds)) { fresh ->
+                parentSurface(fresh)?.use(::personalDynamicTab)?.takeUnless { it.selected }?.bounds
             }
             roots.remove(page)
             page.recycle()
@@ -308,13 +302,8 @@ internal class PersonalDynamicTransaction(
                 return true
             }
             val region = scrollRegion ?: return false
-            val step = ActionStep()
-            val status = try {
-                gestureTool.swipeUp(service, page, region, step, "personal-dynamic-list-scroll") { fresh ->
-                    feed(fresh, preferSwipe = true)?.takeUnless { it.end }?.scroll
-                }
-            } finally {
-                gestureTool.retire(step)
+            val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll") { fresh ->
+                feed(fresh, preferSwipe = true)?.takeUnless { it.end }?.scroll
             }
             if (status == GestureStatus.COMPLETED) {
                 return true
@@ -345,14 +334,11 @@ internal class PersonalDynamicTransaction(
                 true, reason)
         }
         val target = checkNotNull(destination.second)
-        val step = ActionStep()
-        val status = try {
-            gestureTool.tap(service, current, target, step) { fresh ->
-                scopedSurface(fresh)?.use {
-                    if (profileTabSelection(it) == true) profileAboutTab(it) else null
-                }
+        val status = gestureTool.tap(service, current, target) { fresh ->
+            scopedSurface(fresh)?.use {
+                if (profileTabSelection(it) == true) profileAboutTab(it) else null
             }
-        } finally { gestureTool.retire(step) }
+        }
         if (status != GestureStatus.COMPLETED) {
             report("PERSONAL_DYNAMIC_RETURN_" + status.name, "FAULT")
             return null

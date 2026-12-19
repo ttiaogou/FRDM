@@ -4,7 +4,6 @@ import com.freedom.runtimelog.RuntimeLog
 
 
 import com.freedom.gesture.api.*
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
@@ -121,15 +120,9 @@ class NearbyBrowseBusiness(
                 val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
                 RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
                 closeAttempted = true
-                val checkpoint = ActionStep()
                 val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
                     GestureExecutionContext(coordinates), "nearby-ad-close")
-                val status = try {
-                    gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
-                } catch (e: InterruptedException) {
-                    gesture.retire(checkpoint)
-                    throw e
-                }
+                val status = gesture.submitDirect(service, page, request) { fresh -> NearbyPage.advertisement(fresh)?.takeIf { it == ad }?.close }
                 if (status != GestureStatus.COMPLETED) report("NEARBY_AD_CLOSE_" + status.name, "FAULT")
                 return status == GestureStatus.COMPLETED
             }
@@ -157,18 +150,12 @@ class NearbyBrowseBusiness(
             val coordinates = gesture.coordinates() ?: return false
             RuntimeLog.normal("附近", "列表滑动目标", "滑动区域已识别")
             val id = UUID.randomUUID().toString()
-            val checkpoint = ActionStep()
             val request = GestureIntentRequest(
                 id, GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                     VerticalSwipeDirection.UP, 520L),
                 GestureExecutionContext(coordinates), "nearby-list-scroll"
             )
-            val submitted = try {
-                gesture.submitDirect(service, page, request, checkpoint) { fresh -> NearbyPage.scrollRegion(fresh) }
-            } catch (e: InterruptedException) {
-                gesture.retire(checkpoint)
-                throw e
-            }
+            val submitted = gesture.submitDirect(service, page, request) { fresh -> NearbyPage.scrollRegion(fresh) }
             preferProfile = true
             if (submitted != GestureStatus.COMPLETED && submitted != GestureStatus.NOT_DISPATCHED)
                 report("NEARBY_SCROLL_" + submitted.name, "FAULT")
@@ -184,15 +171,9 @@ class NearbyBrowseBusiness(
         val coordinate = gesture.coordinates() ?: return
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
         val actionId = UUID.randomUUID().toString()
-        val checkpoint = ActionStep()
         val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
             GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        val status = try {
-            gesture.submitDirect(service, page, request, checkpoint, locateTarget = NearbyPage::dynamicControl)
-        } catch (e: InterruptedException) {
-            gesture.retire(checkpoint)
-            throw e
-        }
+        val status = gesture.submitDirect(service, page, request, locateTarget = NearbyPage::dynamicControl)
         if (status != GestureStatus.COMPLETED) {
             stopRound("NEARBY_RETURN_" + status.name, "FAULT")
             return
