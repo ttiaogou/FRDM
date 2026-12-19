@@ -73,8 +73,15 @@ internal class GestureEngine(
         val status = try {
             completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
-            cancelEntry(entry)
-            completion.getNow(GestureStatus.UNKNOWN).also { status ->
+            val settled = synchronized(lock) {
+                if (entry.settled) true
+                else {
+                    cancelEntry(entry)
+                    false
+                }
+            }
+            if (settled) completion.get()
+            else completion.getNow(GestureStatus.UNKNOWN).also { status ->
                 if (status == GestureStatus.UNKNOWN) RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认", service)
             }
         } catch (interrupted: InterruptedException) {
@@ -297,7 +304,6 @@ internal class GestureEngine(
         status: GestureStatus,
         reason: String
     ) {
-        entry.completion.complete(status)
         val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
             if (status == GestureStatus.COMPLETED) "; returnDelayMs=${entry.returnDelayMs}" else ""
         if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") || (reason == "closed" && status == GestureStatus.NOT_DISPATCHED)) {
@@ -305,6 +311,7 @@ internal class GestureEngine(
         } else {
             RuntimeLog.fault("手势", entry.request.description, fact, service)
         }
+        entry.completion.complete(status)
     }
 
     override fun cancel(id: String): Boolean = synchronized(lock) {
