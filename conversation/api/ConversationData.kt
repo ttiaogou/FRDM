@@ -998,7 +998,7 @@ class ConversationData internal constructor(
             next
         }
 
-    override fun failBeforeDispatch(
+    override fun recordFailure(
         scope: ConversationScope,
         taskId: String
     ): ReplyTask =
