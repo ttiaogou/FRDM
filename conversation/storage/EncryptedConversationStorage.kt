@@ -525,7 +525,7 @@ internal object ConversationCodec {
                     SegmentState.CONFIRMED -> check(seg.dispatchId != null && seg.receiptId != null)
                 }
                 check(seg.confirmedMessageId == null || seg.state == SegmentState.CONFIRMED)
-                check((seg.state == SegmentState.CONFIRMED) == (seg.confirmedRevision != null))
+                check(seg.confirmedRevision == null || seg.state == SegmentState.CONFIRMED)
                 seg.confirmedMessageId?.let(::requireId)
                 seg.confirmedRevision?.let(::requireHash)
                 if (seg.state != SegmentState.CONFIRMED) unconfirmed = true
