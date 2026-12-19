@@ -131,7 +131,7 @@ internal object MessageVisualOcr {
             row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
             row.directionEvidence, p.kind, if (resolved) RowStatus.CONFIRMED else RowStatus.UNRESOLVED,
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
-            p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.timeLabel, row.visualIdentity,
+            p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.visualIdentity,
             p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
         )
     }

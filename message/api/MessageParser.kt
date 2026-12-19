@@ -109,7 +109,6 @@ class MessageRow internal constructor(
     val tokens: List<MessageToken>,
     /** Ordinary text and text-bearing labels; other content remains in ordered tokens. */
     val textProjection: String?,
-    val timeLabel: String?,
     /** Provisional visual identity; must not be used as a cross-viewport message ID. */
     val visualIdentity: String,
     val contentRevision: String,

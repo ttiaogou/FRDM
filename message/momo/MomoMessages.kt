@@ -309,7 +309,7 @@ object MomoMessages {
             )
             return MessageRow(
                 index, row.bounds, bubble, avatar, direction, evidence, kind, status, quality,
-                raw, frozen(tokens), projection, timestamp, identity, digest(raw.orEmpty()), crop, projectionStatus,
+                raw, frozen(tokens), projection, identity, digest(raw.orEmpty()), crop, projectionStatus,
                 structureConfirmed = structureConfirmed
             )
         }
