@@ -15,8 +15,6 @@ internal object MomoMessages {
     private const val ROOT = "message_root"
     private const val CONTAINER = "message_layout_messagecontainer"
     private const val LIST = "message_chat_recycler_view"
-    private const val GALLERY = "message_editor_gallery"
-    private const val EDITOR = "message_ed_msgeditor"
     private const val BODY = "message_tv_layouttextview"
     private val media = mapOf(
         MessageKind.IMAGE to setOf("msg_image", "message_image", "chat_image", "photo_content", "image_content", "message_gifview"),
@@ -26,7 +24,7 @@ internal object MomoMessages {
     private const val INCOMING_AVATAR = "message_iv_avatar_container"
     private const val OUTGOING_AVATAR = "message_layout_avatarcontainer"
 
-    private class Entry(
+    internal class Entry(
         val node: AccessibilityNodeInfo,
         val parents: List<AccessibilityNodeInfo>
     ) {
@@ -34,19 +32,19 @@ internal object MomoMessages {
         val trail get() = parents + node
     }
 
-    private fun resource(n: AccessibilityNodeInfo): String =
+    internal fun resource(n: AccessibilityNodeInfo): String =
         n.viewIdResourceName
             ?.takeIf { it.startsWith(PREFIX) }
             ?.removePrefix(PREFIX)
             ?.lowercase(Locale.ROOT)
             .orEmpty()
 
-    private fun cls(
+    internal fun cls(
         n: AccessibilityNodeInfo,
         name: String
     ) = n.className?.toString()?.substringAfterLast('.')?.equals(name, true) == true
 
-    private fun good(b: Rect) = b.left < b.right && b.top < b.bottom
+    internal fun good(b: Rect) = b.left < b.right && b.top < b.bottom
 
     internal fun contains(
         a: Rect,
@@ -58,7 +56,7 @@ internal object MomoMessages {
         b.right <= a.right &&
         b.bottom <= a.bottom
 
-    private fun visible(e: Entry) =
+    internal fun visible(e: Entry) =
         e.node.isVisibleToUser &&
             good(e.node.bounds) &&
             e.trail.none { it.isPassword || it.isEditable }
@@ -67,7 +65,7 @@ internal object MomoMessages {
 
     /** Nodes belong to this invocation only. Find page anchors directly; inspect only message rows. */
     @Suppress("DEPRECATION")
-    private class ChatRead(val root: AccessibilityNodeInfo) : AutoCloseable {
+    internal class ChatRead(val root: AccessibilityNodeInfo) : AutoCloseable {
         private val owned = ArrayList<AccessibilityNodeInfo>()
 
         private fun sameWindow(node: AccessibilityNodeInfo) =
@@ -154,34 +152,6 @@ internal object MomoMessages {
     private val AccessibilityNodeInfo.bounds: Rect
         get() = Rect().also { getBoundsInScreen(it) }
 
-    @Suppress("DEPRECATION")
-    private fun chatWindowBounds(root: AccessibilityNodeInfo): Rect? {
-        val window = root.window ?: return null
-        try {
-            return Rect().also { window.getBoundsInScreen(it) }.takeIf(::good)
-        } finally { window.recycle() }
-    }
-
-    /** Positive alternatives stop at the first complete route. Unknown anchors are not absence. */
-    private fun chatCandidate(read: ChatRead, bounds: Rect, titles: List<Entry>, lists: List<Entry>): Boolean? {
-        var unknown = false
-        fun has(id: String, predicate: (Entry) -> Boolean = { true }): Boolean {
-            val entries = read.find(id)
-            if (entries == null) {
-                unknown = true
-                return false
-            }
-            return entries.any { contains(bounds, it.node.bounds) && predicate(it) }
-        }
-        val editor by lazy { has(EDITOR) }
-        if (titles.any { contains(bounds, it.node.bounds) } && editor) return true
-        if (lists.isNotEmpty() && (has("chat_toolbar_avatar") || has(GALLERY))) return true
-        if (has("paper_single_chat_bottom_container") &&
-            has("message_layout_editor_text") { e -> e.parents.any { resource(it) == GALLERY } } &&
-            (editor || has("message_btn_openemotes"))) return true
-        return if (unknown) null else false
-    }
-
     /** Only native outgoing row identities, scoped to the current message list.
      * A missing unique ID is unknown, not an empty baseline. */
     private fun outgoingIdentity(entry: Entry): String? {
@@ -236,29 +206,6 @@ internal object MomoMessages {
             }
             null
         }
-
-    fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? {
-        val bounds = chatWindowBounds(root) ?: return null
-        return ChatRead(root).use { read ->
-            val titles = read.find("chat_user_name") ?: return@use null
-            val lists = read.find(LIST) ?: return@use null
-            if (chatCandidate(read, bounds, titles, lists) != true) return@use null
-            val title = titles.filter { visible(it) && contains(bounds, it.node.bounds) }
-                .singleOrNull { cls(it.node, "TextView") }?.node
-            val list = lists.filter(::visible).singleOrNull()?.node
-            val atLatest = list?.let { !it.canScrollForward && (it.canScrollBackward || !it.isScrollable) } == true
-            val label = title?.let {
-                it.text?.toString()?.trim()?.takeIf { text -> text.isNotBlank() }
-                    ?: it.contentDescription?.toString()?.trim().orEmpty()
-            }
-            ChatPageStructure(label, atLatest)
-        }
-    }
-
-    private val AccessibilityNodeInfo.canScrollForward: Boolean
-        get() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
-    private val AccessibilityNodeInfo.canScrollBackward: Boolean
-        get() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
 
     fun parse(root: AccessibilityNodeInfo): MessageObservation {
         val observation = MessageObservationId(root.windowId, SystemClock.elapsedRealtime())
