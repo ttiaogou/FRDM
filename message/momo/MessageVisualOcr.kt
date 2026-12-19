@@ -20,7 +20,7 @@ internal object MessageVisualOcr {
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
     internal fun recognitionCandidates(native: MessageObservation): List<MessageRow> =
-        native.rows.filter { it.ocrRegion != null && it.ocrEvidence == null }
+        native.rows.filter { it.ocrRegion != null }
 
     fun complete(
         native: MessageObservation,

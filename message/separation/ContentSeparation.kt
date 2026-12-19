@@ -455,8 +455,7 @@ internal object ContentSeparation {
 
     private class Edge(
         val bounds: Rect,
-        val leading: Boolean,
-        val components: List<Rect>
+        val leading: Boolean
     )
 
     /** Only a common horizontal band at exactly one edge may be isolated. */
@@ -465,7 +464,6 @@ internal object ContentSeparation {
         regions: List<Rect>
     ): Edge? {
         if (regions.isEmpty() ||
-            regions.distinct().size != regions.size ||
             regions.any { minOf(it.bottom, line.bottom) <= maxOf(it.top, line.top) }
         ) return null
         val ordered = regions.sortedBy { it.left }
@@ -487,7 +485,7 @@ internal object ContentSeparation {
         val tolerance = maxOf(4, (line.bottom - line.top) / 4)
         val leading = union.left <= line.left + tolerance && union.right > line.left
         val trailing = union.right >= line.right - tolerance && union.left < line.right
-        return if (leading == trailing) null else Edge(union, leading, frozen(ordered))
+        return if (leading == trailing) null else Edge(union, leading)
     }
 
     private fun isolate(
@@ -510,7 +508,6 @@ internal object ContentSeparation {
                 OcrRegionRead(box, observed, result.confidence, result.text)
             }
         val plainReads = recognized(plain)
-        if (plainReads.isEmpty()) return emptyList()
         val visualReads = recognized(visual)
         return if (edge.leading) visualReads + plainReads else plainReads + visualReads
     }
