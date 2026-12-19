@@ -20,7 +20,7 @@ internal object MessageVisualOcr {
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
     internal fun recognitionCandidates(native: MessageObservation): List<MessageRow> =
-        native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
+        native.rows.filter { it.ocrRegion != null && it.ocrEvidence == null }
 
     fun complete(
         native: MessageObservation,
@@ -134,7 +134,7 @@ internal object MessageVisualOcr {
         height: Int,
         area: Rect
     ): Rect? {
-        if (width <= 0 || height <= 0 || !contains(frame, area)) return null
+        if (width <= 0 || height <= 0 || frame.isEmpty || area.isEmpty) return null
         val sx = width.toDouble() / (frame.right.toLong() - frame.left)
         val sy = height.toDouble() / (frame.bottom.toLong() - frame.top)
         return Rect(
@@ -142,7 +142,7 @@ internal object MessageVisualOcr {
             floor((area.top.toLong() - frame.top) * sy).toInt().coerceIn(0, height),
             ceil((area.right.toLong() - frame.left) * sx).toInt().coerceIn(0, width),
             ceil((area.bottom.toLong() - frame.top) * sy).toInt().coerceIn(0, height)
-        ).takeIf { it.right - it.left >= 8 && it.bottom - it.top >= 8 }
+        ).takeIf { !it.isEmpty }
     }
 
 
@@ -150,11 +150,11 @@ internal object MessageVisualOcr {
     internal fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect,
                              clickable: Boolean): MessageParser.ImageStatus {
         val unknown = MessageParser.ImageStatus.UNKNOWN
-        if (region.width() > 160 || region.height() > 160) return unknown
+        if (region.width() > 160 || region.height() > 160 || !contains(sourceBounds, region)) return unknown
         val box = pixelRegion(sourceBounds, image.width, image.height, region) ?: return unknown
         val width = box.width()
         val height = box.height()
-        if (width > 160 || height > 160) return unknown
+        if (width !in 8..160 || height !in 8..160) return unknown
         val pixels = IntArray(width * height)
         image.getPixels(pixels, 0, width, box.left, box.top, width, height)
         return classifyImageStatus(pixels, clickable)

@@ -356,12 +356,9 @@ object MomoMessages {
                 ?: e.node.contentDescription?.toString()?.takeIf { cls(e.node, "TextView") && !e.node.isClickable && it.isNotBlank() }
             value?.let { it to e.node.bounds }
         }.distinct()
-        val native = textEvidence.map { it.first }.distinct().singleOrNull()
+        val native = textEvidence.map { it.first }.distinct().joinToString("\n").takeIf { it.isNotBlank() }
         if (native == null) {
-            val crop = if (textEvidence.size > 1) Rect(textEvidence.first().second).also { area ->
-                textEvidence.drop(1).forEach { area.union(it.second) }
-            }.takeIf { contains(root.bounds, it) }
-                else body?.let { cropRegion(it.node.bounds, root.bounds, bubble ?: it.node.bounds) }
+            val crop = body?.node?.bounds?.takeUnless { it.isEmpty }
             return build(
                 MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
                 if (textEvidence.size > 1) ContentQuality.AMBIGUOUS else ContentQuality.UNEXPOSED,
@@ -373,7 +370,7 @@ object MomoMessages {
         val emojiOnly = tokens.any { it.kind == TokenKind.EMOJI } &&
             tokens.filter { it.value.isNotBlank() }.all { it.kind == TokenKind.EMOJI }
         if (projection == null && !emojiOnly) {
-            val crop = body?.let { cropRegion(it.node.bounds, root.bounds, bubble ?: it.node.bounds) }
+            val crop = body?.node?.bounds?.takeUnless { it.isEmpty }
             return build(
                 MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
                 ContentQuality.AMBIGUOUS, direction, evidence, bubble, avatar, native, tokens, crop = crop,
@@ -386,21 +383,6 @@ object MomoMessages {
             direction, evidence, bubble, avatar, native, tokens,
             projection
         )
-    }
-
-    private fun cropRegion(
-        body: Rect,
-        root: Rect,
-        bubble: Rect
-    ): Rect? {
-        if (!contains(root, body) || !contains(bubble, body)) return null
-        val crop = Rect(
-            maxOf(root.left.toLong(), bubble.left.toLong(), body.left.toLong() - 8).toInt(),
-            maxOf(root.top.toLong(), bubble.top.toLong(), body.top.toLong() - 8).toInt(),
-            minOf(root.right.toLong(), bubble.right.toLong(), body.right.toLong() + 8).toInt(),
-            minOf(root.bottom.toLong(), bubble.bottom.toLong(), body.bottom.toLong() + 8).toInt()
-        )
-        return crop.takeIf { it.right.toLong() - it.left >= 8 && it.bottom.toLong() - it.top >= 8 }
     }
 
     internal fun digest(value: String): String =
