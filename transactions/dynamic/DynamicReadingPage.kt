@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 
 internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO }
+internal data class VerticalMotion(val viewport: Rect?, val bottom: Boolean)
 internal data class ReadingTextSample(val bounds: Rect, val text: String?)
 
 internal data class ReadingSurface(
@@ -164,7 +165,7 @@ internal object DynamicReadingPage {
             (list?.visibleRegion() == true && list.isEnabled &&
                 list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
 
-    fun verticalMotion(root: AccessibilityNodeInfo, w: Rect, kind: ReadingKind): ReadingSurface? =
+    fun verticalMotion(root: AccessibilityNodeInfo, w: Rect, kind: ReadingKind): VerticalMotion? =
         try {
             DynamicNodes(root).use { nodes ->
                 when (kind) {
@@ -174,7 +175,7 @@ internal object DynamicReadingPage {
                             it.visibleRegion() && terminalLabel(it, nodes) in setOf("没有更多评论了", "暂无评论", "相似动态")
                         }
                         val motion = ordinaryMotion(nodes, anchors, w, terminal)
-                        ReadingSurface(kind, null, motion.viewport, motion.bottom)
+                        VerticalMotion(motion.viewport, motion.bottom)
                     }
                     ReadingKind.IMAGE_COMMENTS -> {
                         val overlay = nodes.find("comment_layout").singleOrNull { it.kind("FrameLayout") }
@@ -183,7 +184,7 @@ internal object DynamicReadingPage {
                         val input = nodes.find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
                         val region = commentRegion(list, overlay, input, w).takeIf { list?.isEnabled == true }
                         val bottom = commentBottom(list, list?.let { nodes.walk(it) } ?: emptySequence(), nodes)
-                        ReadingSurface(kind, null, region, bottom)
+                        VerticalMotion(region, bottom)
                     }
                     else -> null
                 }

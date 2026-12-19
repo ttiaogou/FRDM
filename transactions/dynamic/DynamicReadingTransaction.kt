@@ -119,82 +119,7 @@ internal class DynamicReadingTransaction(
         roots.clear()
         var boundary = after
         while (!interrupted()) {
-            val observed = currentChange()
-            val page = readRoot()
-            try {
-                if (page != null && accept(page)) return true
-            } finally {
-                roots.forEach { it.recycle() }
-                roots.clear()
-            }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!awaitChange(boundary, null)) return false
-            boundary = currentChange()
-        }
-        return false
-    }
-
-    private fun report(reason: String, nature: String) {
-        if (nature == "FAULT") RuntimeLog.fault("动态详情", "事务结果", reason, service)
-        else RuntimeLog.normal("动态详情", "事务结果", reason)
-    }
-
-    private fun owns(surface: ReadingSurface?) =
-        surface != null && when (entered) {
-            ReadingKind.IMAGE -> surface.kind == ReadingKind.IMAGE || surface.kind == ReadingKind.IMAGE_COMMENTS
-            else -> surface.kind == entered
-        }
-
-    override fun execute(): DynamicDetailTransaction.Result? {
-        try {
-            if (interrupted()) {
-                RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
-                return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
-            }
-            while (true) {
-                val delay = try { advance { result -> if (result != null) return result; return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED") } } finally {
-                    roots.forEach { it.recycle() }
-                    roots.clear()
-                }
-                if (interrupted()) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
-                if (delay == null) {
-                    val reason = failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
-                    if (failureReason == null) report(reason, "FAULT")
-                    return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
-                }
-                if (delay > 0L) navigationPause(delay)
-            }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
-            return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
-        } finally {
-            retireAuxiliary()
-            roots.forEach { it.recycle() }
-            roots.clear()
-        }
-    }
-
-    private inline fun advance(done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
-        if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        // Use the existing reading interval before consuming the next image position.
-        if (phase == ReadingKind.IMAGE && previousImagePosition != null) {
-            val due = actions.getOrNull(index + 1)?.let { started + it.timing.startOffsetMs } ?: deadline
-            val remaining = minOf(due, deadline) - clock()
-            if (remaining > 0) return remaining
-        }
-        val page = readRoot() ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
-        val imageReading = phase == ReadingKind.IMAGE
-        val atSource = !imageReading && sourceMatches(page)
-        val observed = if (atSource) null else if (imageReading)
-            ReadingSurface(ReadingKind.IMAGE, null, null, position = DynamicReadingPage.imagePosition(page))
-        else if (phase == ReadingKind.ORDINARY || phase == ReadingKind.IMAGE_COMMENTS)
-            activeBounds(page)?.let { DynamicReadingPage.verticalMotion(page, it, checkNotNull(phase)) }
-        else DynamicReadingPage.read(page)
-        if (entered == null) {
+            if (entered == null) {
             if (!atSource) return null
             val regions = locateRegions(page)
             if (regions.isNullOrEmpty()) {
@@ -211,9 +136,20 @@ internal class DynamicReadingTransaction(
             report("DYNAMIC_DETAIL_UNEXPECTED_SOURCE", "FAULT")
             done(finish(existing = page))
         }
-        val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
+        val initial = if (phase == null) DynamicReadingPage.read(page)?.takeIf(::owns)
+            ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED") else null
+        if (initial?.kind == ReadingKind.VIDEO) done(finish(existing = page))
+        if (initial != null && !plan(page, initial)) return null
+        val kind = phase ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
+        val position = if (initial != null) initial.position else if (kind == ReadingKind.IMAGE)
+            DynamicReadingPage.imagePosition(page) else null
+        val motion = if (initial != null) VerticalMotion(initial.viewport, initial.bottom)
+            else if (kind == ReadingKind.ORDINARY || kind == ReadingKind.IMAGE_COMMENTS)
+                activeBounds(page)?.let { DynamicReadingPage.verticalMotion(page, it, kind) }
+                    ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
+            else VerticalMotion(null, false)
         previousImagePosition?.let { previous ->
-            val current = surface.position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
+            val current = position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
             if (current.total != previous.total)
                 return pageUnconfirmed("DYNAMIC_IMAGE_TOTAL_CHANGED")
             if (current.current == previous.current)
@@ -221,20 +157,11 @@ internal class DynamicReadingTransaction(
             previousImagePosition = null
             index++
         }
-        if (surface.kind == ReadingKind.VIDEO) {
-            done(finish(existing = page))
-        }
-        if (phase == null && !plan(page, surface)) return null
         var now = clock()
-        if (phase != surface.kind) {
-            retireAuxiliary()
-            if (now < deadline) return deadline - now
-            done(finish(existing = page))
-        }
-        if (surface.bottom) index = actions.size
+        if (motion.bottom) index = actions.size
         // Expire superseded slots before any update so none can be replayed.
         while (index + 1 < actions.size && now >= started + actions[index + 1].timing.startOffsetMs) index++
-        if (now < deadline) consumeAuxiliary(surface, now)
+        if (now < deadline) consumeAuxiliary(position, motion.bottom, now)
         now = clock()
         if (now >= deadline) {
             retireAuxiliary()
@@ -249,9 +176,9 @@ internal class DynamicReadingTransaction(
         }
         // If the index was absent at plan creation, use the existing image
         // algorithm when it returns, without extending the approved interval.
-        if (awaitingImagePosition && surface.position != null) {
+        if (awaitingImagePosition && position != null) {
             val offset = now - started
-            actions = ReadingPolicy.imagePlan(surface.position, 2_400L, random).turns
+            actions = ReadingPolicy.imagePlan(position, 2_400L, random).turns
                 .map { Turn(it.timing.copy(startOffsetMs = it.timing.startOffsetMs + offset), it.direction) }
                 .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
             awaitingImagePosition = false
@@ -265,7 +192,7 @@ internal class DynamicReadingTransaction(
             return deadline - now
         }
         if (next.direction != null) {
-            val pos = surface.position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
+            val pos = position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
             if (pos.total == 1) return deadline - now
             // Keep the planned direction, but bind the adjacent target to the live
             // image index. Crossing the terminal image can open another page.
@@ -279,13 +206,13 @@ internal class DynamicReadingTransaction(
                 ?: return pageUnconfirmed("DYNAMIC_IMAGE_VIEWPORT_UNAVAILABLE")
             return swipeImage(page, viewport, direction, pos.current, pos.total)
         }
-        val viewport = surface.viewport
+        val viewport = motion.viewport
         if (viewport == null) {
             if (phase != ReadingKind.ORDINARY) return null
             index = actions.size
             return deadline - now
         }
-        return swipeVertical(page, surface, viewport)
+        return swipeVertical(page, kind, viewport)
     }
 
     private fun plan(page: AccessibilityNodeInfo, surface: ReadingSurface): Boolean {
@@ -331,7 +258,7 @@ internal class DynamicReadingTransaction(
         task.future.cancel(true)
     }
 
-    private fun consumeAuxiliary(surface: ReadingSurface, now: Long) {
+    private fun consumeAuxiliary(position: com.freedom.reading.ImagePosition?, bottom: Boolean, now: Long) {
         val task = auxiliary ?: return
         if (!task.future.isDone) return
         auxiliary = null
@@ -352,7 +279,7 @@ internal class DynamicReadingTransaction(
         val richness = ReadingPolicy.assess(task.content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
         if (phase == ReadingKind.IMAGE) commentWanted = commentWanted || richness.readComments
         if (richness.tier <= task.initial.tier ||
-            (phase == ReadingKind.IMAGE && (!awaitingImagePosition || surface.position != null))) return
+            (phase == ReadingKind.IMAGE && (!awaitingImagePosition || position != null))) return
         val elapsed = (clock() - started).coerceAtLeast(now - started)
         val total = deadline - started
         if (elapsed >= total) return
@@ -360,7 +287,7 @@ internal class DynamicReadingTransaction(
             richness, total, elapsed, index, actions.size - index, 1_800L, random
         )
         deadline = started + plan.totalMs
-        actions = if (phase == ReadingKind.IMAGE || surface.bottom) emptyList() else plan.swipes.map { Turn(it) }
+        actions = if (phase == ReadingKind.IMAGE || bottom) emptyList() else plan.swipes.map { Turn(it) }
         index = 0
     }
 
@@ -426,13 +353,13 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun swipeVertical(page: AccessibilityNodeInfo, surface: ReadingSurface, viewport: Rect): Long? {
+    private fun swipeVertical(page: AccessibilityNodeInfo, kind: ReadingKind, viewport: Rect): Long? {
         val coordinates = gestureTool.coordinates() ?: return null
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-vertical")
         val status = gestureTool.submitDirect(service, page, request) { fresh ->
-            activeBounds(fresh)?.let { DynamicReadingPage.verticalMotion(fresh, it, surface.kind) }
+            activeBounds(fresh)?.let { DynamicReadingPage.verticalMotion(fresh, it, kind) }
                 ?.takeIf { !it.bottom }?.viewport
         }
         if (status != GestureStatus.COMPLETED) {
