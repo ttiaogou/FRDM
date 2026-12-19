@@ -622,8 +622,10 @@ class ConversationData internal constructor(
                     else -> linked.filter { it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia }
                 }
             }
-            val targetIds = candidates.filter { it.qualifiedText() != null }.take(30)
-                .mapNotNullTo(HashSet()) { it.stableMessageId }
+            val targets = candidates.filter {
+                it.direction == Direction.INCOMING && it.qualifiedText() != null && it.stableMessageId != null
+            }.take(30).map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
+            val targetIds = targets.mapTo(HashSet()) { it.messageId }
             val replyRows = candidates.filter { it.qualifiedText() == null || it.stableMessageId in targetIds }
             val settled = if (!replyRequested || pendingIds.isNotEmpty()) false else {
                 val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
@@ -665,7 +667,7 @@ class ConversationData internal constructor(
                 val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId, pendingIds)
                 persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
             }
-            LatestObservation(mapped, context, history.isNotEmpty(), replyRows, replySettled = settled)
+            LatestObservation(mapped, context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
         }
 
     private fun pendingFor(s: State, visit: VisitCheckpoint): Boolean =

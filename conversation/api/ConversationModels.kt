@@ -200,12 +200,14 @@ class LatestObservation internal constructor(
     /** The data owner proved the admitted result still applies to this continuation. */
     val reused: Boolean = false,
     /** The identified intake has only previously settled or nonreply media rows. */
-    val replySettled: Boolean = false
+    val replySettled: Boolean = false,
+    replyTargets: List<BaselineRow> = emptyList()
 ) {
     val rows = immutable(rows)
     val context: List<ContextMessage> by contextProjection
     /** The data owner's identified incoming candidates, not a guessed contiguous suffix. */
     val replyRows = immutable(replyRows)
+    val replyTargets = immutable(replyTargets)
 }
 
 class ContextMessage internal constructor(

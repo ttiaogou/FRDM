@@ -166,6 +166,7 @@ internal class MessageTransactionImpl(
         val context get() = latest.context
         val existingContact get() = latest.existingContact
         val replyRows get() = latest.replyRows
+        val replyTargets get() = latest.replyTargets
         val replySettled get() = latest.replySettled
     }
 
@@ -371,7 +372,7 @@ internal class MessageTransactionImpl(
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
                 if (initial != null && generated != null && existing == null &&
-                    (initial.replySettled && replyTargets(initial.replyRows).isEmpty() ||
+                    (initial.replySettled && initial.replyTargets.isEmpty() ||
                         freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
                         initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
                 ) {
@@ -391,29 +392,21 @@ internal class MessageTransactionImpl(
                     val targets = when (mode) {
                         is MessageMode.Fixed -> emptyList()
                         is MessageMode.Generated -> {
-                            val selected = replyTargets(initial.replyRows)
-                            if (selected.isEmpty())
+                            val selectedTargets = initial.replyTargets
+                            if (selectedTargets.isEmpty())
                                 return@execution MessageResult(MessageOutcome.RETRYABLE, when {
                                     freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
                                     initial.currentRange?.any { it.qualifiedText() != null } == true -> "CONTEXT_NOT_CURRENT"
                                     else -> "CURRENT_TEXT_NOT_PROVEN"
                                 })
-                            val selectedTargets = selected.map {
-                                BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision)
-                            }
                             val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
                             val stored = initial.context
                             context = if (mode.includeHistory && initial.existingContact) stored
                             else stored.filter { it.stableMessageId in ids }
                             replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
                                 val message = context[index]
-                                message.direction == Direction.INCOMING &&
-                                    selectedTargets.any {
-                                        it.messageId == message.stableMessageId && it.revision == message.contentRevision
-                                    }
+                                message.stableMessageId in ids
                             }
-                            if (replyTargetIndices.size != selectedTargets.size)
-                                return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
                             selectedTargets
                         }
                     }
