@@ -47,7 +47,7 @@ internal object DynamicReadingPage {
     private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 
     @Suppress("DEPRECATION")
-    fun read(root: AccessibilityNodeInfo): ReadingSurface? {
+    fun read(root: AccessibilityNodeInfo, imageOnly: Boolean = false): ReadingSurface? {
         if (root.packageName?.toString() != "com.immomo.momo") return null
         val window = root.window ?: return null
         val w = try {
@@ -81,11 +81,11 @@ internal object DynamicReadingPage {
             .map { it.bounds to listOf(it.className?.toString(), it.viewIdResourceName, safeText(it), it.childCount).hashCode() }
         try {
             // A selected feed is not a detail. Find only the required page anchors.
-            if (nodes.find("home_page_layout").any { it.kind("ViewGroup") }) return null
+            if (!imageOnly && nodes.find("home_page_layout").any { it.kind("ViewGroup") }) return null
             fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
                 nodes.find(id, scope).singleOrNull { kind == null || it.kind(kind) }
 
-            val media = named("lua_global_media_view", "RelativeLayout")
+            val media = if (imageOnly) null else named("lua_global_media_view", "RelativeLayout")
             if (media != null && media.children().any { it.kind("View") } &&
                 nodes.path(media).dropLast(1).any { it.kind("ViewPager") }) {
                 // Search the known title, then only its actual ancestor chain.
@@ -110,9 +110,9 @@ internal object DynamicReadingPage {
                 // Only these image labels supply index/count facts. Other text
                 // does not decide the image identity, close control or viewport.
                 val indexNode = named("include_feed_tv_index")
-                val countNode = named("include_feed_tv_comment")
-                val likeNode = named("include_feed_tv_like")
-                val bodyNode = named("include_feed_text")
+                val countNode = if (imageOnly) null else named("include_feed_tv_comment")
+                val likeNode = if (imageOnly) null else named("include_feed_tv_like")
+                val bodyNode = if (imageOnly) null else named("include_feed_text")
                 val match = imageIndex.matchEntire(indexNode?.label().orEmpty())
                 val current = match?.groupValues?.get(1)?.toIntOrNull()
                 val total = match?.groupValues?.get(2)?.toIntOrNull()
@@ -126,6 +126,7 @@ internal object DynamicReadingPage {
                 // panel state, unlike image identity, is a geometric UI-state fact.
                 val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visibleRegion() && it.bounds.intersection(w) != null }
                 if (overlay != null) {
+                    if (imageOnly) return null
                     val list = named("list_view_feed_comment", "RecyclerView", overlay)
                     val listNodes = list?.walk()?.toList().orEmpty()
                     val input = nodes.find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
@@ -168,6 +169,7 @@ internal object DynamicReadingPage {
                     body = body, images = total, commentCount = count, likes = like)
             }
 
+            if (imageOnly) return null
             // Ordinary detail has no stable resource ID: locate a FrameLayout with a
             // header holder and sibling list. List contents cannot identify the outer page.
             // Stop on the second match (ambiguity); inspect list rows only after identity.

@@ -86,6 +86,7 @@ internal class DynamicReadingTransaction(
     private var actions = emptyList<Turn>()
     private var awaitingImagePosition = false
     private var index = 0
+    private var previousImagePosition: com.freedom.reading.ImagePosition? = null
     private var commentWanted = false
     private var commentAttempted = false
     private var failureReason: String? = null
@@ -179,9 +180,16 @@ internal class DynamicReadingTransaction(
 
     private inline fun advance(done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
+        // Use the existing reading interval before consuming the next image position.
+        if (phase == ReadingKind.IMAGE && previousImagePosition != null) {
+            val due = actions.getOrNull(index + 1)?.let { started + it.timing.startOffsetMs } ?: deadline
+            val remaining = minOf(due, deadline) - clock()
+            if (remaining > 0) return remaining
+        }
         val page = readRoot() ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
-        val atSource = sourceMatches(page)
-        val observed = if (atSource) null else DynamicReadingPage.read(page)
+        val imageReading = phase == ReadingKind.IMAGE
+        val atSource = !imageReading && sourceMatches(page)
+        val observed = if (atSource) null else DynamicReadingPage.read(page, imageOnly = imageReading)
         if (entered == null) {
             if (!atSource) return null
             val regions = locateRegions(page)
@@ -200,6 +208,13 @@ internal class DynamicReadingTransaction(
             done(finish(existing = page))
         }
         val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
+        previousImagePosition?.let { previous ->
+            val current = surface.position ?: return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNAVAILABLE")
+            if (current.total != previous.total || current.current == previous.current)
+                return pageUnconfirmed("DYNAMIC_IMAGE_POSITION_UNCHANGED")
+            previousImagePosition = null
+            index++
+        }
         if (surface.kind == ReadingKind.VIDEO) {
             done(finish(existing = page))
         }
@@ -441,20 +456,20 @@ internal class DynamicReadingTransaction(
             GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
             GestureExecutionContext(coordinates), "dynamic-horizontal")
         val status = gestureTool.submitDirect(service, page, request) { fresh ->
-            DynamicReadingPage.read(fresh)?.takeIf {
+            DynamicReadingPage.read(fresh, imageOnly = true)?.takeIf {
                 it.kind == ReadingKind.IMAGE && it.position?.current == current && it.position?.total == total
             }?.viewport
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_HORIZONTAL_" + status.name)
-        index++
+        previousImagePosition = com.freedom.reading.ImagePosition(current, total)
         return 0L
     }
 
     private fun enterComments(page: AccessibilityNodeInfo, target: Rect): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, target) { fresh ->
-            DynamicReadingPage.read(fresh)?.takeIf { it.kind == ReadingKind.IMAGE }?.commentControl
+            DynamicReadingPage.read(fresh, imageOnly = true)?.takeIf { it.kind == ReadingKind.IMAGE }?.commentControl
         }
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
