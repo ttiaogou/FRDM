@@ -205,6 +205,30 @@ internal object MomoMessages {
             ids
         }
 
+    fun newOutgoingSendFailed(root: AccessibilityNodeInfo, before: Set<String>): Boolean =
+        ChatRead(root).use { read ->
+            val markers = read.find(OUTGOING_AVATAR) ?: return@use false
+            val icons = read.find("iv_message_status") ?: return@use false
+            val animations = read.find("iv_message_status_svga") ?: return@use false
+            for (marker in markers) {
+                val id = outgoingIdentity(marker) ?: continue
+                if (id in before) continue
+                val row = marker.parents.lastOrNull { resource(it) == ROOT } ?: continue
+                for (icon in icons) {
+                    if (icon.parents.lastOrNull { resource(it) == ROOT } != row) continue
+                    val box = icon.parents.lastOrNull() ?: continue
+                    if (resource(box) != "message_status_view" || box.childCount != 2 ||
+                        !visible(icon) || !cls(icon.node, "ImageView")) continue
+                    val animation = animations.any {
+                        it.parents.lastOrNull() == box && visible(it) &&
+                            cls(it.node, "ImageView") && !it.node.isClickable
+                    }
+                    if (MessageParser.nativeSendFailed(icon.node, animation)) return@use true
+                }
+            }
+            false
+        }
+
     fun newOutgoingNodeId(root: AccessibilityNodeInfo, before: Set<String>): String? =
         ChatRead(root).use { read ->
             val markers = read.find(OUTGOING_AVATAR) ?: return@use null

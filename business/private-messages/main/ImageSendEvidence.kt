@@ -177,7 +177,7 @@ internal object ImageSendEvidence {
                     it.kind == "ImageView" && tree.usable(it) && !it.node.isClickable &&
                     statusBox.node.bounds.contains(it.node.bounds) }
                 val status = if (animation != null && statusBox.node.childCount == 2)
-                    if (click) Status.FAILED else Status.SUCCESS else Status.UNKNOWN
+                    if (MessageParser.nativeSendFailed(icon.node, true)) Status.FAILED else Status.SUCCESS else Status.UNKNOWN
                 Proof(i, icon.node.bounds, click, status)
             }
         }

@@ -655,6 +655,10 @@ internal class MessageTransactionImpl(
             val page = readRoot()
             if (page != null) {
                 if (!target.matches(page)) return null
+                if (MessageParser.newOutgoingSendFailed(page, previous)) {
+                    reportFact("SEND_EXPLICIT_FAILURE", "FAULT")
+                    return null
+                }
                 if (MessageParser.newOutgoingNodeId(page, previous) != null)
                     return SendReceipt(ticket.dispatchId, null, null)
             }
