@@ -1083,8 +1083,6 @@ class ConversationData internal constructor(
             val segment = ticketSegment(t, ticket)
             require((continuation == null) == (projection == null))
             projection?.let(::requireHash)
-            if (segment.baseline?.rows?.any { it.messageId == receipt.observedMessageId } == true)
-                fail(DataError.INVALID_EVIDENCE)
             if (segment.state == SegmentState.CONFIRMED &&
                 segment.receiptId == receipt.receiptId &&
                 segment.confirmedMessageId == receipt.observedMessageId &&
