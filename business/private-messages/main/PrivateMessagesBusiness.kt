@@ -168,7 +168,20 @@ class PrivateMessagesBusiness(
         return if (Inbox.matches(page) { reason = it }) null else reason
     }
 
-    private fun executeFollowUps(target: MessageTarget, settings: PrivateReplyConfiguration.Settings?): Pair<PrivateFollowUpResult, Boolean>? {
+    private fun executeFollowUps(
+        target: MessageTarget, settings: PrivateReplyConfiguration.Settings?,
+        returnToList: (MessageOutcome) -> Pair<MessageOutcome, Boolean>
+    ): Pair<MessageOutcome, Boolean>? {
+        fun failure(result: PrivateFollowUpResult, image: Boolean): Pair<MessageOutcome, Boolean> {
+            report(result.reason, FactNature.FAULT)
+            val outcome = when (result.status) {
+                PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
+                PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
+                else -> MessageOutcome.FAILED
+            }
+            if (image || !result.returnedToParent) return outcome to false
+            return returnToList(outcome)
+        }
         val scope = target.scope
         val store = followUps
         repeat(2) {
@@ -179,7 +192,7 @@ class PrivateMessagesBusiness(
                 if (image) {
                     if (settings.image == 0 && progress.imageAttempt == null) return null
                     if (progress.imageAttempt == null && settings.resources.size != 1)
-                        return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "IMAGE_RESOURCE_COUNT_UNAVAILABLE") to true
+                        return failure(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "IMAGE_RESOURCE_COUNT_UNAVAILABLE"), true)
                 } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
                     settings.interception == 0) return null
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
@@ -191,10 +204,11 @@ class PrivateMessagesBusiness(
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
                 val status = if ((child as? ImageSendTransaction)?.checkpoint != null)
                     PrivateFollowUpResult.Status.UNKNOWN else PrivateFollowUpResult.Status.FAILED
-                return PrivateFollowUpResult(status, false, "FOLLOW_UP_DATA_${failure.code}") to (child is ImageSendTransaction)
+                report("FOLLOW_UP_DATA_${failure.code}", FactNature.FAULT)
+                return (if (status == PrivateFollowUpResult.Status.UNKNOWN) MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
             }
             val image = child is ImageSendTransaction
-            if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return receipt to image
+            if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt, image)
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
                 if (image && (settings == null || settings.interception > 0) &&
@@ -202,16 +216,20 @@ class PrivateMessagesBusiness(
                     try {
                         store.withdrawPrivateFollowUps(scope, image = false, interception = true)
                     } catch (_: ConversationDataException) {
-                        return receipt.copy(reason = "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED") to image
+                        report("IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED", FactNature.FAULT)
                     }
                 }
-                return receipt to image
+                return failure(receipt, image)
             }
             val recorded = try {
                 store.completePrivateFollowUp(scope, image, checkpoint)
             } catch (_: ConversationDataException) { false }
-            if (!recorded)
-                return PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "FOLLOW_UP_RECORD_UNCONFIRMED") to image
+            if (!recorded) {
+                report("FOLLOW_UP_RECORD_UNCONFIRMED", FactNature.FAULT)
+                // The child completed; only the durable visit cannot advance.
+                return if (image) MessageOutcome.FAILED to false
+                else returnToList(MessageOutcome.FAILED)
+            }
         }
         return null
     }
@@ -227,19 +245,8 @@ class PrivateMessagesBusiness(
             if (!returned) report("CONVERSATION_RETURN_UNCONFIRMED", FactNature.FAULT)
             return outcome to returned
         }
-        fun followUpFailure(failure: Pair<PrivateFollowUpResult, Boolean>): Pair<MessageOutcome, Boolean> {
-            val (result, image) = failure
-            report(result.reason, FactNature.FAULT)
-            val outcome = when (result.status) {
-                PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
-                PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
-                else -> MessageOutcome.FAILED
-            }
-            if (image || !result.returnedToParent) return outcome to false
-            return returnToList(outcome)
-        }
         val settings = configuration.read()
-        executeFollowUps(target, settings)?.let { return followUpFailure(it) }
+        executeFollowUps(target, settings, ::returnToList)?.let { return it }
         val progress = followUps.privateReplyProgress(target.scope)
         val request = initialRequest
         when (progress.interception) {
@@ -258,7 +265,7 @@ class PrivateMessagesBusiness(
         if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
             val latest = configuration.read()
             if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
-            executeFollowUps(target, latest)?.let { return followUpFailure(it) }
+            executeFollowUps(target, latest, ::returnToList)?.let { return it }
             if (latest != null && latest.interception > 0 &&
                 followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
                 return returnToList(MessageOutcome.RETRYABLE)
