@@ -304,14 +304,14 @@ internal class ConversationTransactionImpl(
         val returned = entered && dynamics?.returnedToParent != false && profile.returnFromProfile()
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
-            report("PROFILE_RETURN_UNCONFIRMED", "FAULT")
+            report("PROFILE_RETURN_UNCONFIRMED", "NORMAL")
             return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_RETURN_UNCONFIRMED", finished = true)
         }
         if (bindingFailed) {
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
         }
         if (contactId == null) {
-            report("PROFILE_ID_UNCONFIRMED", "FAULT")
+            report("PROFILE_ID_UNCONFIRMED", "NORMAL")
             return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
         }
         return null

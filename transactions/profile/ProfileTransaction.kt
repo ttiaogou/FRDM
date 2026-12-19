@@ -332,11 +332,8 @@ internal class ProfileTransaction(
                         service, gestureTool, count, windowId, { true }, createDetail,
                         currentChange = currentChange, awaitChange = awaitChange
                     ).execute()
-                    when (receipt?.status) {
-                        ProfileVisitTransaction.Status.COMPLETED, ProfileVisitTransaction.Status.CANCELLED ->
-                            report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to receipt.status.name))
-                        else -> report("PROFILE_DYNAMIC_RESULT_${receipt?.status?.name ?: "UNAVAILABLE"}", "FAULT")
-                    }
+                    if (receipt == null) report("PROFILE_DYNAMIC_RESULT_UNAVAILABLE", "FAULT")
+                    else report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to receipt.status.name))
                     return@withRoots receipt ?: ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false)
                 } else {
                     report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")

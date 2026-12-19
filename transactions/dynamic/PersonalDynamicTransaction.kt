@@ -193,7 +193,8 @@ internal class PersonalDynamicTransaction(
                 if (interrupted()) return cancel()
                 if (!advanced) {
                     val reason = failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
-                    report(reason, "FAULT")
+                    if (failureReason == null) report(reason, "FAULT")
+                    else report(reason, "NORMAL")
                     return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false, reason)
                 }
                 roots.forEach { it.recycle() }
@@ -291,7 +292,7 @@ internal class PersonalDynamicTransaction(
                 page.recycle()
                 val returned = detail.execute() ?: return false
                 if (!returned.returnedToParent) {
-                    if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("个人动态", "详情结果", "childReturnResult=false; reason=${returned.reason}", service)
+                    RuntimeLog.normal("个人动态", "详情结果", "childReturnResult=false; status=${returned.status}; reason=${returned.reason}")
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
@@ -332,8 +333,10 @@ internal class PersonalDynamicTransaction(
         val target = checkNotNull(destination.second)
         val status = gestureTool.tap(service, current, target)
         if (status != GestureStatus.COMPLETED) {
-            report("PERSONAL_DYNAMIC_RETURN_" + status.name, "FAULT")
-            return null
+            val reason = "PERSONAL_DYNAMIC_RETURN_" + status.name
+            report(reason, "NORMAL")
+            return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false,
+                failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED")
         }
         val reason = failureReason
         RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_ACTION_COMPLETED")
