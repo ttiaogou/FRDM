@@ -87,6 +87,8 @@ interface ConversationReplies {
 
     fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String)
 
+    fun recordNotSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String)
+
 }
 
 /** Passive, contact-scoped data used only by the direct conversation parent.
@@ -906,6 +908,23 @@ class ConversationData internal constructor(
                     originalText = it.originalText, verifiedInputPrefix = it.verifiedInputPrefix) else it
             })
             replace(s, t, next)
+        }
+
+    override fun recordNotSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): Unit =
+        synchronized(lock) {
+            val at = now()
+            val s = state(at)
+            val t = find(s, scope, taskId)
+            val segment = t.segments.getOrNull(index) ?: fail(DataError.INVALID_EVIDENCE)
+            if (segment.state != SegmentState.SEND_UNKNOWN || segment.dispatchId != dispatchId)
+                fail(DataError.CONFLICT)
+            val updated = t.segments.map {
+                if (it.index == index) ReplySegment(index, it.textHash, SegmentState.PREPARED,
+                    originalText = it.originalText, verifiedInputPrefix = it.verifiedInputPrefix) else it
+            }
+            val status = if (updated.any { it.state == SegmentState.SEND_UNKNOWN })
+                TaskState.SEND_UNKNOWN else TaskState.PENDING
+            replace(s, t, change(t, status, at, segments = updated))
         }
 
     override fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): Unit =

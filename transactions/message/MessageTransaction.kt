@@ -230,19 +230,19 @@ internal class MessageTransactionImpl(
             return MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
         }
         var taskId = request.taskId
-        var pendingSend: Pair<Int, String>? = null
+        var pendingSend = false
         var confirmedCount = 0
         var result: MessageResult
 
-        fun recordUnknown(): MessageResult {
-            val (index, action) = checkNotNull(pendingSend)
+        fun recordNotSent(index: Int, action: String) {
+            pendingSend = false
             try {
-                data.recordSendUnknown(scope, taskId, index, action)
+                data.recordNotSent(scope, taskId, index, action)
             } catch (e: Exception) {
-                RuntimeLog.fault("数据", "发送未知保存", "STORAGE_UNCONFIRMED", service)
+                RuntimeLog.fault("数据", "未发送事实保存", "STORAGE_UNCONFIRMED", service)
             }
-            return MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_UNCONFIRMED", confirmedCount)
         }
+        fun unknownResult() = MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_UNCONFIRMED", confirmedCount)
         try {
             result = run execution@{
                 var existing = data.task(scope, taskId)
@@ -424,19 +424,26 @@ internal class MessageTransactionImpl(
                     }
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
+                    // Persist uncertainty before the irreversible physical action.
+                    try {
+                        data.recordSendUnknown(scope, taskId, index, action)
+                    } catch (e: Exception) {
+                        RuntimeLog.fault("数据", "发送前事实保存", "STORAGE_UNCONFIRMED", service)
+                        return@execution MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED", confirmedCount)
+                    }
                     val boundary = currentChange()
-                    pendingSend = index to action
+                    pendingSend = true
                     val gesture = gestureTool.tap(service, ready, button, requestId = action,
                         durationMs = Random.nextLong(80, 121), description = "message-send")
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
-                        pendingSend = null
+                        recordNotSent(index, action)
                         return@execution MessageResult(MessageOutcome.FAILED, "NOT_DISPATCHED", confirmedCount)
                     }
                     verifyActualSend(previous, boundary, confirmedCount)?.let {
-                        pendingSend = null
+                        recordNotSent(index, action)
                         return@execution it
                     }
-                    pendingSend = null
+                    pendingSend = false
                     confirmedCount++
                     RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
                     val saved = try {
@@ -462,13 +469,13 @@ internal class MessageTransactionImpl(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
-            result = if (pendingSend != null) recordUnknown()
+            result = if (pendingSend) unknownResult()
             else MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
         } catch (e: Exception) {
             if (e is ConversationDataException)
                 RuntimeLog.fault("数据", "消息事务", e.code.name, service)
             else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
-            result = if (pendingSend != null) recordUnknown()
+            result = if (pendingSend) unknownResult()
             else MessageResult(MessageOutcome.FAILED,
                 if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", confirmedCount)
         }
