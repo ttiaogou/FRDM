@@ -79,7 +79,7 @@ interface ConversationReplies {
         taskId: String,
         index: Int,
         confirmedPrefix: Int
-    ): ReplyTask
+    )
 
     fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String)
 
@@ -855,7 +855,7 @@ class ConversationData internal constructor(
         taskId: String,
         index: Int,
         confirmedPrefix: Int
-    ): ReplyTask =
+    ): Unit =
         synchronized(lock) {
             val at = now();
             val s = state(at);
@@ -864,7 +864,7 @@ class ConversationData internal constructor(
             val original = segment.originalText ?: fail(DataError.INVALID_EVIDENCE)
             if (segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
                 fail(DataError.INVALID_EVIDENCE)
-            if (segment.verifiedInputPrefix == confirmedPrefix) return@synchronized t
+            if (segment.verifiedInputPrefix == confirmedPrefix) return@synchronized
             val next = change(
                 t, t.state, at,
                 segments = t.segments.map {
@@ -875,7 +875,6 @@ class ConversationData internal constructor(
                 }
             )
             replace(s, t, next);
-            next
         }
 
     override fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): Unit =

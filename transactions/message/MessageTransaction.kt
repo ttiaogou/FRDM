@@ -403,8 +403,13 @@ internal class MessageTransactionImpl(
                     val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"
                     if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
                     else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
-                    if (entered.confirmedUtf16Length > 0)
-                        data.recordInputProgress(scope, taskId, index, entered.confirmedUtf16Length)
+                    if (entered.confirmedUtf16Length > 0) {
+                        try {
+                            data.recordInputProgress(scope, taskId, index, entered.confirmedUtf16Length)
+                        } catch (e: Exception) {
+                            RuntimeLog.fault("数据", "输入进度保存", "STORAGE_UNCONFIRMED", service)
+                        }
+                    }
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
