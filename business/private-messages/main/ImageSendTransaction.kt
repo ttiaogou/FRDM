@@ -39,6 +39,7 @@ internal class ImageSendTransaction(
     private val reserveImage: (String) -> Boolean,
     private val releaseImage: (String) -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val parentDeparted: (AccessibilityNodeInfo) -> Boolean,
 
 
     private val currentChange: () -> Long,
@@ -86,7 +87,7 @@ internal class ImageSendTransaction(
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
                 val usable = !otherApplication && nativeActive(page)
                 if (usable && accept(page)) return page
-                val departed = otherApplication || (usable && selectedMainTab(page) != null)
+                val departed = otherApplication || (usable && (selectedMainTab(page) != null || parentDeparted(page)))
                 roots.remove(page)
                 page.recycle()
                 if (departed) {

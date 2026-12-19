@@ -115,18 +115,22 @@ internal class DynamicReadingTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun awaitPage(after: Long, departed: (AccessibilityNodeInfo) -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
+    private fun awaitPage(after: Long, departed: (AccessibilityNodeInfo) -> Boolean, retainAccepted: Boolean = false, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
         roots.forEach { it.recycle() }
         roots.clear()
         var boundary = after
         while (!interrupted()) {
             val observed = currentChange()
             val page = service.rootInActiveWindow.owned()
+            var retained = false
             try {
                 if (page != null) {
                     val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
                     val usable = !otherApplication && activeBounds(page) != null
-                    if (usable && accept(page)) return true
+                    if (usable && accept(page)) {
+                        retained = retainAccepted
+                        return true
+                    }
                     if (otherApplication || (usable && departed(page))) {
                         failureReason = "PAGE_DEPARTED"
                         report("PAGE_DEPARTED", "NORMAL")
@@ -134,8 +138,10 @@ internal class DynamicReadingTransaction(
                     }
                 }
             } finally {
-                roots.forEach { it.recycle() }
-                roots.clear()
+                if (!retained) {
+                    roots.forEach { it.recycle() }
+                    roots.clear()
+                }
             }
             if (observed != boundary) {
                 boundary = observed
@@ -194,29 +200,10 @@ internal class DynamicReadingTransaction(
 
     private inline fun advance(noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        var accepted: AccessibilityNodeInfo? = null
-        while (!interrupted()) {
-            val boundary = currentChange()
-            val root = service.rootInActiveWindow.owned()
-            if (root != null) {
-                if (root.packageName?.toString()?.let { it != MOMO } == true) {
-                    report("PAGE_DEPARTED", "NORMAL")
-                    done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "PAGE_DEPARTED"))
-                }
-                if (activeBounds(root) != null) {
-                    accepted = root
-                    break
-                }
-                roots.remove(root)
-                root.recycle()
-            }
-            if (!awaitChange(boundary, null)) break
+        if (!awaitPage(currentChange(), { false }, retainAccepted = true) { true }) {
+            done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, failureReason))
         }
-        if (interrupted()) throw InterruptedException()
-        val page = accepted ?: run {
-            report("WAIT_ENDED", "NORMAL")
-            done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "WAIT_ENDED"))
-        }
+        val page = roots.single()
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (!atSource && !owns(observed) && departureConfirmed(page)) {
@@ -520,7 +507,7 @@ internal class DynamicReadingTransaction(
             if (status != GestureStatus.COMPLETED) {
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
             }
-            if (!awaitPage(boundary, departureConfirmed, sourceMatches))
+            if (!awaitPage(boundary, departureConfirmed, accept = sourceMatches))
                 return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, failureReason)
         }
         val reason = failureReason

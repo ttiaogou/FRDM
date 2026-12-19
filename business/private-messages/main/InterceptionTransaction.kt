@@ -14,6 +14,7 @@ internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val parentDeparted: (AccessibilityNodeInfo) -> Boolean,
 
 
     private val currentChange: () -> Long,
@@ -55,7 +56,7 @@ internal class InterceptionTransaction(
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
                 val usable = !otherApplication && nativeActive(page)
                 if (usable && accept(page)) return page
-                val departed = otherApplication || (usable && selectedMainTab(page) != null)
+                val departed = otherApplication || (usable && (selectedMainTab(page) != null || parentDeparted(page)))
                 roots.remove(page)
                 page.recycle()
                 if (departed) {
