@@ -389,10 +389,12 @@ internal class MessageTransactionImpl(
                     val text = checkNotNull(segment.originalText)
                     val entered = awaitNode { page ->
                         if (!target.matches(page)) null
-                        else MomoComposer.resolve(page, includeSend = false)?.use { controls ->
-                            val prefix = text.take(segment.verifiedInputPrefix)
-                            RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                            input.enter(controls.editor, text, expectedPrefix = prefix)
+                        else MomoComposer.resolveEditor(page)?.let { editor ->
+                            try {
+                                val prefix = text.take(segment.verifiedInputPrefix)
+                                RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
+                                input.enter(editor, text, expectedPrefix = prefix)
+                            } finally { editor.recycle() }
                         }
                     }
                     val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"
@@ -405,7 +407,7 @@ internal class MessageTransactionImpl(
                             if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
                     val button = awaitNode { page ->
                         if (!target.matches(page)) null
-                        else MomoComposer.resolve(page)?.use { controls -> controls.send?.let { Rect(it) } }
+                        else MomoComposer.resolveSend(page)
                     }
                     val ready = checkNotNull(currentRoot)
                     val previous = MessageParser.outgoingNodeIds(ready)
