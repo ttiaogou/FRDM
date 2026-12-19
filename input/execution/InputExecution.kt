@@ -48,7 +48,8 @@ internal class InputExecution(
 
     fun enter(
         target: AccessibilityNodeInfo,
-        text: String
+        text: String,
+        matchesTarget: () -> Boolean
     ): InputResult {
         var confirmed = 0
         var unverified = false
@@ -58,6 +59,7 @@ internal class InputExecution(
 
         fun verify(value: String, initial: Boolean = false): InputResult? {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
+            var readFailure: String? = null
             val observed = try {
                 editorStatus(target, initial)?.let { (status, detail) ->
                     return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
@@ -65,17 +67,22 @@ internal class InputExecution(
                 }
                 actualText(target)
             } catch (e: RuntimeException) {
-                return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE,
-                    "READ_EXCEPTION:${e.javaClass.simpleName}")
+                readFailure = "READ_EXCEPTION:${e.javaClass.simpleName}"
+                null
             }
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
-            if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE, "TEXT_NULL")
+            if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE, readFailure ?: "TEXT_NULL")
             if (initial) {
                 if (!text.startsWith(observed)) return result(InputStatus.CONTENT_CONFLICT)
                 expected = observed
             } else if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
             confirmed = observed.length
             unverified = false
+            if (!initial && !matchesTarget()) return result(
+                if (Thread.currentThread().isInterrupted) InputStatus.CANCELLED else InputStatus.TARGET_LOST,
+                "CONVERSATION_CHANGED"
+            )
+            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             return null
         }
 
@@ -86,6 +93,7 @@ internal class InputExecution(
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val next = expected + segment
             val delay = Random.nextLong(500L, 901L)
+            verify(expected)?.let { return it }
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)

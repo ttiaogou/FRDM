@@ -30,6 +30,7 @@ class TextInput {
     /** Off-main. A nonempty prefix must belong to the calling task's own draft; an empty editor starts from zero. */
     fun enter(
         target: AccessibilityNodeInfo,
-        text: String
-    ): InputResult = execution.enter(target, text)
+        text: String,
+        matchesTarget: () -> Boolean
+    ): InputResult = execution.enter(target, text, matchesTarget)
 }
