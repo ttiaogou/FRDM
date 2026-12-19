@@ -84,7 +84,7 @@ internal object MomoComposer {
         var node = parent
         var owned = false
         try {
-            repeat(32) {
+            while (true) {
                 if (node.packageName?.toString() != MOMO || node.windowId != root.windowId ||
                     node.isPassword || node.isEditable) return false
                 if (node == root) return true
@@ -93,7 +93,6 @@ internal object MomoComposer {
                 node = next
                 owned = true
             }
-            return false
         } finally { if (owned) node.recycle() }
     }
 }

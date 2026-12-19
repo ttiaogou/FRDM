@@ -41,11 +41,9 @@ internal class InputExecution(
                     return InputStatus.TARGET_LOST
                 if (target == root) return null
                 var parent = target.parent
-                var depth = 0
                 while (parent != null) {
                     val node = parent
                     try {
-                        if (++depth > 32) return InputStatus.READ_UNAVAILABLE
                         if (node.packageName?.toString() != pkg || node.windowId != windowId ||
                             node.isPassword || node.isEditable
                         ) return InputStatus.TARGET_LOST
