@@ -155,11 +155,9 @@ internal object MomoMessages {
         get() = Rect().also { getBoundsInScreen(it) }
 
     @Suppress("DEPRECATION")
-    private fun activeChatBounds(root: AccessibilityNodeInfo): Rect? {
-        if (root.packageName?.toString() != "com.immomo.momo") return null
+    private fun chatWindowBounds(root: AccessibilityNodeInfo): Rect? {
         val window = root.window ?: return null
         try {
-            if (!window.isActive || window.id != root.windowId) return null
             return Rect().also { window.getBoundsInScreen(it) }.takeIf(::good)
         } finally { window.recycle() }
     }
@@ -240,7 +238,7 @@ internal object MomoMessages {
         }
 
     fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? {
-        val bounds = activeChatBounds(root) ?: return null
+        val bounds = chatWindowBounds(root) ?: return null
         return ChatRead(root).use { read ->
             val titles = read.find("chat_user_name") ?: return@use null
             val lists = read.find(LIST) ?: return@use null
