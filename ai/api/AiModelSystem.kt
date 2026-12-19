@@ -80,11 +80,7 @@ class AiModelSystem internal constructor(
 
         fun active() = !Thread.currentThread().isInterrupted
         if (!active()) return AiResult.Failure(AiError.CANCELLED)
-        if (request.requestId.isBlank() ||
-            request.requestId.length > 256 ||
-            request.taskId.isBlank() ||
-            request.taskId.length > 256 ||
-            messages.isEmpty() ||
+        if (messages.isEmpty() ||
             messages.size > 30 ||
             request.replyTargetIndices.isEmpty() ||
             request.replyTargetIndices.any { messages.getOrNull(it)?.role != AiRole.USER }

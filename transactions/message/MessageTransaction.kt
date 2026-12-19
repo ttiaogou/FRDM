@@ -211,16 +211,6 @@ internal class MessageTransactionImpl(
     }
 
 
-    /** The admitted, stored message context no longer needs a live page for generation.
-     * The business selects the conversation and editor before input and send. */
-    internal fun generationRequest(
-        taskId: String,
-        messages: List<AiMessage>,
-        replyTargetIndices: Set<Int>
-    ): AiRequest = AiRequest(
-        UUID.randomUUID().toString(), taskId, messages, replyTargetIndices
-    )
-
     private fun frame(
         taskId: String,
         freshIntake: Boolean = false,
@@ -407,8 +397,8 @@ internal class MessageTransactionImpl(
                     val draft = when (mode) {
                         is MessageMode.Fixed -> listOf(mode.text)
                         is MessageMode.Generated -> {
-                            val aiRequest = generationRequest(
-                                taskId, context.map {
+                            val aiRequest = AiRequest(
+                                context.map {
                                     AiMessage(
                                         if (it.direction ==
                                             Direction.INCOMING

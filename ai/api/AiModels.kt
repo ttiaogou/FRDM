@@ -204,8 +204,6 @@ class AiMessage(
  * Reply targets are explicit indices into that ordered context, not inferred from its last role.
  * AI validates format and privacy, not message recognition or projection coverage. */
 class AiRequest(
-    val requestId: String,
-    val taskId: String,
     messages: List<AiMessage>,
     replyTargetIndices: Set<Int>
 ) {
