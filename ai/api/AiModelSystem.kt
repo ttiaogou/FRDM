@@ -117,43 +117,26 @@ class AiModelSystem internal constructor(
         }
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
 
-        fun validity(): AiError? {
-            if (!active()) return AiError.CANCELLED
-            val live = try {
-                synchronized(lock) { repository.load() }
-            } catch (_: Exception) {
-                return AiError.CONFIG_STORAGE_FAILED
-            }
-            if (!ready(live)) return AiError.NOT_CONFIGURED
-            if (!live.model.same(snapshot.model) || live.key != snapshot.key || live.revision != snapshot.revision)
-                return AiError.CANCELLED
-            return null
-        }
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext, safeTargets)
         for (attempt in 1..3) {
-            validity()?.let {
-                return AiResult.Failure(it, attempt - 1)
-            }
+            if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt - 1)
             // Retain the proven strict-to-simple protocol; the third submission uses
             // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
             val payload = payloadFor(mode)
             val response = try {
-                transport.call(snapshot, payload) { validity() == null }
+                transport.call(snapshot, payload)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             } catch (_: Exception) {
                 WireResult.Error(AiError.TRANSPORT, true)
             }
-            val invalidAfterTransport = validity()
             val metadata = when (response) {
                 is WireResult.Body -> response.metadata
                 is WireResult.Error -> response.metadata
             }
-            if (invalidAfterTransport != null) {
-                return AiResult.Failure(invalidAfterTransport, attempt)
-            }
+            if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
             when (response) {
                 is WireResult.Error -> {
                     if (response.code in setOf(
@@ -179,9 +162,7 @@ class AiModelSystem internal constructor(
                 }
             }
             if (attempt == 3) {
-                validity()?.let {
-                    return AiResult.Failure(it, attempt)
-                }
+                if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
                 // Local text policy, not another provider or a successful remote response.
                 return AiResult.Decision(
                     "LOCAL_FALLBACK", null, "？？？",

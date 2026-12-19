@@ -25,8 +25,7 @@ internal sealed interface WireResult {
 internal fun interface AiTransport {
     fun call(
         settings: StoredSettings,
-        payload: JSONObject,
-        current: () -> Boolean
+        payload: JSONObject
     ): WireResult
 }
 
@@ -35,11 +34,10 @@ internal class AiHttp(
 ) : AiTransport {
     override fun call(
         settings: StoredSettings,
-        payload: JSONObject,
-        current: () -> Boolean
+        payload: JSONObject
     ): WireResult {
         val model = settings.model
-        if (!current()) return WireResult.Error(AiError.CANCELLED)
+        if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
         val connection = try {
             openConnection(URL(model.endpoint()))
         } catch (
@@ -59,12 +57,12 @@ internal class AiHttp(
             val bytes = payload.toString().toByteArray(Charsets.UTF_8)
             if (bytes.size > LIMIT) return WireResult.Error(AiError.HTTP_413)
             connection.setFixedLengthStreamingMode(bytes.size)
-            if (!current()) return WireResult.Error(AiError.CANCELLED)
+            if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
             connection.outputStream.use { out ->
-                if (!current()) return WireResult.Error(AiError.CANCELLED)
+                if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
                 out.write(bytes)
             }
-            if (!current()) return WireResult.Error(AiError.CANCELLED)
+            if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
             val status = connection.responseCode
             val providerId = if (model.provider == AiProvider.DEEPSEEK)
                 connection.getHeaderField("x-request-id")?.takeIf {
@@ -75,23 +73,24 @@ internal class AiHttp(
             if (status !in 200..299) {
                 val errorBody = try {
                     connection.errorStream?.use {
-                        readBounded(it, model.timeoutMillis, current)
+                        readBounded(it, model.timeoutMillis)
                     }
                 } catch (
                     _: Exception
                 ) {
                     null
                 }
-                if (!current()) return WireResult.Error(AiError.CANCELLED)
+                if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
                 return httpError(status, errorMetadata(model, status, errorBody, providerId))
             }
-            val body = connection.inputStream.use { readBounded(it, model.timeoutMillis, current) }
-                ?: return WireResult.Error(if (current()) AiError.RESPONSE_TOO_LARGE else AiError.CANCELLED)
-            return if (current()) decode(model, body, status, providerId) else WireResult.Error(AiError.CANCELLED)
+            val body = connection.inputStream.use { readBounded(it, model.timeoutMillis) }
+                ?: return WireResult.Error(if (!Thread.currentThread().isInterrupted) AiError.RESPONSE_TOO_LARGE else AiError.CANCELLED)
+            return if (!Thread.currentThread().isInterrupted) decode(model, body, status, providerId) else WireResult.Error(AiError.CANCELLED)
         } catch (_: SocketTimeoutException) {
             return WireResult.Error(AiError.TIMEOUT, true)
         } catch (_: Exception) {
-            return WireResult.Error(if (current()) AiError.TRANSPORT else AiError.CANCELLED, current())
+            val interrupted = Thread.currentThread().isInterrupted
+            return WireResult.Error(if (interrupted) AiError.CANCELLED else AiError.TRANSPORT, !interrupted)
         } finally {
             connection.disconnect()
         }
@@ -102,14 +101,13 @@ internal class AiHttp(
 
         private fun readBounded(
             input: java.io.InputStream,
-            timeout: Int,
-            current: () -> Boolean
+            timeout: Int
         ): String? {
             val result = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             val start = System.nanoTime()
             while (true) {
-                if (!current()) return null
+                if (Thread.currentThread().isInterrupted) return null
                 if ((System.nanoTime() - start) / 1_000_000 > timeout) throw SocketTimeoutException()
                 val n = input.read(buffer)
                 if (n < 0) break
