@@ -264,13 +264,13 @@ internal class MessageTransactionImpl(
                         RuntimeLog.normal("消息", "任务状态", "NO_UNKNOWN_SEND")
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "NO_UNKNOWN_SEND")
                     }
-                    return@execution recover(taskId)
+                    return@execution recover()
                 }
                 if (existing?.state == TaskState.INTERCEPTED) {
                     RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
                 }
-                if (existing?.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
+                if (existing?.state == TaskState.SEND_UNKNOWN) return@execution recover()
                 var continuedTaskId: String? = null
                 if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
                     val terminal = checkNotNull(existing)
@@ -331,12 +331,10 @@ internal class MessageTransactionImpl(
                         val message = context[index]
                         message.stableMessageId in ids
                     }
-                    val targets = selectedTargets
-                    existing = data.enqueue(ReplyRequest(scope, taskId, targets), continuedTaskId)
-                    taskId = checkNotNull(existing).request.taskId
-                    // Only enqueue can return a different canonical task.
-                    val enqueued = checkNotNull(existing)
-                    if (enqueued.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
+                    val enqueued = data.enqueue(ReplyRequest(scope, taskId, selectedTargets), continuedTaskId)
+                    existing = enqueued
+                    taskId = enqueued.request.taskId
+                    if (enqueued.state == TaskState.SEND_UNKNOWN) return@execution recover()
                     if (enqueued.state == TaskState.INTERCEPTED) {
                         RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
@@ -540,12 +538,8 @@ internal class MessageTransactionImpl(
         throw InterruptedException()
     }
 
-    private fun recover(
-        taskId: String
-    ): MessageResult {
-        val result = if (data.task(scope, taskId)?.state != TaskState.SEND_UNKNOWN)
-            MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_SEND")
-        else MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
+    private fun recover(): MessageResult {
+        val result = MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
         RuntimeLog.normal("消息", "恢复结果", "${result.outcome}: ${result.reason}")
         return result
     }
