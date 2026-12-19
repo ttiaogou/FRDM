@@ -35,25 +35,33 @@ internal class PersonalFeed(
 ) {
     companion object {
         fun matches(page: AccessibilityNodeInfo): Boolean =
-            read(page, preferSwipe = true) != null
+            PageTree.read(page)?.use { tree ->
+                try {
+                    DynamicNodes(tree.root).use { nodes -> listNode(tree, nodes) != null }
+                } catch (_: DynamicNodes.Unavailable) { false }
+            } == true
 
         fun read(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
             PageTree.read(page)?.use { readConfirmed(it, preferSwipe) }
 
-        fun readConfirmed(tree: PageTree, preferSwipe: Boolean): PersonalFeed? {
+        private fun listNode(tree: PageTree, nodes: DynamicNodes): Pair<AccessibilityNodeInfo, Rect>? {
             val pager = tree.find("pagertabcontent")?.singleOrNull {
                 it.kind == "ViewPager" && it.node.isVisibleToUser && it.node.bounds.valid()
             } ?: return null
+            val list = nodes.walk(pager.node) { !it.kind("RecyclerView") }.singleOrNull {
+                it != pager.node && it.kind("RecyclerView") && it.isVisibleToUser &&
+                    pager.node.bounds.intersection(it.bounds)?.intersection(tree.window) != null
+            } ?: return null
+            val viewport = list.bounds.intersection(pager.node.bounds)?.intersection(tree.window) ?: return null
+            return list to viewport
+        }
+
+        fun readConfirmed(tree: PageTree, preferSwipe: Boolean): PersonalFeed? {
             return try {
                 DynamicNodes(tree.root).use { nodes ->
+                    val (list, viewport) = listNode(tree, nodes) ?: return@use null
+                    if (!list.isEnabled) return@use null
                     fun AccessibilityNodeInfo.kind() = className?.toString()?.substringAfterLast('.')
-                    // Nested media lists cannot own the profile tab. Stop descending at each
-                    // actual list, then check the unique visible outer list.
-                    val list = nodes.walk(pager.node) { it.kind() != "RecyclerView" }.singleOrNull {
-                        it != pager.node && it.kind() == "RecyclerView" && it.isVisibleToUser &&
-                            it.isEnabled && pager.node.bounds.intersection(it.bounds) != null
-                    } ?: return@use null
-                    val viewport = list.bounds.intersection(pager.node.bounds)?.intersection(tree.window) ?: return@use null
                     val outside = dynamicObstacles(tree.root, list, viewport) ?: return@use null
                     val visible = outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
                     for (node in nodes.walk(list)) {
