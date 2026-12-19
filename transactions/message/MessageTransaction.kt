@@ -125,8 +125,10 @@ fun createMessageTransaction(
     ai: AiReplyGenerator,
     data: ConversationReplies,
     ocr: OcrRecognition,
-    target: MessageTarget
-): MessageTransaction = MessageTransactionImpl(service, gestureTool, input, ai, data, ocr, target)
+    target: MessageTarget,
+    currentChange: () -> Long,
+    awaitChange: (Long) -> Boolean
+): MessageTransaction = MessageTransactionImpl(service, gestureTool, input, ai, data, ocr, target, currentChange, awaitChange)
 
 internal class MessageTransactionImpl(
     private val service: AccessibilityService,
@@ -135,7 +137,9 @@ internal class MessageTransactionImpl(
     private val ai: AiReplyGenerator,
     private val data: ConversationReplies,
     private val ocr: OcrRecognition,
-    private val target: MessageTarget
+    private val target: MessageTarget,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long) -> Boolean
 ) : MessageTransaction {
     private val scope = target.scope
 
@@ -520,7 +524,8 @@ internal class MessageTransactionImpl(
                             return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                         controls.send?.let { Rect(it) }
                     } ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
-                    val previous = MessageParser.parse(ready)
+                    val previous = MessageParser.outgoingNodeIds(ready)
+                        ?: return@execution failKnown("OUTGOING_NODE_ID_UNAVAILABLE")
                     val coordinates = gestureTool.coordinates() ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val rect = ScreenRect(button.left, button.top, button.right, button.bottom)
@@ -537,6 +542,7 @@ internal class MessageTransactionImpl(
                         claim = null
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "FINAL_EVIDENCE_STALE", confirmedCount)
                     }
+                    val boundary = currentChange()
                     val step = ActionStep()
                     val gesture = try {
                         gestureTool.submitDirect(service, ready, intent, step,
@@ -562,7 +568,7 @@ internal class MessageTransactionImpl(
                         }
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
-                    val verified = verifyActualSend(ticket, previous)
+                    val verified = verifyActualSend(ticket, previous, boundary)
                     if (verified == null) {
                         // The actual receipt-verification boundary owns the failure fact.
                         // Preserve cancellation as an unknown outcome rather than declaring a new fault.
@@ -573,13 +579,13 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
                     }
                     RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
-                    data.confirm(ticket, verified.second, null, null)
+                    data.confirm(ticket, verified, null, null)
                     confirmedCount++
                     dispatched = false
                     RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     // History intake cannot adjudicate an already recorded receipt.
                     try {
-                        if (data.reconcileLatest(scope, bindObservation(verified.first,
+                        if (data.reconcileLatest(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
                                 UUID.randomUUID().toString(), System.currentTimeMillis())) == null)
                             RuntimeLog.fault("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED", service)
                     } catch (e: Exception) {
@@ -638,18 +644,24 @@ internal class MessageTransactionImpl(
         }
     }
 
-    /** Live send confirmation consumes detached page evidence, not durable message identities. */
+    /** A new native outgoing node, not gesture completion or message content, confirms send. */
     private fun verifyActualSend(
         ticket: DispatchTicket,
-        previous: MessageObservation?
-    ): Pair<MessageObservation, SendReceipt>? {
-        val page = readRoot() ?: return null
-        if (!target.matches(page)) return null
-        val observed = MessageParser.parse(page)
-        val oldCount = previous?.rows?.count { it.direction == MessageDirection.OUTGOING } ?: return null
-        val outgoing = observed.rows.filter { it.direction == MessageDirection.OUTGOING }
-        if (outgoing.size <= oldCount) return null
-        return observed to SendReceipt(ticket.dispatchId, null, outgoing.last().contentRevision)
+        previous: Set<String>,
+        boundary: Long
+    ): SendReceipt? {
+        var change = boundary
+        while (active()) {
+            val page = readRoot()
+            if (page != null) {
+                if (!target.matches(page)) return null
+                if (MessageParser.newOutgoingNodeId(page, previous) != null)
+                    return SendReceipt(ticket.dispatchId, null, null)
+            }
+            if (!awaitChange(change)) return null
+            change = currentChange()
+        }
+        return null
     }
 
     private fun recover(

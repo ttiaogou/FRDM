@@ -98,7 +98,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { target ->
-                createMessageTransaction(this, gestures, input, ai, data, ocr, target)
+                createMessageTransaction(this, gestures, input, ai, data, ocr, target,
+                    currentChange = ::currentChange, awaitChange = { after -> awaitChange(after) })
             }, followUps = data, currentChange = ::currentChange, awaitChange = ::awaitChange)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createConversation = { entry ->
@@ -108,7 +109,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { target ->
-                createMessageTransaction(this, gestures, input, ai, data, ocr, target)
+                createMessageTransaction(this, gestures, input, ai, data, ocr, target,
+                    currentChange = ::currentChange, awaitChange = { after -> awaitChange(after) })
             }, currentChange = ::currentChange, awaitChange = ::awaitChange)
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
             createProfile = { source, locate ->
