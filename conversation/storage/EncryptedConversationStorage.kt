@@ -278,7 +278,8 @@ internal object ConversationCodec {
                     if (id == null) emptyList() else listOf(BaselineRow(id, checkNotNull(revision)))
                 }
                 val request = ReplyRequest(scope, taskId, targets)
-                val state = TaskState.valueOf(d.readUTF());
+                val storedState = d.readUTF()
+                val state = if (storedState == "EXECUTING" && version <= 18) TaskState.FAILED else TaskState.valueOf(storedState)
                 if (version <= 17) { d.nullable(); d.readInt() }
                 val created = d.readLong();
                 val updated = d.readLong();

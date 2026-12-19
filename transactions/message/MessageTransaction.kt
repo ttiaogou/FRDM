@@ -53,7 +53,6 @@ enum class MessageOutcome {
     RETRYABLE,
     CANCELLED,
     SEND_UNKNOWN,
-    IN_PROGRESS,
     IDENTITY_UNAVAILABLE
 }
 
@@ -258,7 +257,7 @@ internal class MessageTransactionImpl(
             outcome: MessageOutcome = MessageOutcome.RETRYABLE
         ): MessageResult {
             if (taskSelected && pendingSend == null) {
-                data.failBeforeDispatch(scope, taskId)
+                data.recordFailure(scope, taskId)
                 taskSelected = false
             }
             return MessageResult(outcome, reason, confirmedCount)
@@ -311,9 +310,9 @@ internal class MessageTransactionImpl(
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
                 }
                 val generated = (request.mode as? MessageMode.Generated)
-                    ?.takeUnless { existing?.state == TaskState.FAILED }
+                    ?.takeUnless { existing?.state == TaskState.FAILED || existing?.segments?.isNotEmpty() == true }
                 val freshIntake = generated != null && existing == null && continuedTaskId == null && !request.resumeOnly
-                val initial = if (existing?.state == TaskState.FAILED) null else
+                val initial = if (existing?.state == TaskState.FAILED || existing?.segments?.isNotEmpty() == true) null else
                     frame(taskId, freshIntake = freshIntake, replyRequested = generated != null)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
                 if (initial != null)
@@ -382,7 +381,7 @@ internal class MessageTransactionImpl(
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
                 }
                 val segments: List<ReplySegment>
-                if (task.state == TaskState.FAILED) {
+                if (task.state == TaskState.FAILED || task.segments.isNotEmpty()) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
                     if (!active()) {
                         RuntimeLog.normal("消息", "草稿恢复", "INTERRUPTED; SAVED_DRAFT; CANCELLED")
@@ -499,7 +498,12 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
                     pendingSend = null
                     confirmedCount++
-                    data.recordSent(scope, taskId, index, action)
+                    try {
+                        data.recordSent(scope, taskId, index, action)
+                    } catch (e: Exception) {
+                        RuntimeLog.fault("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
+                        return@execution MessageResult(MessageOutcome.FAILED, "SEND_CONFIRMED_STORAGE_UNCONFIRMED", confirmedCount)
+                    }
                     RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     // History intake cannot adjudicate an already recorded receipt.
                     try {

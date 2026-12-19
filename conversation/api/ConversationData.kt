@@ -86,7 +86,7 @@ interface ConversationReplies {
 
     fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): ReplyTask
 
-    fun failBeforeDispatch(
+    fun recordFailure(
         scope: ConversationScope,
         taskId: String
     ): ReplyTask
@@ -170,15 +170,8 @@ class ConversationData internal constructor(
             } catch (_: Exception) {
                 fail(DataError.STORAGE_FAILED)
             }
-            // A crash after a write-ahead reservation leaves SEND_UNKNOWN intact. Only proven
-            // non-dispatched executing tasks become FAILED; there is no automatic replay.
-            val recovered = restored.tasks.map { t ->
-                if (t.state == TaskState.EXECUTING) change(t, TaskState.FAILED, at) else t
-            }
-            if (recovered.zip(restored.tasks).any { (a, b) -> a !== b }) {
-                persist(restored.copy(tasks = recovered))
-            } else loaded = restored
-            checkNotNull(loaded)
+            loaded = restored
+            restored
         }
         val histories = existing.histories.filterNot { elapsed(at, it.firstRecordedAtMillis) }
         // Unresolved sends and unfinished partially sent tasks must outlive history expiry.
@@ -369,7 +362,7 @@ class ConversationData internal constructor(
             val reservedIds = reserved.mapTo(HashSet()) { it.messageId }
             val pending = saved?.pendingReplyIds.orEmpty()
             val liveTask = scopedTasks.any {
-                it.state in setOf(TaskState.PENDING, TaskState.EXECUTING, TaskState.SEND_UNKNOWN) ||
+                it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN) ||
                     it.state == TaskState.FAILED && it.segments.any { segment -> segment.state == SegmentState.PREPARED }
             }
             // A read-only current fact does not require durable occurrence identities.
@@ -531,7 +524,7 @@ class ConversationData internal constructor(
             val linked = past + mapped
             val trackNew = scopedTasks.any {
                 it.request.replyTargets.isNotEmpty() &&
-                    (it.state in setOf(TaskState.EXECUTING, TaskState.SEND_UNKNOWN) ||
+                    (it.state == TaskState.SEND_UNKNOWN ||
                         replyRequested && it.request.taskId == replyTaskId && it.state == TaskState.PENDING ||
                         it.state == TaskState.FAILED && it.segments.any { segment -> segment.state == SegmentState.PREPARED })
             }
@@ -687,7 +680,7 @@ class ConversationData internal constructor(
     /** The existing continuation proof also determines whether a missing
      * locator still owns a resumable saved draft. No new page or replay authority. */
     private fun recoverableDraft(task: ReplyTask): Boolean =
-        task.state in setOf(TaskState.FAILED, TaskState.EXECUTING) &&
+        task.state in setOf(TaskState.FAILED, TaskState.PENDING) &&
             task.segments.any { it.state == SegmentState.PREPARED } &&
             task.segments.none { it.state == SegmentState.PREPARED && it.originalText == null }
 
@@ -809,7 +802,7 @@ class ConversationData internal constructor(
         val tasks = s.tasks.map { task ->
             if (task.request.scope == scope && task.request.taskId in privateTaskIds &&
                 task.request.taskId !in otherTaskIds && !task.safetyTerminal &&
-                task.state in setOf(TaskState.PENDING, TaskState.EXECUTING, TaskState.FAILED)) {
+                task.state in setOf(TaskState.PENDING, TaskState.FAILED)) {
                 change(task, TaskState.INTERCEPTED, at,
                     segments = task.segments.map { segment ->
                         if (segment.state == SegmentState.PREPARED)
@@ -978,7 +971,7 @@ class ConversationData internal constructor(
                         it.index, it.textHash, SegmentState.CONFIRMED, dispatchId, dispatchId
                     ) else it
             }
-            val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.FAILED
+            val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.PENDING
             val next = change(
                 t, status, at, segments = updated
             )
