@@ -73,9 +73,14 @@ internal class GestureEngine(
         val status = try {
             completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
-            cancelEntry(entry)
-            completion.getNow(GestureStatus.UNKNOWN).also { status ->
-                if (status == GestureStatus.UNKNOWN) RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认", service)
+            synchronized(lock) {
+                cancelEntry(entry)
+                if (!completion.isDone) {
+                    RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认", service)
+                    // Caller result only; physical ownership and late receipts stay in the engine.
+                    completion.complete(GestureStatus.UNKNOWN)
+                }
+                completion.getNow(GestureStatus.UNKNOWN)
             }
         } catch (interrupted: InterruptedException) {
             cancelEntry(entry)
@@ -299,13 +304,19 @@ internal class GestureEngine(
         status: GestureStatus,
         reason: String
     ) {
-        entry.completion.complete(status)
-        val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
-            "; returnDelayMs=${entry.returnDelayMs}"
-        if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") || (reason == "closed" && status == GestureStatus.NOT_DISPATCHED)) {
-            RuntimeLog.normal("手势", entry.request.description, fact)
-        } else {
-            RuntimeLog.fault("手势", entry.request.description, fact, service)
+        synchronized(lock) {
+            val alreadyDelivered = entry.completion.isDone
+            val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
+                "; returnDelayMs=${entry.returnDelayMs}" +
+                (if (alreadyDelivered) "; 调用结果已交付，物理事实继续记录" else "")
+            if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") ||
+                (reason == "closed" && status == GestureStatus.NOT_DISPATCHED) ||
+                (alreadyDelivered && status == GestureStatus.UNKNOWN)) {
+                RuntimeLog.normal("手势", entry.request.description, fact)
+            } else {
+                RuntimeLog.fault("手势", entry.request.description, fact, service)
+            }
+            entry.completion.complete(status)
         }
     }
 

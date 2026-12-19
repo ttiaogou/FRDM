@@ -142,43 +142,46 @@ internal class ImageSendTransaction(
         return true
     }
 
-    private fun handBack(page: AccessibilityNodeInfo?, result: PrivateFollowUpResult, faultReported: Boolean = false): PrivateFollowUpResult {
+    private fun handBack(page: AccessibilityNodeInfo?, result: PrivateFollowUpResult): PrivateFollowUpResult {
         val actual = if (!active()) {
             if (result.status == PrivateFollowUpResult.Status.COMPLETED ||
                 result.status == PrivateFollowUpResult.Status.UNKNOWN)
                 result.copy(returnedToParent = false)
-            else if (checkpoint != null)
+            else if (checkpoint != null) {
+                RuntimeLog.fault("图片", "发送证据", "IMAGE_STOPPED_SEND_UNCONFIRMED", service)
                 PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, "IMAGE_STOPPED_SEND_UNCONFIRMED")
+            }
             else result.copy(returnedToParent = false)
         }
-            else if (result.returnedToParent && (page == null || !original(page) || !nativeActive(page)))
+            else if (result.returnedToParent && (page == null || !original(page) || !nativeActive(page))) {
+                RuntimeLog.fault("图片", "返回页面", "IMAGE_RETURN_UNCONFIRMED", service)
                 result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
                     returnedToParent = false)
-            else result
-        reportTerminal(actual, faultReported)
+            } else result
+        RuntimeLog.normal("图片", "事务结果", "status=${actual.status}; returned=${actual.returnedToParent}; reason=${actual.reason}")
         return actual
     }
 
-    private fun reportTerminal(result: PrivateFollowUpResult, faultReported: Boolean) {
-        val fact = "status=${result.status}; returned=${result.returnedToParent}; reason=${result.reason}"
-        if (faultReported || result.status == PrivateFollowUpResult.Status.CANCELLED || (result.status == PrivateFollowUpResult.Status.COMPLETED && result.returnedToParent)) RuntimeLog.normal("图片", "事务结果", fact)
-        else RuntimeLog.fault("图片", "事务结果", fact, service)
+    private fun finishUnavailable(reason: String,
+                                  status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
+        if (active()) RuntimeLog.fault("图片", "事务故障", reason, service)
+        return returnUnavailable(reason, status)
     }
 
-    /** The existing bounded read/return failed. No new action follows this terminal decision. */
-    private fun finishUnavailable(reason: String,
-                                  status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN,
-                                  faultReported: Boolean = false): PrivateFollowUpResult {
-        if (!faultReported && active()) RuntimeLog.fault("图片", "事务故障", reason, service)
+    /** Consume the already obtained action failure without submitting it again. */
+    private fun returnUnavailable(reason: String,
+                                  status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
         val page = readRoot(accept = ::original).owned()
-        return handBack(page, PrivateFollowUpResult(status, page != null, reason), faultReported = true)
+        return handBack(page, PrivateFollowUpResult(status, page != null, reason))
     }
 
     /** The image may have been sent. Retain its durable boundary and return only
      * after the actual original chat is observed; the parent can defer this visit. */
     private fun handBackUnknown(page: AccessibilityNodeInfo,
-                                reason: String = "IMAGE_RESULT_UNKNOWN"): PrivateFollowUpResult =
-        handBack(page, PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, true, reason))
+                                reason: String = "IMAGE_RESULT_UNKNOWN"): PrivateFollowUpResult {
+        if (active()) RuntimeLog.fault("图片", "发送证据", reason, service)
+        return handBack(page, PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, true, reason))
+    }
 
     private fun click(locate: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
         val page = readRoot() ?: run {
@@ -272,19 +275,21 @@ internal class ImageSendTransaction(
         var sendStatus: GestureStatus? = null
         try {
             if (!active()) return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
-            val chat = readRoot(::original) ?: return handBack(null,
-                PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
+            val chat = readRoot(::original) ?: run {
+                if (active()) RuntimeLog.fault("图片", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED", service)
+                return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
+            }
             if (restoredCheckpoint == null) {
                 baseline = ImageSendEvidence.baseline(chat)
                     ?: return finishUnavailable("IMAGE_BASELINE_UNAVAILABLE", PrivateFollowUpResult.Status.FAILED)
                 originalWindow = chat.windowId
                 val albumBoundary = currentChange()
                 if (click { if (original(it)) ImageAlbumPage.entry(it) else null } != GestureStatus.COMPLETED)
-                    return finishUnavailable("IMAGE_OPEN_NO_PROGRESS", faultReported = true)
+                    return returnUnavailable("IMAGE_OPEN_NO_PROGRESS")
                 val album = awaitPage(albumBoundary) { ImageAlbumPage.selector(it) != null }
                 albumWindow = album.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.selector(it) else null } != GestureStatus.COMPLETED)
-                    return finishUnavailable("IMAGE_DIRECTORY_NO_PROGRESS", faultReported = true)
+                    return returnUnavailable("IMAGE_DIRECTORY_NO_PROGRESS")
                 val freedomBoundary = currentChange()
                 val directoryPage = readRoot { it.windowId != albumWindow && ImageAlbumPage.directoryPresent(it) }
                     ?: return finishUnavailable("IMAGE_DIRECTORY_UNCONFIRMED")
@@ -293,14 +298,14 @@ internal class ImageSendTransaction(
                     RuntimeLog.fault("图片", "目录目标", "IMAGE_FREEDOM_MISSING", service)
                     val closeBoundary = currentChange()
                     if (dismissDirectory(directoryPage) != GestureStatus.COMPLETED)
-                        return finishUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED", faultReported = true)
+                        return returnUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED")
                     awaitPage(closeBoundary) { it.windowId == albumWindow && ImageAlbumPage.selector(it) != null }
                     val cancelBoundary = currentChange()
                     if (click { if (it.windowId == albumWindow) ImageAlbumPage.cancel(it) else null } != GestureStatus.COMPLETED)
-                        return finishUnavailable("IMAGE_ALBUM_CANCEL_FAILED", faultReported = true)
+                        return returnUnavailable("IMAGE_ALBUM_CANCEL_FAILED")
                     val returned = awaitPage(cancelBoundary, ::original)
                     return handBack(returned, PrivateFollowUpResult(
-                        PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"), faultReported = true)
+                        PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"))
                 }
                 val freedomStatus = try {
                     gestureTool.tap(service, directoryPage, freedomTarget)
@@ -308,11 +313,11 @@ internal class ImageSendTransaction(
                     releaseRoots()
                 }
                 if (freedomStatus != GestureStatus.COMPLETED)
-                    return finishUnavailable("IMAGE_FREEDOM_NO_PROGRESS", faultReported = true)
+                    return returnUnavailable("IMAGE_FREEDOM_NO_PROGRESS")
                 val freedom = awaitPage(freedomBoundary, ImageAlbumPage::freedom)
                 albumWindow = freedom.windowId
                 if (click { if (it.windowId == albumWindow) ImageAlbumPage.select(it, false) else null } != GestureStatus.COMPLETED)
-                    return finishUnavailable("IMAGE_SELECT_NO_PROGRESS", faultReported = true)
+                    return returnUnavailable("IMAGE_SELECT_NO_PROGRESS")
                 val page = readRoot { it.windowId == albumWindow } ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
                 val target = ImageAlbumPage.send(page) ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
                 val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
@@ -323,7 +328,7 @@ internal class ImageSendTransaction(
                 sendStatus = gestureTool.tap(service, page, target)
                 if (sendStatus == GestureStatus.NOT_DISPATCHED) {
                     if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
-                    return finishUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED, faultReported = true)
+                    return returnUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
                 }
                 releaseRoots()
                 if (sendStatus == GestureStatus.COMPLETED) awaitPage(sendBoundary, ::original)
@@ -373,12 +378,12 @@ internal class ImageSendTransaction(
                 val retryStatus = try { gestureTool.tap(service, retryPage, target) }
                 finally { releaseRoots() }
                 if (retryStatus != GestureStatus.COMPLETED)
-                    return finishUnavailable("RETRY_NOT_COMPLETED", faultReported = true)
+                    return returnUnavailable("RETRY_NOT_COMPLETED")
                 val dialog = awaitPage(dialogBoundary) { ImageSendEvidence.retryConfirm(it) != null }
                 val retryWindow = dialog.windowId
                 val retryBoundary = currentChange()
                 if (click { if (it.windowId == retryWindow) ImageSendEvidence.retryConfirm(it) else null } != GestureStatus.COMPLETED)
-                    return finishUnavailable("RETRY_CONFIRM_NOT_COMPLETED", faultReported = true)
+                    return returnUnavailable("RETRY_CONFIRM_NOT_COMPLETED")
                 awaitPage(retryBoundary, ::original)
             }
             if (!active())
