@@ -69,7 +69,7 @@ internal class GestureEngine(
             RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
             return GestureStatus.NOT_DISPATCHED
         }
-        return try {
+        val status = try {
             completion.get(waitLimitMs, TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
             cancelEntry(entry)
@@ -83,6 +83,14 @@ internal class GestureEngine(
             cancelEntry(entry)
             throw failure
         }
+        if (status == GestureStatus.COMPLETED) {
+            try {
+                Thread.sleep(Random.Default.nextLong(500L, 801L))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        return status
     }
 
     private fun enqueue(entry: Entry): Boolean = synchronized(lock) {
