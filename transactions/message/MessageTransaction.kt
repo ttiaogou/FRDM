@@ -290,10 +290,6 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "任务恢复", "RECOVERY_REQUIRES_ORIGINAL_TASK")
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
                 }
-                if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED)) {
-                    RuntimeLog.normal("消息", "任务状态", "EXISTING_TASK_NOT_REPLAYED")
-                    return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
-                }
                 val freshIntake = existing == null && continuedTaskId == null && !request.resumeOnly
                 val initial = if (existing?.state == TaskState.FAILED || existing?.segments?.isNotEmpty() == true) null else
                     frame(taskId, freshIntake = freshIntake, replyRequested = true)
@@ -338,24 +334,23 @@ internal class MessageTransactionImpl(
                     val targets = selectedTargets
                     existing = data.enqueue(ReplyRequest(scope, taskId, targets), continuedTaskId)
                     taskId = checkNotNull(existing).request.taskId
+                    // Only enqueue can return a different canonical task.
+                    val enqueued = checkNotNull(existing)
+                    if (enqueued.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
+                    if (enqueued.state == TaskState.INTERCEPTED) {
+                        RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
+                        return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
+                    }
+                    if (enqueued.safetyTerminal) {
+                        RuntimeLog.normal("消息", "任务状态", "DURABLE_SAFETY_REJECTION")
+                        return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
+                    }
+                    if (enqueued.state == TaskState.COMPLETED) {
+                        RuntimeLog.normal("消息", "任务状态", "DURABLE_COMPLETION")
+                        return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", enqueued.segments.size)
+                    }
                 }
-                // enqueue may bind this visit to an earlier canonical FAILED task.
-                // Both direct historical entry and that alias use the SAME saved
-                // checkpoint and resume path, never a second model request.
                 val task = checkNotNull(existing)
-                if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(taskId)
-                if (task.state == TaskState.INTERCEPTED) {
-                    RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
-                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
-                }
-                if (task.safetyTerminal) {
-                    RuntimeLog.normal("消息", "任务状态", "DURABLE_SAFETY_REJECTION")
-                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
-                }
-                if (task.state == TaskState.COMPLETED) {
-                    RuntimeLog.normal("消息", "任务状态", "DURABLE_COMPLETION")
-                    return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
-                }
                 val segments: List<ReplySegment>
                 if (task.state == TaskState.FAILED || task.segments.isNotEmpty()) {
                     confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
