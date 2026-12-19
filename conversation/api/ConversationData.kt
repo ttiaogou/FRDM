@@ -1030,9 +1030,7 @@ class ConversationData internal constructor(
         for (target in request.replyTargets) {
             val row = history.singleOrNull { it.stableMessageId == target.messageId }
                 ?: fail(DataError.INVALID_EVIDENCE)
-            if (row.direction != Direction.INCOMING || row.qualifiedText() == null ||
-                row.contentRevision != target.revision
-            ) fail(DataError.INVALID_EVIDENCE)
+            if (row.contentRevision != target.revision) fail(DataError.INVALID_EVIDENCE)
         }
     }
 
