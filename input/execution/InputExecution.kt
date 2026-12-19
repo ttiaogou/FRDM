@@ -16,50 +16,32 @@ internal class InputExecution(
     private val chooseChunk: (List<Int>) -> Int = { it.random() }
 ) {
 
-    /** Refresh only the selected native editor. Check real identity and active window;
-     * no page snapshot, node search, version, retry, or connection state. */
+    /** Read the selected native editor; retain physical availability and protected-field checks. */
     @Suppress("DEPRECATION")
     private fun editorStatus(target: AccessibilityNodeInfo, checkAncestry: Boolean): InputStatus? {
-        val pkg = target.packageName?.toString() ?: return InputStatus.TARGET_LOST
-        val windowId = target.windowId
-        val viewId = target.viewIdResourceName
-        val className = target.className?.toString()
         if (!target.refresh()) return InputStatus.READ_UNAVAILABLE
-        if (target.packageName?.toString() != pkg || target.windowId != windowId ||
-            target.viewIdResourceName != viewId || target.className?.toString() != className ||
-            !target.isVisibleToUser || !target.isEnabled || !target.isEditable || target.isPassword
-        ) return InputStatus.TARGET_LOST
+        if (!target.isEnabled || !target.isEditable || target.isPassword)
+            return InputStatus.TARGET_LOST
         val window = target.window ?: return InputStatus.READ_UNAVAILABLE
         try {
-            if (!window.isActive || window.id != windowId) return InputStatus.TARGET_LOST
-            if (!checkAncestry) return null
-            // The existing password/nested-editor boundary is real data safety,
-            // not a second conversation selector. Only inspect this editor's ancestors.
-            val root = window.root ?: return InputStatus.READ_UNAVAILABLE
-            try {
-                if (root.packageName?.toString() != pkg || root.windowId != windowId)
-                    return InputStatus.TARGET_LOST
-                if (target == root) return null
-                var parent = target.parent
-                while (parent != null) {
-                    val node = parent
-                    try {
-                        if (node.packageName?.toString() != pkg || node.windowId != windowId ||
-                            node.isPassword || node.isEditable
-                        ) return InputStatus.TARGET_LOST
-                        if (node == root) return null
-                        parent = node.parent
-                    } finally {
-                        node.recycle()
-                    }
-                }
-                return InputStatus.READ_UNAVAILABLE
-            } finally {
-                root.recycle()
-            }
+            if (!window.isActive) return InputStatus.TARGET_LOST
         } finally {
             window.recycle()
         }
+        if (checkAncestry) {
+            // Preserve protected ancestor checks without re-proving page identity.
+            var parent = target.parent
+            while (parent != null) {
+                val node = parent
+                try {
+                    if (node.isPassword || node.isEditable) return InputStatus.TARGET_LOST
+                    parent = node.parent
+                } finally {
+                    node.recycle()
+                }
+            }
+        }
+        return null
     }
 
     private fun actualText(target: AccessibilityNodeInfo): String? =
