@@ -64,7 +64,7 @@ internal class InterceptionTransaction(
     private fun click(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?): Boolean {
         val target = locate(page) ?: return false
         val step = ActionStep()
-        return try { gestureTool.tap(service, page, target, step, locate) == GestureStatus.COMPLETED }
+        return try { gestureTool.tap(service, page, target, step, locateTarget = locate) == GestureStatus.COMPLETED }
         finally { gestureTool.retire(step) }
     }
 

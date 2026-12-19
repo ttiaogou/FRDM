@@ -187,7 +187,7 @@ internal class ImageSendTransaction(
         val page = readRoot() ?: return GestureStatus.NOT_DISPATCHED
         val target = locate(page) ?: return GestureStatus.NOT_DISPATCHED
         val action = ActionStep()
-        return try { gestureTool.tap(service, page, target, action, locate) }
+        return try { gestureTool.tap(service, page, target, action, locateTarget = locate) }
         finally {
             gestureTool.retire(action)
             releaseRoots()
@@ -291,7 +291,7 @@ internal class ImageSendTransaction(
                 }
                 val freedomAction = ActionStep()
                 val freedomStatus = try {
-                    gestureTool.tap(service, directoryPage, freedomTarget, freedomAction, ::directory)
+                    gestureTool.tap(service, directoryPage, freedomTarget, freedomAction, locateTarget = ::directory)
                 } finally {
                     gestureTool.retire(freedomAction)
                     releaseRoots()
@@ -314,7 +314,7 @@ internal class ImageSendTransaction(
                 sendAttempt = action
                 val sendBoundary = currentChange()
                 RuntimeLog.normal("图片", "发送目标", "发送控件已识别")
-                val sendStatus = gestureTool.tap(service, page, target, action, locate)
+                val sendStatus = gestureTool.tap(service, page, target, action, locateTarget = locate)
                 if (sendStatus == GestureStatus.NOT_DISPATCHED) {
                     if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
                     return finishUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
