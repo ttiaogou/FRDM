@@ -48,8 +48,7 @@ internal class InputExecution(
 
     fun enter(
         target: AccessibilityNodeInfo,
-        text: String,
-        matchesTarget: () -> Boolean
+        text: String
     ): InputResult {
         var confirmed = 0
         var unverified = false
@@ -78,11 +77,6 @@ internal class InputExecution(
             } else if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
             confirmed = observed.length
             unverified = false
-            if (!initial && !matchesTarget()) return result(
-                if (Thread.currentThread().isInterrupted) InputStatus.CANCELLED else InputStatus.TARGET_LOST,
-                "CONVERSATION_CHANGED"
-            )
-            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             return null
         }
 
@@ -115,7 +109,6 @@ internal class InputExecution(
             }
             verify(next)?.let { return it }
             expected = next
-            // Reuse the existing readback; never perform an extra platform read.
         }
         return result(if (Thread.currentThread().isInterrupted) InputStatus.CANCELLED else InputStatus.COMPLETE)
     }

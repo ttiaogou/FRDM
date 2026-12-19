@@ -394,15 +394,7 @@ internal class MessageTransactionImpl(
                         else MomoComposer.resolveEditor(page)?.let { editor ->
                             try {
                                 RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                                input.enter(editor, text) {
-                                    val fresh = service.rootInActiveWindow ?: return@enter false
-                                    try {
-                                        if (!target.matches(fresh)) false
-                                        else MomoComposer.resolveEditor(fresh)?.let { selected ->
-                                            try { selected == editor } finally { selected.recycle() }
-                                        } ?: false
-                                    } finally { fresh.recycle() }
-                                }.also { result ->
+                                input.enter(editor, text).also { result ->
                                     val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
                                         (result.detail?.let { "; detail=$it" } ?: "")
                                     if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
