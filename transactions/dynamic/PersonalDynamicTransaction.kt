@@ -154,7 +154,9 @@ internal class PersonalDynamicTransaction(
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("个人动态", "事务结果", "WAIT_ENDED")
+        return null
     }
 
     private fun report(reason: String, nature: String) {
@@ -217,7 +219,7 @@ internal class PersonalDynamicTransaction(
         if (entering) {
             val (page, tab) = awaitControl { root ->
                 parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
-            } ?: done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED"))
+            } ?: done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED"))
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
             val status = gestureTool.tap(service, page, checkNotNull(tab.bounds))
             roots.remove(page)
@@ -236,7 +238,7 @@ internal class PersonalDynamicTransaction(
                 if (profileTabSelection(candidate) == true || (!entering && profileTabSelection(candidate) == false && origin(candidate))) candidate
                 else { candidate.close(); null }
             }
-        } ?: done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED"))
+        } ?: done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED"))
         val (selectedTab, returnedToProfile, list) = surface.use {
             val selected = profileTabSelection(it)
             Triple(selected, selected == false && origin(it),
@@ -274,7 +276,11 @@ internal class PersonalDynamicTransaction(
                 page.recycle()
                 val remaining = (total - time.elapsed(clock())).coerceAtLeast(0L)
                 if (remaining > 0L && awaitChange(observed, remaining)) return true
-                if (interrupted() || time.elapsed(clock()) < total) throw InterruptedException()
+                if (interrupted()) throw InterruptedException()
+                if (time.elapsed(clock()) < total) {
+                    report("WAIT_ENDED", "NORMAL")
+                    done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED"))
+                }
                 time.pause(clock())
                 finish()?.let { done(it) }
                 return false
@@ -322,7 +328,7 @@ internal class PersonalDynamicTransaction(
                     null -> null
                 }
             }
-        } ?: return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED")
+        } ?: return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
         if (destination.first) {
             val reason = failureReason
             return ProfileVisitTransaction.VisitResult(

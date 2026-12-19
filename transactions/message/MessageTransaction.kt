@@ -171,7 +171,9 @@ internal class MessageTransactionImpl(
             releaseRoot()
             if (!awaitChange(boundary)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("消息", "事务结果", "WAIT_ENDED")
+        return null
     }
 
     /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
@@ -273,7 +275,7 @@ internal class MessageTransactionImpl(
                     val observed = awaitNode { page ->
                         if (target.latestPosition(page) != true) null
                         else observeMessages(page).takeIf { it.listBounds != null }
-                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "PAGE_DEPARTED", confirmedCount)
+                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "WAIT_ENDED", confirmedCount)
                     frame(taskId, freshIntake, observed)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
                 }
@@ -408,14 +410,14 @@ internal class MessageTransactionImpl(
                                 }
                             } finally { editor.recycle() }
                         }
-                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "PAGE_DEPARTED", confirmedCount)
+                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "WAIT_ENDED", confirmedCount)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
                     val button = awaitNode { page ->
                         if (!target.matches(page)) null
                         else MomoComposer.resolveSend(page)
-                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "PAGE_DEPARTED", confirmedCount)
+                    } ?: return@execution MessageResult(MessageOutcome.CANCELLED, "WAIT_ENDED", confirmedCount)
                     val ready = checkNotNull(currentRoot)
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: run {
@@ -519,7 +521,9 @@ internal class MessageTransactionImpl(
             }
             if (!awaitChange(change)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("消息", "事务结果", "WAIT_ENDED; SEND_UNCONFIRMED")
+        return MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_UNCONFIRMED", confirmedCount)
     }
 
 }

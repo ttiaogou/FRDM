@@ -354,7 +354,7 @@ internal class ConversationTransactionImpl(
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            if (!awaitPage(boundary) { sameChat(it) != null }) return null to cancel("PAGE_DEPARTED")
+            if (!awaitPage(boundary) { sameChat(it) != null }) return null to cancel("WAIT_ENDED")
             if (!selected.captureListAvatar) {
                 captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
@@ -430,7 +430,9 @@ internal class ConversationTransactionImpl(
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("会话", "事务结果", "WAIT_ENDED")
+        return false
     }
 
     private fun returnToParent(): Boolean? {
@@ -445,7 +447,7 @@ internal class ConversationTransactionImpl(
         val status = gestureTool.tap(service, page, control)
         if (status == GestureStatus.COMPLETED) {
             if (!awaitPage(boundary, selected.sourceMatches)) {
-                cancel("PAGE_DEPARTED")
+                cancel("WAIT_ENDED")
                 return false
             }
             report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")

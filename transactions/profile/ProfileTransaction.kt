@@ -262,7 +262,9 @@ internal class ProfileTransaction(
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("资料", "事务结果", "WAIT_ENDED")
+        return null
     }
 
     private fun report(reason: String, nature: String, attributes: Map<String, String> = emptyMap()) {
@@ -339,7 +341,7 @@ internal class ProfileTransaction(
     override fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
                 val (page, count) = awaitControl(departureConfirmed) { profileShell(it)?.use(::personalDynamicTab)?.count }
-                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED")
+                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {
                     val windowId = page.windowId

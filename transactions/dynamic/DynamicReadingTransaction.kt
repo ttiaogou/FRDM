@@ -144,7 +144,10 @@ internal class DynamicReadingTransaction(
             if (!awaitChange(boundary, null)) break
             boundary = currentChange()
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        failureReason = "WAIT_ENDED"
+        report("WAIT_ENDED", "NORMAL")
+        return false
     }
 
     private fun report(reason: String, nature: String) {
@@ -172,7 +175,7 @@ internal class DynamicReadingTransaction(
                 if (interrupted()) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
                 if (delay == null) {
                     val reason = failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
-                    if (reason == "PAGE_DEPARTED") return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, reason)
+                    if (reason == "PAGE_DEPARTED" || reason == "WAIT_ENDED") return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, reason)
                     if (failureReason == null) report(reason, "FAULT")
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
@@ -496,7 +499,7 @@ internal class DynamicReadingTransaction(
                 return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
             }
             if (!awaitPage(boundary, departureConfirmed, sourceMatches))
-                return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "PAGE_DEPARTED")
+                return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, failureReason)
         }
         val reason = failureReason
         val status = when {

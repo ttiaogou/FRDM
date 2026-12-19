@@ -100,7 +100,9 @@ internal class ImageSendTransaction(
             }
             if (!awaitChange(boundary, null)) break
         }
-        throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        RuntimeLog.normal("图片", "事务结果", "WAIT_ENDED")
+        return null
     }
 
     private fun directory(page: AccessibilityNodeInfo) = albumWindow?.let {
@@ -188,7 +190,7 @@ internal class ImageSendTransaction(
      * after the actual original chat is observed; the parent can defer this visit. */
     private fun departed(): PrivateFollowUpResult = handBack(null, PrivateFollowUpResult(
         if (checkpoint == null) PrivateFollowUpResult.Status.CANCELLED else PrivateFollowUpResult.Status.UNKNOWN,
-        false, "PAGE_DEPARTED"))
+        false, "WAIT_ENDED"))
 
     private fun handBackUnknown(page: AccessibilityNodeInfo,
                                 reason: String = "IMAGE_RESULT_UNKNOWN"): PrivateFollowUpResult =
