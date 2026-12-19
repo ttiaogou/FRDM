@@ -991,7 +991,7 @@ private fun recognizeOwned(
     }
 
     private fun toLineResult(result: OcrResult): OcrLineResult? {
-        val text = result.text?.trim().orEmpty()
+        val text = result.text.orEmpty()
         if (text.isBlank()) return null
         val quad = result.extras?.getFloatArray(OcrPluginContract.EXTRA_QUAD)
         val points = if (quad != null && quad.size >= 8) {
