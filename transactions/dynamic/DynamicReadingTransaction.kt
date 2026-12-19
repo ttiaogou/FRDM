@@ -156,7 +156,7 @@ internal class DynamicReadingTransaction(
                 }
                 if (delay < 0L) {
                     val remaining = (deadline - clock()).coerceAtLeast(0L)
-                    awaitChange(observed, remaining)
+                    if (!awaitChange(observed, remaining) && clock() < deadline) throw InterruptedException()
                     if (interrupted()) throw InterruptedException()
                 } else if (delay > 0L) navigationPause(delay)
             }
@@ -231,6 +231,7 @@ internal class DynamicReadingTransaction(
         while (index + 1 < actions.size && now >= started + actions[index + 1].timing.startOffsetMs) index++
         if (now < deadline) consumeAuxiliary(motion.bottom, now)
         now = clock()
+        if (now >= deadline) return 0L
         val next = actions.getOrNull(index) ?: return deadline - now
         val due = started + next.timing.startOffsetMs
         if (now < due) return due - now
