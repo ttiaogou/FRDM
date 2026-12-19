@@ -13,11 +13,9 @@ internal object MomoComposer {
     private const val SEND = "$MOMO:id/message_btn_sendtext"
 
     private fun windowBounds(root: AccessibilityNodeInfo): Rect? {
-        if (root.packageName?.toString() != MOMO) return null
         val window = root.window ?: return null
         return try {
-            if (!window.isActive || window.id != root.windowId) null
-            else Rect().also { window.getBoundsInScreen(it) }.takeUnless { it.isEmpty }
+            Rect().also { window.getBoundsInScreen(it) }.takeUnless { it.isEmpty }
         } finally { window.recycle() }
     }
 
@@ -37,7 +35,7 @@ internal object MomoComposer {
             val parent = editor.parent ?: return null
             try {
                 if (parent.viewIdResourceName != LAYOUT || !parent.isVisibleToUser ||
-                    !inside(parent.bounds(), editor.bounds()) || !withinRoot(parent, root)) return null
+                    !inside(parent.bounds(), editor.bounds())) return null
                 retained = editor
                 return editor
             } finally { parent.recycle() }
