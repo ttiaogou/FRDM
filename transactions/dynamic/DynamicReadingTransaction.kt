@@ -193,11 +193,11 @@ internal class DynamicReadingTransaction(
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         val page = readRoot() ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
         val atSource = sourceMatches(page)
-        if (!atSource && departureConfirmed(page)) {
+        val observed = if (atSource) null else DynamicReadingPage.read(page)
+        if (!atSource && !owns(observed) && departureConfirmed(page)) {
             report("PAGE_DEPARTED", "NORMAL")
             done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "PAGE_DEPARTED"))
         }
-        val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (entered == null) {
             if (!atSource) return null
             val regions = locateRegions(page)
