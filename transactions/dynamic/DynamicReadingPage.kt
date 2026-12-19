@@ -153,6 +153,17 @@ internal object DynamicReadingPage {
             ?: node.contentDescription?.toString()?.trim().orEmpty()
     }
 
+    private fun commentRegion(list: AccessibilityNodeInfo?, overlay: AccessibilityNodeInfo,
+                              input: AccessibilityNodeInfo?, w: Rect): Rect? =
+        safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
+            listOfNotNull(input?.bounds))
+
+    private fun commentBottom(list: AccessibilityNodeInfo?, nodes: Sequence<AccessibilityNodeInfo>,
+                              owner: DynamicNodes): Boolean =
+        nodes.any { it.visibleRegion() && terminalLabel(it, owner) in setOf("没有更多评论了", "暂无评论") } ||
+            (list?.visibleRegion() == true && list.isEnabled &&
+                list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
+
     fun verticalMotion(root: AccessibilityNodeInfo, w: Rect, kind: ReadingKind): ReadingSurface? =
         try {
             DynamicNodes(root).use { nodes ->
@@ -170,11 +181,8 @@ internal object DynamicReadingPage {
                             ?.takeIf { it.visibleRegion() && it.bounds.intersection(w) != null } ?: return null
                         val list = nodes.find("list_view_feed_comment", overlay).singleOrNull { it.kind("RecyclerView") }
                         val input = nodes.find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
-                        val region = safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
-                            listOfNotNull(input?.bounds)).takeIf { list?.isEnabled == true }
-                        val bottom = list?.let { l -> nodes.walk(l).any {
-                            it.visibleRegion() && terminalLabel(it, nodes) in setOf("没有更多评论了", "暂无评论")
-                        } || (l.visibleRegion() && l.isEnabled && l.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) } ?: false
+                        val region = commentRegion(list, overlay, input, w).takeIf { list?.isEnabled == true }
+                        val bottom = commentBottom(list, list?.let { nodes.walk(it) } ?: emptySequence(), nodes)
                         ReadingSurface(kind, null, region, bottom)
                     }
                     else -> null
@@ -222,9 +230,7 @@ internal object DynamicReadingPage {
         }
         fun safeText(node: AccessibilityNodeInfo): String? =
             if (textAllowed(node)) node.text?.toString() else null
-        fun AccessibilityNodeInfo.label(): String =
-            safeText(this)?.trim()?.takeIf(String::isNotEmpty) ?:
-                (if (textAllowed(this)) contentDescription?.toString()?.trim() else null).orEmpty()
+        fun AccessibilityNodeInfo.label(): String = terminalLabel(this, nodes)
         fun textSamples(nodes: List<AccessibilityNodeInfo>, viewport: Rect?, excluded: List<Rect> = emptyList()) =
         nodes.filter { it.visibleRegion() && !it.isEditable && !it.isPassword }
             .mapNotNull { n ->
@@ -275,8 +281,7 @@ internal object DynamicReadingPage {
                     val list = named("list_view_feed_comment", "RecyclerView", overlay)
                     val listNodes = list?.walk()?.toList().orEmpty()
                     val input = nodes.find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
-                    val readingRegion = safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
-                        listOfNotNull(input?.bounds))
+                    val readingRegion = commentRegion(list, overlay, input, w)
                     val region = readingRegion.takeIf { list?.isEnabled == true }
                     // The platform can mark rendered comment TextViews isEditable. Only the
                     // confirmed comment row's body qualifies for a read-only visual sample.
@@ -296,10 +301,10 @@ internal object DynamicReadingPage {
                         if (input.bounds.intersection(bounds) != null) return@mapNotNull null
                         ReadingTextSample(bounds, safeText(node)?.takeIf { !node.isEditable && it.isNotBlank() })
                     }.distinctBy { it.bounds }
-                    val end = listNodes.any { it.visibleRegion() && it.label() in setOf("没有更多评论了", "暂无评论") }
+                    val end = commentBottom(list, listNodes.asSequence(), nodes)
                     val headerCount = listNodes.firstNotNullOfOrNull { commentCount(it.label()) }
                     return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region,
-                        end || (list?.visibleRegion() == true && list.isEnabled && list.actionList.none { action -> action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }), position,
+                        end, position,
                         comments = commentSamples, images = total, commentCount = headerCount ?: count,
                         likes = like, progress = projection(listNodes, readingRegion))
                 }
