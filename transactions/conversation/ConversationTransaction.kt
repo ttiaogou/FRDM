@@ -285,11 +285,7 @@ internal class ConversationTransactionImpl(
                 ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
             RuntimeLog.normal("会话", "入口目标", "会话入口已识别")
             val boundary = currentChange()
-            val status = gestureTool.tap(service, page, region) { fresh ->
-                if (selected.sourceMatches(fresh))
-                    PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
-                else null
-            }
+            val status = gestureTool.tap(service, page, region)
             if (status != GestureStatus.COMPLETED) {
                 report("ENTRY_NO_PROGRESS", "FAULT")
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
@@ -370,9 +366,7 @@ internal class ConversationTransactionImpl(
         }
         RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
         val boundary = currentChange()
-        val status = gestureTool.tap(service, page, control) { fresh ->
-            PageTree.read(fresh)?.use(::chatBackControl)
-        }
+        val status = gestureTool.tap(service, page, control)
         if (status == GestureStatus.COMPLETED) {
             awaitPage(boundary, selected.sourceMatches)
             report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")

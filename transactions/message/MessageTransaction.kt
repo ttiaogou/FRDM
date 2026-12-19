@@ -491,10 +491,7 @@ internal class MessageTransactionImpl(
                     val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, null)
                     val boundary = currentChange()
                     val gesture = gestureTool.tap(service, ready, button, requestId = action,
-                        durationMs = Random.nextLong(80, 121), description = "message-send") { fresh ->
-                        if (!target.matches(fresh)) null
-                        else MomoComposer.resolve(fresh)?.use { it.send }
-                    }
+                        durationMs = Random.nextLong(80, 121), description = "message-send")
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
                         data.confirmNotDispatched(ticket)
                         dispatched = false

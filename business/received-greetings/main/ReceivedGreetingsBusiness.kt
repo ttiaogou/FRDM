@@ -230,9 +230,7 @@ class ReceivedGreetingsBusiness(
         val boundary = currentChange()
         val status = try {
             val target = GreetingList.backControl(source) ?: return null
-            gesture.tap(service, source, target) { fresh ->
-                if (GreetingList.matches(fresh)) GreetingList.backControl(fresh) else null
-            }
+            gesture.tap(service, source, target)
         } finally {
             source.recycle()
         }
@@ -292,9 +290,7 @@ class ReceivedGreetingsBusiness(
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        return gesture.submitDirect(service, page, request) { fresh ->
-            GreetingList.read(fresh)?.let(::scrollTarget)
-        } == GestureStatus.COMPLETED
+        return gesture.submitDirect(service, page, request) == GestureStatus.COMPLETED
     }
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */

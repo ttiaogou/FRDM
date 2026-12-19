@@ -184,7 +184,7 @@ internal class ImageSendTransaction(
     private fun click(locate: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
         val page = readRoot() ?: return GestureStatus.NOT_DISPATCHED
         val target = locate(page) ?: return GestureStatus.NOT_DISPATCHED
-        return try { gestureTool.tap(service, page, target, locateTarget = locate) }
+        return try { gestureTool.tap(service, page, target) }
         finally {
             releaseRoots()
         }
@@ -287,7 +287,7 @@ internal class ImageSendTransaction(
                         PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"))
                 }
                 val freedomStatus = try {
-                    gestureTool.tap(service, directoryPage, freedomTarget, locateTarget = ::directory)
+                    gestureTool.tap(service, directoryPage, freedomTarget)
                 } finally {
                     releaseRoots()
                 }
@@ -307,7 +307,7 @@ internal class ImageSendTransaction(
                 if (!reserveImage(saved)) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
                 val sendBoundary = currentChange()
                 RuntimeLog.normal("图片", "发送目标", "发送控件已识别")
-                sendStatus = gestureTool.tap(service, page, target, locateTarget = locate)
+                sendStatus = gestureTool.tap(service, page, target)
                 if (sendStatus == GestureStatus.NOT_DISPATCHED) {
                     if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
                     return finishUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)

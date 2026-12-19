@@ -221,9 +221,7 @@ internal class PersonalDynamicTransaction(
                 parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
             }
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
-            val status = gestureTool.tap(service, page, checkNotNull(tab.bounds)) { fresh ->
-                parentSurface(fresh)?.use(::personalDynamicTab)?.bounds
-            }
+            val status = gestureTool.tap(service, page, checkNotNull(tab.bounds))
             roots.remove(page)
             page.recycle()
             if (status != GestureStatus.COMPLETED) {
@@ -302,9 +300,7 @@ internal class PersonalDynamicTransaction(
                 return true
             }
             val region = scrollRegion ?: return false
-            val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll") { fresh ->
-                feed(fresh, preferSwipe = true)?.scroll
-            }
+            val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll")
             if (status == GestureStatus.COMPLETED) {
                 return true
             }
@@ -334,11 +330,7 @@ internal class PersonalDynamicTransaction(
                 true, reason)
         }
         val target = checkNotNull(destination.second)
-        val status = gestureTool.tap(service, current, target) { fresh ->
-            scopedSurface(fresh)?.use {
-                if (profileTabSelection(it) == true) profileAboutTab(it) else null
-            }
-        }
+        val status = gestureTool.tap(service, current, target)
         if (status != GestureStatus.COMPLETED) {
             report("PERSONAL_DYNAMIC_RETURN_" + status.name, "FAULT")
             return null
