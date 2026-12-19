@@ -119,7 +119,77 @@ internal class DynamicReadingTransaction(
         roots.clear()
         var boundary = after
         while (!interrupted()) {
-            if (entered == null) {
+            val observed = currentChange()
+            val page = readRoot()
+            try {
+                if (page != null && accept(page)) return true
+            } finally {
+                roots.forEach { it.recycle() }
+                roots.clear()
+            }
+            if (observed != boundary) {
+                boundary = observed
+                continue
+            }
+            if (!awaitChange(boundary, null)) return false
+            boundary = currentChange()
+        }
+        return false
+    }
+
+    private fun report(reason: String, nature: String) {
+        if (nature == "FAULT") RuntimeLog.fault("动态详情", "事务结果", reason, service)
+        else RuntimeLog.normal("动态详情", "事务结果", reason)
+    }
+
+    private fun owns(surface: ReadingSurface?) =
+        surface != null && when (entered) {
+            ReadingKind.IMAGE -> surface.kind == ReadingKind.IMAGE || surface.kind == ReadingKind.IMAGE_COMMENTS
+            else -> surface.kind == entered
+        }
+
+    override fun execute(): DynamicDetailTransaction.Result? {
+        try {
+            if (interrupted()) {
+                RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
+                return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
+            }
+            while (true) {
+                val delay = try { advance { result -> if (result != null) return result; return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED") } } finally {
+                    roots.forEach { it.recycle() }
+                    roots.clear()
+                }
+                if (interrupted()) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
+                if (delay == null) {
+                    val reason = failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
+                    if (failureReason == null) report(reason, "FAULT")
+                    return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
+                }
+                if (delay > 0L) navigationPause(delay)
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
+            return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
+        } finally {
+            retireAuxiliary()
+            roots.forEach { it.recycle() }
+            roots.clear()
+        }
+    }
+
+    private inline fun advance(done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
+        if (auxiliary != null && clock() >= deadline) retireAuxiliary()
+        // Use the existing reading interval before consuming the next image position.
+        if (phase == ReadingKind.IMAGE && previousImagePosition != null) {
+            val due = actions.getOrNull(index + 1)?.let { started + it.timing.startOffsetMs } ?: deadline
+            val remaining = minOf(due, deadline) - clock()
+            if (remaining > 0) return remaining
+        }
+        val page = readRoot() ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
+        val imageReading = phase == ReadingKind.IMAGE
+        val atSource = !imageReading && sourceMatches(page)
+        if (entered == null) {
             if (!atSource) return null
             val regions = locateRegions(page)
             if (regions.isNullOrEmpty()) {
