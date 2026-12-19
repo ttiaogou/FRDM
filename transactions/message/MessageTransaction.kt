@@ -393,22 +393,14 @@ internal class MessageTransactionImpl(
                         if (!target.matches(page)) null
                         else MomoComposer.resolveEditor(page)?.let { editor ->
                             try {
-                                val prefix = text.take(segment.verifiedInputPrefix)
                                 RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                                input.enter(editor, text, expectedPrefix = prefix)
+                                input.enter(editor, text)
                             } finally { editor.recycle() }
                         }
                     }
                     val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"
                     if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
                     else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
-                    if (entered.confirmedUtf16Length > 0) {
-                        try {
-                            data.recordInputProgress(scope, taskId, index, entered.confirmedUtf16Length)
-                        } catch (e: Exception) {
-                            RuntimeLog.fault("数据", "输入进度保存", "STORAGE_UNCONFIRMED", service)
-                        }
-                    }
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)

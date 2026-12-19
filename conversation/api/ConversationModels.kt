@@ -263,8 +263,7 @@ class ReplySegment internal constructor(
     val dispatchId: String? = null,
     val receiptId: String? = null,
     /** Only unconfirmed segments retain original text in the encrypted snapshot. */
-    val originalText: String? = null,
-    val verifiedInputPrefix: Int = 0
+    val originalText: String? = null
 )
 
 class ReplyTask internal constructor(

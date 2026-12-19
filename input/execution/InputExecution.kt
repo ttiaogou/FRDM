@@ -67,19 +67,18 @@ internal class InputExecution(
 
     fun enter(
         target: AccessibilityNodeInfo,
-        expectedPrefix: String,
         text: String
     ): InputResult {
         var confirmed = 0
         var unverified = false
-        var expected = expectedPrefix
+        var expected = ""
 
         fun result(status: InputStatus): InputResult = InputResult(status, confirmed)
 
-        fun verify(value: String, allowEmpty: Boolean = false, checkAncestry: Boolean = false): InputResult? {
+        fun verify(value: String, initial: Boolean = false): InputResult? {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val observed = try {
-                editorStatus(target, checkAncestry)?.let { status ->
+                editorStatus(target, initial)?.let { status ->
                     return result(if (unverified && status == InputStatus.READ_UNAVAILABLE)
                         InputStatus.UNKNOWN else status)
                 }
@@ -89,14 +88,16 @@ internal class InputExecution(
             }
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
-            if (observed != value && !(allowEmpty && observed.isEmpty())) return result(InputStatus.CONTENT_CONFLICT)
+            if (initial) {
+                if (!text.startsWith(observed)) return result(InputStatus.CONTENT_CONFLICT)
+                expected = observed
+            } else if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
             confirmed = observed.length
             unverified = false
             return null
         }
 
-        verify(expected, allowEmpty = true, checkAncestry = true)?.let { return it }
-        if (confirmed == 0) expected = ""
+        verify(expected, initial = true)?.let { return it }
         val segments = InputSegments.remaining(text, expected, chooseChunk)
             ?: return InputResult(InputStatus.INVALID_REQUEST)
         for (segment in segments) {

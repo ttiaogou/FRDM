@@ -76,13 +76,6 @@ interface ConversationReplies {
         rejectedTargetIds: List<String>
     ): ReplyTask
 
-    fun recordInputProgress(
-        scope: ConversationScope,
-        taskId: String,
-        index: Int,
-        confirmedPrefix: Int
-    )
-
     fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String)
 
     fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String)
@@ -867,35 +860,6 @@ class ConversationData internal constructor(
         next
     }
 
-    /** Records only historical input readback; the transaction must recheck the exact editor
-     * and continuation checkpoint before using this prefix. Never a write authorization. */
-    override fun recordInputProgress(
-        scope: ConversationScope,
-        taskId: String,
-        index: Int,
-        confirmedPrefix: Int
-    ): Unit =
-        synchronized(lock) {
-            val at = now();
-            val s = state(at);
-            val t = find(s, scope, taskId)
-            val segment = t.segments.getOrNull(index) ?: fail(DataError.INVALID_EVIDENCE)
-            val original = segment.originalText ?: fail(DataError.INVALID_EVIDENCE)
-            if (segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
-                fail(DataError.INVALID_EVIDENCE)
-            if (segment.verifiedInputPrefix == confirmedPrefix) return@synchronized
-            val next = change(
-                t, t.state, at,
-                segments = t.segments.map {
-                    if (it.index == index) ReplySegment(
-                        index, it.textHash, SegmentState.PREPARED,
-                        originalText = original, verifiedInputPrefix = confirmedPrefix
-                    ) else it
-                }
-            )
-            replace(s, t, next);
-        }
-
     override fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String): Unit =
         synchronized(lock) {
             val at = now()
@@ -905,7 +869,7 @@ class ConversationData internal constructor(
             if (segment.state == SegmentState.CONFIRMED) return@synchronized
             val next = change(t, TaskState.SEND_UNKNOWN, at, segments = t.segments.map {
                 if (it.index == index) ReplySegment(index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId,
-                    originalText = it.originalText, verifiedInputPrefix = it.verifiedInputPrefix) else it
+                    originalText = it.originalText) else it
             })
             replace(s, t, next)
         }
@@ -920,7 +884,7 @@ class ConversationData internal constructor(
                 fail(DataError.CONFLICT)
             val updated = t.segments.map {
                 if (it.index == index) ReplySegment(index, it.textHash, SegmentState.PREPARED,
-                    originalText = it.originalText, verifiedInputPrefix = it.verifiedInputPrefix) else it
+                    originalText = it.originalText) else it
             }
             val status = if (updated.any { it.state == SegmentState.SEND_UNKNOWN })
                 TaskState.SEND_UNKNOWN else TaskState.PENDING

@@ -29,7 +29,6 @@ class TextInput {
     /** Off-main. A nonempty prefix must belong to the calling task's own draft; an empty editor starts from zero. */
     fun enter(
         target: AccessibilityNodeInfo,
-        text: String,
-        expectedPrefix: String = ""
-    ): InputResult = execution.enter(target, expectedPrefix, text)
+        text: String
+    ): InputResult = execution.enter(target, text)
 }

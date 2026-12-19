@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(19);
+            d.writeInt(20);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -178,7 +178,6 @@ internal object ConversationCodec {
                         d.writeInt(text.length)
                         d.writeChars(text)
                     }
-                    d.writeInt(s.verifiedInputPrefix)
                 }
                 d.nullable(t.generation?.name)
                 d.writeInt(t.rejectedTargetIds.size)
@@ -225,7 +224,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version in 1..19)
+        check(version in 1..20)
         if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
         // Two independent historical candidates reused these numbers. Accept
         // only one complete authenticated, validated layout; never guess.
@@ -238,7 +237,7 @@ internal object ConversationCodec {
     private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
         DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..19)
+            check(version in 1..20)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -315,8 +314,9 @@ internal object ConversationCodec {
                     }
                     // Consume the retired seed only in historical layouts.
                     if (version in 4..15 && d.readBoolean()) d.readLong()
-                    val prefix = if (version >= 4) d.readInt() else 0
-                    ReplySegment(index, hash, status, dispatch, receipt, original, prefix)
+                    // Consume retired input progress in historical layouts only.
+                    if (version in 4..19) d.readInt()
+                    ReplySegment(index, hash, status, dispatch, receipt, original)
                 }
                 if (version in 4..16) {
                     if (d.readBoolean()) repeat(d.count(MAX_MESSAGES)) {
@@ -484,7 +484,6 @@ internal object ConversationCodec {
                 requireHash(seg.textHash);
                 seg.dispatchId?.let(::requireId);
                 seg.receiptId?.let(::requireId)
-                check(seg.verifiedInputPrefix in 0..(seg.originalText?.length ?: 0))
                 seg.originalText?.let { text ->
                     check(
                         seg.state != SegmentState.CONFIRMED &&
