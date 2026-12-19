@@ -380,6 +380,8 @@ internal class ConversationTransactionImpl(
                     it.matchesMessageTarget(selected.peerName, window)
                 }
                 override fun matches(page: AccessibilityNodeInfo) = current(page) != null
+                override fun departureConfirmed(page: AccessibilityNodeInfo) =
+                    chatSurface(page)?.title?.let { it != normalizedName(selected.peerName) } == true
                 override fun latestPosition(page: AccessibilityNodeInfo) = current(page)?.atLatest
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")

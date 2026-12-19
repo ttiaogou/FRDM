@@ -194,7 +194,29 @@ internal class DynamicReadingTransaction(
 
     private inline fun advance(noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        val page = readRoot() ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
+        var accepted: AccessibilityNodeInfo? = null
+        while (!interrupted()) {
+            val boundary = currentChange()
+            val root = service.rootInActiveWindow.owned()
+            if (root != null) {
+                if (root.packageName?.toString()?.let { it != MOMO } == true) {
+                    report("PAGE_DEPARTED", "NORMAL")
+                    done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "PAGE_DEPARTED"))
+                }
+                if (activeBounds(root) != null) {
+                    accepted = root
+                    break
+                }
+                roots.remove(root)
+                root.recycle()
+            }
+            if (!awaitChange(boundary, null)) break
+        }
+        if (interrupted()) throw InterruptedException()
+        val page = accepted ?: run {
+            report("WAIT_ENDED", "NORMAL")
+            done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "WAIT_ENDED"))
+        }
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (!atSource && !owns(observed) && departureConfirmed(page)) {

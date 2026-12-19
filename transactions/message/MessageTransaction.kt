@@ -28,6 +28,8 @@ interface MessageTarget {
     /** The selected conversation as a safe message target, not just page structure. */
     fun matches(page: AccessibilityNodeInfo): Boolean
 
+    fun departureConfirmed(page: AccessibilityNodeInfo): Boolean
+
     /** Null when the target does not match; otherwise the actual latest-position fact. */
     fun latestPosition(page: AccessibilityNodeInfo): Boolean?
 }
@@ -162,7 +164,7 @@ internal class MessageTransactionImpl(
                 if (activeBounds(page) != null) {
                     resolve(page)?.let { return it }
                 }
-                if (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null) {
+                if (page.packageName?.toString()?.let { it != MOMO } == true || (activeBounds(page) != null && (selectedMainTab(page) != null || target.departureConfirmed(page)))) {
                     RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED")
                     releaseRoot()
                     onEnded("PAGE_DEPARTED")
@@ -509,7 +511,7 @@ internal class MessageTransactionImpl(
                 }
                 if (MessageParser.newOutgoingNodeId(page, previous) != null)
                     return null
-            } else if (page != null && (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null)) {
+            } else if (page != null && (page.packageName?.toString()?.let { it != MOMO } == true || (activeBounds(page) != null && (selectedMainTab(page) != null || target.departureConfirmed(page))))) {
                 RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED; SEND_UNCONFIRMED")
                 releaseRoot()
                 return MessageResult(MessageOutcome.SEND_UNKNOWN, "PAGE_DEPARTED", confirmedCount)
