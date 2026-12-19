@@ -239,7 +239,10 @@ internal class DynamicReadingTransaction(
         if (now < deadline) consumeAuxiliary(surface, now)
         now = clock()
         val remaining = minOf(readingInterval - (now - readingSince), deadline - now)
-        if (remaining > 0L) return remaining
+        if (remaining > 0L) {
+            RuntimeLog.normal("动态详情", "阅读停留", "kind=$phase; completed=$index; planned=${actions.size}; elapsedMs=${now - started}; remainingMs=$remaining")
+            return remaining
+        }
 
         var next = if (surface.bottom) null else actions.getOrNull(index)
         if (next?.direction != null) {
@@ -248,10 +251,12 @@ internal class DynamicReadingTransaction(
             // Only a known boundary stops the planned direction.
             if (surface.images == 1 || (pos != null &&
                     (pos.total == 1 || (left && pos.current == pos.total) || (!left && pos.current == 1)))) {
+                RuntimeLog.normal("动态详情", "图片边界", "position=$pos; images=${surface.images}; direction=${next.direction}; completed=$index; planned=${actions.size}")
                 next = null
             }
         }
         if (next == null) {
+            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
             retireAuxiliary()
             val comment = surface.commentControl
             if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
@@ -304,6 +309,7 @@ internal class DynamicReadingTransaction(
         }
         readingSince = start
         readingInterval = (deadline - start) / (actions.size + 1)
+        RuntimeLog.normal("动态详情", "阅读计划", "kind=$phase; budgetMs=${deadline - start}; planned=${actions.size}; direction=${actions.firstOrNull()?.direction}; position=$position")
         val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
         val upper = ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
         val knownImage = surface.kind == ReadingKind.IMAGE
@@ -354,6 +360,7 @@ internal class DynamicReadingTransaction(
         deadline = started + plan.totalMs
         actions = actions.take(index) + if (surface.bottom) emptyList() else List(plan.swipeCount) { Turn() }
         readingInterval = (deadline - readingSince).coerceAtLeast(0L) / (actions.size - index + 1)
+        RuntimeLog.normal("动态详情", "阅读计划补充", "budgetMs=${deadline - started}; completed=$index; planned=${actions.size}; elapsedMs=${now - started}")
     }
 
     /** The existing optional worker is owned by this actual detail task. It reads one
@@ -419,7 +426,7 @@ internal class DynamicReadingTransaction(
     }
 
     private fun swipeVertical(page: AccessibilityNodeInfo, viewport: Rect): Long? {
-        val coordinates = gestureTool.coordinates() ?: return null
+        val coordinates = gestureTool.coordinates() ?: return pageUnconfirmed("DYNAMIC_VERTICAL_COORDINATES_UNAVAILABLE")
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-vertical")
@@ -430,6 +437,7 @@ internal class DynamicReadingTransaction(
             return null
         }
         index++
+        RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
     }
 
@@ -456,6 +464,7 @@ internal class DynamicReadingTransaction(
         if (status != GestureStatus.COMPLETED)
             return pageUnconfirmed("DYNAMIC_HORIZONTAL_" + status.name)
         index++
+        RuntimeLog.normal("动态详情", "动作推进", "direction=$direction; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
     }
 
@@ -483,7 +492,7 @@ internal class DynamicReadingTransaction(
             val boundary = currentChange()
             val status = gestureTool.tap(service, current, target)
             if (status != GestureStatus.COMPLETED) {
-                return run { pageUnconfirmed("DYNAMIC_RETURN_ACTION_UNCONFIRMED"); null }
+                return run { pageUnconfirmed("DYNAMIC_RETURN_" + status.name); null }
             }
             awaitPage(boundary, sourceMatches)?.let { return it }
         }
