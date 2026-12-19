@@ -12,7 +12,6 @@ import com.freedom.gesture.api.*
 import com.freedom.message.api.*
 import com.freedom.transactions.message.*
 import com.freedom.transactions.page.*
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import java.text.Normalizer
@@ -286,14 +285,11 @@ internal class ConversationTransactionImpl(
                 ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
             RuntimeLog.normal("会话", "入口目标", "会话入口已识别")
             val boundary = currentChange()
-            val entry = ActionStep()
-            val status = try {
-                gestureTool.tap(service, page, region, entry) { fresh ->
-                    if (selected.sourceMatches(fresh))
-                        PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
-                    else null
-                }
-            } finally { gestureTool.retire(entry) }
+            val status = gestureTool.tap(service, page, region) { fresh ->
+                if (selected.sourceMatches(fresh))
+                    PageTree.read(fresh)?.use { selected.entryBounds(fresh, it) }
+                else null
+            }
             if (status != GestureStatus.COMPLETED) {
                 report("ENTRY_NO_PROGRESS", "FAULT")
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
@@ -376,12 +372,9 @@ internal class ConversationTransactionImpl(
         }
         RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
         val boundary = currentChange()
-        val back = ActionStep()
-        val status = try {
-            gestureTool.tap(service, page, control, back) { fresh ->
-                PageTree.read(fresh)?.use(::chatBackControl)
-            }
-        } finally { gestureTool.retire(back) }
+        val status = gestureTool.tap(service, page, control) { fresh ->
+            PageTree.read(fresh)?.use(::chatBackControl)
+        }
         if (status == GestureStatus.COMPLETED) {
             awaitPage(boundary, selected.sourceMatches)
             return true

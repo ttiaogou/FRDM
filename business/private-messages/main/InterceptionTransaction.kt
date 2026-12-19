@@ -7,7 +7,6 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.gesture.api.*
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.*
 
 /** One chat's interception setting; its direct caller selects the target. */
@@ -63,9 +62,7 @@ internal class InterceptionTransaction(
 
     private fun click(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?): Boolean {
         val target = locate(page) ?: return false
-        val step = ActionStep()
-        return try { gestureTool.tap(service, page, target, step, locateTarget = locate) == GestureStatus.COMPLETED }
-        finally { gestureTool.retire(step) }
+        return gestureTool.tap(service, page, target, locateTarget = locate) == GestureStatus.COMPLETED
     }
 
     private fun move(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?,

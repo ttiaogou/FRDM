@@ -14,7 +14,6 @@ import com.freedom.core.accessibility.gesture.*
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.gesture.api.*
 import com.freedom.message.api.MessageParser
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.screenshot.captureNative
 import com.freedom.transactions.page.*
 import java.util.UUID
@@ -47,7 +46,6 @@ internal class ImageSendTransaction(
     private val awaitChange: (Long, Long?) -> Boolean
 ) : PrivateFollowUpTransaction {
     private val id = UUID.randomUUID().toString()
-    private var sendAttempt: ActionStep? = null
     private var baseline: ImageSendEvidence.Baseline? = restoredCheckpoint?.let(ImageSendEvidence::restore)
     var checkpoint: String? = restoredCheckpoint
         private set
@@ -152,7 +150,7 @@ internal class ImageSendTransaction(
             if (result.status == PrivateFollowUpResult.Status.COMPLETED ||
                 result.status == PrivateFollowUpResult.Status.UNKNOWN)
                 result.copy(returnedToParent = false)
-            else if (checkpoint != null || sendAttempt != null)
+            else if (checkpoint != null)
                 PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, "IMAGE_STOPPED_SEND_UNCONFIRMED")
             else result.copy(returnedToParent = false)
         }
@@ -186,10 +184,8 @@ internal class ImageSendTransaction(
     private fun click(locate: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
         val page = readRoot() ?: return GestureStatus.NOT_DISPATCHED
         val target = locate(page) ?: return GestureStatus.NOT_DISPATCHED
-        val action = ActionStep()
-        return try { gestureTool.tap(service, page, target, action, locateTarget = locate) }
+        return try { gestureTool.tap(service, page, target, locateTarget = locate) }
         finally {
-            gestureTool.retire(action)
             releaseRoots()
         }
     }
@@ -259,6 +255,7 @@ internal class ImageSendTransaction(
 
     /** Called directly from the conversation worker with its actual stop condition. */
     override fun executeWorker(): PrivateFollowUpResult {
+        var sendStatus: GestureStatus? = null
         try {
             if (!active()) return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
             if (restoredCheckpoint == null) {
@@ -289,11 +286,9 @@ internal class ImageSendTransaction(
                     return handBack(returned, PrivateFollowUpResult(
                         PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"))
                 }
-                val freedomAction = ActionStep()
                 val freedomStatus = try {
-                    gestureTool.tap(service, directoryPage, freedomTarget, freedomAction, locateTarget = ::directory)
+                    gestureTool.tap(service, directoryPage, freedomTarget, locateTarget = ::directory)
                 } finally {
-                    gestureTool.retire(freedomAction)
                     releaseRoots()
                 }
                 if (freedomStatus != GestureStatus.COMPLETED)
@@ -310,32 +305,17 @@ internal class ImageSendTransaction(
                 val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
                     .also { checkpoint = it }
                 if (!reserveImage(saved)) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
-                val action = ActionStep()
-                sendAttempt = action
                 val sendBoundary = currentChange()
                 RuntimeLog.normal("图片", "发送目标", "发送控件已识别")
-                val sendStatus = gestureTool.tap(service, page, target, action, locateTarget = locate)
+                sendStatus = gestureTool.tap(service, page, target, locateTarget = locate)
                 if (sendStatus == GestureStatus.NOT_DISPATCHED) {
                     if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
                     return finishUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
-                }
-                if (!action.submitted) {
-                    if (action.status == GestureStatus.NOT_DISPATCHED && !releaseKnownNonDispatch())
-                        return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
-                    return finishUnavailable("SEND_DISPATCH_UNCONFIRMED")
                 }
                 releaseRoots()
                 if (sendStatus == GestureStatus.COMPLETED) awaitPage(sendBoundary, ::original)
             }
             while (active()) {
-                val attempt = sendAttempt
-                if (restoredCheckpoint == null && attempt == null) return finishUnavailable("SEND_DISPATCH_UNCONFIRMED")
-                if (attempt != null && !attempt.submitted && attempt.status == GestureStatus.NOT_DISPATCHED) {
-                    if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
-                    gestureTool.retire(attempt)
-                    sendAttempt = null
-                    return finishUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
-                }
                 val page = readRoot(::original) ?: return finishUnavailable("IMAGE_RETURN_UNCONFIRMED")
                 val evidence = proof(page) ?: return handBackUnknown(page)
                 when (evidence.status) {
@@ -348,7 +328,7 @@ internal class ImageSendTransaction(
                         if (ImageSendEvidence.offline(page)) return handBackUnknown(page, "IMAGE_OFFLINE")
                         // A write-ahead record is not a completed send-button receipt.
                         // Restore may read evidence, never initiate a resend of an old message.
-                        if (restoredCheckpoint != null || attempt?.status != GestureStatus.COMPLETED)
+                        if (restoredCheckpoint != null || sendStatus != GestureStatus.COMPLETED)
                             return handBackUnknown(page, "IMAGE_RETRY_SEND_UNCONFIRMED")
                         if (retryUsed) return handBackUnknown(page, "IMAGE_RETRY_EXHAUSTED")
                         retryUsed = true
@@ -393,17 +373,13 @@ internal class ImageSendTransaction(
 
         } catch (e: ConversationDataException) {
             return finishUnavailable("IMAGE_DATA_" + e.code.name,
-                if (sendAttempt == null && restoredCheckpoint == null)
+                if (checkpoint == null && restoredCheckpoint == null)
                     PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
         } finally {
-            try {
-                sendAttempt?.let(gestureTool::retire)
-            } finally {
-                releaseRoots()
-            }
+            releaseRoots()
         }
     }
 

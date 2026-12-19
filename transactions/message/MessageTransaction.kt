@@ -498,27 +498,16 @@ internal class MessageTransactionImpl(
                     dispatched = true
                     val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, null)
                     val boundary = currentChange()
-                    val step = ActionStep()
-                    val gesture = try {
-                        gestureTool.tap(service, ready, button, step, requestId = action,
-                            durationMs = Random.nextLong(80, 121), description = "message-send") { fresh ->
-                            if (!target.matches(fresh)) null
-                            else MomoComposer.resolve(fresh)?.use { it.send }
-                        }
-                    } finally {
-                        // The durable ticket and independent readback own subsequent send recovery.
-                        gestureTool.retire(step)
+                    val gesture = gestureTool.tap(service, ready, button, requestId = action,
+                        durationMs = Random.nextLong(80, 121), description = "message-send") { fresh ->
+                        if (!target.matches(fresh)) null
+                        else MomoComposer.resolve(fresh)?.use { it.send }
                     }
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
                         data.confirmNotDispatched(ticket)
                         dispatched = false
                         claim = null
-                        val reason = when (step.rejection) {
-                            ActionStep.Reason.SUBMISSION_REJECTED -> "SUBMISSION_REJECTED"
-                            null -> "NOT_DISPATCHED"
-                            else -> "SUBMISSION_" + step.rejection!!.name
-                        }
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, "NOT_DISPATCHED", confirmedCount)
                     }
                     val failure = verifyActualSend(previous, boundary)
                     if (failure != null) {

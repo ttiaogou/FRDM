@@ -16,7 +16,6 @@ import com.freedom.gesture.api.*
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.conversation.ConversationEntry
@@ -229,14 +228,12 @@ class ReceivedGreetingsBusiness(
         if (initial.second) return initial.first
         val source = initial.first
         val boundary = currentChange()
-        val action = ActionStep()
         val status = try {
             val target = GreetingList.backControl(source) ?: return null
-            gesture.tap(service, source, target, action) { fresh ->
+            gesture.tap(service, source, target) { fresh ->
                 if (GreetingList.matches(fresh)) GreetingList.backControl(fresh) else null
             }
         } finally {
-            gesture.retire(action)
             source.recycle()
         }
         if (status != GestureStatus.COMPLETED) {
@@ -292,15 +289,12 @@ class ReceivedGreetingsBusiness(
         val region = scrollTarget(list) ?: return false
         if (!current(page)) return false
         val coordinates = gesture.coordinates() ?: return false
-        val action = ActionStep()
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
                 VerticalSwipeDirection.UP, 520L), GestureExecutionContext(coordinates), "greetings-list-scroll")
-        return try {
-            gesture.submitDirect(service, page, request, action) { fresh ->
-                GreetingList.read(fresh)?.let(::scrollTarget)
-            } == GestureStatus.COMPLETED
-        } finally { gesture.retire(action) }
+        return gesture.submitDirect(service, page, request) { fresh ->
+            GreetingList.read(fresh)?.let(::scrollTarget)
+        } == GestureStatus.COMPLETED
     }
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */

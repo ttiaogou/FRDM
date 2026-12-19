@@ -21,7 +21,6 @@ import com.freedom.transactions.message.MessageOutcome
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.*
-import com.freedom.gesture.api.ActionStep
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.nativeActive
 import java.util.UUID
@@ -285,13 +284,8 @@ class PrivateMessagesBusiness(
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
-        val step = ActionStep()
-        val status = try {
-            gesture.submitDirect(service, inbox.page, request, step) { fresh ->
-                list(fresh)?.scrollRegion
-            }
-        } finally {
-            gesture.retire(step)
+        val status = gesture.submitDirect(service, inbox.page, request) { fresh ->
+            list(fresh)?.scrollRegion
         }
         if (status != GestureStatus.COMPLETED) {
             report("SCROLL_ACTION_${status.name}", FactNature.FAULT)
