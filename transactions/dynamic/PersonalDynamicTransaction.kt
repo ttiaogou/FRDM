@@ -297,10 +297,11 @@ internal class PersonalDynamicTransaction(
                     selectedMainTab(fresh) != null || parentSurface(fresh)?.use { true } == true
                 } ?: return false
                 if (!returned.returnedToParent) {
-                    if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("个人动态", "详情结果", "childReturnResult=false; reason=${returned.reason}", service)
+                    if (returned.status != DynamicDetailTransaction.Result.Status.CANCELLED && returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) RuntimeLog.fault("个人动态", "详情结果", "childReturnResult=false; reason=${returned.reason}", service)
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
-                            ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.UNKNOWN,
+                            ProfileVisitTransaction.Status.CANCELLED else if (returned.status == DynamicDetailTransaction.Result.Status.COMPLETED)
+                            ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.UNKNOWN,
                         false, returned.reason))
                 }
                 return true
