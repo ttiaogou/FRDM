@@ -173,7 +173,7 @@ class DynamicBrowsingBusiness(
                             return
                         }
                         if (!result.returnedToParent) {
-                            if (result.status != DynamicDetailTransaction.Result.Status.CANCELLED) RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交还首页; reason=${result.reason}", service)
+                            if (result.status != DynamicDetailTransaction.Result.Status.CANCELLED && result.status != DynamicDetailTransaction.Result.Status.COMPLETED) RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交还首页; reason=${result.reason}", service)
                             finishTask("ROUND_DEFERRED")
                             return
                         }

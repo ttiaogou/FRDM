@@ -6,6 +6,8 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.MOMO
+import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
@@ -107,11 +109,13 @@ internal class DynamicReadingTransaction(
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (interrupted() || activeBounds(root) == null) return null
+            if (interrupted()) return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }
     }
+
+    private class ScopeLeft(val returned: Boolean) : RuntimeException()
 
     private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): Boolean {
         roots.forEach { it.recycle() }
@@ -121,7 +125,14 @@ internal class DynamicReadingTransaction(
             val observed = currentChange()
             val page = readRoot()
             try {
-                if (page != null && accept(page)) return true
+                if (page != null) {
+                    if (page.packageName?.toString()?.let { it != MOMO } == true) throw ScopeLeft(false)
+                    if (activeBounds(page) != null) {
+                        if (accept(page)) return true
+                        if (sourceMatches(page) && entered != null) throw ScopeLeft(true)
+                        if (!sourceMatches(page) && selectedMainTab(page) != null) throw ScopeLeft(false)
+                    }
+                }
             } finally {
                 roots.forEach { it.recycle() }
                 roots.clear()
@@ -154,6 +165,7 @@ internal class DynamicReadingTransaction(
                 return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
             }
             while (true) {
+                val boundary = currentChange()
                 val delay = try { advance { result -> if (result != null) return result; return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED") } } finally {
                     roots.forEach { it.recycle() }
                     roots.clear()
@@ -164,8 +176,13 @@ internal class DynamicReadingTransaction(
                     if (failureReason == null) report(reason, "FAULT")
                     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
                 }
-                if (delay > 0L) navigationPause(delay)
+                if (delay < 0L) {
+                    if (!awaitChange(boundary, null)) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
+                } else if (delay > 0L) navigationPause(delay)
             }
+        } catch (exit: ScopeLeft) {
+            report("DYNAMIC_SCOPE_LEFT", "NORMAL")
+            return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, exit.returned, "DYNAMIC_SCOPE_LEFT")
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
@@ -179,28 +196,32 @@ internal class DynamicReadingTransaction(
 
     private inline fun advance(done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        val page = readRoot() ?: return pageUnconfirmed("DYNAMIC_ROOT_UNAVAILABLE")
+        val page = readRoot() ?: return -1L
+        if (page.packageName?.toString()?.let { it != MOMO } == true) throw ScopeLeft(false)
+        if (activeBounds(page) == null) return -1L
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (entered == null) {
-            if (!atSource) return null
-            val regions = locateRegions(page)
-            if (regions.isNullOrEmpty()) {
-                failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
-                    else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
-                report(checkNotNull(failureReason), "FAULT")
-                done(finish(existing = page))
+            if (!atSource) {
+                if (observed != null || selectedMainTab(page) != null) throw ScopeLeft(false)
+                return -1L
             }
+            val regions = locateRegions(page)
+            if (regions == null) throw ScopeLeft(true)
+            if (regions.isEmpty()) return -1L
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random))
         }
         if (atSource) {
-            failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
-            report("DYNAMIC_DETAIL_UNEXPECTED_SOURCE", "FAULT")
-            done(finish(existing = page))
+            throw ScopeLeft(true)
         }
-        val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed("DYNAMIC_DETAIL_UNCONFIRMED")
+        if (observed == null || !owns(observed)) {
+            if (observed != null || selectedMainTab(page) != null) throw ScopeLeft(false)
+            return -1L
+        }
+        val surface = observed
         if (surface.kind == ReadingKind.VIDEO) {
+            if (surface.close == null) return -1L
             done(finish(existing = page))
         }
         if (phase != surface.kind) {
@@ -230,13 +251,10 @@ internal class DynamicReadingTransaction(
                 commentAttempted = true
                 return enterComments(page, comment)
             }
+            if (surface.close == null) return -1L
             done(finish(existing = page))
         }
-        val viewport = surface.viewport
-        if (viewport == null) {
-            if (phase != ReadingKind.ORDINARY) return null
-            done(finish(existing = page))
-        }
+        val viewport = surface.viewport ?: return -1L
         // The next content interval includes the actual gesture and its return delay.
         readingSince = clock()
         if (next.direction != null) {
