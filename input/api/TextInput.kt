@@ -28,7 +28,7 @@ data class InputResult(
 class TextInput {
     private val execution = InputExecution()
 
-    /** Off-main. A nonempty prefix must belong to the calling task's own draft. */
+    /** Off-main. A nonempty prefix must belong to the calling task's own draft; an empty editor starts from zero. */
     fun enter(
         target: AccessibilityNodeInfo,
         text: String,

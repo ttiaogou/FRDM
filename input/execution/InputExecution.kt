@@ -81,11 +81,6 @@ internal class InputExecution(
         text: String,
         seed: Long? = null
     ): InputResult {
-        val segments = (
-            if (seed == null) InputSegments.remaining(text, expectedPrefix, chooseChunk)
-            else InputSegments.seededRemaining(text, expectedPrefix, seed)
-        )
-            ?: return InputResult(InputStatus.INVALID_REQUEST)
         var confirmed = 0
         var attempted = 0
         var unverified = false
@@ -93,7 +88,7 @@ internal class InputExecution(
 
         fun result(status: InputStatus): InputResult = InputResult(status, confirmed, attempted, unverified)
 
-        fun verify(value: String): InputResult? {
+        fun verify(value: String, allowEmpty: Boolean = false): InputResult? {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val observed = try {
                 editorStatus(target)?.let { status ->
@@ -106,13 +101,18 @@ internal class InputExecution(
             }
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             if (observed == null) return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
-            if (observed != value) return result(InputStatus.CONTENT_CONFLICT)
-            confirmed = value.length
+            if (observed != value && !(allowEmpty && observed.isEmpty())) return result(InputStatus.CONTENT_CONFLICT)
+            confirmed = observed.length
             unverified = false
             return null
         }
 
-        verify(expected)?.let { return it }
+        verify(expected, allowEmpty = true)?.let { return it }
+        if (confirmed == 0) expected = ""
+        val segments = (
+            if (seed == null) InputSegments.remaining(text, expected, chooseChunk)
+            else InputSegments.seededRemaining(text, expected, seed)
+        ) ?: return InputResult(InputStatus.INVALID_REQUEST)
         for (segment in segments) {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val next = expected + segment

@@ -485,13 +485,8 @@ internal class MessageTransactionImpl(
                         val editor = controls.editor
                         val prefix = text.take(segment.verifiedInputPrefix)
                         if (!target.matches(before)) return@execution failKnown("CONVERSATION_CHANGED")
-                        val verifiedPrefix = if (prefix.isEmpty()) "" else when {
-                            input.matches(editor, prefix) -> prefix
-                            input.matches(editor, "") -> ""
-                            else -> return@execution failKnown("INPUT_CONTENT_CONFLICT")
-                        }
                         RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                        input.enter(editor, text, expectedPrefix = verifiedPrefix,
+                        input.enter(editor, text, expectedPrefix = prefix,
                             seed = segment.inputSeed)
                     } ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                     val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}"
