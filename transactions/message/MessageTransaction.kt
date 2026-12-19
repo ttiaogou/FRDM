@@ -3,13 +3,11 @@ package com.freedom.transactions.message
 import com.freedom.runtimelog.RuntimeLog
 
 
-import android.os.Looper
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
-import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.activeBounds
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
@@ -131,7 +129,6 @@ internal class MessageTransactionImpl(
 
 
     private class Frame(
-        val page: AccessibilityNodeInfo,
         val latest: LatestObservation,
         val observation: MessageObservation,
         val currentRange: List<MessageEvidence>?
@@ -144,8 +141,7 @@ internal class MessageTransactionImpl(
         val replySettled get() = latest.replySettled
     }
 
-    private fun active() =
-        !Thread.currentThread().isInterrupted && target.scope == scope
+    private fun active() = !Thread.currentThread().isInterrupted
 
     // Only the current synchronous decision owns a root. Older Frame values
     // contribute detached alignment and OCR evidence, never another node read.
@@ -165,16 +161,12 @@ internal class MessageTransactionImpl(
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (!pageCurrent(root)) return null
+            if (activeBounds(root) == null) return null
             currentRoot = root
             retained = true
             return root
         } finally { if (!retained) root.recycle() }
     }
-
-    @Suppress("DEPRECATION")
-    private fun pageCurrent(page: AccessibilityNodeInfo) =
-        active() && activeBounds(page) != null
 
     /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
     @Suppress("DEPRECATION")
@@ -225,52 +217,35 @@ internal class MessageTransactionImpl(
         freshIntake: Boolean = false,
         replyRequested: Boolean = false
     ): Frame? {
-        run {
+        val rejection = run attemptResult@{
+            val current = readRoot() ?: return@attemptResult "FRAME_READ_UNAVAILABLE"
 
-            if (!active()) {
-
-                return null
-            }
-
-            val rejection = run attemptResult@{
-                val current = readRoot() ?: return@attemptResult "FRAME_READ_UNAVAILABLE"
-
-                val observed = observeMessages(current)
-                val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
-                // Conversation association belongs to the data consumer, not collection.
-                val atLatest = target.latestPosition(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
-                if (!atLatest) return@attemptResult "FRAME_NOT_LATEST"
-                if (!observed.chatCandidate)
-                    return@attemptResult "FRAME_MESSAGE_LIST_UNAVAILABLE"
-                val currentRange = if (freshIntake) currentReplyRange(raw) else null
-                val evidence = data.reconcileLatest(scope, raw,
-                    replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
-                    replyRequested = replyRequested,
-                    replyTaskId = taskId.takeIf { replyRequested })
-                    ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
+            val observed = observeMessages(current)
+            val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
+            // Conversation association belongs to the data consumer, not collection.
+            val atLatest = target.latestPosition(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
+            if (!atLatest) return@attemptResult "FRAME_NOT_LATEST"
+            if (!observed.chatCandidate)
+                return@attemptResult "FRAME_MESSAGE_LIST_UNAVAILABLE"
+            val currentRange = if (freshIntake) currentReplyRange(raw) else null
+            val evidence = data.reconcileLatest(scope, raw,
+                replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
+                replyRequested = replyRequested,
+                replyTaskId = taskId.takeIf { replyRequested })
+                ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
 
 
-                return Frame(current, evidence, observed, currentRange)
-            }
-            RuntimeLog.normal("消息", "采集未完成", rejection)
-            releaseRoot()
+            return Frame(evidence, observed, currentRange)
         }
+        RuntimeLog.normal("消息", "采集未完成", rejection)
+        releaseRoot()
         return null
     }
 
-    /** Worker-thread entry; this instance owns its local visit. */
-    override fun execute(
-        request: MessageRequest
-    ): MessageResult {
-        if (Looper.myLooper() == Looper.getMainLooper())
-            return MessageResult(MessageOutcome.FAILED, "WORKER_REQUIRED")
-        return executeWorker(request)
-    }
-
-    private fun executeWorker(request: MessageRequest): MessageResult {
+    override fun execute(request: MessageRequest): MessageResult {
         if (!active()) {
-            RuntimeLog.normal("消息", "事务结果", "NOT_CURRENT_CHILD")
-            return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD")
+            RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
+            return MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
         }
         var claim: String? = null
         var taskId = request.taskId
@@ -331,7 +306,7 @@ internal class MessageTransactionImpl(
                         freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
                         initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
                 ) {
-                    if (!active() || !pageCurrent(initial.page))
+                    if (!active())
                         return@execution MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED")
                     return@execution MessageResult(MessageOutcome.NO_REPLY,
                         if (initial.replySettled) "REPLY_RANGE_SETTLED" else "CURRENT_RANGE_NO_TEXT")
