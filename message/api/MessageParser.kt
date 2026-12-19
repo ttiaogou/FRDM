@@ -120,11 +120,7 @@ class MessageRow internal constructor(
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
     val ocrEvidence: MessageOcrEvidence? = null,
     /** Proven row structure/ownership, independent of whether its body text can be read. */
-    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED),
-    /** Transient exact pixel evidence; never a permanent message identity or persisted history. */
-    internal val cropDigest: String? = null,
-    /** True only when this observation reused previous OCR evidence. */
-    val recognitionReused: Boolean = false
+    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED)
 ) {
     /** Native node evidence has no OCR score; do not invent a value of 1.0. */
     val projectionConfidence: Float? get() = if (textProjection == null) null else ocrEvidence?.projectionConfidence
@@ -136,17 +132,8 @@ class MessageObservation internal constructor(
     val status: ObservationStatus,
     val listBounds: Rect?,
     val rows: List<MessageRow>,
-    val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
-    private val native: MessageObservation? = null,
-    /** Local caller identity for OCR evidence reuse only, never platform or task authority. */
-    internal val recognitionScope: Any? = native?.recognitionScope
+    val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED
 ) {
-    internal fun inRecognitionScope(scope: Any): MessageObservation =
-        MessageObservation(id, chatCandidate, status, listBounds, rows, ocrStatus,
-            recognitionScope = scope)
-
-    /** Structural evidence from the same read, before any OCR projection. */
-    val nativeObservation: MessageObservation get() = native ?: this
     /** Content uncertainty alone does not invalidate the structural observation.
      * Truncated, stale, foreign or ambiguous rows cannot enter the transaction. */
     val structureComplete: Boolean get() = chatCandidate &&
@@ -168,19 +155,14 @@ object MessageParser {
     fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? = MomoMessages.chatPageStructure(root)
     fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 
+    fun needsOcr(native: MessageObservation): Boolean =
+        MessageVisualOcr.recognitionCandidates(native).isNotEmpty()
+
     /** Source bounds describe the supplied bitmap in screen coordinates. */
     fun complete(
-        native: MessageObservation, image: Bitmap?, sourceBounds: Rect, windowIsolated: Boolean,
-        ocr: OcrRecognition, recognitionScope: Any,
-        previous: MessageObservation? = null,
-        reuseIncomingOnly: Boolean = false, receiptBoundary: MessageObservation? = null
-    ): MessageObservation = MessageVisualOcr.complete(native.inRecognitionScope(recognitionScope),
-        image, sourceBounds, windowIsolated, ocr, previous,
-        reuseIncomingOnly, receiptBoundary)
-
-    /** Exact crop evidence already obtained by this transaction, never a message ID. */
-    fun sameVerifiedCrop(prior: MessageRow, fresh: MessageRow): Boolean =
-        fresh.recognitionReused && prior.cropDigest != null && prior.cropDigest == fresh.cropDigest
+        native: MessageObservation, image: Bitmap?, sourceBounds: Rect,
+        ocr: OcrRecognition
+    ): MessageObservation = MessageVisualOcr.complete(native, image, sourceBounds, ocr)
 
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
     fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean,

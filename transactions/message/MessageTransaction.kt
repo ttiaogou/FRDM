@@ -202,30 +202,27 @@ internal class MessageTransactionImpl(
     /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
     @Suppress("DEPRECATION")
     private fun observeMessages(
-        page: AccessibilityNodeInfo, previous: MessageObservation?,
-        reuseIncomingOnly: Boolean,
-        receiptBoundary: MessageObservation?
+        page: AccessibilityNodeInfo
     ): MessageObservation {
         val native = MessageParser.parse(page)
-        if (native.rows.none { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null })
+        if (!MessageParser.needsOcr(native))
             return native
         val windowBounds = activeBounds(page)
-        fun complete(image: Bitmap?, source: Rect, isolated: Boolean) =
-            MessageParser.complete(native, image, source, isolated, ocr, this,
-                previous, reuseIncomingOnly, receiptBoundary)
-        if (windowBounds == null) return complete(null, Rect(), false)
+        fun complete(image: Bitmap?, source: Rect) =
+            MessageParser.complete(native, image, source, ocr)
+        if (windowBounds == null) return complete(null, Rect())
         val windowId = page.windowId
-        if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds, false)
+        if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds)
         return captureNative(service, windowId, windowBounds,
             { activeBounds(page) == windowBounds },
-            { 2_000L }, { source, isolated -> complete(null, source, isolated) },
-            { complete(null, windowBounds, false) },
-            { isolated -> complete(null, windowBounds, isolated) }
-        ) { bitmap, source, isolated ->
+            { 2_000L }, { source, _ -> complete(null, source) },
+            { complete(null, windowBounds) },
+            { _ -> complete(null, windowBounds) }
+        ) { bitmap, source, _ ->
             val pixels = if (bitmap.config == Bitmap.Config.HARDWARE)
                 bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                    ?: return@captureNative complete(null, source, isolated) else bitmap
-            try { complete(pixels, source, isolated) }
+                    ?: return@captureNative complete(null, source) else bitmap
+            try { complete(pixels, source) }
             finally { if (pixels !== bitmap) pixels.recycle() }
         }
     }
@@ -261,13 +258,13 @@ internal class MessageTransactionImpl(
             val rejection = run attemptResult@{
                 val current = readRoot() ?: return@attemptResult "FRAME_READ_UNAVAILABLE"
 
-                val observed = observeMessages(current, null, false, null)
+                val observed = observeMessages(current)
                 val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
                 // Conversation association belongs to the data consumer, not collection.
                 val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
                 if (proof.scope != scope || !proof.directChat) return@attemptResult "FRAME_TARGET_UNPROVEN"
                 if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
-                if (!observed.chatCandidate || observed.listBounds == null)
+                if (!observed.chatCandidate)
                     return@attemptResult "FRAME_MESSAGE_LIST_UNAVAILABLE"
                 val currentRange = if (freshIntake) currentReplyRange(raw) else null
                 val evidence = data.reconcileLatest(scope, raw,

@@ -10,8 +10,6 @@ import com.freedom.message.momo.MomoMessages.contains
 import com.freedom.message.momo.MomoMessages.digest
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrLineResult
-import java.nio.ByteBuffer
-import java.security.MessageDigest
 import java.util.Collections
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -30,14 +28,9 @@ internal object MessageVisualOcr {
         native: MessageObservation,
         image: Bitmap?,
         sourceBounds: Rect,
-        windowIsolated: Boolean,
-        ocr: OcrRecognition,
-        previous: MessageObservation?,
-        reuseIncomingOnly: Boolean = false,
-        receiptBoundary: MessageObservation? = null
+        ocr: OcrRecognition
     ): MessageObservation {
         val candidates = recognitionCandidates(native)
-        val oldPrefix = if (reuseIncomingOnly) oldReceiptPrefix(native, receiptBoundary) else emptySet()
         if (candidates.isEmpty()) return native
         val deadline = SystemClock.elapsedRealtime() + BATCH_MS
         if (image == null)
@@ -70,8 +63,6 @@ internal object MessageVisualOcr {
                     completed += update(row, ContentSeparation.failed(OcrFailure.INVALID_RESULT));
                     continue
                 }
-                var fingerprint: String? = null
-                var recognitionReused = false
                 val projection = try {
                     val full = Rect(0, 0, crop.width, crop.height)
                     fun recognize(rect: Rect): List<OcrLineResult> {
@@ -87,13 +78,7 @@ internal object MessageVisualOcr {
                     val values = IntArray(crop.width * crop.height)
                     crop.getPixels(values, 0, crop.width, 0, 0, crop.width, crop.height)
                     val pixels = ContentSeparation.Pixels(crop.width, crop.height, values)
-                    val digest = cropDigest(pixels, windowIsolated)
-                    fingerprint = digest
-                    projectCurrent(native, row, previous, digest,
-                        reuseIncomingOnly = reuseIncomingOnly && row.rowIndex !in oldPrefix,
-                        onReuse = { recognitionReused = true }) {
-                        ContentSeparation.project(pixels, recognize(full), ::recognize)
-                    }
+                    ContentSeparation.project(pixels, recognize(full), ::recognize)
                 } catch (
                     _: Exception
                 ) {
@@ -101,7 +86,7 @@ internal object MessageVisualOcr {
                 } finally {
                     if (crop !== image) crop.recycle()
                 }
-                completed += update(row, projection, fingerprint, recognitionReused)
+                completed += update(row, projection)
             }
             completed.reverse()
             val allResolved = completed.none {
@@ -116,7 +101,7 @@ internal object MessageVisualOcr {
             return MessageObservation(
                 native.id, native.chatCandidate,
                 if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
-                native.listBounds, frozen(completed), batch, native = native
+                native.listBounds, frozen(completed), batch
             )
         }
     }
@@ -131,140 +116,23 @@ internal object MessageVisualOcr {
         ObservationStatus.PARTIAL,
         native.listBounds,
         frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
-        batch, native = native
+        batch
     )
-
-    /** Exact current pixels, not unchanged resource IDs or a provisional visual identity alone. */
-    internal fun cropDigest(pixels: ContentSeparation.Pixels, windowIsolated: Boolean): String {
-        val hash = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteBuffer.allocate(4096)
-        buffer.putInt(pixels.width).putInt(pixels.height).putInt(if (windowIsolated) 1 else 0)
-        for (value in pixels.values) {
-            if (!buffer.hasRemaining()) {
-                hash.update(buffer.array(), 0, buffer.position())
-                buffer.clear()
-            }
-            buffer.putInt(value)
-        }
-        hash.update(buffer.array(), 0, buffer.position())
-        return hash.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    /** A uniquely matched native text anchor from the pre-dispatch sample
-     * delimits the prefix eligible for recognition reuse. Pixel reuse alone is
-     * not occurrence proof: the actual new receipt must independently resolve.
-     * No anchor or a changed scope preserves the original outgoing recognition. */
-    internal fun oldReceiptPrefix(current: MessageObservation, boundary: MessageObservation?): Set<Int> {
-        val old = boundary?.nativeObservation ?: return emptySet()
-        if (current.recognitionScope == null || old.recognitionScope !== current.recognitionScope ||
-            old.id.windowId != current.id.windowId || old.id === current.id ||
-            old.id.capturedAtMillis > current.id.capturedAtMillis)
-            return emptySet()
-        val prior = old.rows
-        val rows = current.rows
-        fun key(row: MessageRow): List<Any?> = listOf(row.direction, row.directionEvidence, row.kind,
-            row.contentRevision, row.rawText)
-        val priorKeys = prior.groupingBy(::key).eachCount()
-        val currentKeys = rows.groupingBy(::key).eachCount()
-        val nativeRows = rows.withIndex().filter { (_, row) ->
-            row.kind == MessageKind.TEXT && row.quality == ContentQuality.VERIFIED &&
-                row.ocrRegion == null && !row.rawText.isNullOrBlank()
-        }.groupBy { key(it.value) }
-        val index = prior.asReversed().firstNotNullOfOrNull { anchor ->
-            if (anchor.kind != MessageKind.TEXT || anchor.quality != ContentQuality.VERIFIED ||
-                anchor.ocrRegion != null || anchor.rawText.isNullOrBlank()) null
-            else key(anchor).let { signature ->
-                if (priorKeys[signature] != 1 || currentKeys[signature] != 1) null
-                else nativeRows[signature]?.singleOrNull()?.index
-            }
-        } ?: return emptySet()
-        // A current prefix before this anchor may be narrower than the old
-        // viewport. Reuse still independently requires exact current pixels.
-        return rows.take(index).filter { it.direction == MessageDirection.OUTGOING }
-            .mapTo(HashSet()) { it.rowIndex }
-    }
-
-    /** The existing crop path decides whether to invoke recognition at all.
-     * The recognition lambda is evaluated only when the current crop cannot reuse prior evidence. */
-    internal fun projectCurrent(
-        native: MessageObservation,
-        row: MessageRow,
-        previous: MessageObservation?,
-        digest: String,
-        reuseIncomingOnly: Boolean = false,
-        onReuse: (() -> Unit)? = null,
-        recognize: () -> Projection
-    ): Projection {
-        val source = previous.takeUnless { reuseIncomingOnly && row.direction != MessageDirection.INCOMING }
-        val reused = reusableProjection(native, row, source, digest)
-        if (reused == null) return recognize()
-        onReuse?.invoke()
-        return reused
-    }
-
-    /** Only the preceding observation of this transaction may supply OCR evidence.
-     * A valid PARTIAL retains its original coverage and evidence; history admission is independent.
-     * New snapshot/geometry/pixels are still verified by the caller and capture path.
-     * A unique locally proven matching crop may move or change its observation slot. */
-    internal fun reusableProjection(
-        native: MessageObservation,
-        row: MessageRow,
-        previous: MessageObservation?,
-        digest: String
-    ): Projection? {
-        if (previous == null) return null
-        if (previous.ocrStatus == OcrBatchStatus.STALE) return null
-        if (native.recognitionScope == null || previous.recognitionScope !== native.recognitionScope ||
-            previous.id.windowId != native.id.windowId
-        ) return null
-        if (previous.id === native.id || previous.id.capturedAtMillis > native.id.capturedAtMillis)
-            return null
-        if (!row.structureConfirmed || row.ocrRegion == null)
-            return null
-        // Exact crop pixels (including dimensions and source) identify recognition
-        // evidence, not a message occurrence. The current row owns its geometry.
-        val samePixels = previous.rows.filter { it.cropDigest == digest }
-        if (samePixels.isEmpty()) return null
-        val candidates = samePixels.filter {
-            it.structureConfirmed && it.ocrRegion != null &&
-                it.direction == row.direction && it.directionEvidence == row.directionEvidence
-        }
-        val prior = candidates.singleOrNull() ?: return null
-        if (!(prior.quality == ContentQuality.VERIFIED && prior.projectionStatus == ProjectionStatus.COMPLETE ||
-                prior.projectionStatus == ProjectionStatus.PARTIAL &&
-                prior.kind == MessageKind.TEXT && !prior.textProjection.isNullOrBlank()))
-            return null
-        val evidence = prior.ocrEvidence?.takeIf {
-            it.executionFailure == null &&
-                (prior.projectionStatus == ProjectionStatus.PARTIAL || it.failure == null)
-        } ?: return null
-        return Projection(prior.rawText, prior.tokens, prior.textProjection, prior.projectionStatus,
-            prior.quality, prior.kind, evidence)
-    }
 
     internal fun update(
         row: MessageRow,
-        p: Projection,
-        cropDigest: String? = null,
-        recognitionReused: Boolean = false
+        p: Projection
     ): MessageRow {
         // A usable text projection or positively classified nontext content is
         // independent of whether every original graphic contributed to the body.
         val resolved = row.structureConfirmed &&
             (p.text != null || p.quality == ContentQuality.NOT_TEXT)
-        // Retain the existing transient pixel digest also for a successfully obtained
-        // partial projection. Reuse still requires fresh matching pixels and original evidence.
-        val reusable = p.evidence.executionFailure == null &&
-            (p.quality == ContentQuality.VERIFIED && p.status == ProjectionStatus.COMPLETE &&
-                p.evidence.failure == null ||
-                p.status == ProjectionStatus.PARTIAL && p.kind == MessageKind.TEXT && !p.text.isNullOrBlank())
         return MessageRow(
             row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
             row.directionEvidence, p.kind, if (resolved) RowStatus.CONFIRMED else RowStatus.UNRESOLVED,
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.timeLabel, row.visualIdentity,
-            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed,
-            cropDigest.takeIf { resolved && reusable }, recognitionReused
+            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
         )
     }
 
