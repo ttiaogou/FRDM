@@ -355,7 +355,10 @@ class PrivateMessagesBusiness(
                     if (!it) report("VISIT_CLEAR_UNCONFIRMED", FactNature.FAULT)
                 }
             } else false
-            if (!returned) report("VISIT_RETURN_UNCONFIRMED", FactNature.FAULT)
+            if (!returned && outcome == MessageOutcome.CANCELLED)
+                RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=false")
+            else if (!returned && outcome != MessageOutcome.SEND_UNKNOWN) report("VISIT_RETURN_UNCONFIRMED", FactNature.FAULT)
+            else if (!returned) RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=false")
             else RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=true")
             if (selected.historical && cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true")
             return returned

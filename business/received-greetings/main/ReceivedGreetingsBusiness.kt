@@ -458,7 +458,9 @@ class ReceivedGreetingsBusiness(
             report("GREETINGS_VISIT_RECORD_UNCONFIRMED", "FAULT")
         }
         if (!returned) {
-            report("GREETINGS_CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
+            if (outcome == MessageOutcome.CANCELLED || outcome == MessageOutcome.SEND_UNKNOWN)
+                RuntimeLog.normal("招呼", "访问结束", "outcome=$outcome; childReturnResult=false")
+            else report("GREETINGS_CONVERSATION_RETURN_UNCONFIRMED", "FAULT")
             stopRound("ROUND_DEFERRED")
             return false
         }

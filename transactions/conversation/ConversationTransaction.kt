@@ -303,10 +303,14 @@ internal class ConversationTransactionImpl(
             selectedMainTab(page)?.let { !selected.captureListAvatar || it != "maintab_layout_chat" } == true ||
                 chatSurface(page)?.title?.let { selected.captureListAvatar || it != normalizedName(selected.peerName) } == true
         } else null
+        if (identity?.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
+            return cancel(if (interrupted()) "INTERRUPTED" else "PROFILE_CANCELLED")
         val dynamics = if (identity?.contactId != null)
             profile.browsePersonalDynamics(selected.dynamicCountThreshold) { page ->
                 selectedMainTab(page) != null || source(page) || chatSurface(page)?.title != null
             } else null
+        if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
+            return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
         val returned = entered && dynamics?.returnedToParent != false && profile.returnFromProfile()
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
@@ -437,6 +441,10 @@ internal class ConversationTransactionImpl(
     private fun returnToParent(): Boolean? {
         val page = readRoot() ?: return null
         if (selected.sourceMatches(page)) return true
+        if (sameChat(page) == null) {
+            cancel("PAGE_DEPARTED")
+            return false
+        }
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false

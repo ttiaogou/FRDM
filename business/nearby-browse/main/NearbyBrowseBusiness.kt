@@ -136,10 +136,13 @@ class NearbyBrowseBusiness(
                 val child = createProfile(NearbyPage::matches) { fresh ->
                     NearbyPage.targetRegion(fresh, target)
                 }
-                val returned = child.enterProfile(page, target) && child.browsePersonalDynamics(10, ::departureConfirmed).returnedToParent && child.returnFromProfile()
+                val visit = if (child.enterProfile(page, target)) child.browsePersonalDynamics(10, ::departureConfirmed) else null
+                val returned = visit?.status != ProfileVisitTransaction.Status.CANCELLED && visit?.returnedToParent == true && child.returnFromProfile()
                 preferProfile = false
                 if (!returned) {
-                    RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false", service)
+                    if (visit?.status == ProfileVisitTransaction.Status.CANCELLED)
+                        RuntimeLog.normal("附近", "资料查阅结束", visit.reason ?: "CANCELLED")
+                    else RuntimeLog.fault("附近", "资料查阅中断", "childReturnResult=false", service)
                     stopRound("ROUND_DEFERRED")
                     return false
                 }
