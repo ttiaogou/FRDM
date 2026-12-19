@@ -16,7 +16,6 @@ import kotlin.math.floor
 
 /** Current platform crop and recognition adapter; interpretation belongs to ContentSeparation. */
 internal object MessageVisualOcr {
-    private const val MAX_TARGETS = 20
     private const val BATCH_MS = 60_000L
 
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
@@ -36,7 +35,6 @@ internal object MessageVisualOcr {
             return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         run {
             val completed = ArrayList<MessageRow>()
-            var attempted = 0
             // Spend the existing bounded recognition budget on the most recent message rows first.
             // Keep original ordered slots, including structurally excluded and unattempted rows.
             for (row in native.rows.asReversed()) {
@@ -45,7 +43,7 @@ internal object MessageVisualOcr {
                     completed += row;
                     continue
                 }
-                if (attempted++ >= MAX_TARGETS || SystemClock.elapsedRealtime() >= deadline) {
+                if (SystemClock.elapsedRealtime() >= deadline) {
                     completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
                     continue
                 }
@@ -65,7 +63,6 @@ internal object MessageVisualOcr {
                 val projection = try {
                     val full = Rect(0, 0, crop.width, crop.height)
                     fun recognize(rect: Rect): List<OcrLineResult> {
-                        check(SystemClock.elapsedRealtime() < deadline)
                         val image = if (rect == full) crop else
                             Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
