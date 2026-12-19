@@ -256,8 +256,6 @@ class AiMetadata(
 sealed interface AiResult {
     /** A successful generation always contains a reply. Remote no-reply stays internal. */
     class Decision internal constructor(
-        val reason: String,
-        val reasonDetail: String?,
         val draft: String,
         val metadata: AiMetadata,
         val attempts: Int,

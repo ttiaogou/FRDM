@@ -147,17 +147,12 @@ class AiModelSystem internal constructor(
                         return AiResult.Failure(response.code, attempt, response.transient, metadata)
                 }
                 is WireResult.Body -> {
-                    val parsed = AiProtocol.parseDetailed(response.text, mode)
-                    val decision = parsed.decision
-                    if (decision != null) {
-                        if (decision.draft != null && AiProtocol.blockedDraft(decision.draft)) {
+                    val draft = AiProtocol.parseReply(response.text, mode)
+                    if (draft != null) {
+                        if (AiProtocol.blockedDraft(draft)) {
                             return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt, metadata = response.metadata)
                         }
-                        if (decision.draft != null)
-                            return AiResult.Decision(
-                                decision.reason, decision.detail,
-                                decision.draft, response.metadata, attempt
-                            )
+                        return AiResult.Decision(draft, response.metadata, attempt)
                     }
                 }
             }
@@ -165,7 +160,7 @@ class AiModelSystem internal constructor(
                 if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
                 // Local text policy, not another provider or a successful remote response.
                 return AiResult.Decision(
-                    "LOCAL_FALLBACK", null, "？？？",
+                    "？？？",
                     AiMetadata(snapshot.model.provider, snapshot.model.model), attempt, localFallback = true
                 )
             }

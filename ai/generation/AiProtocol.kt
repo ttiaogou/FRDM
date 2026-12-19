@@ -8,30 +8,6 @@ internal enum class Mode { STRICT_JSON, SIMPLE_JSON }
 
 internal enum class AiAction { REPLY, WAIT, DO_NOT_REPLY }
 
-internal class ParsedDecision(
-    val action: AiAction,
-    val reason: String,
-    val detail: String?,
-    val draft: String?
-)
-
-internal enum class OutputInvalid {
-    JSON_SYNTAX_INVALID,
-    JSON_REQUIRED_FIELD_MISSING,
-    JSON_SCHEMA_MISMATCH,
-    JSON_REASON_DETAIL_INVALID,
-    JSON_REASON_INVALID,
-    JSON_ACTION_INVALID,
-    JSON_DRAFT_EMPTY,
-    JSON_DRAFT_TOO_LONG,
-    JSON_DRAFT_INVALID
-}
-
-internal class ParseOutcome(
-    val decision: ParsedDecision? = null,
-    val invalid: OutputInvalid? = null
-)
-
 internal object AiProtocol {
     private const val BASE = """1.你是说话自然的聊天助手，只能根据提供的聊天记录回复。
 2.不得声称已经执行任何操作。
@@ -192,40 +168,36 @@ internal object AiProtocol {
         }
     }
 
-    fun parseDetailed(
+    fun parseReply(
         raw: String,
         mode: Mode
-    ): ParseOutcome {
-        fun invalid(code: OutputInvalid) = ParseOutcome(invalid = code)
+    ): String? {
         val values = try {
             readObject(normalize(raw))
         } catch (_: Exception) {
-            return invalid(OutputInvalid.JSON_SYNTAX_INVALID)
+            return null
         }
         val strict = setOf("action", "reason", "draft")
         val simple = mode == Mode.SIMPLE_JSON && values.keys == setOf("action", "draft")
         if (!simple && values.keys != strict && values.keys != strict + "reasonDetail")
-            return invalid(
-                if (!values.keys.containsAll(strict)) OutputInvalid.JSON_REQUIRED_FIELD_MISSING
-                else OutputInvalid.JSON_SCHEMA_MISMATCH
-            )
-        val actionValue = values["action"] ?: return invalid(OutputInvalid.JSON_REQUIRED_FIELD_MISSING)
+            return null
+        val actionValue = values["action"] ?: return null
         val action = AiAction.entries.firstOrNull { it.name == actionValue }
-            ?: return invalid(OutputInvalid.JSON_ACTION_INVALID)
+            ?: return null
         val reason = if (simple) "SIMPLE_JSON" else values["reason"]
-            ?: return invalid(OutputInvalid.JSON_REQUIRED_FIELD_MISSING)
-        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return invalid(OutputInvalid.JSON_REASON_INVALID)
+            ?: return null
+        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return null
         val detail = values["reasonDetail"]
         if ("reasonDetail" in values && (detail.isNullOrBlank() || detail.length > 1000))
-            return invalid(OutputInvalid.JSON_REASON_DETAIL_INVALID)
+            return null
         val draft = values["draft"]
         if (action == AiAction.REPLY) {
-            if (draft.isNullOrBlank()) return invalid(OutputInvalid.JSON_DRAFT_EMPTY)
-            if (draft.length > 2000) return invalid(OutputInvalid.JSON_DRAFT_TOO_LONG)
+            if (draft.isNullOrBlank()) return null
+            if (draft.length > 2000) return null
             if (draft != draft.trim() || draft.any { Character.isISOControl(it) && it != '\n' && it != '\t' })
-                return invalid(OutputInvalid.JSON_DRAFT_INVALID)
-        } else if (draft != null) return invalid(OutputInvalid.JSON_DRAFT_INVALID)
-        return ParseOutcome(ParsedDecision(action, reason, detail, draft))
+                return null
+        } else if (draft != null) return null
+        return draft
     }
 
     // Compatibility: an explicitly fenced object or the first complete prefixed object.
