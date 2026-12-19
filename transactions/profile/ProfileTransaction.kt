@@ -333,7 +333,13 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl(::personalDynamicCount)
+                val initial = awaitControl(::personalDynamicCount)
+                val (page, count) = if (initial.second == 0) {
+                    roots.remove(initial.first)
+                    initial.first.recycle()
+                    Thread.sleep(500L)
+                    awaitControl(::personalDynamicCount)
+                } else initial
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to count.toString(), "threshold" to threshold.toString()))
                 if (count > threshold) {
                     val windowId = page.windowId
