@@ -1,18 +1,10 @@
-name: Freedom temporary device validation
+name: Freedom Android Build
 
-# Only the explicitly authorized development branch. No formal release or acceptance.
+# Build device-test APKs on main pushes or manual dispatch.
 on:
   push:
     branches:
-      - audit/runtime-direct-decoupling-20261214
-      - audit/host-native-retirement-20261216
-      - audit/host-native-retirement-integration-20261217
-      - audit/host-native-direct-h00-h05-20261217
-      - audit/observation-original-record-integrity-20261217
-      - audit/observation-core-rewrite-20261217
-      - feature/runtime-log-core-20261218
-      - audit/message-responsibility-retirement-20261218
-      - audit/nearby-profile-continuous-execution-20261218
+      - main
   workflow_dispatch:
 
 permissions:
@@ -20,14 +12,6 @@ permissions:
 
 jobs:
   choose-build-targets:
-    if: github.ref == 'refs/heads/audit/runtime-direct-decoupling-20261214' ||
-      github.ref == 'refs/heads/audit/host-native-retirement-20261216' || github.ref == 'refs/heads/audit/host-native-retirement-integration-20261217' ||
-      github.ref == 'refs/heads/audit/host-native-direct-h00-h05-20261217' ||
-      github.ref == 'refs/heads/audit/observation-original-record-integrity-20261217' ||
-      github.ref == 'refs/heads/audit/observation-core-rewrite-20261217' ||
-      github.ref == 'refs/heads/feature/runtime-log-core-20261218' ||
-      github.ref == 'refs/heads/audit/message-responsibility-retirement-20261218' ||
-      github.ref == 'refs/heads/audit/nearby-profile-continuous-execution-20261218'
     runs-on: ubuntu-latest
     outputs:
       build_targets: ${{ steps.signing-mode.outputs.targets }}
