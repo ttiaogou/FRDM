@@ -234,8 +234,6 @@ internal class MessageTransactionImpl(
         var confirmedCount = 0
         var result: MessageResult
 
-        fun failKnown(reason: String, outcome: MessageOutcome): MessageResult =
-            MessageResult(outcome, reason, confirmedCount)
         fun recordUnknown(): MessageResult {
             val (index, action) = checkNotNull(pendingSend)
             try {
@@ -367,8 +365,8 @@ internal class MessageTransactionImpl(
                         }
                         if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
                         else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
-                        return@execution failKnown("AI_" + decision.code.name,
-                            if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
+                        return@execution MessageResult(if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
+                            "AI_" + decision.code.name, confirmedCount)
                     }
                     decision as AiResult.Decision
                     if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
@@ -403,8 +401,8 @@ internal class MessageTransactionImpl(
                     if (entered.confirmedUtf16Length > 0)
                         data.recordInputProgress(scope, taskId, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
-                        return@execution failKnown("INPUT_" + entered.status.name,
-                            if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
+                        return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
+                            "INPUT_" + entered.status.name, confirmedCount)
                     val button = awaitNode { page ->
                         if (!target.matches(page)) null
                         else MomoComposer.resolveSend(page)
@@ -413,7 +411,7 @@ internal class MessageTransactionImpl(
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: run {
                         RuntimeLog.fault("消息", "执行目标", "OUTGOING_NODE_ID_UNAVAILABLE", service)
-                        return@execution failKnown("OUTGOING_NODE_ID_UNAVAILABLE", MessageOutcome.FAILED)
+                        return@execution MessageResult(MessageOutcome.FAILED, "OUTGOING_NODE_ID_UNAVAILABLE", confirmedCount)
                     }
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
@@ -423,11 +421,11 @@ internal class MessageTransactionImpl(
                         durationMs = Random.nextLong(80, 121), description = "message-send")
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
                         pendingSend = null
-                        return@execution failKnown("NOT_DISPATCHED", MessageOutcome.FAILED)
+                        return@execution MessageResult(MessageOutcome.FAILED, "NOT_DISPATCHED", confirmedCount)
                     }
                     verifyActualSend(previous, boundary, confirmedCount)?.let {
                         pendingSend = null
-                        return@execution failKnown(it.reason, it.outcome)
+                        return@execution it
                     }
                     RuntimeLog.normal("消息", "文本发送", "实际发送回读已确认")
                     pendingSend = null
@@ -454,7 +452,7 @@ internal class MessageTransactionImpl(
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
             result = if (pendingSend != null) recordUnknown()
-            else failKnown("INTERRUPTED", MessageOutcome.CANCELLED)
+            else MessageResult(MessageOutcome.CANCELLED, "INTERRUPTED", confirmedCount)
         } catch (e: Exception) {
             runCatching {
                 if (e is ConversationDataException)
@@ -462,7 +460,8 @@ internal class MessageTransactionImpl(
                 else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
             }
             result = if (pendingSend != null) recordUnknown()
-            else failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
+            else MessageResult(MessageOutcome.FAILED,
+                if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", confirmedCount)
         }
         try {
             return result
