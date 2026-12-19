@@ -10,7 +10,7 @@ import java.util.Collections
 import java.util.Locale
 
 /** Momo-specific detached evidence only. No platform entry or retained observation state. */
-internal object MomoMessages {
+object MomoMessages {
     private const val PREFIX = "com.immomo.momo:id/"
     private const val ROOT = "message_root"
     private const val CONTAINER = "message_layout_messagecontainer"
@@ -24,7 +24,7 @@ internal object MomoMessages {
     private const val INCOMING_AVATAR = "message_iv_avatar_container"
     private const val OUTGOING_AVATAR = "message_layout_avatarcontainer"
 
-    internal class Entry(
+    class Entry(
         val node: AccessibilityNodeInfo,
         val parents: List<AccessibilityNodeInfo>
     ) {
@@ -32,21 +32,21 @@ internal object MomoMessages {
         val trail get() = parents + node
     }
 
-    internal fun resource(n: AccessibilityNodeInfo): String =
+    fun resource(n: AccessibilityNodeInfo): String =
         n.viewIdResourceName
             ?.takeIf { it.startsWith(PREFIX) }
             ?.removePrefix(PREFIX)
             ?.lowercase(Locale.ROOT)
             .orEmpty()
 
-    internal fun cls(
+    fun cls(
         n: AccessibilityNodeInfo,
         name: String
     ) = n.className?.toString()?.substringAfterLast('.')?.equals(name, true) == true
 
-    internal fun good(b: Rect) = b.left < b.right && b.top < b.bottom
+    fun good(b: Rect) = b.left < b.right && b.top < b.bottom
 
-    internal fun contains(
+    fun contains(
         a: Rect,
         b: Rect
     ) = good(a) &&
@@ -56,7 +56,7 @@ internal object MomoMessages {
         b.right <= a.right &&
         b.bottom <= a.bottom
 
-    internal fun visible(e: Entry) =
+    fun visible(e: Entry) =
         e.node.isVisibleToUser &&
             good(e.node.bounds) &&
             e.trail.none { it.isPassword || it.isEditable }
@@ -65,7 +65,7 @@ internal object MomoMessages {
 
     /** Nodes belong to this invocation only. Find page anchors directly; inspect only message rows. */
     @Suppress("DEPRECATION")
-    internal class ChatRead(val root: AccessibilityNodeInfo) : AutoCloseable {
+    class ChatRead(val root: AccessibilityNodeInfo) : AutoCloseable {
         private val owned = ArrayList<AccessibilityNodeInfo>()
 
         private fun sameWindow(node: AccessibilityNodeInfo) =
@@ -162,7 +162,7 @@ internal object MomoMessages {
             row.uniqueId?.takeIf { it.isNotBlank() } else null
     }
 
-    fun outgoingNodeIds(root: AccessibilityNodeInfo): Set<String>? =
+    internal fun outgoingNodeIds(root: AccessibilityNodeInfo): Set<String>? =
         ChatRead(root).use { read ->
             val markers = read.find(OUTGOING_AVATAR) ?: return@use null
             val ids = LinkedHashSet<String>()
@@ -173,7 +173,7 @@ internal object MomoMessages {
             ids
         }
 
-    fun newOutgoingSendFailed(root: AccessibilityNodeInfo, before: Set<String>): Boolean =
+    internal fun newOutgoingSendFailed(root: AccessibilityNodeInfo, before: Set<String>): Boolean =
         ChatRead(root).use { read ->
             val markers = read.find(OUTGOING_AVATAR) ?: return@use false
             val icons = read.find("iv_message_status") ?: return@use false
@@ -197,7 +197,7 @@ internal object MomoMessages {
             false
         }
 
-    fun newOutgoingNodeId(root: AccessibilityNodeInfo, before: Set<String>): String? =
+    internal fun newOutgoingNodeId(root: AccessibilityNodeInfo, before: Set<String>): String? =
         ChatRead(root).use { read ->
             val markers = read.find(OUTGOING_AVATAR) ?: return@use null
             for (marker in markers) {
@@ -207,7 +207,7 @@ internal object MomoMessages {
             null
         }
 
-    fun parse(root: AccessibilityNodeInfo): MessageObservation {
+    internal fun parse(root: AccessibilityNodeInfo): MessageObservation {
         val observation = MessageObservationId(root.windowId, SystemClock.elapsedRealtime())
         fun result(status: ObservationStatus, listBounds: Rect? = null,
                    rows: List<MessageRow> = emptyList()) =
