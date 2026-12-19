@@ -227,14 +227,18 @@ internal class DynamicReadingTransaction(
             if (surface.close == null) return waitForNodes(boundary, done)
             done(finish(existing = page))
         }
-        if (phase != surface.kind) {
+        if (phase == ReadingKind.IMAGE_COMMENTS && surface.kind == ReadingKind.IMAGE) {
+            if (surface.close == null) return waitForNodes(boundary, done)
+            done(finish(existing = page))
+        }
+        if (phase == null || (phase == ReadingKind.IMAGE && surface.kind == ReadingKind.IMAGE_COMMENTS)) {
             retireAuxiliary()
             if (!plan(page, surface)) return null
         }
         var now = clock()
         if (now < deadline) consumeAuxiliary(surface, now)
         now = clock()
-        val remaining = readingInterval - (now - readingSince)
+        val remaining = minOf(readingInterval - (now - readingSince), deadline - now)
         if (remaining > 0L) return remaining
 
         var next = if (surface.bottom) null else actions.getOrNull(index)
@@ -260,6 +264,7 @@ internal class DynamicReadingTransaction(
         val viewport = surface.viewport ?: return waitForNodes(boundary, done)
         // The next content interval includes the actual gesture and its return delay.
         readingSince = clock()
+        readingInterval = (deadline - readingSince).coerceAtLeast(0L) / (actions.size - index)
         if (next.direction != null) {
             val direction = if (next.direction == ImageDirection.LEFT)
                 HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
@@ -347,10 +352,8 @@ internal class DynamicReadingTransaction(
             richness, total, elapsed, index, actions.size - index, random
         )
         deadline = started + plan.totalMs
-        actions = if (phase == ReadingKind.IMAGE || surface.bottom) emptyList() else List(plan.swipeCount) { Turn() }
-        index = 0
-        readingSince = now
-        readingInterval = (deadline - now).coerceAtLeast(0L) / (actions.size + 1)
+        actions = actions.take(index) + if (surface.bottom) emptyList() else List(plan.swipeCount) { Turn() }
+        readingInterval = (deadline - readingSince).coerceAtLeast(0L) / (actions.size - index + 1)
     }
 
     /** The existing optional worker is owned by this actual detail task. It reads one
@@ -464,7 +467,6 @@ internal class DynamicReadingTransaction(
         awaitPage(boundary) { fresh ->
                 DynamicReadingPage.read(fresh)?.kind == ReadingKind.IMAGE_COMMENTS
             }?.let { done(it) }
-        phase = null
         return 0L
     }
 
