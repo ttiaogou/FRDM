@@ -442,12 +442,13 @@ internal class ConversationTransactionImpl(
     }
 
     private fun returnToParent(): Boolean? {
-        val page = readRoot() ?: return null
-        if (selected.sourceMatches(page)) return true
-        if (sameChat(page) == null) {
-            cancel("PAGE_DEPARTED")
+        val reason = awaitPage(currentChange()) { selected.sourceMatches(it) || sameChat(it) != null }
+        if (reason != null) {
+            cancel(reason)
             return false
         }
+        val page = roots.last()
+        if (selected.sourceMatches(page)) return true
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false

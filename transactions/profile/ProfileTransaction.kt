@@ -322,7 +322,7 @@ internal class ProfileTransaction(
                     roots.remove(current)
                     current.recycle()
                     report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
-                    found = awaitControl { profileShell(it)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
+                    found = awaitControl({ page -> origin(page) || departureConfirmed(page) }) { profileShell(it)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
                         ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
                 }
                 val identity = when {
