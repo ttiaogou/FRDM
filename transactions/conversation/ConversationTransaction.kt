@@ -300,7 +300,7 @@ internal class ConversationTransactionImpl(
         )
         val entered = profile.enterProfile()
         val identity = if (entered) profile.captureIdentity() else null
-        val dynamics = if (identity?.contactId != null) profile.browsePersonalDynamics(selected.dynamicCountThreshold) else null
+        val dynamics = if (identity?.contactId != null) profile.browsePersonalDynamics(selected.dynamicCountThreshold, entering = false) else null
         val returned = entered && dynamics?.returnedToParent != false && profile.returnFromProfile()
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {

@@ -338,9 +338,12 @@ internal class ProfileTransaction(
                 identity
     }
 
-    override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
+    override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult =
+        browsePersonalDynamics(threshold, entering = true)
+
+    fun browsePersonalDynamics(threshold: Int?, entering: Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl(entering = true) { profileShell(it)?.use(::personalDynamicTab)?.count }
+                val (page, count) = awaitControl(entering = entering) { profileShell(it)?.use(::personalDynamicTab)?.count }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "PAGE_DEPARTED")
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {
