@@ -106,7 +106,6 @@ internal class ListActiveTime {
 
 /** Personal dynamic count is a business-specific time basis, not a public algorithm input. */
 internal fun personalListReadingTime(count: Int): Long {
-    require(count > 10)
     return (10_000.0 + 8_000.0 * ln(count / 10.0)).roundToLong()
 }
 
@@ -115,7 +114,6 @@ internal class PersonalDynamicTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val count: Int,
-    private val windowId: Int,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
@@ -165,7 +163,7 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? =
-        if (page.windowId == windowId) profileShell(page) else null
+        profileShell(page)
 
     // A positive profile identity does not prove that its about tab is selected.
     // An unknown selection is neither a return nor a source.
@@ -180,10 +178,10 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun sourceMatches(page: AccessibilityNodeInfo): Boolean =
-        page.windowId == windowId && PersonalFeed.matches(page)
+        PersonalFeed.matches(page)
 
     private fun feed(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
-        if (page.windowId == windowId) PersonalFeed.read(page, preferSwipe) else null
+        PersonalFeed.read(page, preferSwipe)
 
     fun execute(): ProfileVisitTransaction.VisitResult? {
         try {
