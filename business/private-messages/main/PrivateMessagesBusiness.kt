@@ -76,7 +76,7 @@ class PrivateMessagesBusiness(
                 val page = service.rootInActiveWindow ?: return null
                 try {
                     return PageTree.read(page)?.use { tree ->
-                        val entry = privateList(tree, requireAdmission = !admitted) ?: return@use null
+                        val entry = privateList(tree) ?: return@use null
                         if (!admitted) {
                             admitted = true
                             RuntimeLog.normal("私聊", "业务结果", "ROUND_STARTED")
@@ -166,14 +166,14 @@ class PrivateMessagesBusiness(
         }
     }
 
-    private fun privateList(tree: PageTree, requireAdmission: Boolean = true): Entry? {
+    private fun privateList(tree: PageTree): Entry? {
         val list = tree.find("recyclerview")?.singleOrNull {
             it.kind == "RecyclerView" && !it.ancestor("active_rv") &&
                 it.node.isVisibleToUser && it.node.bounds.intersection(tree.window) != null
         } ?: return null
         val titles = tree.find("tab_title").orEmpty().filter { it.node.isSelected }
         if (titles.any { it.label() in setOf("招呼", "收到的招呼") }) return null
-        if (!requireAdmission || titles.any { it.label() == "消息" }) return list
+        if (titles.any { it.label() == "消息" }) return list
         if (tree.find("maintab_layout_chat")?.any { it.node.isSelected } == true) return list
         return list.takeIf {
             listOf("session_global_search", "action_jump_contact").all { id ->
@@ -211,12 +211,14 @@ class PrivateMessagesBusiness(
     private val countLabel = Regex("^(?:(\\d{1,4})条?(?:未读(?:消息)?|新消息|新信息)|(?:未读(?:消息)?|新消息|新信息)(\\d{1,4}))$")
 
     private fun unreadState(fields: Sequence<AccessibilityNodeInfo>, list: AccessibilityNodeInfo): Unread? {
-        var state = Unread.READ
+        var state = Unread.UNKNOWN
+        var explicitRead = false
+        var uncertainBadge = false
         for (node in fields) {
             if (node.id("chatlist_item_iv_face") && nonUser(node)) return null
             if (!node.id("chatlist_item_iv_status_point") && !node.id("chatlist_item_tv_status_new")) continue
             if (!node.isVisibleToUser || node.bounds.intersection(list.bounds) == null) {
-                if (state != Unread.UNREAD) state = Unread.UNKNOWN
+                uncertainBadge = true
                 continue
             }
             if (node.id("chatlist_item_iv_status_point")) state = Unread.UNREAD
@@ -227,11 +229,12 @@ class PrivateMessagesBusiness(
                         ?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
                 if (Regex("^[1-9]\\d*\\+$").matches(value) || (exact != null && exact > 0))
                     state = Unread.UNREAD
-                else if (state != Unread.UNREAD && exact != 0 &&
-                    value !in setOf("", "已读", "无未读", "没有未读")) state = Unread.UNKNOWN
+                else if (exact == 0 || value in setOf("已读", "无未读", "没有未读")) explicitRead = true
+                else uncertainBadge = true
             }
         }
-        return state
+        return if (state == Unread.UNREAD) state
+        else if (explicitRead && !uncertainBadge) Unread.READ else Unread.UNKNOWN
     }
 
     private fun nonUser(avatar: AccessibilityNodeInfo?) =
@@ -488,7 +491,7 @@ class PrivateMessagesBusiness(
                     val fresh = service.rootInActiveWindow ?: return@visitWork MessageOutcome.RETRYABLE to false
                     try {
                         val clicked = PageTree.read(fresh)?.use { tree ->
-                            val current = privateList(tree, requireAdmission = false)?.node ?: return@use false
+                            val current = privateList(tree)?.node ?: return@use false
                             val refs = java.util.Collections.newSetFromMap(
                                 java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
                             try {
