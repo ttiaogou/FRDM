@@ -331,7 +331,6 @@ class PrivateMessagesBusiness(
                 return (if ((child as? ImageSendTransaction)?.checkpoint != null)
                     MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
             }
-            if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt)
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED) {
                 if (imagePending && settings.interception > 0 &&
@@ -349,8 +348,7 @@ class PrivateMessagesBusiness(
             } catch (_: ConversationDataException) { false }
             if (!recorded) {
                 report("FOLLOW_UP_RECORD_UNCONFIRMED", FactNature.FAULT)
-                // The child completed; only the durable visit cannot advance.
-                return MessageOutcome.FAILED to false
+                return MessageOutcome.RETRYABLE to false
             }
         }
         return null
@@ -535,7 +533,8 @@ class PrivateMessagesBusiness(
             }
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
             val cleared = if (completedVisit || (historicalVisit != null &&
-                outcome != MessageOutcome.CANCELLED && outcome != MessageOutcome.SEND_UNKNOWN)) {
+                outcome != MessageOutcome.CANCELLED && outcome != MessageOutcome.SEND_UNKNOWN &&
+                (outcome != MessageOutcome.RETRYABLE || returned))) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
                     actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single(), completed = completedVisit))
