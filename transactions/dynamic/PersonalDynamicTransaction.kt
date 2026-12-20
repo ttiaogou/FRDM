@@ -285,8 +285,8 @@ internal class PersonalDynamicTransaction(
                 val returned = detail.execute { fresh ->
                     selectedMainTab(fresh) != null || parentSurface(fresh)?.use { true } == true || departureConfirmed(fresh)
                 } ?: return false
-                if (!returned.returnedToParent) {
-                    RuntimeLog.normal("个人动态", "详情结果", "childReturnResult=false; status=${returned.status}; reason=${returned.reason}")
+                if (!returned.returnedToParent || returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
+                    RuntimeLog.normal("个人动态", "详情结果", "childReturnResult=${returned.returnedToParent}; status=${returned.status}; reason=${returned.reason}")
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else if (returned.status == DynamicDetailTransaction.Result.Status.COMPLETED)
