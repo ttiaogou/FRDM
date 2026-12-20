@@ -77,7 +77,6 @@ internal class DynamicReadingTransaction(
     private var index = 0
     private var commentWanted = false
     private var commentAttempted = false
-    private var failureReason: String? = null
     private data class Auxiliary(
         val future: FutureTask<Pair<Int?, Int?>>,
         val content: ReadingContent,
@@ -132,11 +131,6 @@ internal class DynamicReadingTransaction(
                     roots.clear()
                 }
                 if (interrupted()) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
-                if (delay == null) {
-                    val reason = failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED"
-                    if (failureReason == null) report(reason, "FAULT")
-                    return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
-                }
                 if (delay > 0L) navigationPause(delay)
             }
         } catch (_: InterruptedException) {
@@ -150,27 +144,30 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private inline fun advance(done: (DynamicDetailTransaction.Result) -> Nothing): Long? {
+    private inline fun advance(done: (DynamicDetailTransaction.Result) -> Nothing): Long {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
-        val page = readRoot() ?: return pageUnconfirmed("ROOT_UNAVAILABLE")
+        val page = readRoot() ?: done(failed("ROOT_UNAVAILABLE"))
         if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft())
-        val surface = DynamicReadingPage.read(page) ?: return pageUnconfirmed("DETAIL_SURFACE_UNCONFIRMED")
+        val surface = DynamicReadingPage.read(page) ?: done(failed("DETAIL_SURFACE_UNCONFIRMED"))
         if (surface.kind == ReadingKind.VIDEO) {
-            if (surface.close == null) return pageUnconfirmed("RETURN_CONTROL_UNAVAILABLE")
+            if (surface.close == null) done(failed("RETURN_CONTROL_UNAVAILABLE"))
             done(finish(page, surface.close))
         }
         if (surface.kind == ReadingKind.IMAGE && (surface.images == null || surface.images <= 0)) {
-            if (surface.close == null) return pageUnconfirmed("RETURN_CONTROL_UNAVAILABLE")
+            if (surface.close == null) done(failed("RETURN_CONTROL_UNAVAILABLE"))
             RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
             done(finish(page, surface.close))
         }
         if (phase == ReadingKind.IMAGE_COMMENTS && surface.kind == ReadingKind.IMAGE) {
-            if (surface.close == null) return pageUnconfirmed("RETURN_CONTROL_UNAVAILABLE")
+            if (surface.close == null) done(failed("RETURN_CONTROL_UNAVAILABLE"))
             done(finish(page, surface.close))
         }
         if (phase == null || (phase == ReadingKind.IMAGE && surface.kind == ReadingKind.IMAGE_COMMENTS)) {
             retireAuxiliary()
-            if (!plan(page, surface)) return null
+            if (!plan(page, surface)) {
+                if (interrupted()) throw InterruptedException()
+                done(failed("DYNAMIC_READING_PLAN_UNAVAILABLE"))
+            }
         }
         var now = clock()
         if (now < deadline) consumeAuxiliary(surface, now)
@@ -200,23 +197,23 @@ internal class DynamicReadingTransaction(
                 if (boundaryDirection != null) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$boundaryDirection; completed=$index; planned=${actions.size}")
                 RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
                 commentAttempted = true
-                return enterComments(page, comment)
+                return enterComments(page, comment, done)
             }
-            if (surface.close == null) return pageUnconfirmed("RETURN_CONTROL_UNAVAILABLE")
+            if (surface.close == null) done(failed("RETURN_CONTROL_UNAVAILABLE"))
             if (boundaryDirection != null) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$boundaryDirection; completed=$index; planned=${actions.size}")
             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
             done(finish(page, surface.close))
         }
-        val viewport = surface.viewport ?: return pageUnconfirmed("READING_VIEWPORT_UNAVAILABLE")
+        val viewport = surface.viewport ?: done(failed("READING_VIEWPORT_UNAVAILABLE"))
         // The next content interval includes the actual gesture and its return delay.
         readingSince = clock()
         readingInterval = (deadline - readingSince).coerceAtLeast(0L) / (actions.size - index)
         if (next.direction != null) {
             val direction = if (next.direction == ImageDirection.LEFT)
                 HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
-            return swipeImage(page, viewport, direction)
+            return swipeImage(page, viewport, direction, done)
         }
-        return swipeVertical(page, viewport)
+        return swipeVertical(page, viewport, done)
     }
 
     private fun plan(page: AccessibilityNodeInfo, surface: ReadingSurface): Boolean {
@@ -358,34 +355,34 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun swipeVertical(page: AccessibilityNodeInfo, viewport: Rect): Long? {
-        val coordinates = gestureTool.coordinates() ?: return pageUnconfirmed("DYNAMIC_VERTICAL_COORDINATES_UNAVAILABLE")
+    private inline fun swipeVertical(page: AccessibilityNodeInfo, viewport: Rect, done: (DynamicDetailTransaction.Result) -> Nothing): Long {
+        val coordinates = gestureTool.coordinates() ?: done(failed("DYNAMIC_VERTICAL_COORDINATES_UNAVAILABLE"))
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-vertical")
         val status = gestureTool.submitDirect(service, page, request)
-        if (status != GestureStatus.COMPLETED) return pageUnconfirmed("DYNAMIC_VERTICAL_" + status.name)
+        if (status != GestureStatus.COMPLETED) done(failed("DYNAMIC_VERTICAL_" + status.name))
         index++
         RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
     }
 
-    private fun swipeImage(page: AccessibilityNodeInfo, viewport: Rect,
-                           direction: HorizontalPagingDirection): Long? {
-        val coordinates = gestureTool.coordinates() ?: return pageUnconfirmed("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
+    private inline fun swipeImage(page: AccessibilityNodeInfo, viewport: Rect,
+                           direction: HorizontalPagingDirection, done: (DynamicDetailTransaction.Result) -> Nothing): Long {
+        val coordinates = gestureTool.coordinates() ?: done(failed("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE"))
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
             GestureExecutionContext(coordinates), "dynamic-horizontal")
         val status = gestureTool.submitDirect(service, page, request)
-        if (status != GestureStatus.COMPLETED) return pageUnconfirmed("DYNAMIC_HORIZONTAL_" + status.name)
+        if (status != GestureStatus.COMPLETED) done(failed("DYNAMIC_HORIZONTAL_" + status.name))
         index++
         RuntimeLog.normal("动态详情", "动作推进", "direction=$direction; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
     }
 
-    private fun enterComments(page: AccessibilityNodeInfo, target: Rect): Long? {
+    private inline fun enterComments(page: AccessibilityNodeInfo, target: Rect, done: (DynamicDetailTransaction.Result) -> Nothing): Long {
         val status = gestureTool.tap(service, page, target)
-        if (status != GestureStatus.COMPLETED) return pageUnconfirmed("DYNAMIC_COMMENT_ENTRY_" + status.name)
+        if (status != GestureStatus.COMPLETED) done(failed("DYNAMIC_COMMENT_ENTRY_" + status.name))
         return 0L
     }
 
@@ -406,12 +403,6 @@ internal class DynamicReadingTransaction(
     private fun failed(code: String): DynamicDetailTransaction.Result {
         report(code, "FAULT")
         return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, code)
-    }
-
-    private fun pageUnconfirmed(code: String): Long? {
-        failureReason = code
-        report(code, "FAULT")
-        return null
     }
 
     private fun rect(b: Rect) = ScreenRect(b.left, b.top, b.right, b.bottom)
