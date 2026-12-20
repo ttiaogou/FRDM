@@ -97,7 +97,6 @@ internal class ChatSurface(
     val structure: ChatPageStructure
 ) {
     val atLatest get() = structure.atLatest
-    val windowId get() = page.windowId
     private val messages by lazy { MessageParser.parse(page) }
 
     fun peerAvatar(): Rect? {
@@ -113,11 +112,6 @@ internal class ChatSurface(
 
 
 }
-
-/** Writes stay bound to the verified chat window and title; content freshness belongs
- * to the message transaction's existing pre-input, pre-send and receipt checks. */
-internal fun ChatSurface.matchesMessageTarget(name: String, window: Int): Boolean =
-    title == normalizedName(name) && windowId == window
 
 internal fun chatBackControl(tree: PageTree): Rect? {
     val w = tree.window
@@ -373,15 +367,11 @@ internal class ConversationTransactionImpl(
                         finished = it.finished, returnReason = it.returnReason)
                 }
             }
-            val current = readRoot()?.let(::sameChat) ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
+            if (interrupted()) return null to cancel("INTERRUPTED")
             val contact = contactId ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
-            val window = current.windowId
             val conversationScope = ConversationScope(MOMO, contact)
             val target = object : MessageTarget {
                 override val scope = conversationScope
-                private fun current(page: AccessibilityNodeInfo) = chatSurface(page)?.takeIf {
-                    it.matchesMessageTarget(selected.peerName, window)
-                }
                 private fun title(page: AccessibilityNodeInfo): String? {
                     val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/chat_user_name")
                     return try {
@@ -398,7 +388,7 @@ internal class ConversationTransactionImpl(
                     title(page) == normalizedName(selected.peerName)
                 override fun departureConfirmed(page: AccessibilityNodeInfo) =
                     title(page)?.let { it != normalizedName(selected.peerName) } == true
-                override fun latestPosition(page: AccessibilityNodeInfo) = current(page)?.atLatest
+                override fun latestPosition(page: AccessibilityNodeInfo) = sameChat(page)?.atLatest
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
             return target to null
