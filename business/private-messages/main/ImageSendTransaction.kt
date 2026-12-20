@@ -116,7 +116,7 @@ internal class ImageSendTransaction(
         if (original(page)) baseline?.let { ImageSendEvidence.appended(page, it) } else null
 
     /** Only an unresolved status icon requires pixels; verify the same actual row
-     * before and after capture. The parser receives pixels, never a service. */
+     * after capture. The parser receives pixels, never a service. */
     @Suppress("DEPRECATION")
     private fun readImageStatus(page: AccessibilityNodeInfo, evidence: ImageSendEvidence.Proof,
                                 ): MessageParser.ImageStatus {
@@ -139,7 +139,6 @@ internal class ImageSendTransaction(
             return try { bounds(fresh) == region && proof(fresh) == evidence }
             finally { fresh.recycle() }
         }
-        if (!current()) return unknown
         return captureNative(service, windowId, region, ::current,
             { 2_000L }, { _, _ -> unknown }, { unknown }, { unknown }
         ) { bitmap, source, _ ->
