@@ -1,6 +1,8 @@
 package com.freedom.input.execution
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.input.api.InputResult
@@ -8,6 +10,9 @@ import com.freedom.input.api.InputStatus
 import com.freedom.input.api.InputWriteFailure
 import java.text.BreakIterator
 import java.util.Locale
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.LockSupport
 import java.util.regex.Pattern
 import kotlin.random.Random
@@ -27,6 +32,49 @@ internal class InputExecution(
     },
     private val chooseChunk: (List<Int>) -> Int = { it.random() }
 ) {
+
+    private val main = Handler(Looper.getMainLooper())
+
+    private data class WriteReceipt(val accepted: Boolean, val start: Long, val end: Long)
+
+    /** Diagnostic A/B: only the physical SET_TEXT call runs on main.
+     * Keep the caller's node owned until the actual action returns. */
+    private fun writeOnMain(target: AccessibilityNodeInfo, arguments: Bundle): WriteReceipt {
+        check(Looper.myLooper() != main.looper) { "INPUT_REQUIRES_WORKER" }
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val task = FutureTask {
+            val start = SystemClock.elapsedRealtime()
+            val accepted = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+            WriteReceipt(accepted, start, SystemClock.elapsedRealtime())
+        }
+        // One local handoff: cancellation can withdraw only a not-yet-claimed action.
+        val claimed = AtomicBoolean()
+        val dispatch = Runnable { if (claimed.compareAndSet(false, true)) task.run() }
+        check(main.post(dispatch)) { "MAIN_WRITE_POST_REJECTED" }
+        var interrupted = false
+        try {
+            while (true) {
+                try {
+                    return task.get()
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                    if (claimed.compareAndSet(false, true)) {
+                        main.removeCallbacks(dispatch)
+                        throw e
+                    }
+                    // Already executing: receive its real result before releasing the node.
+                } catch (e: ExecutionException) {
+                    when (val cause = e.cause) {
+                        is RuntimeException -> throw cause
+                        is Error -> throw cause
+                        else -> throw IllegalStateException("MAIN_WRITE_FAILED", cause)
+                    }
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
 
     /** Refresh the editor and check its own attributes at entry. */
     private fun editorStatus(target: AccessibilityNodeInfo, initial: Boolean): Pair<InputStatus, String>? {
@@ -93,18 +141,27 @@ internal class InputExecution(
                 } catch (_: RuntimeException) { /* Diagnostic submission cannot change input outcome. */ }
             }
             unverified = true
-            progress("P01", SystemClock.elapsedRealtime(), "ACTION_SET_TEXT")
-            val actionStart = SystemClock.elapsedRealtime()
-            val accepted = try {
-                target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+            progress("P01", SystemClock.elapsedRealtime(), "ACTION_SET_TEXT; actionThread=main")
+            val submitted = SystemClock.elapsedRealtime()
+            val receipt = try {
+                writeOnMain(target, arguments)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                progress("P02", SystemClock.elapsedRealtime(), "interrupted=true; beforeWrite=true")
+                return result(InputStatus.CANCELLED)
             } catch (e: RuntimeException) {
-                val actionReturn = SystemClock.elapsedRealtime()
-                progress("P02", actionReturn,
-                    "exception=${e.javaClass.simpleName}; actionDurationMs=${actionReturn - actionStart}")
+                val returned = SystemClock.elapsedRealtime()
+                progress("P02", returned,
+                    "exception=${e.javaClass.simpleName}; handoffDurationMs=${returned - submitted}")
                 return result(InputStatus.UNKNOWN, "SET_TEXT_EXCEPTION:${e.javaClass.simpleName}")
             }
-            val actionReturn = SystemClock.elapsedRealtime()
-            progress("P02", actionReturn, "accepted=$accepted; actionDurationMs=${actionReturn - actionStart}")
+            val returned = SystemClock.elapsedRealtime()
+            val actionStart = receipt.start
+            val actionReturn = receipt.end
+            val accepted = receipt.accepted
+            progress("P02", returned, "accepted=$accepted; actionThread=main; " +
+                "actionDurationMs=${actionReturn - actionStart}; mainQueueMs=${actionStart - submitted}; " +
+                "workerResumeMs=${returned - actionReturn}")
             if (!accepted) {
                 val fact = InputWriteFailure(index + 1, segments.size, expected.length, next.length,
                     text.length, confirmed, actionStart, actionReturn)
