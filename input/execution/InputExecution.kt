@@ -103,23 +103,34 @@ internal class InputExecution(
                 catch (_: RuntimeException) { /* Caller retains the original failure result. */ }
                 return result(InputStatus.UNKNOWN, "SET_TEXT_FALSE")
             }
-            progress("P03", SystemClock.elapsedRealtime(), "plannedDwellMs=$delay")
+            progress("P03", SystemClock.elapsedRealtime(),
+                "plannedDwellMs=$delay; uptimeMs=${SystemClock.uptimeMillis()}")
             val dwellStart = SystemClock.elapsedRealtime()
+            val dwellStartUptime = SystemClock.uptimeMillis()
             try {
                 pause(delay)
             } catch (_: InterruptedException) {
                 val dwellEnd = SystemClock.elapsedRealtime()
+                val dwellEndUptime = SystemClock.uptimeMillis()
                 Thread.currentThread().interrupt()
-                progress("P04", dwellEnd, "interrupted=true; dwellDurationMs=${dwellEnd - dwellStart}")
+                progress("P04", dwellEnd, "interrupted=true; dwellDurationMs=${dwellEnd - dwellStart}; " +
+                    "dwellStartUptimeMs=$dwellStartUptime; uptimeMs=$dwellEndUptime; " +
+                    "dwellUptimeMs=${dwellEndUptime - dwellStartUptime}")
                 return result(InputStatus.CANCELLED)
             } catch (e: RuntimeException) {
                 val dwellEnd = SystemClock.elapsedRealtime()
+                val dwellEndUptime = SystemClock.uptimeMillis()
                 progress("P04", dwellEnd,
-                    "exception=${e.javaClass.simpleName}; dwellDurationMs=${dwellEnd - dwellStart}")
+                    "exception=${e.javaClass.simpleName}; dwellDurationMs=${dwellEnd - dwellStart}; " +
+                    "dwellStartUptimeMs=$dwellStartUptime; uptimeMs=$dwellEndUptime; " +
+                    "dwellUptimeMs=${dwellEndUptime - dwellStartUptime}")
                 return result(InputStatus.UNKNOWN, "DWELL_EXCEPTION:${e.javaClass.simpleName}")
             }
             val dwellEnd = SystemClock.elapsedRealtime()
-            progress("P04", dwellEnd, "completed=true; dwellDurationMs=${dwellEnd - dwellStart}")
+            val dwellEndUptime = SystemClock.uptimeMillis()
+            progress("P04", dwellEnd, "completed=true; dwellDurationMs=${dwellEnd - dwellStart}; " +
+                "dwellStartUptimeMs=$dwellStartUptime; uptimeMs=$dwellEndUptime; " +
+                "dwellUptimeMs=${dwellEndUptime - dwellStartUptime}")
             expected = next
         }
         if (segments.isNotEmpty()) verify(text)?.let { return it }
