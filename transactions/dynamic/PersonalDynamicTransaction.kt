@@ -288,28 +288,18 @@ internal class PersonalDynamicTransaction(
 
     private fun finish(): ProfileVisitTransaction.VisitResult? {
         if (interrupted()) throw InterruptedException()
-        val (current, destination) = awaitControl({ reason -> return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { root ->
-            PageTree.read(root)?.let(::ProfileSurface)?.use {
-                when (profileTabSelection(it)) {
-                    false -> true to null
-                    true -> profileAboutTab(it)?.let { bounds -> false to bounds }
-                    null -> null
-                }
-            }
+        val current = service.rootInActiveWindow.owned()
+        val target = current?.takeIf { it.packageName?.toString() == MOMO }
+            ?.let { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileAboutTab) }
+        if (current == null || target == null) {
+            report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
+            return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE")
         }
-        if (destination.first) {
-            val reason = failureReason
-            return ProfileVisitTransaction.VisitResult(
-                if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED,
-                true, reason)
-        }
-        val target = checkNotNull(destination.second)
         val status = gestureTool.tap(service, current, target)
         if (status != GestureStatus.COMPLETED) {
             val reason = "PERSONAL_DYNAMIC_RETURN_" + status.name
-            report(reason, "NORMAL")
-            return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false,
-                failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED")
+            report(reason, "FAULT")
+            return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, reason)
         }
         val reason = failureReason
         RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_ACTION_COMPLETED")
