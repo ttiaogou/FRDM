@@ -199,15 +199,17 @@ internal class GreetingList(
                 val timestamp = field("hi_message_timestamp")?.takeIf { it.labelAvailable() }
                 val badgeRoot = field("view_badge")
                 if (profile == null && message == null) return@mapNotNull null
-                val ageLabels = badgeRoot?.let { read.walk(it).filter { n ->
+                var ageMissing = false
+                val ageLabels = badgeRoot?.let { read.walk(it, onMissing = { ageMissing = true }).filter { n ->
                     n.kind("TextView") && n.usable(holder.bounds)
                 }.toList() }.orEmpty()
-                val age = if (ageLabels.any { !it.labelAvailable() }) null else ageLabels
+                val age = if (ageMissing || ageLabels.any { !it.labelAvailable() }) null else ageLabels
                     .mapNotNull { it.label().takeIf { label -> label.matches(Regex("""^\d{1,3}$""")) }?.toIntOrNull() }
                     .filter { it in 1..120 }.singleOrNull()
                 val markers = fields.filter { it.id("hilist_tv_red") }
+                var regionMissing = false
                 val region = preview?.takeIf { it.usable(holder.bounds) && it.bounds.overlaps(list.bounds) &&
-                    !it.isClickable && read.walk(it).none { node -> node.isClickable || node.isLongClickable || node.isEditable || node.isPassword }
+                    !it.isClickable && read.walk(it, onMissing = { regionMissing = true }).none { node -> node.isClickable || node.isLongClickable || node.isEditable || node.isPassword } && !regionMissing
                 }?.bounds?.let { Rect(it).apply { intersect(list.bounds) } }
                 val marker = markers.singleOrNull()
                 val badge = when {
@@ -227,7 +229,7 @@ internal class GreetingList(
                     else -> Badge(Unread.UNKNOWN)
                 }
                 GreetingRow(name?.label().orEmpty(), preview?.label().orEmpty(), time?.label().orEmpty(), holder.bounds,
-                    holder.bounds.takeIf { region != null && holder.isEnabled }, region, badge, age,
+                    holder.bounds.takeIf { region != null && holder.isEnabled && !name?.label().isNullOrBlank() }, region, badge, age,
                     GreetingFacts.read(timestamp?.takeIf { it.usable(holder.bounds) }?.label().orEmpty())).also {
                     if (it.target != null) native[it] = holder
                 }

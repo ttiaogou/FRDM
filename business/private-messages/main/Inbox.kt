@@ -95,7 +95,7 @@ internal class Inbox(
     val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
     fun uniqueNickname(nickname: String) = rows.count { it.hint.name == nickname } == 1
     // Direction uses visible unread evidence, not click eligibility or history coverage.
-    val readBoundary get() = !hasPrivateUnread && !anonymous
+    val readBoundary get() = !hasPrivateUnread && rows.none { it.badge.status == Unread.UNKNOWN }
     val position by lazy { rows.map { it.hint to it.bounds } }
     val signature by lazy {
         listOf(listBounds, forward, backward,
@@ -162,7 +162,7 @@ internal class Inbox(
                 val preview = field("chatlist_item_tv_content")
                 val timestamp = field("chatlist_item_tv_timestamp")
                 val fire = field("session_fire")
-                if (nonUser && avatar?.visibleIn(item.bounds) == true) continue
+                if (nonUser) continue
                 val n = name?.label().orEmpty()
                 if (n.isBlank()) anonymous = true
                 val p = preview?.label().orEmpty()
@@ -173,9 +173,10 @@ internal class Inbox(
                     item.isVisibleToUser && item.isEnabled && !item.isPassword && !item.isEditable && n.isNotBlank()
                 }
                 val state = unread ?: when {
-                    visibleBadges.isEmpty() -> if (badges.isEmpty() && item.visibleIn(list.bounds) && fields.all { (node, _) ->
-                        node.protectedText() || (childCounts[node] ?: 0) == node.childCount
-                    }) read else unknown
+                    visibleBadges.isEmpty() -> if (badges.isEmpty() && item.visibleIn(list.bounds) &&
+                        (childCounts[item] ?: 0) == item.childCount && inside.none { node ->
+                            !node.protectedText() && (childCounts[node] ?: 0) != node.childCount
+                        }) read else unknown
                     visibleBadges.any { (_, state) -> state.status == Unread.UNKNOWN } -> unknown
                     else -> read
                 }

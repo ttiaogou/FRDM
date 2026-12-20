@@ -160,7 +160,7 @@ fun selectedMainTab(root: AccessibilityNodeInfo): String? =
 /** One lazy, non-recursive depth-first traversal. Child references are acquired one at a time. */
 class NodeUnavailable : RuntimeException()
 
-fun <T> walkNodes(
+fun <T : Any> walkNodes(
     scope: T,
     identity: (T) -> AccessibilityNodeInfo,
     descend: (T) -> Boolean,
