@@ -81,45 +81,88 @@ class PrivateMessagesBusiness(
         var admitted = false
         var complete = false
         try {
-            val page = service.rootInActiveWindow ?: return
-            try {
-                PageTree.read(page)?.use { tree ->
-                    val entry = privateList(tree) ?: return
-                    val list = entry.node
-                    admitted = true
-                    report("ROUND_STARTED")
-                    val owned = java.util.Collections.newSetFromMap(
-                        java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-                    try {
-                        val row = conversationNodes(list, owned)
-                            .sortedByDescending { it.bounds.top }
-                            .firstOrNull { unreadState(it, list, owned) == Unread.UNREAD }
-                        if (row != null) {
-                            val name = label(rowField(row, "chatlist_item_tv_name", owned))
-                            val region = row.bounds.intersection(list.bounds)
-                            if (name.isNullOrBlank() || region == null) {
-                                report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
-                                return
-                            }
-                            processVisit(page, list, row, name, region, owned)
-                        } else if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) {
-                            submitScroll(page, tree, entry, VerticalSwipeDirection.DOWN)
+            // Each iteration consumes the current native list and releases its references.
+            fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
+                val page = service.rootInActiveWindow ?: return null
+                try {
+                    return PageTree.read(page)?.use { tree ->
+                        val entry = privateList(tree) ?: return@use null
+                        if (!admitted) {
+                            admitted = true
+                            report("ROUND_STARTED")
                         }
-                    } finally {
-                        owned.forEach { it.recycle() }
+                        val owned = java.util.Collections.newSetFromMap(
+                            java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+                        try { action(page, tree, entry, owned) }
+                        finally { owned.forEach { it.recycle() } }
+                    }
+                } finally { page.recycle() }
+            }
+            while (step { page, tree, entry, owned ->
+                val list = entry.node
+                val unread = conversationNodes(list, owned).any { unreadState(it, list, owned) == Unread.UNREAD }
+                if (!unread || list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) false
+                else if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
+            } ?: return) { }
+            while (step { page, tree, entry, owned ->
+                val list = entry.node
+                val row = conversationNodes(list, owned).sortedByDescending { it.bounds.top }
+                    .firstOrNull { unreadState(it, list, owned) == Unread.UNREAD }
+                if (row != null) {
+                    val name = label(rowField(row, "chatlist_item_tv_name", owned))
+                    val region = row.bounds.intersection(list.bounds)
+                    if (name.isBlank() || region == null) {
+                        report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
+                        null
+                    } else if (processVisit(page, list, row, name, region, owned)) true else null
+                } else if (list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) false
+                else if (submitScroll(page, tree, entry, VerticalSwipeDirection.DOWN)) true else null
+            } ?: return) { }
+            while (step { page, tree, entry, owned ->
+                val history = visits()
+                if (history.isEmpty()) return@step false
+                val list = entry.node
+                val rows = conversationNodes(list, owned).toList()
+                for (row in rows) {
+                    if (unreadState(row, list, owned) == null) continue
+                    val name = label(rowField(row, "chatlist_item_tv_name", owned))
+                    if (name.isBlank()) continue
+                    val sameName = history.filter { it.nameKey == lookupKey(name) }
+                    if (sameName.isEmpty()) continue
+                    val key = rowKey(row, name, owned)
+                    val visit = sameName.filter { it.rowKey == key || it.contactId != null }.singleOrNull()
+                    val region = row.bounds.intersection(list.bounds)
+                    if (visit == null || region == null || rows.count {
+                            val n = label(rowField(it, "chatlist_item_tv_name", owned))
+                            n == name && (visit.contactId != null || rowKey(it, n, owned) == visit.rowKey)
+                        } != 1) {
+                        report("HISTORY_IDENTITY_UNCONFIRMED", FactNature.FAULT)
+                        return@step null
+                    }
+                    return@step if (processVisit(page, list, row, name, region, owned, true, visit)) true else null
+                }
+                if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
+                    return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
+                if (rows.any { unreadState(it, list, owned) != null &&
+                        label(rowField(it, "chatlist_item_tv_name", owned)).isBlank() }) {
+                    report("HISTORY_ROWS_UNAVAILABLE", FactNature.FAULT)
+                    return@step null
+                }
+                for (visit in history) {
+                    if (!runCatching { data.clearVisit(visit) }.getOrDefault(false)) {
+                        report("VISIT_CLEAR_UNCONFIRMED", FactNature.FAULT)
+                        return@step null
                     }
                 }
-            } finally {
-                page.recycle()
-            }
+                false
+            } ?: return) { }
+            complete = visits().isEmpty()
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
         } finally {
             if (admitted) report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
-
         }
     }
-
 
     private fun privateList(tree: PageTree): Entry? {
         val list = tree.find("recyclerview")?.singleOrNull {
