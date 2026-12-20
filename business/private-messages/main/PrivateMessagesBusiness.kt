@@ -14,6 +14,14 @@ import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.transactions.page.selectedMainTab
+import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.Entry
+import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.id
+import com.freedom.transactions.page.kind
+import com.freedom.transactions.page.protectedText
+import com.freedom.transactions.page.walkNodes
+import android.graphics.Rect
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
@@ -71,7 +79,17 @@ class PrivateMessagesBusiness(
         var admitted = false
         var complete = false
         try {
-            complete = visits().isEmpty()
+            val page = service.rootInActiveWindow ?: return
+            try {
+                PageTree.read(page)?.use { tree ->
+                    privateList(tree) ?: return
+                    admitted = true
+                    report("ROUND_STARTED")
+                    // Traversal consumption and task completion are restored in IB03–IB07.
+                }
+            } finally {
+                page.recycle()
+            }
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
         } finally {
@@ -80,6 +98,40 @@ class PrivateMessagesBusiness(
         }
     }
 
+
+    private fun privateList(tree: PageTree): Entry? {
+        val list = tree.find("recyclerview")?.singleOrNull {
+            it.kind == "RecyclerView" && it.ancestor("pagertabcontent") &&
+                !it.ancestor("active_rv") && tree.usable(it)
+        } ?: return null
+        val titles = tree.find("tab_title")?.filter {
+            it.node.isSelected && it.ancestor("tablayout_id") && tree.usable(it)
+        } ?: return null
+        if (titles.any { it.label() in setOf("招呼", "收到的招呼") }) return null
+        if (titles.any { it.label() == "消息" }) return list
+        if (tree.find("maintab_layout_chat")?.any {
+                it.node.isSelected && tree.usable(it)
+            } == true) return list
+        return list.takeIf {
+            listOf("session_global_search", "action_jump_contact").all { id ->
+                tree.find(id)?.any { anchor ->
+                    tree.usable(anchor) && anchor.node.isClickable &&
+                        !Rect.intersects(anchor.node.bounds, list.node.bounds)
+                } == true
+            }
+        }
+    }
+
+    private fun conversationNodes(list: AccessibilityNodeInfo,
+                                  owned: MutableSet<AccessibilityNodeInfo>): Sequence<AccessibilityNodeInfo> =
+        walkNodes(list, identity = { it },
+            descend = { !it.protectedText() && (it === list ||
+                (!it.kind("RecyclerView") && !it.id("item_layout"))) },
+            childCount = { it.childCount }) { parent, index ->
+            val child = parent.getChild(index) ?: return@walkNodes null
+            if (child !== list) owned.add(child)
+            child.takeIf { it.packageName == list.packageName && it.windowId == list.windowId }
+        }.filter { it.id("item_layout") && it.isVisibleToUser && !it.protectedText() }
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
         if (nature == FactNature.FAULT) RuntimeLog.fault("私聊", "业务结果", reason, service)
