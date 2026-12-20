@@ -22,6 +22,7 @@ import com.freedom.transactions.page.id
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.walkNodes
+import com.freedom.transactions.page.subtract
 import android.graphics.Rect
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
@@ -83,7 +84,8 @@ class PrivateMessagesBusiness(
             val page = service.rootInActiveWindow ?: return
             try {
                 PageTree.read(page)?.use { tree ->
-                    val list = privateList(tree)?.node ?: return
+                    val entry = privateList(tree) ?: return
+                    val list = entry.node
                     admitted = true
                     report("ROUND_STARTED")
                     val owned = java.util.Collections.newSetFromMap(
@@ -102,6 +104,8 @@ class PrivateMessagesBusiness(
                                 return
                             }
                             processVisit(page, list, row, name, region, owned)
+                        } else if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) {
+                            submitScroll(page, tree, entry, VerticalSwipeDirection.DOWN)
                         }
                     } finally {
                         owned.forEach { it.recycle() }
@@ -196,6 +200,40 @@ class PrivateMessagesBusiness(
             if (child !== row) owned.add(child)
             child.takeIf { it.packageName == row.packageName && it.windowId == row.windowId }
         }.firstOrNull { it.id(id) && it.isVisibleToUser && !it.protectedText() }
+
+    private fun submitScroll(page: AccessibilityNodeInfo, tree: PageTree, entry: Entry,
+                             direction: VerticalSwipeDirection): Boolean {
+        val list = entry.node
+        val bounds = list.bounds.intersection(tree.window) ?: return false
+        val blocked = tree.walk(entry) { e ->
+            e.node == list || (!e.node.kind("RecyclerView") && !e.node.id("notice_layout_content_root"))
+        }.filter { e ->
+            e.node != list && e.node.isVisibleToUser &&
+                (e.node.kind("RecyclerView") || e.node.id("notice_layout_content_root") || e.node.id("mf_view"))
+        }.map { it.node.bounds }.toList()
+        val floating = tree.find("mf_view") ?: return false
+        val exclusions = (blocked + floating.filter { it.node.isVisibleToUser }.map { it.node.bounds }).distinct()
+        val region = exclusions.fold(listOf(bounds)) { regions, obstacle ->
+            regions.flatMap { it.subtract(obstacle) }.filter {
+                it.width() >= bounds.width() / 2 && it.height() >= bounds.height() / 4
+            }.distinct()
+        }.maxByOrNull { it.width().toLong() * it.height() }
+        if (region == null) {
+            RuntimeLog.fault("私聊", "列表滑动目标", "范围不可用", service)
+            return false
+        }
+        val coordinates = gesture.coordinates() ?: run {
+            RuntimeLog.fault("私聊", "列表滑动目标", "坐标不可用", service)
+            return false
+        }
+        RuntimeLog.normal("私聊", "列表滑动目标", "direction=$direction")
+        val request = GestureIntentRequest(UUID.randomUUID().toString(),
+            GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom), direction, 520L),
+            GestureExecutionContext(coordinates), "private-list-scroll")
+        if (gesture.submitDirect(service, page, request) != GestureStatus.COMPLETED) return false
+        report("SCROLL_ACTION_COMPLETED")
+        return true
+    }
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
         if (nature == FactNature.FAULT) RuntimeLog.fault("私聊", "业务结果", reason, service)
