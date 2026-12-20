@@ -441,7 +441,11 @@ internal class MessageTransactionImpl(
                     val entered = try {
                         RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
                         var firstFailureSubmitted = false
-                        input.enter(editor, text) { fact ->
+                        val inputTrace = UUID.randomUUID().toString()
+                        input.enter(editor, text, onProgress = { point ->
+                            RuntimeLog.normal("文本输入", "分段执行位置",
+                                "trace=$inputTrace; replySegment=$index; $point")
+                        }) { fact ->
                             recordSetTextFalse(editor, fact, index)
                             firstFailureSubmitted = true
                         }.also { result ->

@@ -31,6 +31,7 @@ internal class InputExecution(
     fun enter(
         target: AccessibilityNodeInfo,
         text: String,
+        onProgress: (String) -> Unit = {},
         onSetTextFalse: (InputWriteFailure) -> Unit = {}
     ): InputResult {
         var confirmed = 0
@@ -73,15 +74,27 @@ internal class InputExecution(
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
             }
+            fun progress(point: String, elapsed: Long, detail: String = "") {
+                try {
+                    onProgress("$point; chunk=${index + 1}/${segments.size}; " +
+                        "elapsedMs=$elapsed; prefix=${expected.length}; attempted=${next.length}; " +
+                        "draftLength=${text.length}; $detail")
+                } catch (_: RuntimeException) { /* Diagnostic submission cannot change input outcome. */ }
+            }
             unverified = true
+            progress("P01", SystemClock.elapsedRealtime(), "ACTION_SET_TEXT")
             val actionStart = SystemClock.elapsedRealtime()
             val accepted = try {
                 target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
             } catch (e: RuntimeException) {
+                val actionReturn = SystemClock.elapsedRealtime()
+                progress("P02", actionReturn,
+                    "exception=${e.javaClass.simpleName}; actionDurationMs=${actionReturn - actionStart}")
                 return result(InputStatus.UNKNOWN, "SET_TEXT_EXCEPTION:${e.javaClass.simpleName}")
             }
+            val actionReturn = SystemClock.elapsedRealtime()
+            progress("P02", actionReturn, "accepted=$accepted; actionDurationMs=${actionReturn - actionStart}")
             if (!accepted) {
-                val actionReturn = SystemClock.elapsedRealtime()
                 val fact = InputWriteFailure(index + 1, segments.size, expected.length, next.length,
                     text.length, confirmed, actionStart, actionReturn)
                 // The caller already owns the editor and the native service.
@@ -90,14 +103,23 @@ internal class InputExecution(
                 catch (_: RuntimeException) { /* Caller retains the original failure result. */ }
                 return result(InputStatus.UNKNOWN, "SET_TEXT_FALSE")
             }
+            progress("P03", SystemClock.elapsedRealtime(), "plannedDwellMs=$delay")
+            val dwellStart = SystemClock.elapsedRealtime()
             try {
                 pause(delay)
             } catch (_: InterruptedException) {
+                val dwellEnd = SystemClock.elapsedRealtime()
                 Thread.currentThread().interrupt()
+                progress("P04", dwellEnd, "interrupted=true; dwellDurationMs=${dwellEnd - dwellStart}")
                 return result(InputStatus.CANCELLED)
             } catch (e: RuntimeException) {
+                val dwellEnd = SystemClock.elapsedRealtime()
+                progress("P04", dwellEnd,
+                    "exception=${e.javaClass.simpleName}; dwellDurationMs=${dwellEnd - dwellStart}")
                 return result(InputStatus.UNKNOWN, "DWELL_EXCEPTION:${e.javaClass.simpleName}")
             }
+            val dwellEnd = SystemClock.elapsedRealtime()
+            progress("P04", dwellEnd, "completed=true; dwellDurationMs=${dwellEnd - dwellStart}")
             expected = next
         }
         if (segments.isNotEmpty()) verify(text)?.let { return it }

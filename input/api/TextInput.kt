@@ -43,6 +43,7 @@ class TextInput {
     fun enter(
         target: AccessibilityNodeInfo,
         text: String,
+        onProgress: (String) -> Unit = {},
         onSetTextFalse: (InputWriteFailure) -> Unit = {}
-    ): InputResult = execution.enter(target, text, onSetTextFalse)
+    ): InputResult = execution.enter(target, text, onProgress, onSetTextFalse)
 }
