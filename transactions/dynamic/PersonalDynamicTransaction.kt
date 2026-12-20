@@ -114,7 +114,7 @@ internal class PersonalDynamicTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val count: Int,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, List<Rect>) -> DynamicDetailTransaction,
+    private val createDetail: (List<Rect>) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val currentChange: () -> Long,
@@ -167,9 +167,6 @@ internal class PersonalDynamicTransaction(
         surface.close()
         return null
     }
-
-    private fun sourceMatches(page: AccessibilityNodeInfo): Boolean =
-        PersonalFeed.matches(page)
 
     fun execute(): ProfileVisitTransaction.VisitResult? {
         try {
@@ -275,7 +272,7 @@ internal class PersonalDynamicTransaction(
             val canClick = list.regions.isNotEmpty()
             if (canClick && (!preferSwipe || scrollRegion == null)) {
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
-                val detail = createDetail(::sourceMatches, list.regions)
+                val detail = createDetail(list.regions)
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()
