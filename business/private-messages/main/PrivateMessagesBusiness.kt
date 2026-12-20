@@ -39,6 +39,7 @@ class PrivateMessagesBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val data: ConversationVisits,
+    private val createProfile: (String?) -> com.freedom.transactions.profile.ProfileVisitTransaction,
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val followUps: PrivateReplyFollowUps,
@@ -303,23 +304,29 @@ class PrivateMessagesBusiness(
                 val matched = if (changedHistoricalRow || !inbox.uniqueNickname(selected.hint.name)) null
                 else data.lookupContactId(visit.platform, selected.hint.name)
                     ?.takeIf { visit.contactId == null || visit.contactId == it }
-                if (matched != null) data.bindVisit(visit, matched)
-                val entry = ConversationEntry(
-                    selected.hint.name, visit.contactId,
-                    { Inbox.matches(it) },
-                    { freshPage -> Inbox.selection(freshPage) { candidate ->
-                        if (matched == null || candidate.uniqueNickname(selected.hint.name))
-                            locateSelectedRow(selected, candidate) else null
-                    } },
-                    true,
-                    { contact ->
-                        data.bindVisit(visit, contact)
-                        data.rememberIdentity(visit.platform, selected.hint.name, contact)
-                    },
-                    matchedContactId = matched,
-                    dynamicCountThreshold = if (matched == null) 10 else null
-                )
-                createConversation(entry)
+                var contact = matched
+                var entryRegion = locateSelectedRow(selected, inbox)?.target ?: return false
+                if (contact != null) data.bindVisit(visit, contact)
+                else {
+                    val avatar = locateSelectedRow(selected, inbox)?.avatarRegion ?: return false
+                    if (gesture.tap(service, inbox.page, avatar) != GestureStatus.COMPLETED) return false
+                    val profile = createProfile(visit.contactId)
+                    val identity = profile.captureIdentity { Inbox.matches(it) }
+                    contact = identity.contactId ?: return false
+                    data.bindVisit(visit, contact)
+                    data.rememberIdentity(visit.platform, selected.hint.name, contact)
+                    val dynamics = profile.browsePersonalDynamics(10) { Inbox.matches(it) }
+                    if (dynamics.status != com.freedom.transactions.profile.ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent) return false
+                    if (profile.returnFromProfile().status != com.freedom.transactions.profile.ProfileVisitTransaction.Status.COMPLETED) return false
+                    val fresh = service.rootInActiveWindow ?: return false
+                    try {
+                        val current = Inbox.read(fresh) ?: return false
+                        entryRegion = locateSelectedRow(selected, current)?.target ?: return false
+                        if (gesture.tap(service, fresh, entryRegion) != GestureStatus.COMPLETED) return false
+                    } finally { fresh.recycle() }
+                }
+                if (matched != null && gesture.tap(service, inbox.page, entryRegion) != GestureStatus.COMPLETED) return false
+                createConversation(ConversationEntry(selected.hint.name, checkNotNull(contact)))
             } catch (failure: RuntimeException) {
                 RuntimeLog.fault("私聊", "会话事务准备", failure.javaClass.simpleName, service)
                 return false

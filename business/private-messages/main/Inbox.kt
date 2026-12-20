@@ -2,7 +2,6 @@ package com.freedom.business.privatemessages
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
-import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.page.messageInboxWorkspace
@@ -77,7 +76,8 @@ internal class InboxRow(
     val bounds: Rect,
     val target: Rect?,
     val fire: Boolean,
-    val badge: Badge
+    val badge: Badge,
+    val avatarRegion: Rect?
 )
 
 internal class Inbox(
@@ -107,24 +107,11 @@ internal class Inbox(
             messageInboxWorkspace(page, requireRows = false, rejected = rejected) { _, _ -> true } == true
 
         fun read(page: AccessibilityNodeInfo, rejected: (String) -> Unit = {}): Inbox? =
-            inspect(page, rejected) { inbox, _ -> inbox }
+            inspect(page, rejected)
 
-        /** Copy only the selected row/avatar before the workspace releases its nodes. */
-        @Suppress("DEPRECATION")
-        fun selection(page: AccessibilityNodeInfo, choose: (Inbox) -> InboxRow?): ConversationEntry.Selection? =
-            inspect(page, {}) { inbox, native ->
-                val row = choose(inbox) ?: return@inspect null
-                val pair = native[row] ?: return@inspect null
-                val region = row.target ?: return@inspect null
-                ConversationEntry.Selection(AccessibilityNodeInfo.obtain(pair.first),
-                    pair.second?.let { AccessibilityNodeInfo.obtain(it) }, Rect(region))
-            }
-
-        private fun <T> inspect(page: AccessibilityNodeInfo, rejected: (String) -> Unit,
-                                consume: (Inbox, Map<InboxRow, Pair<AccessibilityNodeInfo, AccessibilityNodeInfo?>>) -> T): T? =
+        private fun inspect(page: AccessibilityNodeInfo, rejected: (String) -> Unit): Inbox? =
             messageInboxWorkspace(page, rejected = rejected) { list, entries ->
             val rows = ArrayList<InboxRow>()
-            val native = HashMap<InboxRow, Pair<AccessibilityNodeInfo, AccessibilityNodeInfo?>>()
             val holders = entries.filter { it.second.lastOrNull() == list }.map { it.first }
             val childCounts = entries.groupingBy { it.second.lastOrNull() }.eachCount()
             var anonymous = holders.size != list.childCount || entries.any { (node, _) ->
@@ -181,10 +168,10 @@ internal class Inbox(
                     else -> read
                 }
                 val row = InboxRow(
-                    RowHint(n, p, if (timeOk) t else if (fireOk) "fire" else t), item.bounds, target, fireOk, state
+                    RowHint(n, p, if (timeOk) t else if (fireOk) "fire" else t), item.bounds, target, fireOk, state,
+                    avatar?.takeIf { it.isVisibleToUser && it.isEnabled && item.bounds.contains(it.bounds) && list.bounds.contains(it.bounds) && it.bounds.valid() }?.bounds
                 )
                 rows += row
-                if (target != null) native[row] = item to avatar
             }
             val blocked = entries
                 .filter { p ->
@@ -200,10 +187,10 @@ internal class Inbox(
             val floating = page.findAccessibilityNodeInfosByViewId("$MOMO:id/mf_view")
             val floatingBounds = try {
                 if (floating.any { it.packageName?.toString() != MOMO || it.windowId != page.windowId })
-                    return@messageInboxWorkspace consume(Inbox(page, list.bounds,
+                    return@messageInboxWorkspace Inbox(page, list.bounds,
                         list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD },
                         list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD },
-                        rows.sortedBy { it.bounds.top }, anonymous, null, hasPrivateUnread), native)
+                        rows.sortedBy { it.bounds.top }, anonymous, null, hasPrivateUnread)
                 floating.filter { it.isVisibleToUser && it.bounds.intersects(list.bounds) }.map { it.bounds }
             } finally { floating.forEach { if (it !== page) it.recycle() } }
             var regions = listOf(list.bounds)
@@ -227,7 +214,7 @@ internal class Inbox(
             val forward = list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
             val backward = list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
             val inbox = Inbox(page, list.bounds, forward, backward, rows.sortedBy { it.bounds.top }, anonymous, region, hasPrivateUnread)
-            consume(inbox, native)
+            inbox
         }
     }
 }

@@ -91,22 +91,22 @@ class FreedomAccessibilityService : AccessibilityService() {
         val ocr = OcrManager.shared(this)
         val greetings = GreetingConfiguration(this)
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
-            createConversation = { entry ->
-                createConversationTransaction(this, gestures, entry,
-                    createDetail = { regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, regions)
-                    }, currentChange = ::currentChange, awaitChange = ::awaitChange)
+            createProfile = { expected ->
+                createProfileVisitTransaction(this, gestures,
+                    createDetail = { regions -> createDynamicDetailTransaction(this, gestures, ocr, regions) },
+                    expectedId = expected)
             },
+            createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
             createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, followUps = data, currentChange = ::currentChange, awaitChange = ::awaitChange)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
-            createConversation = { entry ->
-                createConversationTransaction(this, gestures, entry,
-                    createDetail = { regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, regions)
-                    }, currentChange = ::currentChange, awaitChange = ::awaitChange)
+            createProfile = { expected ->
+                createProfileVisitTransaction(this, gestures,
+                    createDetail = { regions -> createDynamicDetailTransaction(this, gestures, ocr, regions) },
+                    expectedId = expected)
             },
+            createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
             createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, currentChange = ::currentChange, awaitChange = ::awaitChange)

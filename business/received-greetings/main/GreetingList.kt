@@ -2,7 +2,6 @@ package com.freedom.business.receivedgreetings
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
-import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.page.walkNodes
@@ -95,7 +94,8 @@ internal data class GreetingRow(
     val targetRegion: Rect?,
     val badge: Badge,
     val age: Int?,
-    val facts: GreetingFacts
+    val facts: GreetingFacts,
+    val avatarRegion: Rect?
 ) {
     val nameKey = greetingKey(name)
     val rowKey = greetingKey(name, preview, greetingTime)
@@ -159,21 +159,10 @@ internal class GreetingList(
             }?.bounds
         }
 
-        fun read(page: AccessibilityNodeInfo): GreetingList? = inspect(page) { result, _ -> result }
+        fun read(page: AccessibilityNodeInfo): GreetingList? = inspect(page)
 
-        @Suppress("DEPRECATION")
-        fun selection(page: AccessibilityNodeInfo, choose: (GreetingList) -> GreetingRow?): ConversationEntry.Selection? =
-            inspect(page) { result, native ->
-                val row = choose(result) ?: return@inspect null
-                val target = native[row] ?: return@inspect null
-                val region = row.targetRegion ?: return@inspect null
-                ConversationEntry.Selection(AccessibilityNodeInfo.obtain(target), region = Rect(region))
-            }
-
-        private fun <T> inspect(page: AccessibilityNodeInfo,
-                                consume: (GreetingList, Map<GreetingRow, AccessibilityNodeInfo>) -> T): T? =
+        private fun inspect(page: AccessibilityNodeInfo): GreetingList? =
             workspace(page) { read, list, _ ->
-            val native = java.util.IdentityHashMap<GreetingRow, AccessibilityNodeInfo>()
             val holders = read.children(list)
             var unresolvedNode = false
             val rows = holders.mapNotNull { holder ->
@@ -186,6 +175,7 @@ internal class GreetingList(
                 if (fields.any { it.kind("RecyclerView") }) return@mapNotNull null
                 fun field(id: String) = fields.singleOrNull { it.id(id) }
                 val profile = field("profile_container")
+                val avatar = field("userlist_item_iv_face")
                 val name = field("userlist_item_tv_name")?.takeIf { it.labelAvailable() }
                 val message = field("hi_message_msg_container")
                 val preview = field("hilist_tv_msgcontent")?.takeIf { it.labelAvailable() }
@@ -224,9 +214,8 @@ internal class GreetingList(
                 }
                 GreetingRow(name?.label().orEmpty(), preview?.label().orEmpty(), time?.label().orEmpty(), holder.bounds,
                     holder.bounds.takeIf { region != null && holder.isEnabled && !name?.label().isNullOrBlank() }, region, badge, age,
-                    GreetingFacts.read(timestamp?.takeIf { it.usable(holder.bounds) }?.label().orEmpty())).also {
-                    if (it.target != null) native[it] = holder
-                }
+                    GreetingFacts.read(timestamp?.takeIf { it.usable(holder.bounds) }?.label().orEmpty()),
+                    avatar?.takeIf { it.usable(holder.bounds) && list.bounds.contains(it.bounds) }?.bounds)
             }.sortedBy { it.bounds.top }
             val visibleHolders = holders.filter { it.isVisibleToUser && it.bounds.overlaps(list.bounds) }
             val recommendationBottom = visibleHolders.filter { holder ->
@@ -244,7 +233,7 @@ internal class GreetingList(
             val result = GreetingList(rows, scroll,
                 list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD },
                 list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }, loading, unresolved)
-            consume(result, native)
+            result
         }
     }
 }

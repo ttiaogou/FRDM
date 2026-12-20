@@ -12,68 +12,11 @@ import com.freedom.gesture.api.*
 import com.freedom.message.api.*
 import com.freedom.transactions.message.*
 import com.freedom.transactions.page.*
-import com.freedom.transactions.profile.*
-import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import java.text.Normalizer
 
-/** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
- * recognition. The fresh locator supplies the selected row, its owned avatar and entry region
- * from one sample, never cached coordinates. List-avatar intent selects pre-entry profile capture;
- * otherwise identity is verified from the entered conversation before message work. */
-class ConversationEntry(
-    val peerName: String,
-    val expectedContactId: String?,
-    val sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    val locateSelected: (AccessibilityNodeInfo) -> Selection?,
-    val captureListAvatar: Boolean,
-    /** The caller persists the verified peer binding before message work. */
-    val onCapturedIdentity: (String) -> Unit,
-    val matchedContactId: String? = null,
-    val dynamicCountThreshold: Int? = null
-) {
-    /** The parent's selected-row facts for this invocation only; not a write grant. */
-    /** The locator transfers native row/avatar references to the caller of Selection. */
-    @Suppress("DEPRECATION")
-    class Selection(val row: AccessibilityNodeInfo, val avatar: AccessibilityNodeInfo? = null,
-                    val region: Rect = Rect().also { row.getBoundsInScreen(it) }) : AutoCloseable {
-        override fun close() {
-            if (avatar != null && avatar !== row) avatar.recycle()
-            row.recycle()
-        }
-    }
-
-    init {
-        require(peerName.isNotBlank() && peerName.length <= 256)
-        require(expectedContactId == null || expectedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
-        require(matchedContactId == null || matchedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
-        require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
-        require(matchedContactId == null || captureListAvatar && dynamicCountThreshold == null)
-    }
-    internal fun entryBounds(page: AccessibilityNodeInfo): Rect? =
-        locateSelected(page)?.use { selection ->
-            val region = Rect(selection.region)
-            region.takeIf { it.valid() && selection.row.isVisibleToUser &&
-                selection.row.isEnabled && selection.row.bounds.contains(region) }
-        }
-
-    internal fun avatarBounds(page: AccessibilityNodeInfo): Rect? {
-        if (!captureListAvatar) return null
-        return locateSelected(page)?.use { selection ->
-            val avatar = selection.avatar ?: return@use null
-            avatar.bounds.takeIf { it.valid() && avatar.isVisibleToUser &&
-                avatar.isEnabled && selection.row.bounds.contains(it) }
-        }
-    }
-}
+class ConversationEntry(val peerName: String, val contactId: String)
 
 internal fun normalizedName(text: String) = Normalizer.normalize(text.trim(), Normalizer.Form.NFC).replace(Regex("\\s+"), " ")
-
-private fun peerAvatar(page: AccessibilityNodeInfo): Rect? =
-    MessageParser.parse(page).rows.lastOrNull {
-        it.direction == MessageDirection.INCOMING &&
-            it.directionEvidence == DirectionEvidence.SAME_ROOT_AVATAR &&
-            it.avatarBounds != null
-    }?.avatarBounds
 
 @Suppress("DEPRECATION")
 internal fun chatBackControl(root: AccessibilityNodeInfo): Rect? {
@@ -143,24 +86,13 @@ fun createConversationTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
     selected: ConversationEntry,
-    createDetail: (List<Rect>) -> DynamicDetailTransaction,
-
-
-    currentChange: () -> Long,
-    awaitChange: (Long, Long?) -> Boolean
-): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected, createDetail, currentChange, awaitChange)
+): ConversationTransaction = ConversationTransactionImpl(service, gestureTool, selected)
 
 internal class ConversationTransactionImpl(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
-    private val selected: ConversationEntry,
-    private val createDetail: (List<Rect>) -> DynamicDetailTransaction,
-
-
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val selected: ConversationEntry
 ) : ConversationTransaction {
-
 
     private fun interrupted() = Thread.currentThread().isInterrupted
 
@@ -184,59 +116,12 @@ internal class ConversationTransactionImpl(
         else RuntimeLog.normal("会话", "事务结果", reason)
     }
 
-    private var contactId: String? = selected.matchedContactId
-
     private fun sameChat(page: AccessibilityNodeInfo): Boolean =
         chatTitle(page) == normalizedName(selected.peerName)
 
     private fun failure(reason: String, outcome: ConversationOutcome = ConversationOutcome.RETRYABLE): ConversationResult {
         report(reason, "FAULT")
         return ConversationResult(outcome, reason, returnedToParent = false, finished = true)
-    }
-
-    private fun captureIdentity(
-        source: (AccessibilityNodeInfo) -> Boolean,
-        avatar: (AccessibilityNodeInfo) -> Rect?
-    ): ConversationResult? {
-        if (contactId != null) return null
-        val page = readRoot() ?: return failure("PROFILE_SOURCE_UNAVAILABLE")
-        val region = avatar(page) ?: return failure("PROFILE_AVATAR_UNAVAILABLE")
-        RuntimeLog.normal("会话", "资料入口", "头像入口已识别")
-        if (gestureTool.tap(service, page, region) != GestureStatus.COMPLETED) {
-            if (interrupted()) return cancel("INTERRUPTED")
-            return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_ENTRY_UNCONFIRMED", finished = true)
-        }
-        val profile = ProfileTransaction(service, gestureTool, selected.expectedContactId, createDetail)
-        val identity = profile.captureIdentity { page ->
-            source(page) || selectedMainTab(page)?.let { !selected.captureListAvatar || it != "maintab_layout_chat" } == true ||
-                chatTitle(page)?.let { selected.captureListAvatar || it != normalizedName(selected.peerName) } == true
-        }
-        if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
-            return cancel(if (interrupted()) "INTERRUPTED" else "PROFILE_CANCELLED")
-        val captured = identity.contactId ?: return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
-        contactId = captured
-        try {
-            selected.onCapturedIdentity(captured)
-            RuntimeLog.normal("会话", "身份绑定", "contactId=$captured")
-        } catch (_: RuntimeException) {
-            return failure("IDENTITY_BINDING_UNCONFIRMED")
-        }
-        val profileDeparted: (AccessibilityNodeInfo) -> Boolean = { page ->
-            selectedMainTab(page) != null || source(page) || chatTitle(page) != null
-        }
-        val dynamics = profile.browsePersonalDynamics(selected.dynamicCountThreshold, profileDeparted)
-        if (!dynamics.returnedToParent && dynamics.reason == "DYNAMIC_SCOPE_LEFT")
-            return cancel("DYNAMIC_SCOPE_LEFT")
-        if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
-            return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
-        val returnResult = if (dynamics.returnedToParent && dynamics.status == ProfileVisitTransaction.Status.COMPLETED) profile.returnFromProfile() else null
-        if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
-            return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
-        val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
-        if (!returned) {
-            return ConversationResult(ConversationOutcome.RETRYABLE, returnResult?.reason ?: dynamics.reason ?: "PROFILE_RETURN_UNCONFIRMED", finished = true)
-        }
-        return null
     }
 
     override fun cancel(reason: String): ConversationResult {
@@ -251,31 +136,11 @@ internal class ConversationTransactionImpl(
         }
         try {
             if (interrupted()) return null to cancel("INTERRUPTED")
-            if (selected.captureListAvatar) {
-                captureIdentity(selected.sourceMatches, selected::avatarBounds)?.let {
-                    return null to it
-                }
-            }
-            val page = readRoot() ?: return null to failure("SOURCE_NOT_CONFIRMED")
-            val region = selected.entryBounds(page)
-                ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
-            RuntimeLog.normal("会话", "入口目标", "会话入口已识别")
-            val status = gestureTool.tap(service, page, region)
-            if (status != GestureStatus.COMPLETED) {
-                report("ENTRY_NO_PROGRESS", "NORMAL")
-                return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
-                    returnedToParent = false, finished = true)
-            }
             val entered = readRoot()
             if (entered == null || !sameChat(entered))
                 return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
-            if (!selected.captureListAvatar) {
-                captureIdentity(::sameChat, { page -> if (sameChat(page)) peerAvatar(page) else null })?.let {
-                    return null to it
-                }
-            }
             if (interrupted()) return null to cancel("INTERRUPTED")
-            val contact = contactId ?: return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
+            val contact = selected.contactId
             val conversationScope = ConversationScope(MOMO, contact)
             val target = object : MessageTarget {
                 override val scope = conversationScope

@@ -151,6 +151,7 @@ class ReceivedGreetingsBusiness(
     private val gesture: GestureApi,
     private val visits: VisitRounds,
     private val configuration: () -> GreetingSettings?,
+    private val createProfile: (String?) -> com.freedom.transactions.profile.ProfileVisitTransaction,
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val currentChange: () -> Long,
@@ -162,10 +163,6 @@ class ReceivedGreetingsBusiness(
     private fun report(reason: String, nature: String = "NORMAL") {
         if (nature == "FAULT") RuntimeLog.fault("招呼", "业务结果", reason, service)
         else RuntimeLog.normal("招呼", "业务结果", reason)
-    }
-
-    private class Binding {
-        var contact: String? = null
     }
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
@@ -364,18 +361,23 @@ class ReceivedGreetingsBusiness(
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
                 row.nameKey, row.rowKey))
         }.getOrNull() ?: run { RuntimeLog.fault("招呼", "访问记录", "目标访问记录未取得", service); return false }
-        val binding = Binding()
-        val changed = existing != null && existing.rowKey != row.rowKey
-        fun locate(current: GreetingList): GreetingRow? {
-            if (changed && current.rows.count { it.nameKey == row.nameKey } != 1) return null
-            return current.rows.singleOrNull { it.rowKey == row.rowKey }
-                ?.takeIf { it.target != null && it.targetRegion != null }
-        }
-        val entry = ConversationEntry(row.name, visit.contactId, GreetingList::matches,
-            { current -> GreetingList.selection(current, ::locate) },
-            false,
-            { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
-            dynamicCountThreshold = 10)
+        val avatar = row.avatarRegion ?: return false
+        if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED) return false
+        val profile = createProfile(visit.contactId)
+        val identity = profile.captureIdentity { GreetingList.matches(it) }
+        val contact = identity.contactId ?: return false
+        visits.bindVisit(visit, contact)
+        val dynamics = profile.browsePersonalDynamics(10) { GreetingList.matches(it) }
+        if (dynamics.status != com.freedom.transactions.profile.ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent) return false
+        if (profile.returnFromProfile().status != com.freedom.transactions.profile.ProfileVisitTransaction.Status.COMPLETED) return false
+        val fresh = service.rootInActiveWindow ?: return false
+        try {
+            val current = GreetingList.read(fresh) ?: return false
+            val selectedRow = current.rows.singleOrNull { it.rowKey == row.rowKey } ?: return false
+            val region = selectedRow.targetRegion ?: return false
+            if (gesture.tap(service, fresh, region) != GestureStatus.COMPLETED) return false
+        } finally { fresh.recycle() }
+        val entry = ConversationEntry(row.name, contact)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             false)
         val child = createConversation(entry)
@@ -408,7 +410,6 @@ class ReceivedGreetingsBusiness(
         val recorded = run {
             val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
             if (successful) {
-                val contact = binding.contact ?: return@run false
                 val saved = runCatching {
                     visits.pendingVisits(id, "com.immomo.momo").singleOrNull { it.taskId == visit.taskId }
                 }

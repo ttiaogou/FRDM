@@ -191,8 +191,9 @@ interface ProfileVisitTransaction {
 fun createProfileVisitTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
-    createDetail: (List<Rect>) -> DynamicDetailTransaction
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, createDetail = createDetail)
+    createDetail: (List<Rect>) -> DynamicDetailTransaction,
+    expectedId: String? = null
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, expectedId, createDetail)
 
 /** Owns profile identity read, optional personal-feed child and physical return. */
 internal class ProfileTransaction(
