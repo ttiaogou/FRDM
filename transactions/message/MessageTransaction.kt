@@ -213,7 +213,6 @@ internal class MessageTransactionImpl(
     }
 
     private fun compareInput(request: MessageRequest, admittedPage: AccessibilityNodeInfo?): MessageOutcome {
-        val text = "这是用于输入对照的固定测试文本。今天记录一组普通文字，检查每一段是否能够连续写入，直到最后一个字符完整显示。测试结束后不要发送这条内容。"
         try {
             if (!active()) return MessageOutcome.CANCELLED
             val page = admittedPage ?: readRoot()
@@ -221,7 +220,7 @@ internal class MessageTransactionImpl(
                 RuntimeLog.fault("输入对照测试", "会话目标", "CONVERSATION_TARGET_UNCONFIRMED", service)
                 return MessageOutcome.FAILED
             }
-            RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T05", service)
+            RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T06", service)
             val observed = observeMessages(page)
             RuntimeLog.normal("输入对照测试", "消息采集",
                 "status=${observed.status}; OCR=${observed.ocrStatus}; rows=${observed.rows.size}")
@@ -230,7 +229,7 @@ internal class MessageTransactionImpl(
                     "MESSAGE_INTAKE_UNAVAILABLE; status=${observed.status}; rows=${observed.rows.size}", service)
                 return MessageOutcome.FAILED
             }
-            // T05: run real task and draft persistence; fixed test input is never stored or sent.
+            // T06: input the first persisted AI segment only; no physical send.
             val aligned = frame(request.taskId, freshIntake = true, observed = observed)
                 ?: return MessageOutcome.FAILED
             val targetIds = aligned.replyTargets.mapTo(HashSet()) { it.messageId }
@@ -238,34 +237,34 @@ internal class MessageTransactionImpl(
             val context = if (request.includeHistory && aligned.existingContact) stored
                 else stored.filter { it.stableMessageId in targetIds }
             RuntimeLog.normal("输入对照测试", "历史关联",
-                "T05; existingContact=${aligned.existingContact}; rows=${aligned.rows.size}; " +
+                "T06; existingContact=${aligned.existingContact}; rows=${aligned.rows.size}; " +
                     "replyRows=${aligned.replyRows.size}; replyTargets=${aligned.replyTargets.size}; " +
                     "contextRows=${context.size}; settled=${aligned.replySettled}")
             val replyTargetIndices = context.indices.filterTo(HashSet()) { context[it].stableMessageId in targetIds }
             if (aligned.replyTargets.isEmpty()) {
-                RuntimeLog.normal("输入对照测试", "回复任务", "NO_REPLY_TARGETS; T05")
+                RuntimeLog.normal("输入对照测试", "回复任务", "NO_REPLY_TARGETS; T06")
                 return MessageOutcome.NO_REPLY
             }
             val task = data.enqueue(ReplyRequest(scope, request.taskId, aligned.replyTargets))
             // A previously prepared or settled task is not a fresh persistence comparison.
             if (task.state != TaskState.PENDING || task.safetyTerminal || task.segments.isNotEmpty()) {
-                RuntimeLog.normal("输入对照测试", "回复任务", "EXISTING_TASK_NOT_FRESH; T05")
+                RuntimeLog.normal("输入对照测试", "回复任务", "EXISTING_TASK_NOT_FRESH; T06")
                 return MessageOutcome.RETRYABLE
             }
-            RuntimeLog.normal("输入对照测试", "回复任务", "ENQUEUED; taskId=${task.request.taskId}; targets=${aligned.replyTargets.size}; T05")
+            RuntimeLog.normal("输入对照测试", "回复任务", "ENQUEUED; taskId=${task.request.taskId}; targets=${aligned.replyTargets.size}; T06")
             releaseRoot()
             val aiRequest = AiRequest(
                 context.map { AiMessage(if (it.direction == Direction.INCOMING) AiRole.USER else AiRole.ASSISTANT,
                     it.text, it.precedingText) },
                 replyTargetIndices
             )
-            RuntimeLog.normal("输入对照测试", "AI请求", "T05; contextRows=${context.size}; targets=${replyTargetIndices.size}")
+            RuntimeLog.normal("输入对照测试", "AI请求", "T06; contextRows=${context.size}; targets=${replyTargetIndices.size}")
             val started = android.os.SystemClock.elapsedRealtime()
             val decision = ai.generate(aiRequest)
             val elapsed = android.os.SystemClock.elapsedRealtime() - started
-            when (decision) {
+            val text = when (decision) {
                 is AiResult.Failure -> {
-                    val detail = "${decision.code}; attempts=${decision.attempts}; elapsedMs=$elapsed; T05"
+                    val detail = "${decision.code}; attempts=${decision.attempts}; elapsedMs=$elapsed; T06"
                     if (decision.code == AiError.CANCELLED || decision.code == AiError.SAFETY_BLOCKED)
                         RuntimeLog.normal("AI", "生成结果", detail)
                     else RuntimeLog.fault("AI", "生成结果", detail, service)
@@ -276,7 +275,7 @@ internal class MessageTransactionImpl(
                     }
                 }
                 is AiResult.Decision -> {
-                    val detail = "attempts=${decision.attempts}; elapsedMs=$elapsed; T05"
+                    val detail = "attempts=${decision.attempts}; elapsedMs=$elapsed; T06"
                     if (decision.localFallback) {
                         RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; $detail", service)
                         return MessageOutcome.FAILED
@@ -286,19 +285,20 @@ internal class MessageTransactionImpl(
                     val prepared = data.prepare(scope, task.request.taskId, draft,
                         generation = ReplyTask.Generation.REMOTE)
                     RuntimeLog.normal("输入对照测试", "草稿持久化",
-                        "PREPARED; taskId=${task.request.taskId}; segments=${prepared.segments.size}; T05")
+                        "PREPARED; taskId=${task.request.taskId}; segments=${prepared.segments.size}; T06")
+                    checkNotNull(prepared.segments.first().originalText)
                 }
             }
-            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND; T05")
+            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; AI_FIRST_SEGMENT; NO_SEND; T06")
             val result = enterDraft(text) ?: return MessageOutcome.FAILED
-            RuntimeLog.normal("输入对照测试", "结束", "${result.status}; NOT_SENT; T05")
+            RuntimeLog.normal("输入对照测试", "结束", "${result.status}; NOT_SENT; T06")
             return if (result.status in setOf(InputStatus.COMPLETE, InputStatus.CANCELLED))
                 MessageOutcome.CANCELLED else MessageOutcome.FAILED
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return MessageOutcome.CANCELLED
         } catch (failure: ConversationDataException) {
-            RuntimeLog.fault("数据", "T05持久化", failure.toString(), service)
+            RuntimeLog.fault("数据", "T06持久化", failure.toString(), service)
             return MessageOutcome.FAILED
         } finally { releaseRoot() }
     }
