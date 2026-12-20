@@ -33,31 +33,24 @@ import kotlin.random.Random
 
 private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 
-internal fun readImageDetail(root: AccessibilityNodeInfo, facts: Boolean = true): ReadingSurface? {
+internal fun readImageDetail(root: AccessibilityNodeInfo): ReadingSurface? {
     val nodes = ReadingNodes(root, activeBounds(root) ?: return null)
-    return try { nodes.readImageDetail(entered = true, facts = facts) }
+    return try { nodes.readImageDetail(entered = true) }
     catch (_: NodeUnavailable) { null }
     finally { nodes.release() }
 }
 
-internal fun ReadingNodes.readImageDetail(entered: Boolean = false, facts: Boolean = true): ReadingSurface? {
+internal fun ReadingNodes.readImageDetail(entered: Boolean = false): ReadingSurface? {
     val pager = named("viewpager", "ViewPager")
     val close = named("include_feed_img_close", "ImageView")?.safe(w)
     val indexNode = named("include_feed_tv_index")
     val switchers = pager?.let { find("imagebrowser_iv_switcher", it) }.orEmpty()
     if (if (entered) close != null || indexNode != null || switchers.isNotEmpty()
         else switchers.any { it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") } }) {
-        val countNode = if (facts) named("include_feed_tv_comment") else null
-        val likeNode = if (facts) named("include_feed_tv_like") else null
-        val bodyNode = if (facts) named("include_feed_text") else null
         val match = imageIndex.matchEntire(indexNode?.label().orEmpty())
         val current = match?.groupValues?.get(1)?.toIntOrNull()
         val total = match?.groupValues?.get(2)?.toIntOrNull()
         val position = if (current != null && total != null && current in 1..total) ImagePosition(current, total) else null
-        val count = countNode?.label()?.let {
-            if (it == "评论") 0 else it.toIntOrNull()?.takeIf { n -> n >= 0 }
-        }
-        val like = likeNode?.label()?.toIntOrNull()?.takeIf { it >= 0 }
         val info = named("image_info_view")
         // The comment container also exists while collapsed. Its displayed
         // panel state, unlike image identity, is a geometric UI-state fact.
@@ -71,9 +64,39 @@ internal fun ReadingNodes.readImageDetail(entered: Boolean = false, facts: Boole
             val region = readingRegion.takeIf { list?.isEnabled == true }
             val end = listNodes.any { it.visibleRegion() && it.label() in setOf("没有更多评论了", "暂无评论") } ||
                 (list?.visibleRegion() == true && list.isEnabled && list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
-            if (!facts) return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region, end, position, images = total)
-            // The comment body ID within the actual list is sufficient. Editable
-            // rendered bodies may supply visual samples, not protected native text.
+            return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region, end, position, images = total)
+        }
+        val top = named("include_feed_top", "FrameLayout")
+        val functions = named("include_feed_function_layout", "LinearLayout")
+        val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
+        val viewport = safeViewport(pager?.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w),
+            exclusions)
+        val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
+        return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment,
+            images = total)
+    }
+
+    return null
+}
+
+// Content is requested by the reading decision, not by page recognition.
+private fun imageReadingContent(root: AccessibilityNodeInfo, surface: ReadingSurface): ReadingSurface {
+    val nodes = ReadingNodes(root, activeBounds(root) ?: return surface)
+    return with(nodes) {
+        try {
+            val count = named("include_feed_tv_comment")?.label()?.let {
+                if (it == "评论") 0 else it.toIntOrNull()?.takeIf { n -> n >= 0 }
+            }
+            val like = named("include_feed_tv_like")?.label()?.toIntOrNull()?.takeIf { it >= 0 }
+            if (surface.kind == ReadingKind.IMAGE) {
+                val body = named("include_feed_text")?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty()
+                return surface.copy(body = body, commentCount = count, likes = like)
+            }
+            val overlay = named("comment_layout", "FrameLayout") ?: return surface
+            val list = named("list_view_feed_comment", "RecyclerView", overlay)
+            val listNodes = list?.walk()?.toList().orEmpty()
+            val inputRegions = find("feed_comment_input_layout", overlay).filter { it.visibleRegion() }.map { it.bounds }
+            val readingRegion = safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds), inputRegions)
             val commentSamples = listNodes.asSequence()
                 .filter { it.id("tv_comment_content") && it.kind("TextView") && it.visibleRegion() &&
                     !it.isPassword && !it.isClickable && !it.isFocusable &&
@@ -86,23 +109,11 @@ internal fun ReadingNodes.readImageDetail(entered: Boolean = false, facts: Boole
                     ReadingTextSample(bounds, safeText(node)?.takeIf { it.isNotBlank() })
                 }.distinctBy { it.bounds }.toList()
             val headerCount = listNodes.firstNotNullOfOrNull { commentCount(it.label()) }
-            return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region,
-                end, position,
-                comments = commentSamples, images = total, commentCount = headerCount ?: count,
-                likes = like, progress = projection(listNodes, readingRegion))
-        }
-        val top = named("include_feed_top", "FrameLayout")
-        val functions = named("include_feed_function_layout", "LinearLayout")
-        val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
-        val viewport = safeViewport(pager?.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w),
-            exclusions)
-        val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty()
-        val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
-        return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment,
-            body = body, images = total, commentCount = count, likes = like)
+            surface.copy(comments = commentSamples, commentCount = headerCount ?: count, likes = like,
+                progress = projection(listNodes, readingRegion))
+        } catch (_: NodeUnavailable) { surface }
+        finally { release() }
     }
-
-    return null
 }
 
 private fun ReadingSurface.imageCountUnknown() = images == null || images <= 0
@@ -209,7 +220,7 @@ internal fun executeImageDetail(
                 continue
             }
             if (sourceMatches(page)) return scopeLeft(true)
-            val surface = readImageDetail(page, facts = content == null)
+            val surface = readImageDetail(page)
             if (surface == null) {
                 if (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
                     return scopeLeft(false)
@@ -237,12 +248,12 @@ internal fun executeImageDetail(
             if (surface.kind == ReadingKind.IMAGE_COMMENTS && direction != null) {
                 content = null
                 direction = null
-                continue
             }
             val kind = surface.kind
             if (content == null) {
-                val native = DynamicText.nativeCounts(surface.body, surface.comments)
-                val facts = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
+                val reading = imageReadingContent(page, surface)
+                val native = DynamicText.nativeCounts(reading.body, reading.comments)
+                val facts = ReadingContent(native.first, native.second, reading.images, reading.commentCount, reading.likes)
                 val richness = ReadingPolicy.assess(facts)
                 content = facts
                 completed = 0
@@ -262,14 +273,16 @@ internal fun executeImageDetail(
                 }
                 since = started
                 interval = (deadline - started) / (planned + 1)
-                RuntimeLog.normal("动态详情", "阅读事实", "kind=$kind; body=${native.first}; comments=${native.second}; images=${surface.images}; commentCount=${surface.commentCount}; likes=${surface.likes}")
+                RuntimeLog.normal("动态详情", "阅读事实", "kind=$kind; body=${native.first}; comments=${native.second}; images=${surface.images}; commentCount=${reading.commentCount}; likes=${reading.likes}")
                 RuntimeLog.normal("动态详情", "阅读计划", "kind=$kind; budgetMs=${deadline - started}; planned=$planned; direction=$direction; position=${surface.position}")
-                val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
+                val maximum = DynamicText.maximumCounts(reading.body, reading.comments, native)
                 val upper = ReadingPolicy.assess(facts.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
                 val useful = if (kind == ReadingKind.IMAGE) richness.readComments != upper.readComments
                     else richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH
                 if (useful) {
-                    val counts = text.captureCounts(service, page, surface, native, deadline, clock) { readImageDetail(it) }
+                    val counts = text.captureCounts(service, page, reading, native, deadline, clock) { root ->
+                        readImageDetail(root)?.let { imageReadingContent(root, it) }
+                    }
                     val richer = ReadingPolicy.assess(facts.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
                     val elapsed = clock() - started
                     if (elapsed < deadline - started) {
@@ -316,7 +329,7 @@ internal fun executeImageDetail(
                                 if (root.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
                                 if (activeBounds(root) != null) {
                                     if (sourceMatches(root)) return scopeLeft(true)
-                                    if (readImageDetail(root, facts = false)?.kind == ReadingKind.IMAGE_COMMENTS) break
+                                    if (readImageDetail(root)?.kind == ReadingKind.IMAGE_COMMENTS) break
                                     if (selectedMainTab(root) != null || departureConfirmed?.invoke(root) == true)
                                         return scopeLeft(false)
                                 }
