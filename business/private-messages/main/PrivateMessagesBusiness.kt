@@ -32,7 +32,6 @@ import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.*
 import java.util.UUID
 
-internal enum class FactNature { NORMAL, FAULT }
 
 /** One private inbox worker step, driven by this business's real facts and user lifetime. */
 class PrivateMessagesBusiness(
@@ -80,7 +79,7 @@ class PrivateMessagesBusiness(
                         val entry = privateList(tree, requireAdmission = !admitted) ?: return@use null
                         if (!admitted) {
                             admitted = true
-                            report("ROUND_STARTED")
+                            RuntimeLog.normal("私聊", "业务结果", "ROUND_STARTED")
                         }
                         val owned = java.util.Collections.newSetFromMap(
                             java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
@@ -108,7 +107,7 @@ class PrivateMessagesBusiness(
                     val name = label(fields.firstOrNull { it.id("chatlist_item_tv_name") && it.isVisibleToUser })
                     val region = row.bounds.intersection(list.bounds)?.takeIf { row.isEnabled }
                     if (name.isBlank() || region == null) {
-                        report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
+                        RuntimeLog.fault("私聊", "业务结果", "UNREAD_TARGET_UNAVAILABLE", service)
                         return@step null
                     }
                     return@step if (processVisit(page, list, row, name, region, owned, rows,
@@ -143,7 +142,7 @@ class PrivateMessagesBusiness(
                     if (visit == null || region == null || peers.any { (other, _, otherFields) ->
                             other !== row && (visit.contactId != null || rowKey(name, otherFields.asSequence()) == visit.rowKey)
                         }) {
-                        report("HISTORY_IDENTITY_UNCONFIRMED", FactNature.FAULT)
+                        RuntimeLog.fault("私聊", "业务结果", "HISTORY_IDENTITY_UNCONFIRMED", service)
                         return@step null
                     }
                     return@step if (processVisit(page, list, row, name, region, owned, rows,
@@ -153,7 +152,7 @@ class PrivateMessagesBusiness(
                     return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
                 for (visit in history) {
                     if (!runCatching { data.clearVisit(visit) }.getOrDefault(false)) {
-                        report("VISIT_CLEAR_UNCONFIRMED", FactNature.FAULT)
+                        RuntimeLog.fault("私聊", "业务结果", "VISIT_CLEAR_UNCONFIRMED", service)
                         return@step null
                     }
                 }
@@ -161,9 +160,9 @@ class PrivateMessagesBusiness(
             } ?: return) { }
             complete = visits().isEmpty()
         } catch (_: RuntimeException) {
-            report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
+            RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED", service)
         } finally {
-            if (admitted) report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
+            if (admitted) RuntimeLog.normal("私聊", "业务结果", if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
         }
     }
 
@@ -289,18 +288,11 @@ class PrivateMessagesBusiness(
             RuntimeLog.fault("私聊", "列表滑动目标", "坐标不可用", service)
             return false
         }
-        RuntimeLog.normal("私聊", "列表滑动目标", "direction=$direction")
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom), direction, 520L),
             GestureExecutionContext(coordinates), "private-list-scroll")
         if (gesture.submitDirect(service, page, request) != GestureStatus.COMPLETED) return false
-        report("SCROLL_ACTION_COMPLETED")
         return true
-    }
-
-    private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
-        if (nature == FactNature.FAULT) RuntimeLog.fault("私聊", "业务结果", reason, service)
-        else RuntimeLog.normal("私聊", "业务结果", reason)
     }
 
     private fun executeFollowUps(
@@ -327,7 +319,7 @@ class PrivateMessagesBusiness(
 
             beforeChild()
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
-                report("FOLLOW_UP_DATA_${failure.code}", FactNature.FAULT)
+                RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_DATA_${failure.code}", service)
                 return (if ((child as? ImageSendTransaction)?.checkpoint != null)
                     MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
             }
@@ -338,7 +330,7 @@ class PrivateMessagesBusiness(
                     try {
                         followUps.withdrawPrivateFollowUps(target.scope, image = false, interception = true)
                     } catch (_: ConversationDataException) {
-                        report("IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED", FactNature.FAULT)
+                        RuntimeLog.fault("私聊", "业务结果", "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED", service)
                     }
                 }
                 return failure(receipt)
@@ -347,7 +339,7 @@ class PrivateMessagesBusiness(
                 followUps.completePrivateFollowUp(target.scope, imagePending, checkpoint)
             } catch (_: ConversationDataException) { false }
             if (!recorded) {
-                report("FOLLOW_UP_RECORD_UNCONFIRMED", FactNature.FAULT)
+                RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_RECORD_UNCONFIRMED", service)
                 return MessageOutcome.RETRYABLE to false
             }
         }
@@ -381,7 +373,7 @@ class PrivateMessagesBusiness(
                 return result to false
             if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
                 val latest = configuration.read()
-                if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
+                if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE", service)
                 executeFollowUps(target, latest)?.let { return it }
             }
             return returnToList(result)
@@ -429,7 +421,7 @@ class PrivateMessagesBusiness(
         val existingVisit = historicalVisit ?: run {
             val matches = visits().filter { it.nameKey == nameKey && it.rowKey == rowKey }
             if (matches.size > 1) {
-                report("VISIT_HINT_AMBIGUOUS", FactNature.FAULT)
+                RuntimeLog.fault("私聊", "业务结果", "VISIT_HINT_AMBIGUOUS", service)
                 return false
             }
             matches.singleOrNull()
@@ -469,7 +461,7 @@ class PrivateMessagesBusiness(
                         ?.takeIf { it.isEnabled }
                         ?.bounds?.intersection(row.bounds)?.intersection(list.bounds)
                         ?: run {
-                            report("PROFILE_AVATAR_UNAVAILABLE", FactNature.FAULT)
+                            RuntimeLog.fault("私聊", "业务结果", "PROFILE_AVATAR_UNAVAILABLE", service)
                             return@visitWork MessageOutcome.RETRYABLE to false
                         }
                     if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
@@ -483,7 +475,7 @@ class PrivateMessagesBusiness(
                         data.bindVisit(visit, contact)
                         data.rememberIdentity(visit.platform, name, contact)
                     } catch (_: RuntimeException) {
-                        report("IDENTITY_BINDING_UNCONFIRMED", FactNature.FAULT)
+                        RuntimeLog.fault("私聊", "业务结果", "IDENTITY_BINDING_UNCONFIRMED", service)
                         return@visitWork MessageOutcome.RETRYABLE to false
                     }
                     val dynamics = profile.browsePersonalDynamics(10)
@@ -509,7 +501,7 @@ class PrivateMessagesBusiness(
                                 }.toList().singleOrNull()
                                 val area = target?.takeIf { it.isEnabled }?.bounds?.intersection(current.bounds)
                                 if (area == null) {
-                                    report("SELECTED_ROW_NOT_ACTIONABLE", FactNature.FAULT)
+                                    RuntimeLog.fault("私聊", "业务结果", "SELECTED_ROW_NOT_ACTIONABLE", service)
                                     false
                                 } else gesture.tap(service, fresh, area) == GestureStatus.COMPLETED
                             } finally { refs.forEach { it.recycle() } }
@@ -520,7 +512,7 @@ class PrivateMessagesBusiness(
                 }
                 val child = createConversation(ConversationEntry(name, contact))
                 val admittedPage = service.rootInActiveWindow ?: run {
-                    report("CONVERSATION_ROOT_UNAVAILABLE", FactNature.FAULT)
+                    RuntimeLog.fault("私聊", "业务结果", "CONVERSATION_ROOT_UNAVAILABLE", service)
                     return@visitWork MessageOutcome.RETRYABLE to false
                 }
                 val (target, failure) = try { child.enter(admittedPage) }
@@ -532,21 +524,20 @@ class PrivateMessagesBusiness(
                 executeVisit(child, request, target, admittedPage)
             }
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-            val cleared = if (completedVisit || (historicalVisit != null &&
+            if (completedVisit || (historicalVisit != null &&
                 outcome != MessageOutcome.CANCELLED && outcome != MessageOutcome.SEND_UNKNOWN &&
                 (outcome != MessageOutcome.RETRYABLE || returned))) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
                     actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single(), completed = completedVisit))
                 }.getOrDefault(false).also {
-                    if (!it) report("VISIT_CLEAR_UNCONFIRMED", FactNature.FAULT)
+                    if (!it) RuntimeLog.fault("私聊", "业务结果", "VISIT_CLEAR_UNCONFIRMED", service)
                 }
-            } else false
+            }
             RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=$returned")
-            if (historicalVisit != null && cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true")
             return returned
         } catch (_: RuntimeException) {
-            report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
+            RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED", service)
             return false
         }
     }
