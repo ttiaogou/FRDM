@@ -19,15 +19,9 @@ internal class InputExecution(
     @Suppress("DEPRECATION")
     private fun editorStatus(target: AccessibilityNodeInfo, checkAncestry: Boolean): Pair<InputStatus, String>? {
         if (!target.refresh()) return InputStatus.READ_UNAVAILABLE to "REFRESH_FALSE"
-        if (!target.isEnabled || !target.isEditable || target.isPassword)
-            return InputStatus.TARGET_LOST to "EDITOR_UNAVAILABLE"
-        val window = target.window ?: return InputStatus.READ_UNAVAILABLE to "WINDOW_NULL"
-        try {
-            if (!window.isActive) return InputStatus.TARGET_LOST to "WINDOW_INACTIVE"
-        } finally {
-            window.recycle()
-        }
         if (checkAncestry) {
+            if (!target.isEnabled || !target.isEditable || target.isPassword)
+                return InputStatus.TARGET_LOST to "EDITOR_UNAVAILABLE"
             // Preserve protected ancestor checks without re-proving page identity.
             var parent = target.parent
             while (parent != null) {
