@@ -170,13 +170,9 @@ class DynamicBrowsingBusiness(
                     }
                     is ListStep.Selected -> {
                         val child = createDetail(DynamicFeed::matches, next.card.regions)
-                        val result = child.execute() ?: run {
-                            RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
-                            finishTask("ROUND_DEFERRED")
-                            return
-                        }
-                        if (!result.returnedToParent) {
-                            RuntimeLog.normal("动态首页", "首页任务中断", "childReturnResult=false; status=${result.status}; reason=${result.reason}")
+                        val result = child.execute()
+                        if (!result.returnedToParent || result.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
+                            RuntimeLog.normal("动态首页", "首页任务中断", "childReturnResult=${result.returnedToParent}; status=${result.status}; reason=${result.reason}")
                             finishTask("ROUND_DEFERRED")
                             return
                         }
