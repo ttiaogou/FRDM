@@ -193,7 +193,7 @@ internal class ConversationTransactionImpl(
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (!nativeActive(root) || interrupted() || !accept(root)) return null
+            if (root.packageName?.toString() != MOMO || interrupted() || !accept(root)) return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }
@@ -367,8 +367,9 @@ internal class ConversationTransactionImpl(
             val observed = currentChange()
             val page = service.rootInActiveWindow.owned()
             if (page != null) {
-                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
-                val usable = page.packageName?.toString() == MOMO
+                val packageName = page.packageName?.toString()
+                val otherApplication = packageName != null && packageName != MOMO
+                val usable = packageName == MOMO
                 if (usable && accept(page)) return null
                 val departed = otherApplication || (usable && (
                     selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true ||
