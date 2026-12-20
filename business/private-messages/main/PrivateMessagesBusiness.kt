@@ -22,7 +22,6 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.selectedMainTab
-import com.freedom.transactions.page.nativeActive
 import java.util.UUID
 
 /** Selected row and its durable visit intent have one owner: this traversal. */
@@ -76,17 +75,14 @@ class PrivateMessagesBusiness(
 
     @Suppress("DEPRECATION")
     fun execute() {
-        val root = service.rootInActiveWindow ?: return
-        val admitted = try {
-            root.packageName?.toString() == "com.immomo.momo" &&
-                nativeActive(root) && admissionRejection(root) == null
-        } finally { root.recycle() }
-        if (!admitted) return
-
-        report("ROUND_STARTED")
+        var admitted = false
         var complete = false
         try {
             while (withInbox { inbox ->
+                if (!admitted) {
+                    admitted = true
+                    report("ROUND_STARTED")
+                }
                 if (inbox.readBoundary || inbox.bottom) false
                 else if (submitScroll(inbox, VerticalSwipeDirection.UP)) true
                 else null
@@ -116,7 +112,7 @@ class PrivateMessagesBusiness(
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
         } finally {
-            report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
+            if (admitted) report(if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
 
         }
     }
@@ -124,8 +120,7 @@ class PrivateMessagesBusiness(
     private fun <T> withInbox(action: (Inbox) -> T?): T? {
         val page = service.rootInActiveWindow ?: return null
         return try {
-            if (page.packageName?.toString() != "com.immomo.momo" || !nativeActive(page)) null
-            else Inbox.read(page)?.let(action)
+            Inbox.read(page)?.let(action)
         } finally { page.recycle() }
     }
 
@@ -266,8 +261,6 @@ class PrivateMessagesBusiness(
         }
         return returnToList(result.outcome)
     }
-
-    private fun list(page: AccessibilityNodeInfo) = Inbox.read(page)
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 

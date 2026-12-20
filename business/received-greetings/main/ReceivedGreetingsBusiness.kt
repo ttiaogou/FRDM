@@ -160,9 +160,6 @@ class ReceivedGreetingsBusiness(
     private val id = "received-greetings"
     private var round: GreetingRound? = null
 
-    private fun current(page: AccessibilityNodeInfo) =
-        nativeActive(page)
-
     private fun report(reason: String, nature: String = "NORMAL") {
         if (nature == "FAULT") RuntimeLog.fault("招呼", "业务结果", reason, service)
         else RuntimeLog.normal("招呼", "业务结果", reason)
@@ -182,8 +179,7 @@ class ReceivedGreetingsBusiness(
         round = null
     }
 
-    private fun begin(first: AccessibilityNodeInfo): Boolean {
-        if (!nativeActive(first)) return false
+    private fun begin(): Boolean {
         val work = runCatching {
             val saved = visits.roundCheckpoint(id, "com.immomo.momo")
             if (saved != null) GreetingRound.restore(saved)
@@ -279,7 +275,7 @@ class ReceivedGreetingsBusiness(
         }
         val arrived = returnToInbox()
         try {
-            if (arrived != null && current(arrived)) {
+            if (arrived != null) {
                 val closingRound = checkNotNull(round)
                 val outcome = checkNotNull(closingRound.closing)
                 if (runCatching { visits.commitRound(closingRound.checkpoint, null) }.getOrDefault(false)) {
@@ -295,7 +291,6 @@ class ReceivedGreetingsBusiness(
         fun scrollTarget(candidate: GreetingList) =
             candidate.scrollRegion?.takeIf { candidate.forward == true && !candidate.loading }
         val region = scrollTarget(list) ?: return false
-        if (!current(page)) return false
         val coordinates = gesture.coordinates() ?: return false
         val request = GestureIntentRequest(UUID.randomUUID().toString(),
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
@@ -320,14 +315,23 @@ class ReceivedGreetingsBusiness(
             try {
                 val root = service.rootInActiveWindow ?: return
                 page = root
-                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true ||
-                    round != null && departureConfirmed(root)) {
+                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
                     if (round != null) stopRound("ROUND_DEFERRED")
                     return
                 }
-                if (!nativeActive(root)) return
-                if (round == null && (admissionRejection(root) != null || !begin(root))) return
-                val progressed = drive(root)
+                val work = round
+                val progressed = if (work != null && (work.closing != null || work.reachedLimit)) {
+                    if (departureConfirmed(root)) stopRound("ROUND_DEFERRED")
+                    else finish(work)
+                    false
+                } else {
+                    val list = GreetingList.read(root) ?: run {
+                        if (work != null && departureConfirmed(root)) stopRound("ROUND_DEFERRED")
+                        return
+                    }
+                    if (work == null && !begin()) return
+                    drive(root, list)
+                }
                 if (round == null) return
                 if (progressed) continue
                 return
@@ -337,22 +341,10 @@ class ReceivedGreetingsBusiness(
         }
     }
 
-    private fun drive(first: AccessibilityNodeInfo? = null): Boolean {
+    private fun drive(page: AccessibilityNodeInfo, list: GreetingList): Boolean {
         val work = checkNotNull(round)
-        if ((work.closing != null || work.reachedLimit) &&
-            first?.let(::departureConfirmed) == true) {
-            stopRound("ROUND_DEFERRED")
-            return false
-        }
         if (work.closing != null || work.reachedLimit) {
             finish(work)
-            return false
-        }
-        val page = first?.takeIf { current(it) } ?: return false
-        val list = GreetingList.read(page) ?: run {
-            if (departureConfirmed(page)) {
-                stopRound("ROUND_DEFERRED")
-            }
             return false
         }
         if (list.loading) return false
