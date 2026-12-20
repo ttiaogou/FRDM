@@ -8,12 +8,16 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
+import org.json.JSONObject
+import org.json.JSONArray
 import com.freedom.transactions.page.activeBounds
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
 import com.freedom.gesture.api.*
 import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
+import com.freedom.input.api.InputWriteFailure
 import com.freedom.message.api.*
 import com.freedom.ocr.OcrRecognition
 import java.util.UUID
@@ -190,6 +194,82 @@ internal class MessageTransactionImpl(
         return Frame(evidence, observed, currentRange)
     }
 
+    /** Read the held node as-is. Refresh would replace its historical snapshot. */
+    private fun editorEvidence(node: AccessibilityNodeInfo): JSONObject = JSONObject().apply {
+        try {
+            put("packageName", node.packageName?.toString() ?: JSONObject.NULL)
+            put("className", node.className?.toString() ?: JSONObject.NULL)
+            put("viewIdResourceName", node.viewIdResourceName ?: JSONObject.NULL)
+            put("windowId", node.windowId)
+            put("uniqueId", if (Build.VERSION.SDK_INT >= 33) node.uniqueId ?: JSONObject.NULL else JSONObject.NULL)
+            put("uniqueIdApiSupported", Build.VERSION.SDK_INT >= 33)
+            put("bounds", Rect().also { node.getBoundsInScreen(it) }.toShortString())
+            put("password", node.isPassword)
+            put("text", if (node.isPassword) JSONObject.NULL else node.text?.toString() ?: JSONObject.NULL)
+            put("showingHintText", node.isShowingHintText)
+            put("enabled", node.isEnabled)
+            put("editable", node.isEditable)
+            put("focused", node.isFocused)
+            put("accessibilityFocused", node.isAccessibilityFocused)
+            put("visibleToUser", node.isVisibleToUser)
+            put("actions", JSONArray(node.actionList.map { it.id }))
+        } catch (failure: RuntimeException) {
+            put("readError", failure.javaClass.simpleName)
+        }
+    }
+
+    /** Diagnostic evidence only: no refresh, target re-selection, or new input attempt. */
+    @Suppress("DEPRECATION")
+    private fun recordSetTextFalse(editor: AccessibilityNodeInfo, fact: InputWriteFailure, replySegment: Int) {
+        val evidence = JSONObject()
+            .put("replySegment", replySegment)
+            .put("chunkNumber", fact.chunkNumber)
+            .put("chunkCount", fact.chunkCount)
+            .put("acceptedPrefixLength", fact.acceptedPrefixLength)
+            .put("attemptedPrefixLength", fact.attemptedPrefixLength)
+            .put("draftLength", fact.draftLength)
+            .put("confirmedUtf16Length", fact.confirmedUtf16Length)
+            .put("actionStartElapsedMs", fact.actionStartElapsedMs)
+            .put("actionReturnElapsedMs", fact.actionReturnElapsedMs)
+            .put("actionDurationMs", fact.actionReturnElapsedMs - fact.actionStartElapsedMs)
+            .put("heldSnapshotReadElapsedMs", SystemClock.elapsedRealtime())
+        val held = editorEvidence(editor)
+        evidence.put("heldEditorSnapshot", held)
+        evidence.put("currentRootReadStartElapsedMs", SystemClock.elapsedRealtime())
+        try {
+            val root = service.rootInActiveWindow
+            if (root == null) {
+                evidence.put("currentRoot", JSONObject.NULL)
+            } else {
+                try {
+                    evidence.put("currentRoot", JSONObject()
+                        .put("packageName", root.packageName?.toString() ?: JSONObject.NULL)
+                        .put("windowId", root.windowId)
+                        .put("bounds", Rect().also { root.getBoundsInScreen(it) }.toShortString()))
+                    val id = editor.viewIdResourceName
+                    if (id.isNullOrBlank() || root.packageName?.toString() != editor.packageName?.toString()) {
+                        evidence.put("currentEditorLookup", "NO_MATCHING_PACKAGE_OR_RESOURCE_ID")
+                    } else {
+                        val candidates = root.findAccessibilityNodeInfosByViewId(id)
+                        try {
+                            val snapshots = JSONArray()
+                            evidence.put("currentEditors", snapshots)
+                            for (candidate in candidates) {
+                                snapshots.put(editorEvidence(candidate).put("nativeNodeEqualsHeld", candidate == editor))
+                            }
+                        } finally { candidates.forEach { it.recycle() } }
+                    }
+                } finally { root.recycle() }
+            }
+        } catch (failure: RuntimeException) {
+            evidence.put("currentReadError", failure.javaClass.simpleName)
+        }
+        evidence.put("currentReadEndElapsedMs", SystemClock.elapsedRealtime())
+        // Existing logger saves the full tree before screenshot and returns synchronously.
+        RuntimeLog.fault("文本输入", "输入结果",
+            "UNKNOWN; confirmed=${fact.confirmedUtf16Length}; detail=SET_TEXT_FALSE; firstFailure=$evidence", service)
+    }
+
     override fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo?): MessageOutcome {
         if (!active()) {
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
@@ -360,12 +440,17 @@ internal class MessageTransactionImpl(
                     }
                     val entered = try {
                         RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                        input.enter(editor, text).also { result ->
+                        var firstFailureSubmitted = false
+                        input.enter(editor, text) { fact ->
+                            recordSetTextFalse(editor, fact, index)
+                            firstFailureSubmitted = true
+                        }.also { result ->
                             val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
                                 (result.detail?.let { "; detail=$it" } ?: "")
                             if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED)
                                 RuntimeLog.normal("文本输入", "输入结果", inputFact)
-                            else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
+                            else if (!firstFailureSubmitted)
+                                RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                         }
                     } finally { editor.recycle() }
                     if (entered.status != InputStatus.COMPLETE)

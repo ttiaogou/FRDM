@@ -22,6 +22,18 @@ data class InputResult(
     val detail: String? = null
 )
 
+/** Native false receipt at the failed write; accepted prefix is not a readback. */
+data class InputWriteFailure(
+    val chunkNumber: Int,
+    val chunkCount: Int,
+    val acceptedPrefixLength: Int,
+    val attemptedPrefixLength: Int,
+    val draftLength: Int,
+    val confirmedUtf16Length: Int,
+    val actionStartElapsedMs: Long,
+    val actionReturnElapsedMs: Long
+)
+
 /** Independent input tool. The task selects the actual editor in its own conversation.
  * The caller owns the node for the entire synchronous invocation and selects the editor before invoking the tool. No page acquisition or sending. */
 class TextInput {
@@ -30,6 +42,7 @@ class TextInput {
     /** Off-main. A nonempty prefix must belong to the calling task's own draft; an empty editor starts from zero. */
     fun enter(
         target: AccessibilityNodeInfo,
-        text: String
-    ): InputResult = execution.enter(target, text)
+        text: String,
+        onSetTextFalse: (InputWriteFailure) -> Unit = {}
+    ): InputResult = execution.enter(target, text, onSetTextFalse)
 }

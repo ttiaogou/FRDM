@@ -1,9 +1,11 @@
 package com.freedom.input.execution
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.input.api.InputResult
 import com.freedom.input.api.InputStatus
+import com.freedom.input.api.InputWriteFailure
 import java.text.BreakIterator
 import java.util.Locale
 import java.util.regex.Pattern
@@ -28,7 +30,8 @@ internal class InputExecution(
 
     fun enter(
         target: AccessibilityNodeInfo,
-        text: String
+        text: String,
+        onSetTextFalse: (InputWriteFailure) -> Unit = {}
     ): InputResult {
         var confirmed = 0
         var unverified = false
@@ -63,7 +66,7 @@ internal class InputExecution(
         verify(expected, initial = true)?.let { return it }
         val segments = InputSegments.remaining(text, expected, chooseChunk)
             ?: return InputResult(InputStatus.INVALID_REQUEST)
-        for (segment in segments) {
+        for ((index, segment) in segments.withIndex()) {
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val next = expected + segment
             val delay = Random.nextLong(500L, 901L)
@@ -71,12 +74,22 @@ internal class InputExecution(
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
             }
             unverified = true
+            val actionStart = SystemClock.elapsedRealtime()
             val accepted = try {
                 target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
             } catch (e: RuntimeException) {
                 return result(InputStatus.UNKNOWN, "SET_TEXT_EXCEPTION:${e.javaClass.simpleName}")
             }
-            if (!accepted) return result(InputStatus.UNKNOWN, "SET_TEXT_FALSE")
+            if (!accepted) {
+                val actionReturn = SystemClock.elapsedRealtime()
+                val fact = InputWriteFailure(index + 1, segments.size, expected.length, next.length,
+                    text.length, confirmed, actionStart, actionReturn)
+                // The caller already owns the editor and the native service.
+                // Deliver the physical failure synchronously, before releasing either.
+                try { onSetTextFalse(fact) }
+                catch (_: RuntimeException) { /* Caller retains the original failure result. */ }
+                return result(InputStatus.UNKNOWN, "SET_TEXT_FALSE")
+            }
             try {
                 pause(delay)
             } catch (_: InterruptedException) {
