@@ -7,6 +7,18 @@ import com.freedom.transactions.page.visibleRegion
 import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
+import com.freedom.reading.ImageDirection
+import com.freedom.reading.ReadingPolicy
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.gesture.GestureExecutionContext
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.HorizontalPagingDirection
+import com.freedom.gesture.api.*
+import java.util.UUID
+import kotlin.random.Random
 
 private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 
@@ -78,4 +90,26 @@ internal fun ReadingNodes.readImageDetail(): ReadingSurface? {
     }
 
     return null
+}
+
+internal fun ReadingSurface.imageCountUnknown() = images == null || images <= 0
+
+internal fun ReadingSurface.imageReadingPlan(random: Random) =
+    ReadingPolicy.imagePlan(images, position, random)
+
+internal fun ReadingSurface.atImageBoundary(direction: ImageDirection): Boolean {
+    val pos = position
+    return images == 1 || (pos != null &&
+        (pos.total == 1 || (direction == ImageDirection.LEFT && pos.current == pos.total) ||
+            (direction != ImageDirection.LEFT && pos.current == 1)))
+}
+
+internal fun swipeImage(service: AccessibilityService, gestureTool: GestureApi,
+                        page: AccessibilityNodeInfo, viewport: Rect, direction: ImageDirection): GestureStatus? {
+    val coordinates = gestureTool.coordinates() ?: return null
+    val paging = if (direction == ImageDirection.LEFT) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
+    val request = GestureIntentRequest(UUID.randomUUID().toString(),
+        GestureIntent.HorizontalPagingSwipe(ScreenRect(viewport.left, viewport.top, viewport.right, viewport.bottom), paging),
+        GestureExecutionContext(coordinates), "dynamic-horizontal")
+    return gestureTool.submitDirect(service, page, request)
 }

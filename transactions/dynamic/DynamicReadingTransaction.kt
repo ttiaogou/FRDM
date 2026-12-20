@@ -35,7 +35,6 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
-import com.freedom.core.accessibility.gesture.HorizontalPagingDirection
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.*
 import com.freedom.reading.ContentRichness
@@ -328,7 +327,7 @@ internal class DynamicReadingTransaction(
             if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
             done(finish(page, surface.close, departureConfirmed))
         }
-        if (surface.kind == ReadingKind.IMAGE && (surface.images == null || surface.images <= 0)) {
+        if (surface.kind == ReadingKind.IMAGE && surface.imageCountUnknown()) {
             if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
             RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
             done(finish(page, surface.close, departureConfirmed))
@@ -353,11 +352,7 @@ internal class DynamicReadingTransaction(
         var next = if (surface.bottom) null else actions.getOrNull(index)
         var boundaryDirection: ImageDirection? = null
         if (next?.direction != null) {
-            val pos = surface.position
-            val left = next.direction == ImageDirection.LEFT
-            // Only a known boundary stops the planned direction.
-            if (surface.images == 1 || (pos != null &&
-                    (pos.total == 1 || (left && pos.current == pos.total) || (!left && pos.current == 1)))) {
+            if (surface.atImageBoundary(next.direction)) {
                 boundaryDirection = next.direction
                 next = null
             }
@@ -381,9 +376,16 @@ internal class DynamicReadingTransaction(
         readingSince = clock()
         readingInterval = (deadline - readingSince).coerceAtLeast(0L) / (actions.size - index)
         if (next.direction != null) {
-            val direction = if (next.direction == ImageDirection.LEFT)
-                HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
-            return swipeImage(page, viewport, direction)
+            val direction = next.direction
+            val status = swipeImage(service, gestureTool, page, viewport, direction)
+            if (status == null) return pageUnconfirmed("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
+            if (status != GestureStatus.COMPLETED) {
+                failureReason = "DYNAMIC_HORIZONTAL_" + status.name
+                return null
+            }
+            index++
+            RuntimeLog.normal("动态详情", "动作推进", "direction=$direction; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
+            return 0L
         }
         return swipeVertical(page, viewport)
     }
@@ -412,7 +414,7 @@ internal class DynamicReadingTransaction(
         val position = surface.position
         if (surface.kind == ReadingKind.IMAGE) {
             commentWanted = richness.readComments
-            val plan = ReadingPolicy.imagePlan(surface.images, position, random) ?: return false
+            val plan = surface.imageReadingPlan(random) ?: return false
             deadline = start + plan.totalMs
             actions = List(plan.targetImages - 1) { Turn(plan.direction) }
         } else {
@@ -565,22 +567,6 @@ internal class DynamicReadingTransaction(
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                 else { entered = kind; true }
             }?.let { done(it) }
-        return 0L
-    }
-
-    private fun swipeImage(page: AccessibilityNodeInfo, viewport: Rect,
-                           direction: HorizontalPagingDirection): Long? {
-        val coordinates = gestureTool.coordinates() ?: return pageUnconfirmed("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
-        val request = GestureIntentRequest(UUID.randomUUID().toString(),
-            GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
-            GestureExecutionContext(coordinates), "dynamic-horizontal")
-        val status = gestureTool.submitDirect(service, page, request)
-        if (status != GestureStatus.COMPLETED) {
-            failureReason = "DYNAMIC_HORIZONTAL_" + status.name
-            return null
-        }
-        index++
-        RuntimeLog.normal("动态详情", "动作推进", "direction=$direction; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
     }
 
