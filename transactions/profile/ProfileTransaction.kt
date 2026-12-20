@@ -227,12 +227,12 @@ internal class ProfileTransaction(
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    private fun readRoot(accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
+    private fun readRoot(): AccessibilityNodeInfo? {
         if (interrupted()) return null
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (!nativeActive(root) || !accept(root)) return null
+            if (root.packageName?.toString() != MOMO || interrupted()) return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }
@@ -280,7 +280,7 @@ internal class ProfileTransaction(
             report("PROFILE_WORKER_REQUIRED", "FAULT")
             return@withRoots false
         }
-            val source = page ?: readRoot(accept = origin)
+            val source = page ?: readRoot()
                 ?: run {
                     report("PROFILE_SOURCE_UNAVAILABLE", "FAULT")
                     return@withRoots false
