@@ -235,7 +235,6 @@ internal class ConversationTransactionImpl(
         if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
         val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
-        if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
             return ConversationResult(ConversationOutcome.RETRYABLE, returnResult?.reason ?: dynamics.reason ?: "PROFILE_RETURN_UNCONFIRMED", finished = true)
         }
