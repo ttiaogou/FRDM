@@ -1,5 +1,6 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.NodeUnavailable
 import com.freedom.runtimelog.RuntimeLog
 
@@ -59,39 +60,31 @@ internal class PersonalFeed(
                 it.kind == "ViewPager" && it.node.isVisibleToUser && it.node.bounds.valid()
             } ?: return null
             return try {
-                DynamicNodes(tree.root).use { nodes ->
-                    fun AccessibilityNodeInfo.kind() = className?.toString()?.substringAfterLast('.')
-                    // Nested media lists cannot own the profile tab. Stop descending at each
-                    // actual list, then check the unique visible outer list.
-                    val list = nodes.walk(pager.node) { it.kind() != "RecyclerView" }.singleOrNull {
-                        it != pager.node && it.kind() == "RecyclerView" && it.isVisibleToUser &&
-                            it.isEnabled && pager.node.bounds.intersection(it.bounds) != null
-                    } ?: return@use null
-                    val viewport = list.bounds.intersection(pager.node.bounds)?.intersection(tree.window) ?: return@use null
-                    val outside = dynamicObstacles(tree.root, list, viewport) ?: return@use null
-                    val visible = outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
-                    var end = false
-                    for (node in nodes.walk(list)) {
-                        if (!node.isVisibleToUser || visible.none { it.intersection(node.bounds) != null }) continue
-                        when (node.kind()) {
-                            "TextView" -> if (!node.protectedText() && nodes.path(node).none { it.protectedText() }) {
-                                val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
-                                    ?: node.contentDescription?.toString()?.trim().orEmpty()
-                                if (node.viewIdResourceName == "$MOMO:id/loading_more_text" && label == "已加载全部" ||
-                                    label == "双向关注后可查看更多动态") end = true
-                            }
-                        }
-                        if (end) return@use PersonalFeed(emptyList(), null, true)
-                    }
-                    val scroll = visible.maxByOrNull { it.width().toLong() * it.height() }
-                    if (preferSwipe && scroll != null) return@use PersonalFeed(emptyList(), scroll, false)
-                    val regions = nodes.children(list).filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
-                        dynamicContentRegions(row).flatMap { region ->
-                            visible.mapNotNull { it.intersection(region)?.intersection(row.bounds) }
-                        }
-                    }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-                    PersonalFeed(regions, scroll, end)
+                val listEntry = tree.walk(pager) { !it.node.kind("RecyclerView") }.singleOrNull {
+                    it.node != pager.node && it.node.kind("RecyclerView") && it.node.isVisibleToUser &&
+                        it.node.isEnabled && pager.node.bounds.intersection(it.node.bounds) != null
+                } ?: return null
+                val list = listEntry.node
+                val viewport = list.bounds.intersection(pager.node.bounds)?.intersection(tree.window) ?: return null
+                val outside = overlappingControls(tree.root, list, viewport) ?: return null
+                val visible = outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
+                for (entry in tree.walk(listEntry)) {
+                    val node = entry.node
+                    if (!node.isVisibleToUser || visible.none { it.intersection(node.bounds) != null } ||
+                        !node.kind("TextView") || node.protectedText() || entry.parents.any { it.protectedText() }) continue
+                    val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        ?: node.contentDescription?.toString()?.trim().orEmpty()
+                    if (node.id("loading_more_text") && label == "已加载全部" || label == "双向关注后可查看更多动态")
+                        return PersonalFeed(emptyList(), null, true)
                 }
+                val scroll = visible.maxByOrNull { it.width().toLong() * it.height() }
+                if (preferSwipe && scroll != null) return PersonalFeed(emptyList(), scroll, false)
+                val regions = tree.walk(listEntry) { it === listEntry }.drop(1).map { it.node }
+                    .filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
+                        dynamicContentRegions(row).mapNotNull { it.intersection(row.bounds) }
+                            .flatMap { region -> visible.mapNotNull { it.intersection(region) } }
+                    }.filter { it.width() > 2 && it.height() > 2 }.distinct().toList()
+                PersonalFeed(regions, scroll, false)
             } catch (_: NodeUnavailable) { null }
         }
     }

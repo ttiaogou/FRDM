@@ -1,5 +1,11 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.transactions.page.usable
+import com.freedom.transactions.page.walkNodes
+import com.freedom.transactions.page.overlappingControls
+import com.freedom.transactions.page.interactionControl
+import java.util.Collections
+import java.util.IdentityHashMap
 import com.freedom.transactions.page.NodeUnavailable
 import com.freedom.runtimelog.RuntimeLog
 
@@ -44,37 +50,48 @@ import java.util.concurrent.ExecutionException
 import kotlin.random.Random
 
 /** Native home-list geometry shared by the actual swipe and detail-entry consumers. */
-private fun homeList(page: AccessibilityNodeInfo, nodes: DynamicNodes): Triple<AccessibilityNodeInfo, Rect, List<Rect>>? {
+private fun homeList(page: AccessibilityNodeInfo, owned: MutableSet<AccessibilityNodeInfo>): Triple<AccessibilityNodeInfo, Rect, List<Rect>>? {
     val window = activeBounds(page) ?: return null
-    val home = nodes.find("home_page_layout").singleOrNull { it.kind("ViewGroup") } ?: return null
-    val pager = nodes.find("pagertabcontent", home).singleOrNull { it.kind("ViewPager") } ?: return null
+    fun find(id: String, scope: AccessibilityNodeInfo = page): List<AccessibilityNodeInfo> =
+        scope.findAccessibilityNodeInfosByViewId("$MOMO:id/$id").also { owned.addAll(it) }.filter {
+            it.packageName?.toString() == MOMO && it.windowId == page.windowId
+        }
+    val home = find("home_page_layout").singleOrNull { it.kind("ViewGroup") } ?: return null
+    val pager = find("pagertabcontent", home).singleOrNull { it.kind("ViewPager") } ?: return null
     val visible = pager.bounds.intersection(window) ?: return null
-    val bar = nodes.find("appbar_id").singleOrNull { it.visibleRegion() }
-    val bottom = nodes.find("maintab_bottom_container").singleOrNull { it.visibleRegion() }
+    val bar = find("appbar_id").singleOrNull { it.visibleRegion() }
+    val bottom = find("maintab_bottom_container").singleOrNull { it.visibleRegion() }
     val listSpace = visible.intersection(Rect(visible.left, bar?.bounds?.bottom ?: visible.top,
         visible.right, bottom?.bounds?.top ?: visible.bottom)) ?: return null
-    val list = nodes.walk(pager) { !it.protectedText() && !it.kind("EditText") && !it.kind("RecyclerView") }
-        .singleOrNull { it.kind("RecyclerView") && it.visibleRegion() && it.bounds.intersection(listSpace) != null }
-        ?: return null
+    val list = walkNodes(pager, { it }, { !it.protectedText() && !it.kind("EditText") && !it.kind("RecyclerView") }, { it.childCount }) { parent, index ->
+        (parent.getChild(index) ?: throw NodeUnavailable()).also {
+            owned.add(it)
+            if (it.packageName?.toString() != MOMO || it.windowId != page.windowId) throw NodeUnavailable()
+        }
+    }.singleOrNull { it.kind("RecyclerView") && it.visibleRegion() && it.bounds.intersection(listSpace) != null } ?: return null
     val viewport = list.bounds.intersection(listSpace) ?: return null
-    val outside = dynamicObstacles(page, list, viewport) ?: return null
+    val outside = overlappingControls(page, list, viewport) ?: return null
     return Triple(list, viewport, outside)
 }
 
-fun dynamicHomeScrollRegion(page: AccessibilityNodeInfo): Rect? = try {
-    DynamicNodes(page).use { nodes ->
-        val (list, viewport, outside) = homeList(page, nodes) ?: return@use null
-        if (!list.isEnabled) return@use null
+@Suppress("DEPRECATION")
+fun dynamicHomeScrollRegion(page: AccessibilityNodeInfo): Rect? {
+    val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    return try {
+        val (list, viewport, outside) = homeList(page, owned) ?: return null
+        if (!list.isEnabled) return null
         outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
             .maxByOrNull { it.width().toLong() * it.height() }
-    }
-} catch (_: NodeUnavailable) { null }
+    } catch (_: NodeUnavailable) { null }
+    finally { owned.forEach { if (it !== page) it.recycle() } }
+}
 
 /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
 @Suppress("DEPRECATION")
-fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? = try {
-    DynamicNodes(page).use { nodes ->
-        val (list, viewport, outside) = homeList(page, nodes) ?: return@use null
+fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
+    val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    return try {
+        val (list, viewport, outside) = homeList(page, owned) ?: return null
         for (index in (0 until list.childCount).shuffled(random)) {
             val row = list.getChild(index) ?: continue
             try {
@@ -84,12 +101,66 @@ fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<R
                 val regions = dynamicContentRegions(row).mapNotNull { it.intersection(bounds) }
                     .flatMap { region -> outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } } }
                     .filter { it.width() > 2 && it.height() > 2 }.distinct()
-                if (regions.isNotEmpty()) return@use regions
+                if (regions.isNotEmpty()) return regions
             } finally { if (row !== page && row !== list) row.recycle() }
         }
         null
+    } catch (_: NodeUnavailable) { null }
+    finally { owned.forEach { if (it !== page) it.recycle() } }
+}
+
+/** Actual content controls of one dynamic card; shared by home and personal dynamic entry. */
+@Suppress("DEPRECATION")
+internal fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
+    if (!row.kind("FrameLayout")) return emptyList()
+    val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    fun child(parent: AccessibilityNodeInfo, index: Int): AccessibilityNodeInfo =
+        (parent.getChild(index) ?: throw NodeUnavailable()).also {
+            owned.add(it)
+            if (it.packageName?.toString() != row.packageName?.toString() || it.windowId != row.windowId) throw NodeUnavailable()
+        }
+    fun AccessibilityNodeInfo.children() = (0 until childCount).map { child(this, it) }
+    fun AccessibilityNodeInfo.nodes() = walkNodes(this, { it }, { true }, { it.childCount }, child = ::child)
+    fun interactions(n: AccessibilityNodeInfo): Boolean = n.kind("ViewGroup") && n.children().any { wrapper ->
+        if (!wrapper.kind("FrameLayout")) false else {
+            var labeled = 0
+            var imageOnly = false
+            for (action in wrapper.children()) {
+                var image = false
+                var text = false
+                for (node in action.nodes()) {
+                    image = image || node.kind("ImageView")
+                    text = text || node.kind("TextView")
+                    if (image && text) break
+                }
+                if (image && text) labeled++
+                if (image && !text) imageOnly = true
+            }
+            labeled >= 2 && imageOnly
+        }
     }
-} catch (_: NodeUnavailable) { null }
+    return try {
+        val body = row.nodes().firstNotNullOfOrNull { n ->
+            if (!n.kind("ViewGroup")) null else n.children().let { children ->
+                children.getOrNull(1)?.takeIf { children.size >= 3 && children.drop(2).any(::interactions) }
+            }
+        } ?: return emptyList()
+        if (!body.kind("ViewGroup") || !body.usable()) return emptyList()
+        val direct = body.children()
+        val targets = body.nodes().filter { n ->
+            n !== body && n.usable() && n.isClickable && !n.isEditable && !n.isPassword &&
+                ((n in direct && (n.kind("View") || n.kind("TextView"))) ||
+                    ((n.kind("FrameLayout") || n.kind("ViewGroup")) &&
+                        n.children().any { it.kind("ImageView") || it.kind("TextureView") || it.kind("SurfaceView") }))
+        }.toList()
+        targets.flatMap { target ->
+            val region = target.bounds.intersection(body.bounds) ?: return@flatMap emptyList()
+            val blocked = target.nodes().drop(1).filter { it.visibleRegion() && it.interactionControl() && it !in targets }
+            blocked.fold(listOf(region)) { areas, node -> areas.flatMap { it.subtract(node.bounds) } }
+        }
+    } catch (_: NodeUnavailable) { emptyList() }
+    finally { owned.forEach { if (it !== row) it.recycle() } }
+}
 
 /** A direct caller supplies target locators and its real stop condition, not page samples. */
 interface DynamicDetailTransaction {

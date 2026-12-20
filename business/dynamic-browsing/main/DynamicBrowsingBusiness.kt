@@ -21,7 +21,7 @@ import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.subtract
 import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.walkNodes
-import com.freedom.transactions.dynamic.dynamicObstacles
+import com.freedom.transactions.page.overlappingControls
 import java.util.Collections
 import java.util.IdentityHashMap
 import android.accessibilityservice.AccessibilityService
@@ -124,7 +124,7 @@ class DynamicBrowsingBusiness(
             val box = tab.bounds
             if (!tab.usable() || tab.isSelected || !box.contains(title.bounds) ||
                 !tabs.bounds.contains(box) || !window.contains(box)) return null
-            val obstacles = dynamicObstacles(page, tab, box) ?: return null
+            val obstacles = overlappingControls(page, tab, box) ?: return null
             obstacles.fold(listOf(box)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
                 .filter { it.width() > 2 && it.height() > 2 }
                 .maxByOrNull { it.width().toLong() * it.height() }

@@ -1,5 +1,11 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.protectedText
+import com.freedom.transactions.page.walkNodes
+import com.freedom.transactions.page.MOMO
+import java.util.Collections
+import java.util.IdentityHashMap
 import com.freedom.transactions.page.NodeUnavailable
 import android.graphics.Rect
 import com.freedom.transactions.page.valid
@@ -49,19 +55,36 @@ internal object DynamicReadingPage {
 
     @Suppress("DEPRECATION")
     fun read(root: AccessibilityNodeInfo): ReadingSurface? {
-        if (root.packageName?.toString() != "com.immomo.momo") return null
-        val window = root.window ?: return null
-        val w = try {
-            if (!window.isActive || window.id != root.windowId) return null
-            Rect().also { window.getBoundsInScreen(it) }.takeIf { it.valid() } ?: return null
-        } finally { window.recycle() }
-        val nodes = DynamicNodes(root)
-        fun AccessibilityNodeInfo.children() = nodes.children(this)
-        fun AccessibilityNodeInfo.walk() = nodes.walk(this)
-        fun textAllowed(node: AccessibilityNodeInfo) = nodes.path(node).none {
-            it.isPassword || it.isEditable || it.className?.toString() == "android.widget.EditText" ||
-                it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+        val w = activeBounds(root) ?: return null
+        val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+        fun own(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+            owned.add(node)
+            if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId) throw NodeUnavailable()
+            return node
         }
+        fun child(parent: AccessibilityNodeInfo, index: Int) = own(parent.getChild(index) ?: throw NodeUnavailable())
+        fun AccessibilityNodeInfo.children() = (0 until childCount).map { child(this, it) }
+        fun AccessibilityNodeInfo.walk(descend: (AccessibilityNodeInfo) -> Boolean = { true }) =
+            walkNodes(this, { it }, descend, { it.childCount }, child = ::child)
+        fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
+            val fullId = "$MOMO:id/$id"
+            val found = scope.findAccessibilityNodeInfosByViewId(fullId)
+            owned.addAll(found)
+            found.forEach { own(it) }
+            return if (scope.viewIdResourceName == fullId && found.none { it == scope }) listOf(scope) + found else found
+        }
+        fun path(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+            val result = mutableListOf<AccessibilityNodeInfo>()
+            var current = node
+            while (current != root) {
+                if (result.any { it == current }) throw NodeUnavailable()
+                result.add(current)
+                current = own(current.parent ?: throw NodeUnavailable())
+            }
+            result.add(root)
+            return result.asReversed()
+        }
+        fun textAllowed(node: AccessibilityNodeInfo) = path(node).none { it.protectedText() }
         fun safeText(node: AccessibilityNodeInfo): String? =
             if (textAllowed(node)) node.text?.toString() else null
         fun AccessibilityNodeInfo.label(): String =
@@ -82,16 +105,16 @@ internal object DynamicReadingPage {
             .map { it.bounds to listOf(it.className?.toString(), it.viewIdResourceName, safeText(it), it.childCount).hashCode() }
         try {
             // A selected feed is not a detail. Find only the required page anchors.
-            if (nodes.find("home_page_layout").any { it.kind("ViewGroup") }) return null
+            if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
             fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
-                nodes.find(id, scope).singleOrNull { kind == null || it.kind(kind) }
+                find(id, scope).singleOrNull { kind == null || it.kind(kind) }
 
             val media = named("lua_global_media_view", "RelativeLayout")
             if (media != null && media.children().any { it.kind("View") } &&
-                nodes.path(media).dropLast(1).any { it.kind("ViewPager") }) {
+                path(media).dropLast(1).any { it.kind("ViewPager") }) {
                 // Search the known title, then only its actual ancestor chain.
-                val toolbars = nodes.find("tab_title_lua").flatMap { title ->
-                    val path = nodes.path(title)
+                val toolbars = find("tab_title_lua").flatMap { title ->
+                    val path = path(title)
                     path.dropLast(1).mapIndexedNotNull { index, n ->
                         n.takeIf {
                             it.kind("ViewGroup") && it.children().firstOrNull()?.kind("ImageView") == true &&
@@ -104,7 +127,7 @@ internal object DynamicReadingPage {
             }
 
             val pager = named("viewpager", "ViewPager")
-            if (pager != null && nodes.find("imagebrowser_iv_switcher", pager).any {
+            if (pager != null && find("imagebrowser_iv_switcher", pager).any {
                     it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") }
                 }) {
                 val close = named("include_feed_img_close", "ImageView")?.safe(w)
@@ -129,7 +152,7 @@ internal object DynamicReadingPage {
                 if (overlay != null) {
                     val list = named("list_view_feed_comment", "RecyclerView", overlay)
                     val listNodes = list?.walk()?.toList().orEmpty()
-                    val input = nodes.find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
+                    val input = find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
                     val readingRegion = safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
                         listOfNotNull(input?.bounds))
                     val region = readingRegion.takeIf { list?.isEnabled == true }
@@ -179,7 +202,7 @@ internal object DynamicReadingPage {
                     n.children()[2].kind("ViewGroup") && n.children()[2].walk().any { it.kind("TextView") }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
             var matchedScreen: AccessibilityNodeInfo? = null
-            for (container in nodes.walk(root) { !it.kind("RecyclerView") }) {
+            for (container in root.walk { !it.kind("RecyclerView") }) {
                 if (!container.kind("FrameLayout")) continue
                 val children = container.children()
                 val listHolders = children.filter { it.kind("ViewGroup") }.map { holder ->
@@ -188,7 +211,7 @@ internal object DynamicReadingPage {
                 if (listHolders.isEmpty()) continue
                 for (holder in children) {
                     val list = listHolders.filter { it.first != holder }.flatMap { it.second }.singleOrNull() ?: continue
-                    for (candidate in nodes.walk(holder) { !it.kind("RecyclerView") }.filter(::header)) {
+                    for (candidate in holder.walk { !it.kind("RecyclerView") }.filter(::header)) {
                         if (match != null) return null
                         match = Triple(candidate, holder, list)
                         matchedScreen = container
@@ -197,7 +220,7 @@ internal object DynamicReadingPage {
             }
             val (header, holder, list) = match ?: return null
             val screen = matchedScreen ?: return null
-            val outside = screen.children().filter { it !== holder && it.children().none { child -> child === list } }
+            val outside = screen.children().filter { it != holder && it.children().none { child -> child == list } }
                 .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             // End markers, post counts, text and progress consume this list.
             // The surrounding header's unrelated text is not part of that proof.
@@ -247,7 +270,7 @@ internal object DynamicReadingPage {
                 progress = projection(listNodes, readingArea))
         } catch (_: NodeUnavailable) {
             return null
-        } finally { nodes.close() }
+        } finally { owned.forEach { if (it !== root) it.recycle() } }
     }
 
 

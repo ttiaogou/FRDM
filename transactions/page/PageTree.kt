@@ -115,9 +115,9 @@ class PageTree private constructor(
         walk(scope).filterNot { it.node.isPassword }.toList()
     } catch (_: NodeUnavailable) { null }
 
-    fun walk(scope: Entry): Sequence<Entry> = walkNodes(scope,
+    fun walk(scope: Entry, descend: (Entry) -> Boolean = { true }): Sequence<Entry> = walkNodes(scope,
         identity = { it.node },
-        descend = { !it.node.protectedText() && !it.node.isPassword },
+        descend = { !it.node.protectedText() && !it.node.isPassword && descend(it) },
         childCount = { it.node.childCount },
         child = { parent, index ->
             val node = parent.node.getChild(index) ?: throw NodeUnavailable()
@@ -194,4 +194,51 @@ fun <T> walkNodes(
         if (retained) release(current)
         while (stack.isNotEmpty()) release(stack.removeLast().first)
     }
+}
+
+/** Controls that can consume input independently of the intended target. */
+fun AccessibilityNodeInfo.interactionControl() = isClickable || isLongClickable || isEditable || isPassword ||
+    actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+
+/** Actual overlapping controls outside the target subtree, in traversal order. */
+@Suppress("DEPRECATION")
+fun overlappingControls(root: AccessibilityNodeInfo, target: AccessibilityNodeInfo, viewport: Rect): List<Rect>? {
+    val ancestors = mutableListOf(target)
+    val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    return try {
+        var current = target
+        while (current != root) {
+            val parent = current.parent ?: return null
+            if (parent !== root && parent !== target) owned.add(parent)
+            if (parent.packageName?.toString() != root.packageName?.toString() ||
+                parent.windowId != root.windowId || ancestors.any { it == parent }) return null
+            ancestors.add(parent)
+            current = parent
+        }
+        val outside = mutableListOf<Rect>()
+        var remaining = listOf(viewport)
+        fun release(node: AccessibilityNodeInfo) {
+            if (node !== root && node !== target && !owned.contains(node)) node.recycle()
+        }
+        walkNodes(root, { it }, descend = { node ->
+            if (remaining.isEmpty() || node == target) false
+            else if (node.visibleRegion() && node.interactionControl() && ancestors.none { it == node }) {
+                val cut = node.bounds.intersection(viewport)
+                if (cut != null && remaining.any { it.intersection(cut) != null }) {
+                    outside.add(cut)
+                    remaining = remaining.flatMap { it.subtract(cut) }
+                }
+                false
+            } else true
+        }, childCount = { it.childCount }, release = ::release, proceed = { remaining.isNotEmpty() }) { parent, index ->
+            val child = parent.getChild(index) ?: throw NodeUnavailable()
+            if (child.packageName?.toString() != root.packageName?.toString() || child.windowId != root.windowId) {
+                release(child)
+                throw NodeUnavailable()
+            }
+            child
+        }.forEach { }
+        outside
+    } catch (_: NodeUnavailable) { null }
+    finally { owned.forEach { it.recycle() } }
 }
