@@ -371,7 +371,7 @@ class ReceivedGreetingsBusiness(
             if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
                 return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
             val profile = createProfile(visit.contactId)
-            val identity = profile.captureIdentity { GreetingList.matches(it) || selectedMainTab(it) != null }
+            val identity = profile.captureIdentity()
             if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
                 return@visitWork MessageOutcome.CANCELLED to false
             val captured = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
@@ -382,10 +382,10 @@ class ReceivedGreetingsBusiness(
                 return@visitWork MessageOutcome.RETRYABLE to false
             }
             contact = captured
-            val dynamics = profile.browsePersonalDynamics(10) { GreetingList.matches(it) || selectedMainTab(it) != null }
+            val dynamics = profile.browsePersonalDynamics(10)
             if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
                 return@visitWork MessageOutcome.CANCELLED to false
-            if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent)
+            if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
                 return@visitWork MessageOutcome.RETRYABLE to false
             if (profile.returnFromProfile() != ProfileVisitTransaction.Status.COMPLETED)
                 return@visitWork MessageOutcome.RETRYABLE to false

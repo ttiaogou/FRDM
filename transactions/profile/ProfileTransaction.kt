@@ -182,8 +182,8 @@ interface ProfileVisitTransaction {
         val outcome: Outcome,
         val contactId: String? = null
     )
-    fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): Result
-    fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
+    fun captureIdentity(): Result
+    fun browsePersonalDynamics(threshold: Int?): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
     fun returnFromProfile(): Status
 }
@@ -221,7 +221,6 @@ internal class ProfileTransaction(
     }
 
     private inline fun <T : Any> readControl(
-        departureConfirmed: (AccessibilityNodeInfo) -> Boolean,
         onEnded: (String) -> Unit = {},
         read: (AccessibilityNodeInfo) -> T?
     ): Pair<AccessibilityNodeInfo, T>? {
@@ -235,7 +234,7 @@ internal class ProfileTransaction(
                     val value = read(page)
                     if (value != null) return page to value
                 }
-                val departed = otherApplication || (usable && departureConfirmed(page))
+                val departed = otherApplication || (usable && selectedMainTab(page) != null)
                 roots.remove(page)
                 page.recycle()
                 if (departed) {
@@ -256,8 +255,8 @@ internal class ProfileTransaction(
         else RuntimeLog.normal("资料", "事务结果", if (attributes.isEmpty()) reason else "$reason; $attributes")
     }
 
-    override fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileResult = withRoots {
-            val (current, initial) = readControl(departureConfirmed, { reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId) }
+    override fun captureIdentity(): ProfileResult = withRoots {
+            val (current, initial) = readControl({ reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId) }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
@@ -279,7 +278,7 @@ internal class ProfileTransaction(
                     roots.remove(current)
                     current.recycle()
                     report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
-                    found = readControl(departureConfirmed, { reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
+                    found = readControl({ reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
                         ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
                 }
                 val identity = when {
@@ -297,9 +296,9 @@ internal class ProfileTransaction(
                 identity
     }
 
-    override fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
+    override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, label) = readControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
+                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
                     val title = surface.tree.find("tv_tab_title")?.firstOrNull { it.visible() && it.label().startsWith("动态") }
                     title?.label() ?: if (profileTabSelection(surface) != null) "" else null
                 } }
@@ -310,8 +309,7 @@ internal class ProfileTransaction(
                     roots.remove(page)
                     page.recycle()
                     return@withRoots PersonalDynamicTransaction(
-                        service, gestureTool, count, createDetail,
-                        departureConfirmed = departureConfirmed
+                        service, gestureTool, count, createDetail
                     ).execute()
                 } else {
                     report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")

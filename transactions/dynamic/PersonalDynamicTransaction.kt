@@ -95,8 +95,7 @@ internal class PersonalDynamicTransaction(
     private val count: Int,
     private val createDetail: (List<Rect>) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val random: Random = Random.Default,
-    private val departureConfirmed: (AccessibilityNodeInfo) -> Boolean
+    private val random: Random = Random.Default
 ) {
     private val time = ListActiveTime()
     private var readingDurationMs: Long? = null
@@ -117,7 +116,7 @@ internal class PersonalDynamicTransaction(
                     val value = read(page)
                     if (value != null) return page to value
                 }
-                val departed = otherApplication || (usable && (selectedMainTab(page) != null || departureConfirmed(page)))
+                val departed = otherApplication || (usable && selectedMainTab(page) != null)
                 roots.remove(page)
                 page.recycle()
                 if (departed) {
@@ -243,7 +242,7 @@ internal class PersonalDynamicTransaction(
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else if (returned.status == DynamicDetailTransaction.Result.Status.COMPLETED)
-                            ProfileVisitTransaction.Status.COMPLETED else if (returned.status == DynamicDetailTransaction.Result.Status.FAILED)
+                            ProfileVisitTransaction.Status.FAILED else if (returned.status == DynamicDetailTransaction.Result.Status.FAILED)
                             ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.UNKNOWN,
                         false, returned.reason))
                 }

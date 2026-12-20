@@ -12,7 +12,6 @@ import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.profile.ProfileVisitTransaction
-import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.PageTree
 import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.bounds
@@ -424,9 +423,6 @@ class PrivateMessagesBusiness(
         return lookupKey(name, preview, if (fire && !clock.matches(time.replace(" ", ""))) "fire" else time)
     }
 
-    private fun privatePage(page: AccessibilityNodeInfo): Boolean =
-        PageTree.read(page)?.use { privateList(it) != null } == true
-
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
     private fun processVisit(page: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
@@ -487,7 +483,7 @@ class PrivateMessagesBusiness(
                     if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
                         return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                     val profile = createProfile(visit.contactId)
-                    val identity = profile.captureIdentity { selectedMainTab(it) != null || privatePage(it) }
+                    val identity = profile.captureIdentity()
                     if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
                         return@visitWork MessageOutcome.CANCELLED to false
                     contact = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
@@ -498,11 +494,10 @@ class PrivateMessagesBusiness(
                         report("IDENTITY_BINDING_UNCONFIRMED", FactNature.FAULT)
                         return@visitWork MessageOutcome.RETRYABLE to false
                     }
-                    val dynamics = profile.browsePersonalDynamics(10) { selectedMainTab(it) != null || privatePage(it) }
-                    if (dynamics.reason == "DYNAMIC_SCOPE_LEFT") return false
+                    val dynamics = profile.browsePersonalDynamics(10)
                     if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
                         return@visitWork MessageOutcome.CANCELLED to false
-                    if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent)
+                    if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
                         return@visitWork MessageOutcome.RETRYABLE to false
                     if (profile.returnFromProfile() != ProfileVisitTransaction.Status.COMPLETED)
                         return@visitWork MessageOutcome.RETRYABLE to false
