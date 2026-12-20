@@ -14,7 +14,6 @@ import com.freedom.transactions.page.subtract
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.visibleRegion
-import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
@@ -37,7 +36,6 @@ internal data class ReadingSurface(
     val progress: List<Pair<Rect, Int>> = emptyList()
 )
 
-private fun AccessibilityNodeInfo.control() = usable() && !isEditable && !isPassword
 internal fun AccessibilityNodeInfo.safe(w: Rect) = bounds.let { b ->
     b.takeIf { it.valid() && w.contains(it) && isVisibleToUser && isEnabled && !isEditable && !isPassword }
 }
@@ -83,12 +81,12 @@ internal object DynamicReadingPage {
             // Ordinary detail has no stable resource ID: locate a FrameLayout with a
             // header holder and sibling list. List contents cannot identify the outer page.
             // Stop on the second match (ambiguity); inspect list rows only after identity.
-            fun header(n: AccessibilityNodeInfo): Boolean =
-                n.kind("ViewGroup") && n.children().size >= 3 &&
-                    n.children()[0].kind("ImageView") && n.children()[1].kind("FrameLayout") &&
-                    n.children()[2].kind("ViewGroup") &&
-                    (entered != null || (n.children()[1].walk().any { it.kind("ImageView") } &&
-                        n.children()[2].walk().any { it.kind("TextView") }))
+            fun header(n: AccessibilityNodeInfo): Boolean {
+                if (!n.kind("ViewGroup") || n.childCount < 3) return false
+                val children = n.children()
+                return children[0].kind("ImageView") && children[1].kind("FrameLayout") &&
+                    children[2].kind("ViewGroup")
+            }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
             var matchedScreen: AccessibilityNodeInfo? = null
             for (container in root.walk { !it.kind("RecyclerView") }) {
@@ -128,10 +126,13 @@ internal object DynamicReadingPage {
             val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
                 ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
             val post = listNodes.asSequence().drop(1).firstOrNull { n ->
-                n.kind("ViewGroup") && n.children().size >= 3 && n.children()[0].kind("ViewGroup") &&
-                    n.children()[1].kind("View") && n.children()[2].kind("ViewGroup") &&
-                    n.children()[2].walk().count { it.kind("ImageView") } >= 3 &&
-                    n.children()[0].children().any { it.kind("View") || it.kind("ViewGroup") }
+                if (!n.kind("ViewGroup") || n.childCount < 3) false
+                else n.children().let { parts ->
+                    parts[0].kind("ViewGroup") && parts[1].kind("View") &&
+                        parts[2].kind("ViewGroup") &&
+                        parts[2].walk().count { it.kind("ImageView") } >= 3 &&
+                        parts[0].children().any { it.kind("View") || it.kind("ViewGroup") }
+                }
             }
             val content = post?.children()?.firstOrNull()
             val bodyNodes = content?.children()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
@@ -143,14 +144,16 @@ internal object DynamicReadingPage {
                 ?.walk()?.filter { it.kind("TextView") }?.map { it.label() }?.filter { digits.matches(it) }
                 ?.joinToString("")?.toIntOrNull()
             val commentBodies = relevant.flatMap { row ->
-                if (!row.kind("FrameLayout") || row.children().size < 3 ||
-                    !row.children()[0].kind("FrameLayout") || row.children()[0].walk().none { it.kind("ImageView") } ||
-                    !row.children()[1].kind("ViewGroup") || !row.children()[2].kind("ViewGroup") ||
-                    row.children()[2].walk().none { it.kind("ImageView") }) emptyList()
-                else row.children()[1].children().let { children ->
-                    if (children.size >= 3 && children.first().kind("ViewGroup") &&
-                        (children[1].kind("View") || children[1].kind("TextView")) &&
-                        children.last().kind("ViewGroup")) listOf(children[1]) else emptyList()
+                if (!row.kind("FrameLayout") || row.childCount < 3) emptyList()
+                else row.children().let { parts ->
+                    if (!parts[0].kind("FrameLayout") || !parts[1].kind("ViewGroup") ||
+                        !parts[2].kind("ViewGroup")) emptyList()
+                    else parts[1].children().let { children ->
+                        if (children.size >= 3 && children.first().kind("ViewGroup") &&
+                            children.last().kind("ViewGroup"))
+                            listOf(children[1]).filter { it.kind("View") || it.kind("TextView") }
+                        else emptyList()
+                    }
                 }
             }
             return ReadingSurface(ReadingKind.ORDINARY, header.children().first().safe(w), viewport,
