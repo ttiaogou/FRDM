@@ -283,9 +283,7 @@ internal class ProfileTransaction(
     }
 
     fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileResult = withRoots {
-            val (current, initial) = awaitControl(departureConfirmed) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
-                profileId(surface).takeIf { id -> id.value != null || id.conflict || profileTabSelection(surface) != null }
-            } }
+            val (current, initial) = awaitControl(departureConfirmed) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId) }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
@@ -360,9 +358,7 @@ internal class ProfileTransaction(
     override fun returnFromProfile(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         val (page, backTarget) = awaitControl({ page -> origin(page) || departureConfirmed(page) }, onEnded = { reason ->
             return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)
-        }) { root -> PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
-            if (profileTabSelection(surface) != null) profileBackControl(surface.tree) else null
-        } }
+        }) { root -> PageTree.read(root)?.use(::profileBackControl) }
             ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
