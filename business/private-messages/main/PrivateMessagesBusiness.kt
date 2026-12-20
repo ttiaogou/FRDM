@@ -337,7 +337,8 @@ class PrivateMessagesBusiness(
                         data.bindVisit(visit, contact)
                         data.rememberIdentity(visit.platform, selected.hint.name, contact)
                     },
-                    matchedContactId = matched
+                    matchedContactId = matched,
+                    dynamicCountThreshold = if (matched == null) 10 else null
                 )
                 createConversation(entry)
             } catch (failure: RuntimeException) {
