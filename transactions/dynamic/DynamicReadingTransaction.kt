@@ -122,7 +122,7 @@ internal class DynamicReadingTransaction(
             if (regions.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE")
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             val status = gestureTool.tap(service, page, regions.random(random))
-            if (status != GestureStatus.COMPLETED) return failed("DYNAMIC_ENTRY_" + status.name)
+            if (status != GestureStatus.COMPLETED) return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, "DYNAMIC_ENTRY_" + status.name)
             roots.remove(page)
             page.recycle()
             while (true) {
@@ -361,7 +361,7 @@ internal class DynamicReadingTransaction(
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-vertical")
         val status = gestureTool.submitDirect(service, page, request)
-        if (status != GestureStatus.COMPLETED) done(failed("DYNAMIC_VERTICAL_" + status.name))
+        if (status != GestureStatus.COMPLETED) done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, "DYNAMIC_VERTICAL_" + status.name))
         index++
         RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
@@ -374,7 +374,7 @@ internal class DynamicReadingTransaction(
             GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
             GestureExecutionContext(coordinates), "dynamic-horizontal")
         val status = gestureTool.submitDirect(service, page, request)
-        if (status != GestureStatus.COMPLETED) done(failed("DYNAMIC_HORIZONTAL_" + status.name))
+        if (status != GestureStatus.COMPLETED) done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, "DYNAMIC_HORIZONTAL_" + status.name))
         index++
         RuntimeLog.normal("动态详情", "动作推进", "direction=$direction; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
@@ -382,7 +382,7 @@ internal class DynamicReadingTransaction(
 
     private inline fun enterComments(page: AccessibilityNodeInfo, target: Rect, done: (DynamicDetailTransaction.Result) -> Nothing): Long {
         val status = gestureTool.tap(service, page, target)
-        if (status != GestureStatus.COMPLETED) done(failed("DYNAMIC_COMMENT_ENTRY_" + status.name))
+        if (status != GestureStatus.COMPLETED) done(DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, "DYNAMIC_COMMENT_ENTRY_" + status.name))
         return 0L
     }
 
@@ -392,7 +392,6 @@ internal class DynamicReadingTransaction(
         val status = gestureTool.tap(service, page, target)
         if (status != GestureStatus.COMPLETED) {
             val reason = "DYNAMIC_RETURN_" + status.name
-            report(reason, "FAULT")
             return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, reason)
         }
         RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
