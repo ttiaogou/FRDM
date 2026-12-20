@@ -160,7 +160,8 @@ class PrivateMessagesBusiness(
     }
 
     private fun executeFollowUps(
-        target: MessageTarget, settings: PrivateReplyConfiguration.Settings?
+        target: MessageTarget, settings: PrivateReplyConfiguration.Settings?,
+        beforeChild: () -> Unit = {}
     ): Pair<MessageOutcome, Boolean>? {
         fun failure(result: PrivateFollowUpResult): Pair<MessageOutcome, Boolean> {
             val outcome = when (result.status) {
@@ -191,6 +192,7 @@ class PrivateMessagesBusiness(
                 else InterceptionTransaction(service, gesture, target::matches)
                 next
             }
+            beforeChild()
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
                 report("FOLLOW_UP_DATA_${failure.code}", FactNature.FAULT)
                 return (if ((child as? ImageSendTransaction)?.checkpoint != null)
@@ -222,35 +224,44 @@ class PrivateMessagesBusiness(
         return null
     }
 
-    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget): Pair<MessageOutcome, Boolean> {
-        fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
-            return outcome to (child.returnToList() == true)
-        }
-        val settings = configuration.read()
-        executeFollowUps(target, settings)?.let { return it }
-        val progress = followUps.privateReplyProgress(target.scope)
-        when (progress.interception) {
-            PrivateReplyFollowUps.Status.COMPLETED -> {
-                return returnToList(if (initialRequest.taskId in progress.unresolvedTextTaskIds)
-                    MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
+    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget,
+                             admittedPage: AccessibilityNodeInfo): Pair<MessageOutcome, Boolean> {
+        var intakePage: AccessibilityNodeInfo? = admittedPage
+        try {
+            fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
+                return outcome to (child.returnToList() == true)
             }
-            PrivateReplyFollowUps.Status.PENDING ->
-                if (settings != null && settings.interception > 0) return returnToList(MessageOutcome.RETRYABLE)
-            PrivateReplyFollowUps.Status.NOT_DUE -> Unit
-        }
-        val result = createMessage(target).execute(initialRequest)
-        if (Thread.currentThread().isInterrupted || result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
-            result == MessageOutcome.SEND_UNKNOWN)
-            return result to false
-        if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
-            val latest = configuration.read()
-            if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
-            executeFollowUps(target, latest)?.let { return it }
-            if (latest != null && latest.interception > 0 &&
-                followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
-                return returnToList(MessageOutcome.RETRYABLE)
-        }
-        return returnToList(result)
+            val settings = configuration.read()
+            executeFollowUps(target, settings) {
+                intakePage?.recycle()
+                intakePage = null
+            }?.let { return it }
+            val progress = followUps.privateReplyProgress(target.scope)
+            when (progress.interception) {
+                PrivateReplyFollowUps.Status.COMPLETED -> {
+                    return returnToList(if (initialRequest.taskId in progress.unresolvedTextTaskIds)
+                        MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
+                }
+                PrivateReplyFollowUps.Status.PENDING ->
+                    if (settings != null && settings.interception > 0) return returnToList(MessageOutcome.RETRYABLE)
+                PrivateReplyFollowUps.Status.NOT_DUE -> Unit
+            }
+            val result = createMessage(target).execute(initialRequest, intakePage)
+            intakePage?.recycle()
+            intakePage = null
+            if (Thread.currentThread().isInterrupted || result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
+                result == MessageOutcome.SEND_UNKNOWN)
+                return result to false
+            if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
+                val latest = configuration.read()
+                if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
+                executeFollowUps(target, latest)?.let { return it }
+                if (latest != null && latest.interception > 0 &&
+                    followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
+                    return returnToList(MessageOutcome.RETRYABLE)
+            }
+            return returnToList(result)
+        } finally { intakePage?.recycle() }
     }
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
@@ -340,9 +351,17 @@ class PrivateMessagesBusiness(
                     } finally { fresh.recycle() }
                 }
                 val child = createConversation(ConversationEntry(selected.hint.name, contact))
-                val (target, failure) = child.enter()
-                if (target == null) return@visitWork (failure ?: MessageOutcome.FAILED) to false
-                executeVisit(child, request, target)
+                val admittedPage = service.rootInActiveWindow ?: run {
+                    report("CONVERSATION_ROOT_UNAVAILABLE", FactNature.FAULT)
+                    return@visitWork MessageOutcome.RETRYABLE to false
+                }
+                val (target, failure) = try { child.enter(admittedPage) }
+                catch (e: Throwable) { admittedPage.recycle(); throw e }
+                if (target == null) {
+                    admittedPage.recycle()
+                    return@visitWork (failure ?: MessageOutcome.FAILED) to false
+                }
+                executeVisit(child, request, target, admittedPage)
             }
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
             val cleared = if (completedVisit || (selected.historical &&
