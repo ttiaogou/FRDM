@@ -12,7 +12,6 @@ import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
-import com.freedom.transactions.conversation.ConversationResult
 import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.conversation.ConversationTransaction
@@ -224,9 +223,9 @@ class PrivateMessagesBusiness(
         return null
     }
 
-    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget?, failure: ConversationResult?): Pair<MessageOutcome, Boolean> {
+    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget?, failure: MessageOutcome?): Pair<MessageOutcome, Boolean> {
         if (failure != null) {
-            return MessageOutcome.valueOf(failure.outcome.name) to failure.returnedToParent
+            return failure to false
         }
         target ?: return MessageOutcome.FAILED to false
         fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {

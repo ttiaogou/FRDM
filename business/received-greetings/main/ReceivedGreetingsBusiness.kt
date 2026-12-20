@@ -409,7 +409,7 @@ class ReceivedGreetingsBusiness(
             val child = createConversation(ConversationEntry(row.name, captured))
             val (target, failure) = child.enter()
             if (failure != null)
-                return@visitWork MessageOutcome.valueOf(failure.outcome.name) to failure.returnedToParent
+                return@visitWork failure to false
             if (target == null) return@visitWork MessageOutcome.FAILED to false
             val result = createMessage(target).execute(MessageRequest(visit.replyTaskId ?: visit.taskId, false))
             val returned = result.outcome !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&

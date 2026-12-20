@@ -49,25 +49,13 @@ private fun chatTitle(page: AccessibilityNodeInfo): String? {
     } finally { nodes.forEach { it.recycle() } }
 }
 
-enum class ConversationOutcome { SENT, ALREADY_COMPLETED, NO_REPLY, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }
-
-class ConversationResult(
-    val outcome: ConversationOutcome,
-    val reason: String,
-    val returnedToParent: Boolean = false,
-    val finished: Boolean = returnedToParent,
-    // The business result remains distinct from the navigation result.
-    val returnReason: String? = null
-)
-
 /** Public conversation-detail child, created once per selected row. The caller owns the worker
  * and retries this same instance on fresh page evidence; no main-business admission here. */
 interface ConversationTransaction {
     /** Target on successful entry, existing result on incomplete/failed entry; both null on stop between steps. */
-    fun enter(): Pair<MessageTarget?, ConversationResult?>
+    fun enter(): Pair<MessageTarget?, MessageOutcome?>
     /** null: awaiting physical drain or valid page facts; false: return could not complete; true: confirmed list. */
     fun returnToList(): Boolean?
-    fun cancel(reason: String): ConversationResult
 }
 
 fun createConversationTransaction(
@@ -107,20 +95,20 @@ internal class ConversationTransactionImpl(
     private fun sameChat(page: AccessibilityNodeInfo): Boolean =
         chatTitle(page) == normalizedName(selected.peerName)
 
-    private fun failure(reason: String, outcome: ConversationOutcome = ConversationOutcome.RETRYABLE): ConversationResult {
+    private fun failure(reason: String): MessageOutcome {
         report(reason, "FAULT")
-        return ConversationResult(outcome, reason, returnedToParent = false, finished = true)
+        return MessageOutcome.RETRYABLE
     }
 
-    override fun cancel(reason: String): ConversationResult {
+    private fun cancel(reason: String): MessageOutcome {
         RuntimeLog.normal("会话", "事务结果", reason)
-        return ConversationResult(ConversationOutcome.CANCELLED, reason, finished = true, returnReason = reason)
+        return MessageOutcome.CANCELLED
     }
 
-    override fun enter(): Pair<MessageTarget?, ConversationResult?> {
+    override fun enter(): Pair<MessageTarget?, MessageOutcome?> {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             report("WORKER_REQUIRED", "FAULT")
-            return null to ConversationResult(ConversationOutcome.RETRYABLE, "WORKER_REQUIRED", finished = true)
+            return null to MessageOutcome.RETRYABLE
         }
         try {
             if (interrupted()) return null to cancel("INTERRUPTED")
