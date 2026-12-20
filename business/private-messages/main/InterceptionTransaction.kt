@@ -60,10 +60,8 @@ internal class InterceptionTransaction(
     }
 
     private fun handBack(result: PrivateFollowUpResult = PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
-        val actual = if (!active()) PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-            else result
-        RuntimeLog.normal("拦截", "事务结果", "status=${actual.status}; returned=${actual.returnedToParent}; reason=${actual.reason}")
-        return actual
+        RuntimeLog.normal("拦截", "事务结果", "status=${result.status}; returned=${result.returnedToParent}; reason=${result.reason}")
+        return result
     }
 
     private fun finishUnavailable(reason: String): PrivateFollowUpResult {
@@ -78,7 +76,7 @@ internal class InterceptionTransaction(
 
     override fun executeWorker(): PrivateFollowUpResult {
         try {
-            if (!active()) return handBack()
+            if (!active()) return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
             val chat = readRoot(parentMatches) ?: run {
                 if (active()) RuntimeLog.fault("拦截", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED", service)
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
@@ -118,7 +116,7 @@ internal class InterceptionTransaction(
             return handBack()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            return handBack()
+            return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
         } finally {
             releaseRoots()
         }
