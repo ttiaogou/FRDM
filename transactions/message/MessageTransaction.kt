@@ -275,7 +275,7 @@ internal class MessageTransactionImpl(
                 val freshIntake = existing == null && continuedTaskId == null
                 val initial = if (existing?.segments?.isNotEmpty() == true) null else {
                     val observed = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (activeBounds(page) == null || target.latestPosition(page) != true) null
+                        if (target.latestPosition(page) != true) null
                         else observeMessages(page).takeIf { it.listBounds != null }
                     }
                     frame(taskId, freshIntake, observed)
