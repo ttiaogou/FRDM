@@ -156,8 +156,7 @@ internal fun executeImageDetail(
         return changed
     }
 
-    fun confirm(comments: Boolean): Result? {
-        val reason = if (comments) "COMMENT_ENTRY_UNCONFIRMED" else "SOURCE_RETURN_UNCONFIRMED"
+    fun confirmReturn(): Result {
         while (!Thread.currentThread().isInterrupted) {
             val observed = currentChange()
             val root = service.rootInActiveWindow
@@ -166,26 +165,22 @@ internal fun executeImageDetail(
                     if (root.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
                     if (activeBounds(root) != null) {
                         if (sourceMatches(root)) {
-                            if (comments) return scopeLeft(true)
                             if (Thread.currentThread().isInterrupted) throw InterruptedException()
                             RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
                             return Result(Status.COMPLETED, true)
                         }
-                        if (comments && readImageDetail(root, facts = false)?.kind == ReadingKind.IMAGE_COMMENTS)
-                            return null
                         if (selectedMainTab(root) != null || departureConfirmed?.invoke(root) == true)
                             return scopeLeft(false)
                     }
                 }
             } finally { root?.recycle() }
-            if (!waitForChange(observed, reason))
+            if (!waitForChange(observed, "SOURCE_RETURN_UNCONFIRMED"))
                 return Result(Status.CANCELLED, false, "WAIT_ENDED")
         }
         return Result(Status.CANCELLED, false, "INTERRUPTED")
     }
 
-    // Null is only the successful transition from image to comments.
-    fun readStage(kind: ReadingKind): Result? {
+    fun readStage(kind: ReadingKind): Result {
         var content: ReadingContent? = null
         var started = 0L
         var deadline = 0L
@@ -228,8 +223,11 @@ internal fun executeImageDetail(
                     if (status != GestureStatus.COMPLETED)
                         return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
                     release()
-                    return confirm(comments = false)
-                        ?: fault("DYNAMIC_EXECUTION_UNCONFIRMED")
+                    return confirmReturn()
+                }
+                if (kind == ReadingKind.IMAGE_COMMENTS && content == null && surface.kind == ReadingKind.IMAGE) {
+                    if (!waitFor("COMMENT_ENTRY_UNCONFIRMED")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
+                    continue
                 }
                 if ((surface.kind == ReadingKind.IMAGE && surface.imageCountUnknown()) ||
                     (kind == ReadingKind.IMAGE_COMMENTS && surface.kind == ReadingKind.IMAGE)) {
@@ -241,7 +239,10 @@ internal fun executeImageDetail(
                     if (surface.imageCountUnknown()) RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
                     return finish(close)
                 }
-                if (kind == ReadingKind.IMAGE && surface.kind == ReadingKind.IMAGE_COMMENTS) return null
+                if (kind == ReadingKind.IMAGE && surface.kind == ReadingKind.IMAGE_COMMENTS) {
+                    release()
+                    return readStage(ReadingKind.IMAGE_COMMENTS)
+                }
                 if (content == null) {
                     val native = DynamicText.nativeCounts(surface.body, surface.comments)
                     val facts = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
@@ -308,8 +309,7 @@ internal fun executeImageDetail(
                         val status = gestureTool.tap(service, page, comment)
                         if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
                         release()
-                        confirm(comments = true)?.let { return it }
-                        return null
+                        return readStage(ReadingKind.IMAGE_COMMENTS)
                     }
                     return finish(requireNotNull(surface.close))
                 }
@@ -331,6 +331,5 @@ internal fun executeImageDetail(
         }
         return Result(Status.CANCELLED, false, "INTERRUPTED")
     }
-    return readStage(ReadingKind.IMAGE) ?: readStage(ReadingKind.IMAGE_COMMENTS)
-        ?: fault("DYNAMIC_EXECUTION_UNCONFIRMED")
+    return readStage(ReadingKind.IMAGE)
 }
