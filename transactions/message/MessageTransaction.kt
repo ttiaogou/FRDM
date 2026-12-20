@@ -102,6 +102,8 @@ internal class MessageTransactionImpl(
     private val target: MessageTarget
 ) : MessageTransaction {
     private val scope = target.scope
+    // Temporary comparison branch only: never merge into main.
+    private val inputComparisonOnly = true
 
 
 
@@ -349,7 +351,9 @@ internal class MessageTransactionImpl(
                 }
                 for (segment in segments) {
                     val index = segment.index
-                    val text = checkNotNull(segment.originalText)
+                    val text = if (inputComparisonOnly)
+                        "这是用于输入对照的固定测试文本。今天记录一组普通文字，检查每一段是否能够连续写入，直到最后一个字符完整显示。测试结束后不要发送这条内容。"
+                    else checkNotNull(segment.originalText)
                     val inputPage = readRoot()
                     val editor = inputPage?.takeIf { target.matches(it) }
                         ?.let(MomoComposer::resolveEditor)
@@ -360,6 +364,8 @@ internal class MessageTransactionImpl(
                     }
                     val entered = try {
                         RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
+                        if (inputComparisonOnly)
+                            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND")
                         input.enter(editor, text).also { result ->
                             val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
                                 (result.detail?.let { "; detail=$it" } ?: "")
@@ -370,6 +376,10 @@ internal class MessageTransactionImpl(
                     } finally { editor.recycle() }
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution (if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
+                    if (inputComparisonOnly) {
+                        RuntimeLog.normal("输入对照测试", "结束", "COMPLETE; NOT_SENT")
+                        return@execution MessageOutcome.CANCELLED
+                    }
                     val ready = readRoot()
                     val button = ready?.takeIf { target.matches(it) }
                         ?.let(MomoComposer::resolveSend)
