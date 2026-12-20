@@ -8,6 +8,7 @@ import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.visibleRegion
 import com.freedom.transactions.page.id
+import com.freedom.transactions.page.protectedText
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 import com.freedom.reading.ImageDirection
@@ -58,31 +59,26 @@ internal fun ReadingNodes.readImageDetail(entered: Boolean = false, facts: Boole
         if (overlay != null) {
             val list = named("list_view_feed_comment", "RecyclerView", overlay)
             val listNodes = list?.walk()?.toList().orEmpty()
-            val input = find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
+            val inputRegions = find("feed_comment_input_layout", overlay).filter { it.visibleRegion() }.map { it.bounds }
             val readingRegion = safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
-                listOfNotNull(input?.bounds))
+                inputRegions)
             val region = readingRegion.takeIf { list?.isEnabled == true }
             val end = listNodes.any { it.visibleRegion() && it.label() in setOf("没有更多评论了", "暂无评论") } ||
                 (list?.visibleRegion() == true && list.isEnabled && list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
             if (!facts) return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region, end, position, images = total)
-            // The platform can mark rendered comment TextViews isEditable. Only the
-            // confirmed comment row's body qualifies for a read-only visual sample.
-            // Actual input fields and protected native text remain excluded.
-            val bodies = listNodes.asSequence().filter { it.id("view_comment_info") && it.kind("LinearLayout") &&
-                it.visibleRegion() && it.walk().any { child -> child.id("iv_comment_photo") && child.kind("ImageView") }
-            }.flatMap { row ->
-                row.children().asSequence().filter { it.kind("LinearLayout") && !it.isEditable && !it.isPassword }
-                    .filter { column -> column.walk().any { it.id("tv_comment_name") } &&
-                        column.children().any { it.id("tv_comment_time") } }
-                    .flatMap { it.children().asSequence() }
-                    .filter { it.id("tv_comment_content") && it.kind("TextView") && it.visibleRegion() &&
-                        !it.isPassword && !it.isClickable && it.isFocusable != true }
-            }.toList()
-            val commentSamples = if (input == null) emptyList() else bodies.mapNotNull { node ->
-                val bounds = readingRegion?.intersection(node.bounds) ?: return@mapNotNull null
-                if (input.bounds.intersection(bounds) != null) return@mapNotNull null
-                ReadingTextSample(bounds, safeText(node)?.takeIf { !node.isEditable && it.isNotBlank() })
-            }.distinctBy { it.bounds }
+            // The comment body ID within the actual list is sufficient. Editable
+            // rendered bodies may supply visual samples, not protected native text.
+            val commentSamples = listNodes.asSequence()
+                .filter { it.id("tv_comment_content") && it.kind("TextView") && it.visibleRegion() &&
+                    !it.isPassword && !it.isClickable && !it.isFocusable &&
+                    it.actionList.none { action -> action.id == AccessibilityNodeInfo.ACTION_SET_TEXT } }
+                .mapNotNull { node ->
+                    val bounds = readingRegion?.intersection(node.bounds) ?: return@mapNotNull null
+                    if (inputRegions.any { it.intersection(bounds) != null } ||
+                        path(node).dropLast(1).any { it.protectedText() || it.id("feed_comment_input_layout") })
+                        return@mapNotNull null
+                    ReadingTextSample(bounds, safeText(node)?.takeIf { it.isNotBlank() })
+                }.distinctBy { it.bounds }.toList()
             val headerCount = listNodes.firstNotNullOfOrNull { commentCount(it.label()) }
             return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region,
                 end, position,
