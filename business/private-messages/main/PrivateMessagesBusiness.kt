@@ -21,7 +21,7 @@ import com.freedom.transactions.page.id
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.walkNodes
-import com.freedom.transactions.page.subtract
+import com.freedom.transactions.page.safeViewport
 import android.graphics.Rect
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
@@ -274,21 +274,14 @@ class PrivateMessagesBusiness(
                     (node.kind("RecyclerView") || node.id("active_rv") || node.id("notice_layout_content_root")))
                     blocked.add(node.bounds)
             }
-            for (id in listOf("mf_view")) {
-                val nodes = page.findAccessibilityNodeInfosByViewId("${page.packageName}:id/$id")
-                nodes.forEach { if (it !== page && it !== list) refs.add(it) }
-                for (node in nodes) {
-                    if (node.packageName != page.packageName || node.windowId != page.windowId) continue
-                    if (node.isVisibleToUser) blocked.add(node.bounds)
-                }
+            val nodes = page.findAccessibilityNodeInfosByViewId("${page.packageName}:id/mf_view")
+            nodes.forEach { if (it !== page && it !== list) refs.add(it) }
+            for (node in nodes) {
+                if (node.packageName != page.packageName || node.windowId != page.windowId) continue
+                if (node.isVisibleToUser) blocked.add(node.bounds)
             }
         } finally { refs.forEach { it.recycle() } }
-        val exclusions = blocked.distinct()
-        val region = exclusions.fold(listOf(bounds)) { regions, obstacle ->
-            regions.flatMap { it.subtract(obstacle) }.filter {
-                it.width() >= bounds.width() / 2 && it.height() >= bounds.height() / 4
-            }.distinct()
-        }.maxByOrNull { it.width().toLong() * it.height() }
+        val region = safeViewport(bounds, blocked.distinct())
         if (region == null) {
             RuntimeLog.fault("私聊", "列表滑动目标", "范围不可用", service)
             return false
@@ -493,8 +486,8 @@ class PrivateMessagesBusiness(
                         return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                 } else {
                     val avatar = fields.firstOrNull { it.id("chatlist_item_iv_face") && it.isVisibleToUser }
-                        ?.takeIf { it.isEnabled && row.bounds.contains(it.bounds) && list.bounds.contains(it.bounds) }
-                        ?.bounds?.intersection(list.bounds)
+                        ?.takeIf { it.isEnabled }
+                        ?.bounds?.intersection(row.bounds)?.intersection(list.bounds)
                         ?: run {
                             report("PROFILE_AVATAR_UNAVAILABLE", FactNature.FAULT)
                             return@visitWork MessageOutcome.RETRYABLE to false
