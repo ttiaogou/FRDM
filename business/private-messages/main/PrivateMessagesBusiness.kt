@@ -95,9 +95,7 @@ class PrivateMessagesBusiness(
                             .sortedByDescending { it.bounds.top }
                             .firstOrNull { unreadState(it, list, owned) == Unread.UNREAD }
                         if (row != null) {
-                            val name = rowField(row, "chatlist_item_tv_name", owned)
-                                ?.let { it.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
-                                    ?: it.contentDescription?.toString()?.trim() }
+                            val name = label(rowField(row, "chatlist_item_tv_name", owned))
                             val region = row.bounds.intersection(list.bounds)
                             if (name.isNullOrBlank() || region == null) {
                                 report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
@@ -345,12 +343,51 @@ class PrivateMessagesBusiness(
         } finally { intakePage?.recycle() }
     }
 
+    private fun label(node: AccessibilityNodeInfo?) =
+        (node?.text?.toString()?.takeIf { it.isNotBlank() } ?: node?.contentDescription?.toString())
+            ?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+
+    private val clock =
+        Regex("^(?:\\d{1,2}:\\d{2}|(?:昨天|前天|周[一二三四五六日天])\\d{1,2}:\\d{2}|(?:昨天|前天)?\\d{1,2}月\\d{1,2}日?|\\d{1,2}-\\d{1,2}|\\d{1,4}分钟前|\\d{1,3}(?:小时|天)前)$")
+
+    private fun lookupKey(vararg parts: String) =
+        java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(parts.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun rowKey(row: AccessibilityNodeInfo, name: String,
+                       owned: MutableSet<AccessibilityNodeInfo>): String {
+        val preview = label(rowField(row, "chatlist_item_tv_content", owned))
+        val time = label(rowField(row, "chatlist_item_tv_timestamp", owned))
+        val fire = if (clock.matches(time.replace(" ", ""))) false
+            else rowField(row, "session_fire", owned)?.let {
+                it.isEnabled && row.bounds.contains(it.bounds)
+            } == true
+        return lookupKey(name, preview, if (fire) "fire" else time)
+    }
+
+    private fun privatePage(page: AccessibilityNodeInfo): Boolean =
+        PageTree.read(page)?.use { privateList(it) != null } == true
+
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
 
     private fun processVisit(page: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
                              row: AccessibilityNodeInfo, name: String, region: Rect,
-                             owned: MutableSet<AccessibilityNodeInfo>): Boolean {
+                             owned: MutableSet<AccessibilityNodeInfo>,
+                             historical: Boolean = false, historicalVisit: VisitCheckpoint? = null): Boolean {
+        val nameKey = lookupKey(name)
+        val rowKey = rowKey(row, name, owned)
+        val matches = if (historicalVisit == null)
+            visits().filter { it.nameKey == nameKey && it.rowKey == rowKey }
+        else listOf(historicalVisit)
+        if (matches.size > 1) {
+            report("VISIT_HINT_AMBIGUOUS", FactNature.FAULT)
+            return false
+        }
+        val existingVisit = matches.singleOrNull()
+        val taskId = existingVisit?.taskId ?: UUID.randomUUID().toString()
         RuntimeLog.normal("私聊", "会话目标", "historical=${historical}; rowKey=${rowKey}")
         return try {
             val visit = try {
@@ -367,6 +404,11 @@ class PrivateMessagesBusiness(
                 true
             )
             val (outcome, returned) = run visitWork@{
+                val uniqueName = conversationNodes(list, owned).count {
+                    label(rowField(it, "chatlist_item_tv_name", owned)) == name
+                } == 1
+                val matched = if (changedHistoricalRow || !uniqueName) null
+                    else data.lookupContactId(visit.platform, name)?.takeIf { visit.contactId == null || visit.contactId == it }
                 val contact: String
                 if (matched != null) {
                     contact = matched
@@ -383,7 +425,7 @@ class PrivateMessagesBusiness(
                     if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
                         return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                     val profile = createProfile(visit.contactId)
-                    val identity = profile.captureIdentity { selectedMainTab(it) != null }
+                    val identity = profile.captureIdentity { selectedMainTab(it) != null || privatePage(it) }
                     if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
                         return@visitWork MessageOutcome.CANCELLED to false
                     contact = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
@@ -394,7 +436,7 @@ class PrivateMessagesBusiness(
                         report("IDENTITY_BINDING_UNCONFIRMED", FactNature.FAULT)
                         return@visitWork MessageOutcome.RETRYABLE to false
                     }
-                    val dynamics = profile.browsePersonalDynamics(10) { selectedMainTab(it) != null }
+                    val dynamics = profile.browsePersonalDynamics(10) { selectedMainTab(it) != null || privatePage(it) }
                     if (dynamics.reason == "DYNAMIC_SCOPE_LEFT") return false
                     if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
                         return@visitWork MessageOutcome.CANCELLED to false
@@ -402,6 +444,27 @@ class PrivateMessagesBusiness(
                         return@visitWork MessageOutcome.RETRYABLE to false
                     if (profile.returnFromProfile() != ProfileVisitTransaction.Status.COMPLETED)
                         return@visitWork MessageOutcome.RETRYABLE to false
+                    val fresh = service.rootInActiveWindow ?: return@visitWork MessageOutcome.RETRYABLE to false
+                    try {
+                        val clicked = PageTree.read(fresh)?.use { tree ->
+                            val current = privateList(tree)?.node ?: return@use false
+                            val refs = java.util.Collections.newSetFromMap(
+                                java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+                            try {
+                                val target = conversationNodes(current, refs).filter {
+                                    val n = label(rowField(it, "chatlist_item_tv_name", refs))
+                                    n == name && rowKey(it, n, refs) == rowKey
+                                }.toList().singleOrNull()
+                                val area = target?.bounds?.intersection(current.bounds)
+                                if (area == null) {
+                                    report("SELECTED_ROW_NOT_ACTIONABLE", FactNature.FAULT)
+                                    false
+                                } else gesture.tap(service, fresh, area) == GestureStatus.COMPLETED
+                            } finally { refs.forEach { it.recycle() } }
+                        } == true
+                        if (!clicked) return@visitWork (if (Thread.currentThread().isInterrupted)
+                            MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+                    } finally { fresh.recycle() }
                 }
                 val child = createConversation(ConversationEntry(name, contact))
                 val admittedPage = service.rootInActiveWindow ?: run {
