@@ -341,18 +341,18 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { profileShell(it)?.use { surface ->
-                    profileTabTitles(surface)?.second?.firstOrNull { title -> title.label().startsWith("动态") }
-                        ?.let { title -> dynamicCount(title.label()) }
+                val (page, count) = awaitControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { PageTree.read(it)?.use { tree ->
+                    tree.find("tv_tab_title")?.firstNotNullOfOrNull { title ->
+                        if (title.visible()) dynamicCount(title.label()) else null
+                    }
                 } }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {
-                    val windowId = page.windowId
                     roots.remove(page)
                     page.recycle()
                     val receipt = PersonalDynamicTransaction(
-                        service, gestureTool, count, windowId, createDetail,
+                        service, gestureTool, count, createDetail,
                         currentChange = currentChange, awaitChange = awaitChange,
                         departureConfirmed = departureConfirmed
                     ).execute()
