@@ -2,7 +2,6 @@ package com.freedom.business.privatemessages
 
 import com.freedom.runtimelog.RuntimeLog
 
-
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationVisits
@@ -34,7 +33,6 @@ import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.*
 import java.util.UUID
 
-
 internal enum class FactNature { NORMAL, FAULT }
 
 /** One private inbox worker step, driven by this business's real facts and user lifetime. */
@@ -46,8 +44,8 @@ class PrivateMessagesBusiness(
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val followUps: PrivateReplyFollowUps,
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    @Suppress("UNUSED_PARAMETER") currentChange: () -> Long,
+    @Suppress("UNUSED_PARAMETER") awaitChange: (Long, Long?) -> Boolean
 ) {
     private val configuration = PrivateReplyConfiguration(service)
 
@@ -72,9 +70,6 @@ class PrivateMessagesBusiness(
         else progress
     }
     private val id = "private-messages"
-
-
-
 
     @Suppress("DEPRECATION")
     fun execute() {
@@ -101,7 +96,9 @@ class PrivateMessagesBusiness(
             }
             while (step { page, tree, entry, owned ->
                 val list = entry.node
-                val readBoundary = conversationNodes(list, owned).all {
+                var missing = false
+                val rows = conversationNodes(list, owned) { missing = true }.toList()
+                val readBoundary = rows.isNotEmpty() && !missing && rows.all {
                     val state = unreadState(it, list, owned)
                     state == null || state == Unread.READ
                 }
@@ -127,6 +124,7 @@ class PrivateMessagesBusiness(
                 if (history.isEmpty()) return@step false
                 val list = entry.node
                 val rows = conversationNodes(list, owned) { historyCoverage = false }.toList()
+                if (rows.isEmpty() && list.childCount > 0) historyCoverage = false
                 val named = rows.mapNotNull { row ->
                     if (nonUser(rowField(row, "chatlist_item_iv_face", owned))) return@mapNotNull null
                     val name = label(rowField(row, "chatlist_item_tv_name", owned))
@@ -196,16 +194,35 @@ class PrivateMessagesBusiness(
 
     private fun conversationNodes(list: AccessibilityNodeInfo,
                                   owned: MutableSet<AccessibilityNodeInfo>,
-                                  missing: () -> Unit = {}): Sequence<AccessibilityNodeInfo> =
-        walkNodes(list, identity = { it },
-            descend = { !it.protectedText() && (it === list ||
-                (!it.kind("RecyclerView") && !it.id("item_layout"))) },
-            childCount = { it.childCount }) { parent, index ->
-            val child = parent.getChild(index) ?: run { missing(); return@walkNodes null }
-            if (child !== list) owned.add(child)
-            child.takeIf { it.packageName == list.packageName && it.windowId == list.windowId }
-                .also { if (it == null) missing() }
-        }.filter { it.id("item_layout") && it.isVisibleToUser && !it.protectedText() }
+                                  missing: () -> Unit = {}): Sequence<AccessibilityNodeInfo> = sequence {
+        for (index in 0 until list.childCount) {
+            val holder = list.getChild(index)
+            if (holder == null) { missing(); continue }
+            if (holder !== list) owned.add(holder)
+            if (holder.packageName != list.packageName || holder.windowId != list.windowId) {
+                missing(); continue
+            }
+            if (!holder.isVisibleToUser || holder.bounds.intersection(list.bounds) == null) continue
+            var recognized = false
+            for (node in walkNodes(holder, identity = { it },
+                descend = { !it.protectedText() && !it.kind("RecyclerView") &&
+                    !it.id("item_layout") && !it.id("notice_layout_content_root") },
+                childCount = { it.childCount }) { parent, childIndex ->
+                    val child = parent.getChild(childIndex)
+                    if (child == null) { missing(); return@walkNodes null }
+                    if (child !== list) owned.add(child)
+                    child.takeIf { it.packageName == list.packageName && it.windowId == list.windowId }
+                        .also { if (it == null) missing() }
+                }) {
+                if (node.id("active_rv") || node.id("notice_layout_content_root")) recognized = true
+                if (node.id("item_layout") && node.isVisibleToUser && !node.protectedText()) {
+                    recognized = true
+                    yield(node)
+                }
+            }
+            if (!recognized) missing()
+        }
+    }
 
     private val countLabel = Regex("^(?:(\\d{1,4})条?(?:未读(?:消息)?|新消息|新信息)|(?:未读(?:消息)?|新消息|新信息)(\\d{1,4}))$")
 
@@ -251,15 +268,19 @@ class PrivateMessagesBusiness(
         avatar != null && avatar.kind("FrameLayout") && !avatar.isClickable && !avatar.isFocusable &&
             avatar.actionList.none { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 
-    private fun rowField(row: AccessibilityNodeInfo, id: String,
-                         owned: MutableSet<AccessibilityNodeInfo>): AccessibilityNodeInfo? =
+    private fun rowNodes(row: AccessibilityNodeInfo,
+                         owned: MutableSet<AccessibilityNodeInfo>): Sequence<AccessibilityNodeInfo> =
         walkNodes(row, identity = { it },
             descend = { !it.protectedText() && !it.kind("RecyclerView") },
             childCount = { it.childCount }) { parent, index ->
             val child = parent.getChild(index) ?: return@walkNodes null
             if (child !== row) owned.add(child)
             child.takeIf { it.packageName == row.packageName && it.windowId == row.windowId }
-        }.firstOrNull { it.id(id) && it.isVisibleToUser && !it.protectedText() }
+        }.filter { !it.protectedText() }
+
+    private fun rowField(row: AccessibilityNodeInfo, id: String,
+                         owned: MutableSet<AccessibilityNodeInfo>) =
+        rowNodes(row, owned).firstOrNull { it.id(id) && it.isVisibleToUser }
 
     private fun submitScroll(page: AccessibilityNodeInfo, tree: PageTree, entry: Entry,
                              direction: VerticalSwipeDirection): Boolean {
@@ -278,10 +299,10 @@ class PrivateMessagesBusiness(
                     child.takeIf { it.packageName == list.packageName && it.windowId == list.windowId }
                 }) {
                 if (node !== list && node.isVisibleToUser &&
-                    (node.kind("RecyclerView") || node.id("notice_layout_content_root")))
+                    (node.kind("RecyclerView") || node.id("active_rv") || node.id("notice_layout_content_root")))
                     blocked.add(node.bounds)
             }
-            for (id in listOf("mf_view", "active_rv", "notice_layout_content_root")) {
+            for (id in listOf("mf_view")) {
                 val nodes = page.findAccessibilityNodeInfosByViewId("${page.packageName}:id/$id")
                 nodes.forEach { if (it !== page && it !== list) refs.add(it) }
                 for (node in nodes) {
@@ -438,18 +459,23 @@ class PrivateMessagesBusiness(
 
     private fun rowKey(row: AccessibilityNodeInfo, name: String,
                        owned: MutableSet<AccessibilityNodeInfo>): String {
-        val preview = label(rowField(row, "chatlist_item_tv_content", owned))
-        val time = label(rowField(row, "chatlist_item_tv_timestamp", owned))
-        val fire = if (clock.matches(time.replace(" ", ""))) false
-            else rowField(row, "session_fire", owned) != null
-        return lookupKey(name, preview, if (fire) "fire" else time)
+        var preview = ""
+        var time = ""
+        var fire = false
+        for (node in rowNodes(row, owned)) {
+            when {
+                node.id("chatlist_item_tv_content") -> preview = label(node)
+                node.id("chatlist_item_tv_timestamp") -> time = label(node)
+                node.id("session_fire") && node.isVisibleToUser -> fire = true
+            }
+        }
+        return lookupKey(name, preview, if (fire && !clock.matches(time.replace(" ", ""))) "fire" else time)
     }
 
     private fun privatePage(page: AccessibilityNodeInfo): Boolean =
         PageTree.read(page)?.use { privateList(it) != null } == true
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
-
 
     private fun processVisit(page: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
                              row: AccessibilityNodeInfo, name: String, region: Rect,
