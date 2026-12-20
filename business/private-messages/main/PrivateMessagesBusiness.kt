@@ -321,13 +321,11 @@ class PrivateMessagesBusiness(
             val progress = reconcileFollowUps(target.scope, settings)
             val imagePending = progress.image == PrivateReplyFollowUps.Status.PENDING
             if (imagePending) {
-                if (settings.image == 0 && progress.imageAttempt == null) return null
                 if (progress.imageAttempt == null && settings.resources.size != 1) {
                     report("IMAGE_RESOURCE_COUNT_UNAVAILABLE", FactNature.FAULT)
                     return MessageOutcome.FAILED to false
                 }
-            } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
-                settings.interception == 0) return null
+            } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING) return null
             val child = if (imagePending) ImageSendTransaction(service, gesture, progress.imageAttempt,
                 { followUps.reservePrivateImage(target.scope, it) }, { followUps.releasePrivateImage(target.scope, it) },
                 target::matches)
@@ -390,8 +388,7 @@ class PrivateMessagesBusiness(
             val result = createMessage(target).execute(initialRequest, intakePage)
             intakePage?.recycle()
             intakePage = null
-            if (Thread.currentThread().isInterrupted || result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
-                result == MessageOutcome.SEND_UNKNOWN)
+            if (result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN))
                 return result to false
             if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
                 val latest = configuration.read()
