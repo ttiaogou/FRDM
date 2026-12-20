@@ -52,7 +52,7 @@ private fun chatTitle(page: AccessibilityNodeInfo): String? {
 /** Owns conversation-detail recognition and physical return. */
 interface ConversationTransaction {
     /** Target on successful admission, failure outcome otherwise. */
-    fun enter(): Pair<MessageTarget?, MessageOutcome?>
+    fun enter(page: AccessibilityNodeInfo? = null): Pair<MessageTarget?, MessageOutcome?>
     /** Physical return action result; null on interruption. */
     fun returnToList(): Boolean?
 }
@@ -104,15 +104,15 @@ internal class ConversationTransactionImpl(
         return MessageOutcome.CANCELLED
     }
 
-    override fun enter(): Pair<MessageTarget?, MessageOutcome?> {
+    override fun enter(page: AccessibilityNodeInfo?): Pair<MessageTarget?, MessageOutcome?> {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             report("WORKER_REQUIRED", "FAULT")
             return null to MessageOutcome.RETRYABLE
         }
         try {
             if (interrupted()) return null to cancel("INTERRUPTED")
-            val entered = readRoot()
-            if (entered == null || !sameChat(entered))
+            val entered = page ?: readRoot()
+            if (entered == null || entered.packageName?.toString() != MOMO || !sameChat(entered))
                 return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
             if (interrupted()) return null to cancel("INTERRUPTED")
             val contact = selected.contactId

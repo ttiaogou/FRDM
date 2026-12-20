@@ -79,7 +79,7 @@ internal fun currentReplyRange(rows: List<MessageEvidence>): List<MessageEvidenc
 
 /** Same-page visit. The direct caller supplies a task and its actual stop condition. */
 interface MessageTransaction {
-    fun execute(request: MessageRequest): MessageOutcome
+    fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo? = null): MessageOutcome
 }
 
 fun createMessageTransaction(
@@ -190,7 +190,7 @@ internal class MessageTransactionImpl(
         return Frame(evidence, observed, currentRange)
     }
 
-    override fun execute(request: MessageRequest): MessageOutcome {
+    override fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo?): MessageOutcome {
         if (!active()) {
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
             return MessageOutcome.CANCELLED
@@ -223,10 +223,8 @@ internal class MessageTransactionImpl(
                 val freshIntake = existing == null && continuedTaskId == null
                 val initial = if (existing != null && (existing.state != TaskState.PENDING ||
                     existing.safetyTerminal || existing.segments.isNotEmpty())) null else {
-                    val page = readRoot()
-                    val observed = page?.takeIf {
-                        target.matches(it)
-                    }?.let(::observeMessages)?.takeIf {
+                    val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
+                    val observed = page?.let(::observeMessages)?.takeIf {
                         it.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
                     }
                     if (observed == null) {

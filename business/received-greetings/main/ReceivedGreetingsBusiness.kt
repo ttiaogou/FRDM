@@ -406,9 +406,15 @@ class ReceivedGreetingsBusiness(
                     return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
             } finally { fresh.recycle() }
             val child = createConversation(ConversationEntry(row.name, captured))
-            val (target, failure) = child.enter()
-            if (target == null) return@visitWork (failure ?: MessageOutcome.FAILED) to false
-            val result = createMessage(target).execute(MessageRequest(visit.replyTaskId ?: visit.taskId, false))
+            val admittedPage = service.rootInActiveWindow ?: run {
+                RuntimeLog.fault("招呼", "会话目标", "CONVERSATION_ROOT_UNAVAILABLE", service)
+                return@visitWork MessageOutcome.RETRYABLE to false
+            }
+            val result = try {
+                val (target, failure) = child.enter(admittedPage)
+                if (target == null) return@visitWork (failure ?: MessageOutcome.FAILED) to false
+                createMessage(target).execute(MessageRequest(visit.replyTaskId ?: visit.taskId, false), admittedPage)
+            } finally { admittedPage.recycle() }
             val returned = result !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&
                 !Thread.currentThread().isInterrupted && child.returnToList() == true
             result to returned
