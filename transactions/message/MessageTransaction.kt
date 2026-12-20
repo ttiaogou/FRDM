@@ -222,9 +222,27 @@ internal class MessageTransactionImpl(
                 return MessageOutcome.FAILED
             }
             val observed = observeMessages(page)
-            RuntimeLog.normal("输入对照测试", "消息采集", "status=${observed.status}; rows=${observed.rows.size}")
+            RuntimeLog.normal("输入对照测试", "消息采集",
+                "status=${observed.status}; OCR=${observed.ocrStatus}; rows=${observed.rows.size}")
+            if (observed.status !in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)) {
+                RuntimeLog.fault("消息", "采集未完成",
+                    "MESSAGE_INTAKE_UNAVAILABLE; status=${observed.status}; rows=${observed.rows.size}", service)
+                return MessageOutcome.FAILED
+            }
+            // T03: run only the real history alignment and context projection before the same fixed input.
+            // No reply task enqueue, AI generation, draft preparation or physical send.
+            val aligned = frame(request.taskId, freshIntake = true, observed = observed)
+                ?: return MessageOutcome.FAILED
+            val targetIds = aligned.replyTargets.mapTo(HashSet()) { it.messageId }
+            val stored = aligned.context
+            val context = if (request.includeHistory && aligned.existingContact) stored
+                else stored.filter { it.stableMessageId in targetIds }
+            RuntimeLog.normal("输入对照测试", "历史关联",
+                "T03; existingContact=${aligned.existingContact}; rows=${aligned.rows.size}; " +
+                    "replyRows=${aligned.replyRows.size}; replyTargets=${aligned.replyTargets.size}; " +
+                    "contextRows=${context.size}; settled=${aligned.replySettled}")
             releaseRoot()
-            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND")
+            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND; T03")
             val result = enterDraft(text) ?: return MessageOutcome.FAILED
             RuntimeLog.normal("输入对照测试", "结束", "${result.status}; NOT_SENT")
             return if (result.status in setOf(InputStatus.COMPLETE, InputStatus.CANCELLED))

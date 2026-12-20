@@ -409,16 +409,16 @@ class ConversationData internal constructor(
             // Each offset represents one alignment, not a separate match per pair of rows.
             // The previous latest tail must be present in the fresh latest view.
             val matches = mutableListOf<Triple<Int, Int, Int>>()
-            for (offset in -previous.lastIndex..current.lastIndex) {
+            for (offset in -orderedHistory.lastIndex..current.lastIndex) {
                 val old = maxOf(0, -offset);
                 val fresh = maxOf(0, offset)
-                val count = previous.size - old
+                val count = orderedHistory.size - old
                 if (count <= 0 || count > current.size - fresh) continue
 
-                fun anchored(i: Int) = anchor(previous[old + i], current[fresh + i])
+                fun anchored(i: Int) = anchor(orderedHistory[old + i], current[fresh + i])
                 if ((0 until count).any(::anchored) &&
                     (0 until count).all { i ->
-                        val a = previous[old + i];
+                        val a = orderedHistory[old + i];
                         val b = current[fresh + i]
                         exact(a, b) ||
                             (a.direction == Direction.UNKNOWN || b.direction == Direction.UNKNOWN) &&
@@ -434,37 +434,55 @@ class ConversationData internal constructor(
                 ) matches += Triple(old, fresh, count)
             }
             // Alignment reuses identities; it never selects the fresh reply range.
-            val overlap = matches.filter { (_, fresh, _) -> fresh <= rangeStart }.singleOrNull()?.takeUnless { (old, fresh, _) ->
+            val overlap = matches.filter { (_, fresh, _) ->
+                fresh <= rangeStart || current.take(fresh).none {
+                    it in requested && it.qualifiedText() != null
+                }
+            }.singleOrNull()?.takeUnless { (old, fresh, _) ->
                 // Pure memory may have missed an insertion before the matched tail.
                 // When no task owns these identities, the visible order takes precedence.
                 replyRequested && reserved.isEmpty() && pending.isEmpty() && !liveTask && fresh > 0 &&
-                    orderedHistory.takeWhile { it.stableMessageId != previous[old].stableMessageId }
+                    orderedHistory.take(old)
                         .takeLast(fresh).let { prefix ->
                             prefix.size != fresh || !prefix.zip(current.take(fresh)).all { (a, b) -> exact(a, b) }
                         }
             }
+            // A fresh intake after a visible outgoing boundary is independent of
+            // unrelated older tasks. Do not manufacture identities for an ambiguous
+            // occurrence or change any old task/receipt.
+            val independentFreshRange = replyRequested && replyTaskId != null &&
+                scopedTasks.none { it.request.taskId == replyTaskId } &&
+                requested.isNotEmpty() && requested.any { it.qualifiedText() != null } &&
+                current.take(rangeStart).any { it.direction == Direction.OUTGOING }
             val mapped = when {
                 overlap != null -> {
                     val (old, fresh, count) = overlap
                     current.drop(fresh).mapIndexed { i, row ->
                         row.withLocalIdentity(
-                            if (i < count) checkNotNull(previous[old + i].stableMessageId)
+                            if (i < count) checkNotNull(orderedHistory[old + i].stableMessageId)
                             else "local-" + UUID.randomUUID()
                         )
                     }
                 }
                 history.isEmpty() && (!replyRequested || scopedTasks.isEmpty()) ->
                     current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-                replyRequested && pending.isEmpty() && !liveTask -> {
-                    // Reuse the detached-chain path when chat memory cannot align.
-                    // Matching a reserved revision is ambiguity, not proof of the same occurrence.
-                    // Do not create a new identity while that actual task association is unproved.
+                replyRequested && (pending.isEmpty() && !liveTask || independentFreshRange) -> {
+                    // Retain disconnected historical rows and task reservations.
+                    // A matching pending/reserved body is not proof of a new occurrence.
+                    val protectedIds = reservedIds + pending
+                    val protectedRows = history.filter { it.stableMessageId in protectedIds }
                     val conflict = current.indexOfLast { row ->
-                        history.any { it.stableMessageId in reservedIds && exact(it, row) } ||
-                            row.direction == Direction.INCOMING && reserved.any { it.revision == row.contentRevision }
+                        protectedRows.any { previous ->
+                            exact(previous, row) ||
+                                row.direction == Direction.INCOMING &&
+                                previous.direction == Direction.INCOMING &&
+                                (previous.contentRevision == row.contentRevision ||
+                                    previous.qualifiedText()?.let { it == row.qualifiedText() } == true)
+                        } || row.direction == Direction.INCOMING && reserved.any { it.revision == row.contentRevision }
                     }
                     val detached = current.drop(conflict + 1)
                     if (conflict >= rangeStart || detached.isEmpty()) {
+                        if (pending.isNotEmpty() || liveTask) return@synchronized null
                         // Accept current facts even when a durable task association is ambiguous.
                         // No new IDs, pending obligations or send baseline may be invented.
                         return@synchronized project { LatestObservation(current, lazyOf(emptyList()), history.isNotEmpty()) }
