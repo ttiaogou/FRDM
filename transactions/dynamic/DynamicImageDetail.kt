@@ -16,7 +16,6 @@ import com.freedom.runtimelog.RuntimeLog
 import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.selectedMainTab
-import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import java.util.concurrent.FutureTask
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -168,7 +167,9 @@ internal fun executeImageDetail(
                 fun waitFor(reason: String): Boolean {
                     release()
                     RuntimeLog.normal("动态详情", "节点等待", reason)
-                    return awaitChange(boundary, null)
+                    val changed = awaitChange(boundary, null)
+                    if (!changed && Thread.currentThread().isInterrupted) throw InterruptedException()
+                    return changed
                 }
                 try {
                     if (page == null) {
@@ -268,7 +269,7 @@ internal fun executeImageDetail(
                         continue
                     }
                     val horizontal = direction
-                    val atBoundary = horizontal != null && completed < planned && surface.atImageBoundary(horizontal)
+                    val atBoundary = !surface.bottom && horizontal != null && completed < planned && surface.atImageBoundary(horizontal)
                     if (surface.bottom || completed >= planned || atBoundary) {
                         retire()
                         val comment = if (kind == ReadingKind.IMAGE && readComments) surface.commentControl else null

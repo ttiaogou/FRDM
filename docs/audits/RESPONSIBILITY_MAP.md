@@ -17,7 +17,7 @@
 | business/nearby-browse | 入口、轮次、广告关闭、滑动/资料选择、子结果与导航退出 | 资料/动态实现、启动其他主业务 |
 | transactions/conversation | 会话身份、进入、调用资料/消息、返回及结果 | 主业务遍历、中央授权 |
 | transactions/profile | 资料识别、按主业务提供的访问阈值调用个人动态、返回及结果 | 主业务入口、访问阈值制定、数据所有权 |
-| transactions/dynamic | 个人动态/详情阅读、详情入口目标选择与实际进入、局部规则、子调用、返回 | 首页业务预算与动作选择、OCR 引擎、全局控制 |
+| transactions/dynamic | 个人动态；DynamicReadingTransaction 负责详情入口、分流、普通详情阅读及返回；DynamicImageDetail 负责图片识别、图片阅读、翻页、评论及返回，串行向父事务交付结果；复用现有节点等待、返回确认及 OCR 补充能力 | 首页业务预算与动作选择、OCR 引擎、全局控制；普通详情不管理图片内部计划及进度 |
 | transactions/message | 会话内解析、数据、AI、输入、发送及真实回读；直接交付消息处理结果 | 根准入、独立数据/AI、物理派发、会话页面返回裁决 |
 | transactions/page | 共享纯页面结构及字段解析、原生目标外重叠控件识别 | 公共节点事实采集/缓存、业务控制 |
 | reading | 阅读预算及计划纯计算 | 页面、任务生命周期、物理执行 |

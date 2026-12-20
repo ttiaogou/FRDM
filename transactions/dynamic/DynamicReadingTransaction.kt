@@ -205,11 +205,6 @@ internal class DynamicReadingTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun scopeLeft(returned: Boolean): DynamicDetailTransaction.Result {
-        report("DYNAMIC_SCOPE_LEFT", "NORMAL")
-        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
-    }
-
     private fun releaseRoots() {
         roots.forEach { it.recycle() }
         roots.clear()
@@ -266,7 +261,7 @@ internal class DynamicReadingTransaction(
     private inline fun advance(boundary: Long, noinline departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         val page = readRoot() ?: return waitForNodes(boundary, "ROOT_UNAVAILABLE", done)
-        if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft(false))
+        if (page.packageName?.toString()?.let { it != MOMO } == true) done(detailScopeLeft(false))
         if (activeBounds(page) == null) return waitForNodes(boundary, "ACTIVE_BOUNDS_UNAVAILABLE", done)
         if (entered == null) {
             val regions = locateRegions(page)
@@ -282,10 +277,10 @@ internal class DynamicReadingTransaction(
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (atSource) {
-            done(scopeLeft(true))
+            done(detailScopeLeft(true))
         }
         if (observed == null || !owns(observed)) {
-            if (observed != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) done(scopeLeft(false))
+            if (observed != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) done(detailScopeLeft(false))
             return waitForNodes(boundary, "DETAIL_SURFACE_UNCONFIRMED", done)
         }
         val surface = observed
