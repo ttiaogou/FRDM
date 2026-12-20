@@ -14,7 +14,6 @@ import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.page.MOMO
-import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.protectedText
@@ -117,7 +116,6 @@ internal class PersonalDynamicTransaction(
     private val gestureTool: GestureApi,
     private val count: Int,
     private val windowId: Int,
-    private val origin: (ProfileSurface) -> Boolean,
     private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
@@ -140,7 +138,7 @@ internal class PersonalDynamicTransaction(
             val page = service.rootInActiveWindow.owned()
             if (page != null) {
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
-                val usable = !otherApplication && nativeActive(page)
+                val usable = page.packageName?.toString() == MOMO
                 if (usable) {
                     val value = read(page)
                     if (value != null) return page to value
@@ -175,7 +173,7 @@ internal class PersonalDynamicTransaction(
         val surface = scopedSurface(page) ?: return null
         var retained = false
         try {
-            if (profileTabSelection(surface) != false || !origin(surface)) return null
+            if (profileTabSelection(surface) != false) return null
             retained = true
             return surface
         } finally { if (!retained) surface.close() }
@@ -238,13 +236,13 @@ internal class PersonalDynamicTransaction(
         val preferSwipe = random.nextInt(100) < 70
         val (page, surface) = awaitControl({ reason -> done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
             scopedSurface(root)?.let { candidate ->
-                if (profileTabSelection(candidate) == true || (!entering && profileTabSelection(candidate) == false && origin(candidate))) candidate
+                if (profileTabSelection(candidate) == true || (!entering && profileTabSelection(candidate) == false)) candidate
                 else { candidate.close(); null }
             }
         }
         val (selectedTab, returnedToProfile, list) = surface.use {
             val selected = profileTabSelection(it)
-            Triple(selected, selected == false && origin(it),
+            Triple(selected, selected == false,
                 if (selected == true) PersonalFeed.readConfirmed(it, preferSwipe) else null)
         }
         run {
@@ -328,7 +326,7 @@ internal class PersonalDynamicTransaction(
         val (current, destination) = awaitControl({ reason -> return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { root ->
             scopedSurface(root)?.use {
                 when (profileTabSelection(it)) {
-                    false -> if (origin(it)) true to null else null
+                    false -> true to null
                     true -> profileAboutTab(it)?.let { bounds -> false to bounds }
                     null -> null
                 }
