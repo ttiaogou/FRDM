@@ -221,7 +221,7 @@ internal class MessageTransactionImpl(
                 RuntimeLog.fault("输入对照测试", "会话目标", "CONVERSATION_TARGET_UNCONFIRMED", service)
                 return MessageOutcome.FAILED
             }
-            RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T04", service)
+            RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T05", service)
             val observed = observeMessages(page)
             RuntimeLog.normal("输入对照测试", "消息采集",
                 "status=${observed.status}; OCR=${observed.ocrStatus}; rows=${observed.rows.size}")
@@ -230,8 +230,7 @@ internal class MessageTransactionImpl(
                     "MESSAGE_INTAKE_UNAVAILABLE; status=${observed.status}; rows=${observed.rows.size}", service)
                 return MessageOutcome.FAILED
             }
-            // T04: real history alignment and AI generation before the unchanged fixed input.
-            // No reply task enqueue, draft preparation or physical send.
+            // T05: run real task and draft persistence; fixed test input is never stored or sent.
             val aligned = frame(request.taskId, freshIntake = true, observed = observed)
                 ?: return MessageOutcome.FAILED
             val targetIds = aligned.replyTargets.mapTo(HashSet()) { it.messageId }
@@ -239,23 +238,34 @@ internal class MessageTransactionImpl(
             val context = if (request.includeHistory && aligned.existingContact) stored
                 else stored.filter { it.stableMessageId in targetIds }
             RuntimeLog.normal("输入对照测试", "历史关联",
-                "T03; existingContact=${aligned.existingContact}; rows=${aligned.rows.size}; " +
+                "T05; existingContact=${aligned.existingContact}; rows=${aligned.rows.size}; " +
                     "replyRows=${aligned.replyRows.size}; replyTargets=${aligned.replyTargets.size}; " +
                     "contextRows=${context.size}; settled=${aligned.replySettled}")
             val replyTargetIndices = context.indices.filterTo(HashSet()) { context[it].stableMessageId in targetIds }
+            if (aligned.replyTargets.isEmpty()) {
+                RuntimeLog.normal("输入对照测试", "回复任务", "NO_REPLY_TARGETS; T05")
+                return MessageOutcome.NO_REPLY
+            }
+            val task = data.enqueue(ReplyRequest(scope, request.taskId, aligned.replyTargets))
+            // A previously prepared or settled task is not a fresh persistence comparison.
+            if (task.state != TaskState.PENDING || task.safetyTerminal || task.segments.isNotEmpty()) {
+                RuntimeLog.normal("输入对照测试", "回复任务", "EXISTING_TASK_NOT_FRESH; T05")
+                return MessageOutcome.RETRYABLE
+            }
+            RuntimeLog.normal("输入对照测试", "回复任务", "ENQUEUED; taskId=${task.request.taskId}; targets=${aligned.replyTargets.size}; T05")
             releaseRoot()
             val aiRequest = AiRequest(
                 context.map { AiMessage(if (it.direction == Direction.INCOMING) AiRole.USER else AiRole.ASSISTANT,
                     it.text, it.precedingText) },
                 replyTargetIndices
             )
-            RuntimeLog.normal("输入对照测试", "AI请求", "T04; contextRows=${context.size}; targets=${replyTargetIndices.size}")
+            RuntimeLog.normal("输入对照测试", "AI请求", "T05; contextRows=${context.size}; targets=${replyTargetIndices.size}")
             val started = android.os.SystemClock.elapsedRealtime()
             val decision = ai.generate(aiRequest)
             val elapsed = android.os.SystemClock.elapsedRealtime() - started
             when (decision) {
                 is AiResult.Failure -> {
-                    val detail = "${decision.code}; attempts=${decision.attempts}; elapsedMs=$elapsed; T04"
+                    val detail = "${decision.code}; attempts=${decision.attempts}; elapsedMs=$elapsed; T05"
                     if (decision.code == AiError.CANCELLED || decision.code == AiError.SAFETY_BLOCKED)
                         RuntimeLog.normal("AI", "生成结果", detail)
                     else RuntimeLog.fault("AI", "生成结果", detail, service)
@@ -266,22 +276,30 @@ internal class MessageTransactionImpl(
                     }
                 }
                 is AiResult.Decision -> {
-                    val detail = "attempts=${decision.attempts}; elapsedMs=$elapsed; T04"
+                    val detail = "attempts=${decision.attempts}; elapsedMs=$elapsed; T05"
                     if (decision.localFallback) {
                         RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; $detail", service)
                         return MessageOutcome.FAILED
                     }
                     RuntimeLog.normal("AI", "生成结果", "REMOTE; $detail")
+                    val draft = decision.draft.lines().map(String::trim).filter(String::isNotEmpty)
+                    val prepared = data.prepare(scope, task.request.taskId, draft,
+                        generation = ReplyTask.Generation.REMOTE)
+                    RuntimeLog.normal("输入对照测试", "草稿持久化",
+                        "PREPARED; taskId=${task.request.taskId}; segments=${prepared.segments.size}; T05")
                 }
             }
-            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND; T04")
+            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND; T05")
             val result = enterDraft(text) ?: return MessageOutcome.FAILED
-            RuntimeLog.normal("输入对照测试", "结束", "${result.status}; NOT_SENT")
+            RuntimeLog.normal("输入对照测试", "结束", "${result.status}; NOT_SENT; T05")
             return if (result.status in setOf(InputStatus.COMPLETE, InputStatus.CANCELLED))
                 MessageOutcome.CANCELLED else MessageOutcome.FAILED
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return MessageOutcome.CANCELLED
+        } catch (failure: ConversationDataException) {
+            RuntimeLog.fault("数据", "T05持久化", failure.toString(), service)
+            return MessageOutcome.FAILED
         } finally { releaseRoot() }
     }
 
