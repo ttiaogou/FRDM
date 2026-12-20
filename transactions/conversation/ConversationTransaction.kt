@@ -253,6 +253,7 @@ internal class ConversationTransactionImpl(
             return cancel("DYNAMIC_SCOPE_LEFT")
         if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
+        val returnBoundary = currentChange()
         val returnResult = if (entered && dynamics?.returnedToParent != false) profile.returnFromProfile(profileDeparted) else null
         if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
@@ -262,6 +263,7 @@ internal class ConversationTransactionImpl(
             report("PROFILE_RETURN_UNCONFIRMED", "NORMAL")
             return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_RETURN_UNCONFIRMED", finished = true)
         }
+        awaitPage(returnBoundary, source)?.let { return cancel(it) }
         if (bindingFailed) {
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
         }
