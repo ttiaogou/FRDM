@@ -387,9 +387,8 @@ class ReceivedGreetingsBusiness(
                 return@visitWork MessageOutcome.CANCELLED to false
             if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent)
                 return@visitWork MessageOutcome.RETRYABLE to false
-            val back = profile.returnFromProfile()
-            if (back != ProfileVisitTransaction.Status.COMPLETED)
-                return@visitWork (if (back == ProfileVisitTransaction.Status.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+            if (profile.returnFromProfile() != ProfileVisitTransaction.Status.COMPLETED)
+                return@visitWork MessageOutcome.RETRYABLE to false
             val fresh = service.rootInActiveWindow ?: run {
                 report("SOURCE_NOT_CONFIRMED", "FAULT")
                 return@visitWork MessageOutcome.RETRYABLE to false
@@ -408,9 +407,7 @@ class ReceivedGreetingsBusiness(
             } finally { fresh.recycle() }
             val child = createConversation(ConversationEntry(row.name, captured))
             val (target, failure) = child.enter()
-            if (failure != null)
-                return@visitWork failure to false
-            if (target == null) return@visitWork MessageOutcome.FAILED to false
+            if (target == null) return@visitWork (failure ?: MessageOutcome.FAILED) to false
             val result = createMessage(target).execute(MessageRequest(visit.replyTaskId ?: visit.taskId, false))
             val returned = result !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&
                 !Thread.currentThread().isInterrupted && child.returnToList() == true

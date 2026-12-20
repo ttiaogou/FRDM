@@ -192,10 +192,9 @@ class PrivateMessagesBusiness(
                 next
             }
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
-                val status = if ((child as? ImageSendTransaction)?.checkpoint != null)
-                    PrivateFollowUpResult.Status.UNKNOWN else PrivateFollowUpResult.Status.FAILED
                 report("FOLLOW_UP_DATA_${failure.code}", FactNature.FAULT)
-                return (if (status == PrivateFollowUpResult.Status.UNKNOWN) MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
+                return (if ((child as? ImageSendTransaction)?.checkpoint != null)
+                    MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
             }
             val image = child is ImageSendTransaction
             if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt)
@@ -223,11 +222,7 @@ class PrivateMessagesBusiness(
         return null
     }
 
-    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget?, failure: MessageOutcome?): Pair<MessageOutcome, Boolean> {
-        if (failure != null) {
-            return failure to false
-        }
-        target ?: return MessageOutcome.FAILED to false
+    private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget): Pair<MessageOutcome, Boolean> {
         fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
             return outcome to (child.returnToList() == true)
         }
@@ -323,9 +318,8 @@ class PrivateMessagesBusiness(
                         return@visitWork MessageOutcome.CANCELLED to false
                     if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent)
                         return@visitWork MessageOutcome.RETRYABLE to false
-                    val back = profile.returnFromProfile()
-                    if (back != ProfileVisitTransaction.Status.COMPLETED)
-                        return@visitWork (if (back == ProfileVisitTransaction.Status.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+                    if (profile.returnFromProfile() != ProfileVisitTransaction.Status.COMPLETED)
+                        return@visitWork MessageOutcome.RETRYABLE to false
                     val fresh = service.rootInActiveWindow ?: run {
                         report("SOURCE_NOT_CONFIRMED", FactNature.FAULT)
                         return@visitWork MessageOutcome.RETRYABLE to false
@@ -343,7 +337,8 @@ class PrivateMessagesBusiness(
                 }
                 val child = createConversation(ConversationEntry(selected.hint.name, contact))
                 val (target, failure) = child.enter()
-                executeVisit(child, request, target, failure)
+                if (target == null) return@visitWork (failure ?: MessageOutcome.FAILED) to false
+                executeVisit(child, request, target)
             }
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
             val cleared = if (completedVisit || (selected.historical &&
