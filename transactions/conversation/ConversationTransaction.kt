@@ -215,24 +215,27 @@ internal class ConversationTransactionImpl(
                 catch (_: RuntimeException) { bindingFailed = true; RuntimeLog.fault("会话", "身份绑定", "IDENTITY_BINDING_UNCONFIRMED", service) }
             }
         )
-        val entered = profile.enterProfile()
-        val identity = if (entered) profile.captureIdentity { page ->
+        if (!profile.enterProfile()) {
+            if (interrupted()) return cancel("INTERRUPTED")
+            return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_ENTRY_UNCONFIRMED", finished = true)
+        }
+        val identity = profile.captureIdentity { page ->
             selectedMainTab(page)?.let { !selected.captureListAvatar || it != "maintab_layout_chat" } == true ||
                 chatTitle(page)?.let { selected.captureListAvatar || it != normalizedName(selected.peerName) } == true
-        } else null
-        if (identity?.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
+        }
+        if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
             return cancel(if (interrupted()) "INTERRUPTED" else "PROFILE_CANCELLED")
         val profileDeparted: (AccessibilityNodeInfo) -> Boolean = { page ->
             selectedMainTab(page) != null || source(page) || chatTitle(page) != null
         }
-        val dynamics = if (identity?.contactId != null)
+        val dynamics = if (identity.contactId != null)
             profile.browsePersonalDynamics(selected.dynamicCountThreshold, profileDeparted) else null
         if (dynamics?.returnedToParent == false && dynamics.reason == "DYNAMIC_SCOPE_LEFT")
             return cancel("DYNAMIC_SCOPE_LEFT")
         if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
         val returnBoundary = currentChange()
-        val returnResult = if (entered && dynamics?.returnedToParent != false) profile.returnFromProfile(profileDeparted) else null
+        val returnResult = if (dynamics?.returnedToParent != false) profile.returnFromProfile(profileDeparted) else null
         if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
         val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
@@ -285,7 +288,7 @@ internal class ConversationTransactionImpl(
             }
             awaitPage(boundary, ::sameChat)?.let { return null to cancel(it) }
             if (!selected.captureListAvatar) {
-                captureIdentity(::sameChat, ::peerAvatar)?.let {
+                captureIdentity(::sameChat, { page -> if (sameChat(page)) peerAvatar(page) else null })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
                     return null to ConversationResult(it.outcome, it.reason,
                         returnedToParent = readRoot(selected.sourceMatches) != null,
