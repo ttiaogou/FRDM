@@ -150,12 +150,6 @@ class PrivateMessagesBusiness(
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
                     return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
-                for (visit in history) {
-                    if (!runCatching { data.clearVisit(visit) }.getOrDefault(false)) {
-                        RuntimeLog.fault("私聊", "业务结果", "VISIT_CLEAR_UNCONFIRMED", service)
-                        return@step null
-                    }
-                }
                 false
             } ?: return) { }
             complete = visits().isEmpty()
@@ -397,16 +391,10 @@ class PrivateMessagesBusiness(
             .joinToString("") { "%02x".format(it) }
 
     private fun rowKey(name: String, fields: Sequence<AccessibilityNodeInfo>): String {
-        var preview = ""
-        var time = ""
-        var fire = false
-        for (node in fields) {
-            when {
-                node.id("chatlist_item_tv_content") -> preview = label(node)
-                node.id("chatlist_item_tv_timestamp") -> time = label(node)
-                node.id("session_fire") && node.isVisibleToUser -> fire = true
-            }
-        }
+        val visible = fields.filter { it.isVisibleToUser }.toList()
+        val preview = label(visible.firstOrNull { it.id("chatlist_item_tv_content") })
+        val time = label(visible.firstOrNull { it.id("chatlist_item_tv_timestamp") })
+        val fire = visible.any { it.id("session_fire") }
         return lookupKey(name, preview, if (fire && !clock.matches(time.replace(" ", ""))) "fire" else time)
     }
 
