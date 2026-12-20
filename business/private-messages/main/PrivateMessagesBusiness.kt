@@ -79,7 +79,7 @@ class PrivateMessagesBusiness(
                 val page = service.rootInActiveWindow ?: return null
                 try {
                     return PageTree.read(page)?.use { tree ->
-                        val entry = privateList(tree) ?: return@use null
+                        val entry = privateList(tree, requireAdmission = !admitted) ?: return@use null
                         if (!admitted) {
                             admitted = true
                             report("ROUND_STARTED")
@@ -166,25 +166,18 @@ class PrivateMessagesBusiness(
         }
     }
 
-    private fun privateList(tree: PageTree): Entry? {
+    private fun privateList(tree: PageTree, requireAdmission: Boolean = true): Entry? {
         val list = tree.find("recyclerview")?.singleOrNull {
-            it.kind == "RecyclerView" && it.ancestor("pagertabcontent") &&
-                !it.ancestor("active_rv") && tree.usable(it)
+            it.kind == "RecyclerView" && !it.ancestor("active_rv") &&
+                it.node.isVisibleToUser && it.node.bounds.intersection(tree.window) != null
         } ?: return null
-        val titles = tree.find("tab_title")?.filter {
-            it.node.isSelected && it.ancestor("tablayout_id") && tree.usable(it)
-        } ?: return null
+        val titles = tree.find("tab_title").orEmpty().filter { it.node.isSelected }
         if (titles.any { it.label() in setOf("招呼", "收到的招呼") }) return null
-        if (titles.any { it.label() == "消息" }) return list
-        if (tree.find("maintab_layout_chat")?.any {
-                it.node.isSelected && tree.usable(it)
-            } == true) return list
+        if (!requireAdmission || titles.any { it.label() == "消息" }) return list
+        if (tree.find("maintab_layout_chat")?.any { it.node.isSelected } == true) return list
         return list.takeIf {
             listOf("session_global_search", "action_jump_contact").all { id ->
-                tree.find(id)?.any { anchor ->
-                    tree.usable(anchor) && anchor.node.isClickable &&
-                        !Rect.intersects(anchor.node.bounds, list.node.bounds)
-                } == true
+                tree.find(id)?.any { it.node.isVisibleToUser } == true
             }
         }
     }
@@ -549,7 +542,7 @@ class PrivateMessagesBusiness(
                     val fresh = service.rootInActiveWindow ?: return@visitWork MessageOutcome.RETRYABLE to false
                     try {
                         val clicked = PageTree.read(fresh)?.use { tree ->
-                            val current = privateList(tree)?.node ?: return@use false
+                            val current = privateList(tree, requireAdmission = false)?.node ?: return@use false
                             val refs = java.util.Collections.newSetFromMap(
                                 java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
                             try {
