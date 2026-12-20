@@ -110,15 +110,15 @@ class PrivateMessagesBusiness(
             } ?: return) { }
             while (step { page, tree, entry, owned ->
                 val list = entry.node
-                val row = conversationNodes(list, owned).sortedByDescending { it.bounds.top }
-                    .firstOrNull { unreadState(it, list, owned) == Unread.UNREAD }
+                val rows = conversationNodes(list, owned).sortedByDescending { it.bounds.top }.toList()
+                val row = rows.firstOrNull { unreadState(it, list, owned) == Unread.UNREAD }
                 if (row != null) {
                     val name = label(rowField(row, "chatlist_item_tv_name", owned))
                     val region = row.bounds.intersection(list.bounds)
                     if (name.isBlank() || region == null) {
                         report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
                         null
-                    } else if (processVisit(page, list, row, name, region, owned)) true else null
+                    } else if (processVisit(page, list, row, name, region, owned, rows)) true else null
                 } else if (list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) false
                 else if (submitScroll(page, tree, entry, VerticalSwipeDirection.DOWN)) true else null
             } ?: return) { }
@@ -127,23 +127,27 @@ class PrivateMessagesBusiness(
                 if (history.isEmpty()) return@step false
                 val list = entry.node
                 val rows = conversationNodes(list, owned) { historyCoverage = false }.toList()
-                for (row in rows) {
-                    if (unreadState(row, list, owned) == null) continue
+                val named = rows.mapNotNull { row ->
+                    if (nonUser(rowField(row, "chatlist_item_iv_face", owned))) return@mapNotNull null
                     val name = label(rowField(row, "chatlist_item_tv_name", owned))
-                    if (name.isBlank()) { historyCoverage = false; continue }
-                    val sameName = history.filter { it.nameKey == lookupKey(name) }
+                    if (name.isBlank()) { historyCoverage = false; null } else row to name
+                }
+                for ((row, name) in named) {
+                    val nameKey = lookupKey(name)
+                    val sameName = history.filter { it.nameKey == nameKey }
                     if (sameName.isEmpty()) continue
                     val key = rowKey(row, name, owned)
                     val visit = sameName.filter { it.rowKey == key || it.contactId != null }.singleOrNull()
                     val region = row.bounds.intersection(list.bounds)
-                    if (visit == null || region == null || rows.count {
-                            val n = label(rowField(it, "chatlist_item_tv_name", owned))
-                            n == name && (visit.contactId != null || rowKey(it, n, owned) == visit.rowKey)
-                        } != 1) {
+                    val peers = named.filter { it.second == name }
+                    if (visit == null || region == null || peers.any { (other, _) ->
+                            other !== row && (visit.contactId != null || rowKey(other, name, owned) == visit.rowKey)
+                        }) {
                         report("HISTORY_IDENTITY_UNCONFIRMED", FactNature.FAULT)
                         return@step null
                     }
-                    return@step if (processVisit(page, list, row, name, region, owned, true, visit)) true else null
+                    return@step if (processVisit(page, list, row, name, region, owned, rows,
+                        visit, key, peers.size == 1)) true else null
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
                     return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
@@ -222,9 +226,7 @@ class PrivateMessagesBusiness(
         }
         for (node in fields) {
             if (node.protectedText()) continue
-            if (node.id("chatlist_item_iv_face") && node.kind("FrameLayout") &&
-                !node.isClickable && !node.isFocusable &&
-                node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_CLICK }) return null
+            if (node.id("chatlist_item_iv_face") && nonUser(node)) return null
             if (!node.id("chatlist_item_iv_status_point") && !node.id("chatlist_item_tv_status_new")) continue
             if (!node.isVisibleToUser || node.bounds.intersection(list.bounds) == null) {
                 if (state != Unread.UNREAD) state = Unread.UNKNOWN
@@ -244,6 +246,10 @@ class PrivateMessagesBusiness(
         }
         return if (state == Unread.READ && !list.bounds.contains(row.bounds)) Unread.UNKNOWN else state
     }
+
+    private fun nonUser(avatar: AccessibilityNodeInfo?) =
+        avatar != null && avatar.kind("FrameLayout") && !avatar.isClickable && !avatar.isFocusable &&
+            avatar.actionList.none { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 
     private fun rowField(row: AccessibilityNodeInfo, id: String,
                          owned: MutableSet<AccessibilityNodeInfo>): AccessibilityNodeInfo? =
@@ -432,17 +438,20 @@ class PrivateMessagesBusiness(
     private fun processVisit(page: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
                              row: AccessibilityNodeInfo, name: String, region: Rect,
                              owned: MutableSet<AccessibilityNodeInfo>,
-                             historical: Boolean = false, historicalVisit: VisitCheckpoint? = null): Boolean {
-        val nameKey = lookupKey(name)
-        val rowKey = rowKey(row, name, owned)
-        val matches = if (historicalVisit == null)
-            visits().filter { it.nameKey == nameKey && it.rowKey == rowKey }
-        else listOf(historicalVisit)
-        if (matches.size > 1) {
-            report("VISIT_HINT_AMBIGUOUS", FactNature.FAULT)
-            return false
+                             rows: List<AccessibilityNodeInfo>,
+                             historicalVisit: VisitCheckpoint? = null,
+                             rowKey: String = rowKey(row, name, owned),
+                             uniqueName: Boolean? = null): Boolean {
+        val historical = historicalVisit != null
+        val nameKey = historicalVisit?.nameKey ?: lookupKey(name)
+        val existingVisit = historicalVisit ?: run {
+            val matches = visits().filter { it.nameKey == nameKey && it.rowKey == rowKey }
+            if (matches.size > 1) {
+                report("VISIT_HINT_AMBIGUOUS", FactNature.FAULT)
+                return false
+            }
+            matches.singleOrNull()
         }
-        val existingVisit = matches.singleOrNull()
         val taskId = existingVisit?.taskId ?: UUID.randomUUID().toString()
         RuntimeLog.normal("私聊", "会话目标", "historical=${historical}; rowKey=${rowKey}")
         return try {
@@ -460,11 +469,13 @@ class PrivateMessagesBusiness(
                 true
             )
             val (outcome, returned) = run visitWork@{
-                val uniqueName = conversationNodes(list, owned).count {
-                    label(rowField(it, "chatlist_item_tv_name", owned)) == name
-                } == 1
-                val matched = if (changedHistoricalRow || !uniqueName) null
-                    else data.lookupContactId(visit.platform, name)?.takeIf { visit.contactId == null || visit.contactId == it }
+                val matched = if (changedHistoricalRow) null
+                    else data.lookupContactId(visit.platform, name)?.takeIf { contact ->
+                        (visit.contactId == null || visit.contactId == contact) &&
+                            (uniqueName ?: rows.none {
+                                it !== row && label(rowField(it, "chatlist_item_tv_name", owned)) == name
+                            })
+                    }
                 val contact: String
                 if (matched != null) {
                     contact = matched
