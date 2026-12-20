@@ -27,22 +27,12 @@ import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.visibleRegion
 import com.freedom.transactions.page.id
-import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.SynchronousQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 import com.freedom.gesture.api.*
-import com.freedom.reading.ContentRichness
 import com.freedom.reading.Richness
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
-import com.freedom.transactions.screenshot.captureNative
-import java.util.concurrent.FutureTask
-import java.util.concurrent.CancellationException
-import java.util.concurrent.ExecutionException
 import kotlin.random.Random
 
 /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
@@ -179,12 +169,8 @@ internal class DynamicReadingTransaction(
         var planned = 0
         var completed = 0
         var facts: ReadingContent? = null
-        var initial: ContentRichness? = null
-        var future: FutureTask<Pair<Int?, Int?>>? = null
-        fun retire() { future?.cancel(true); future = null }
         try {
             while (!Thread.currentThread().isInterrupted) {
-                if (future != null && clock() >= deadline) retire()
                 val boundary = currentChange()
                 val page = service.rootInActiveWindow
                 var released = false
@@ -242,7 +228,6 @@ internal class DynamicReadingTransaction(
                         val richness = ReadingPolicy.assess(content)
                         if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
                         facts = content
-                        initial = richness
                         started = clock()
                         val plan = ReadingPolicy.verticalPlan(richness, random)
                         deadline = started + plan.totalMs
@@ -253,26 +238,20 @@ internal class DynamicReadingTransaction(
                         RuntimeLog.normal("动态详情", "阅读计划", "kind=$entered; budgetMs=${deadline - started}; planned=$planned")
                         val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
                         val upper = ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
-                        if (richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH)
-                            future = startDetailAuxiliary(service, text, clock, page, surface, native, deadline)
-                    }
-                    val task = future
-                    val now = clock()
-                    if (task != null && task.isDone && now < deadline) {
-                        future = null
-                        val counts = completedDetailCounts(service, clock, deadline, task)
-                        val content = facts
-                        val original = initial
-                        if (counts != null && content != null && original != null) {
-                            val richness = ReadingPolicy.assess(content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
-                            val elapsed = (clock() - started).coerceAtLeast(now - started)
-                            if (richness.tier > original.tier && elapsed < deadline - started) {
-                                val plan = ReadingPolicy.extendVerticalPlan(richness, deadline - started, elapsed, completed, planned - completed, random)
-                                deadline = started + plan.totalMs
-                                planned = completed + if (surface.bottom) 0 else plan.swipeCount
-                                interval = (deadline - since).coerceAtLeast(0L) / (planned - completed + 1)
-                                RuntimeLog.normal("动态详情", "阅读计划补充", "budgetMs=${deadline - started}; completed=$completed; planned=$planned; elapsedMs=${now - started}")
+                        if (richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH) {
+                            val counts = text.captureCounts(service, page, surface, native, deadline, clock) {
+                                DynamicReadingPage.read(it, surface.kind)
                             }
+                            val richer = ReadingPolicy.assess(content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
+                            val elapsed = clock() - started
+                            if (richer.tier > richness.tier && elapsed < deadline - started) {
+                                val extension = ReadingPolicy.extendVerticalPlan(richer, deadline - started, elapsed, completed, planned - completed, random)
+                                deadline = started + extension.totalMs
+                                planned = completed + if (surface.bottom) 0 else extension.swipeCount
+                                interval = (deadline - since).coerceAtLeast(0L) / (planned - completed + 1)
+                                RuntimeLog.normal("动态详情", "阅读计划补充", "budgetMs=${deadline - started}; completed=$completed; planned=$planned; elapsedMs=$elapsed")
+                            }
+                            continue
                         }
                     }
                     if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
@@ -285,7 +264,6 @@ internal class DynamicReadingTransaction(
                         continue
                     }
                     if (surface.kind == ReadingKind.VIDEO || surface.bottom || completed >= planned) {
-                        retire()
                         val close = surface.close
                         if (close == null) {
                             if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
@@ -322,7 +300,7 @@ internal class DynamicReadingTransaction(
             Thread.currentThread().interrupt()
             RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
             return Result(Status.CANCELLED, false, "INTERRUPTED")
-        } finally { retire() }
+        }
     }
 }
 
@@ -369,95 +347,3 @@ private fun awaitDetailPage(
     }
     return Result(Status.CANCELLED, false, "INTERRUPTED")
 }
-
-internal fun completedDetailCounts(service: AccessibilityService, clock: () -> Long, deadline: Long,
-                                   future: FutureTask<Pair<Int?, Int?>>): Pair<Int?, Int?>? {
-    if (!future.isDone) return null
-    val counts = try { future.get() }
-    catch (_: CancellationException) { return null }
-    catch (_: ExecutionException) {
-        RuntimeLog.fault("动态详情", "事务结果", "DYNAMIC_OCR_UNEXPECTED_EXCEPTION", service)
-        return null
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-        return null
-    }
-    if (Thread.currentThread().isInterrupted || clock() >= deadline) return null
-    RuntimeLog.normal("动态详情", "OCR采集结果", "body=${counts.first}; comments=${counts.second}")
-    return counts
-}
-
-/** The existing optional worker is owned by this actual detail task. It reads one
- * real image only when the current plan can benefit, then passes pixels to OCR.
- * No native node survives this asynchronous request. */
-@Suppress("DEPRECATION")
-internal fun startDetailAuxiliary(
-    service: AccessibilityService,
-    text: DynamicText,
-    clock: () -> Long,
-    page: AccessibilityNodeInfo,
-    surface: ReadingSurface,
-    native: Pair<Int?, Int?>,
-    originalDeadline: Long
-): FutureTask<Pair<Int?, Int?>>? {
-    fun reportFailure(reason: String) {
-        if (reason == "DYNAMIC_OCR_REQUEST_CANCELLED" || reason == "DYNAMIC_OCR_BUSY_DEFERRED")
-            RuntimeLog.normal("动态详情", "事务结果", reason)
-        else RuntimeLog.fault("动态详情", "事务结果", reason, service)
-    }
-    if (clock() >= originalDeadline || Thread.currentThread().isInterrupted) return null
-    if (!text.available) {
-        reportFailure("DYNAMIC_OCR_UNAVAILABLE")
-        return null
-    }
-    if (Build.VERSION.SDK_INT < 30) {
-        reportFailure("DYNAMIC_CAPTURE_UNAVAILABLE")
-        return null
-    }
-    val windowId = page.windowId
-    val windowBounds = activeBounds(page) ?: return null
-    fun current() = !Thread.currentThread().isInterrupted && clock() < originalDeadline
-    fun matchesContent(): Boolean {
-        if (!current()) return false
-        val root = service.rootInActiveWindow ?: return false
-        return try {
-            if (root.windowId != windowId || activeBounds(root) != windowBounds) false
-            else {
-                val actual = when (surface.kind) {
-                    ReadingKind.IMAGE, ReadingKind.IMAGE_COMMENTS -> readImageDetail(root)
-                    else -> DynamicReadingPage.read(root, surface.kind)
-                }
-                actual != null && actual.kind == surface.kind && actual.position == surface.position &&
-                    actual.body == surface.body && actual.comments == surface.comments &&
-                    actual.progress == surface.progress
-            }
-        } finally { root.recycle() }
-    }
-    val task = FutureTask<Pair<Int?, Int?>> {
-        if (!matchesContent()) return@FutureTask native
-        captureNative(service, windowId, windowBounds, ::matchesContent,
-            { minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(0L)) },
-            { _, _ -> native }, { native }, {
-                if (current()) reportFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
-                native
-            }
-        ) { bitmap, source, _ ->
-            text.count(bitmap, source, surface.body, surface.comments,
-                SystemClock.elapsedRealtime() + (originalDeadline - clock()).coerceAtLeast(0L),
-                native, ::current)
-        }
-    }
-    return try {
-        auxiliaryWorker.execute(task)
-        task
-    } catch (_: RejectedExecutionException) {
-        reportFailure("DYNAMIC_OCR_BUSY_DEFERRED")
-        null
-    }
-}
-
-
-private val auxiliaryWorker = ThreadPoolExecutor(
-    0, 1, 0L, TimeUnit.MILLISECONDS, SynchronousQueue(),
-    { task -> Thread(task, "Freedom-DynamicText").apply { isDaemon = true } }
-)

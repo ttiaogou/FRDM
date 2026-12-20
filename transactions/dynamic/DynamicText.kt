@@ -1,18 +1,59 @@
 package com.freedom.transactions.dynamic
 
+import android.accessibilityservice.AccessibilityService
+import android.view.accessibility.AccessibilityNodeInfo
+import android.os.Build
+import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.screenshot.captureNative
+import com.freedom.runtimelog.RuntimeLog
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
 import com.freedom.ocr.ContentSemantics
 import com.freedom.ocr.OcrRecognition
 
-/** Read-only OCR interpretation of the actual caller-supplied image.
- * No service, screenshot request, page acquisition or retained image. */
+/** Text acquisition and interpretation; callers own reading decisions. */
 internal class DynamicText(
     private val ocr: OcrRecognition? = null,
     private val elapsedMs: () -> Long = SystemClock::elapsedRealtime
 ) {
     internal val available get() = ocr != null
+
+    @Suppress("DEPRECATION")
+    internal fun captureCounts(
+        service: AccessibilityService, page: AccessibilityNodeInfo, surface: ReadingSurface,
+        native: Pair<Int?, Int?>, deadline: Long, clock: () -> Long,
+        read: (AccessibilityNodeInfo) -> ReadingSurface?
+    ): Pair<Int?, Int?> {
+        fun current() = !Thread.currentThread().isInterrupted && clock() < deadline
+        if (!current()) return native
+        if (!available || Build.VERSION.SDK_INT < 30) {
+            RuntimeLog.fault("动态详情", "事务结果", if (!available) "DYNAMIC_OCR_UNAVAILABLE" else "DYNAMIC_CAPTURE_UNAVAILABLE", service)
+            return native
+        }
+        val windowId = page.windowId
+        val bounds = activeBounds(page) ?: return native
+        val counts = captureNative(service, windowId, bounds, {
+            if (!current()) false else {
+                val root = service.rootInActiveWindow
+                if (root == null) false else try {
+                    val actual = if (root.windowId == windowId && activeBounds(root) == bounds) read(root) else null
+                    actual != null && actual.kind == surface.kind && actual.position == surface.position &&
+                        actual.body == surface.body && actual.comments == surface.comments && actual.progress == surface.progress
+                } finally { root.recycle() }
+            }
+        }, { minOf(2_000L, (deadline - clock()).coerceAtLeast(0L)) },
+            { _, _ -> native }, { native }, {
+                if (current()) RuntimeLog.fault("动态详情", "事务结果", "DYNAMIC_CAPTURE_PLATFORM_ERROR", service)
+                native
+            }) { bitmap, source, _ ->
+                count(bitmap, source, surface.body, surface.comments,
+                    elapsedMs() + (deadline - clock()).coerceAtLeast(0L), native, ::current)
+            }
+        if (!current()) return native
+        RuntimeLog.normal("动态详情", "OCR采集结果", "body=${counts.first}; comments=${counts.second}")
+        return counts
+    }
 
     internal fun count(
         image: Bitmap?,
