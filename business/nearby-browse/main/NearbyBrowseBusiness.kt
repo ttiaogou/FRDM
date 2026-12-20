@@ -23,7 +23,7 @@ import kotlin.random.Random
 class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val createProfile: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> Rect?) -> ProfileVisitTransaction,
+    private val createProfile: () -> ProfileVisitTransaction,
     private val random: Random = Random.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
@@ -132,10 +132,9 @@ class NearbyBrowseBusiness(
             else null
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
-                val child = createProfile(NearbyPage::matches) { fresh ->
-                    NearbyPage.targetRegion(fresh, target)
-                }
-                val visit = if (child.enterProfile(page, target)) child.browsePersonalDynamics(10, ::departureConfirmed) else null
+                val child = createProfile()
+                val visit = if (gesture.tap(service, page, target) == GestureStatus.COMPLETED)
+                    child.browsePersonalDynamics(10, ::departureConfirmed) else null
                 val returnResult = if (visit?.status == ProfileVisitTransaction.Status.COMPLETED && visit.returnedToParent) child.returnFromProfile() else null
                 val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
                 preferProfile = false

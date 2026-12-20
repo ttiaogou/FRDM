@@ -6,7 +6,6 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
-import android.os.Looper
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.*
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
@@ -174,7 +173,7 @@ internal fun profileAboutTab(root: AccessibilityNodeInfo): Rect? {
     } finally { nodes.forEach { it.recycle() } }
 }
 
-/** Direct profile visit. The parent supplies target locators and its actual stop condition. */
+/** Profile visit after the parent has performed the entry action. */
 interface ProfileVisitTransaction {
     enum class Outcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
     enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
@@ -183,7 +182,7 @@ interface ProfileVisitTransaction {
         val outcome: Outcome,
         val contactId: String? = null
     )
-    fun enterProfile(page: AccessibilityNodeInfo? = null, target: Rect? = null): Boolean
+    fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): Result
     fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
     fun returnFromProfile(): VisitResult
@@ -192,27 +191,15 @@ interface ProfileVisitTransaction {
 fun createProfileVisitTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
-    origin: (AccessibilityNodeInfo) -> Boolean,
-    locate: (AccessibilityNodeInfo) -> Rect?,
-    createDetail: (List<Rect>) -> DynamicDetailTransaction,
-    currentChange: () -> Long,
-    awaitChange: (Long, Long?) -> Boolean
-): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, createDetail = createDetail, currentChange = currentChange, awaitChange = awaitChange)
+    createDetail: (List<Rect>) -> DynamicDetailTransaction
+): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, createDetail = createDetail)
 
-/** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
- * optional personal-feed child, and return to the same parent. No separate identity store. */
+/** Owns profile identity read, optional personal-feed child and physical return. */
 internal class ProfileTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
-    private val origin: (AccessibilityNodeInfo) -> Boolean,
-    private val avatar: (AccessibilityNodeInfo) -> Rect?,
     private val expectedId: String? = null,
-    private val createDetail: (List<Rect>) -> DynamicDetailTransaction,
-
-
-    private val onCapturedIdentity: (String) -> Unit = {},
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val createDetail: (List<Rect>) -> DynamicDetailTransaction
 ) : ProfileVisitTransaction {
 
     private fun interrupted() = Thread.currentThread().isInterrupted
@@ -233,7 +220,7 @@ internal class ProfileTransaction(
     }
 
     private inline fun <T : Any> readControl(
-        departureConfirmed: (AccessibilityNodeInfo) -> Boolean = { selectedMainTab(it) != null || origin(it) },
+        departureConfirmed: (AccessibilityNodeInfo) -> Boolean,
         onEnded: (String) -> Unit = {},
         read: (AccessibilityNodeInfo) -> T?
     ): Pair<AccessibilityNodeInfo, T>? {
@@ -268,29 +255,7 @@ internal class ProfileTransaction(
         else RuntimeLog.normal("资料", "事务结果", if (attributes.isEmpty()) reason else "$reason; $attributes")
     }
 
-    override fun enterProfile(page: AccessibilityNodeInfo?, target: Rect?): Boolean = withRoots {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            report("PROFILE_WORKER_REQUIRED", "FAULT")
-            return@withRoots false
-        }
-            val source = page ?: readRoot()
-                ?: run {
-                    report("PROFILE_SOURCE_UNAVAILABLE", "FAULT")
-                    return@withRoots false
-                }
-            val entryTarget = target ?: avatar(source) ?: run {
-                report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
-                return@withRoots false
-            }
-            RuntimeLog.normal("资料", "入口目标", "头像入口已识别")
-            if (gestureTool.tap(service, source, entryTarget) != GestureStatus.COMPLETED) {
-                return@withRoots false
-            }
-            report("PROFILE_ENTRY_ACTION_COMPLETED", "NORMAL")
-            true
-    }
-
-    fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileResult = withRoots {
+    override fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileResult = withRoots {
             val (current, initial) = readControl(departureConfirmed, { reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId) }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
@@ -313,7 +278,7 @@ internal class ProfileTransaction(
                     roots.remove(current)
                     current.recycle()
                     report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
-                    found = readControl({ page -> origin(page) || departureConfirmed(page) }, { reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
+                    found = readControl(departureConfirmed, { reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
                         ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
                 }
                 val identity = when {
@@ -327,7 +292,6 @@ internal class ProfileTransaction(
                 }
                 if (identity.outcome == ProfileOutcome.CAPTURED)
                     report("PROFILE_ID_CAPTURED", "NORMAL")
-                identity.contactId?.let(onCapturedIdentity)
                 if (identity.outcome == ProfileOutcome.CONFLICT) report("PROFILE_ID_CONFLICT", "FAULT")
                 identity
     }

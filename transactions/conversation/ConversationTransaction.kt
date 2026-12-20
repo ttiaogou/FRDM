@@ -199,30 +199,28 @@ internal class ConversationTransactionImpl(
         avatar: (AccessibilityNodeInfo) -> Rect?
     ): ConversationResult? {
         if (contactId != null) return null
-        var bindingFailed = false
-        val profile = ProfileTransaction(
-            service, gestureTool, source, avatar, selected.expectedContactId,
-            createDetail,
-
-            currentChange = currentChange, awaitChange = awaitChange,
-            onCapturedIdentity = { captured ->
-                contactId = captured
-                try { selected.onCapturedIdentity(captured); RuntimeLog.normal("会话", "身份绑定", "contactId=$captured") }
-                catch (_: RuntimeException) { bindingFailed = true; RuntimeLog.fault("会话", "身份绑定", "IDENTITY_BINDING_UNCONFIRMED", service) }
-            }
-        )
-        if (!profile.enterProfile()) {
+        val page = readRoot() ?: return failure("PROFILE_SOURCE_UNAVAILABLE")
+        val region = avatar(page) ?: return failure("PROFILE_AVATAR_UNAVAILABLE")
+        RuntimeLog.normal("会话", "资料入口", "头像入口已识别")
+        if (gestureTool.tap(service, page, region) != GestureStatus.COMPLETED) {
             if (interrupted()) return cancel("INTERRUPTED")
             return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_ENTRY_UNCONFIRMED", finished = true)
         }
+        val profile = ProfileTransaction(service, gestureTool, selected.expectedContactId, createDetail)
         val identity = profile.captureIdentity { page ->
-            selectedMainTab(page)?.let { !selected.captureListAvatar || it != "maintab_layout_chat" } == true ||
+            source(page) || selectedMainTab(page)?.let { !selected.captureListAvatar || it != "maintab_layout_chat" } == true ||
                 chatTitle(page)?.let { selected.captureListAvatar || it != normalizedName(selected.peerName) } == true
         }
         if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
             return cancel(if (interrupted()) "INTERRUPTED" else "PROFILE_CANCELLED")
-        if (bindingFailed) return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
-        if (identity.contactId == null) return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
+        val captured = identity.contactId ?: return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
+        contactId = captured
+        try {
+            selected.onCapturedIdentity(captured)
+            RuntimeLog.normal("会话", "身份绑定", "contactId=$captured")
+        } catch (_: RuntimeException) {
+            return failure("IDENTITY_BINDING_UNCONFIRMED")
+        }
         val profileDeparted: (AccessibilityNodeInfo) -> Boolean = { page ->
             selectedMainTab(page) != null || source(page) || chatTitle(page) != null
         }

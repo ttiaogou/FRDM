@@ -111,11 +111,11 @@ class FreedomAccessibilityService : AccessibilityService() {
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, currentChange = ::currentChange, awaitChange = ::awaitChange)
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
-            createProfile = { source, locate ->
-                createProfileVisitTransaction(this, gestures, source, locate,
+            createProfile = {
+                createProfileVisitTransaction(this, gestures,
                     createDetail = { regions ->
                         createDynamicDetailTransaction(this, gestures, ocr, regions)
-                    }, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    })
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = ::awaitChange, ocr = ocr)
