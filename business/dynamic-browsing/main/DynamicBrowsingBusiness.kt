@@ -184,13 +184,11 @@ class DynamicBrowsingBusiness(
     /** Own the supplied root until the nearby click is complete. No other business is called. */
     @Suppress("DEPRECATION")
     private fun finish(page: AccessibilityNodeInfo) {
-        val boundary = currentChange()
         try {
             val target = nearbyControl(page) ?: return
             roundDurationMs = null
             if (gesture.tap(service, page, target, description = "dynamic-exit-nearby") != GestureStatus.COMPLETED) return
         } finally { page.recycle() }
-        var observed = boundary
         while (!Thread.currentThread().isInterrupted) {
             val before = currentChange()
             val fresh = service.rootInActiveWindow
@@ -209,12 +207,7 @@ class DynamicBrowsingBusiness(
                     }
                 } finally { fresh.recycle() }
             }
-            if (before != observed) {
-                observed = before
-                continue
-            }
-            if (!awaitChange(observed, null)) return
-            observed = currentChange()
+            if (!awaitChange(before, null)) return
         }
     }
 
