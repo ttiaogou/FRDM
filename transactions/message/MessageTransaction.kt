@@ -224,29 +224,18 @@ internal class MessageTransactionImpl(
         try {
             result = run execution@{
                 var existing = data.task(scope, taskId)
-                if (existing?.state == TaskState.INTERCEPTED) {
-                    RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
-                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
-                }
-                if (existing?.state == TaskState.SEND_UNKNOWN) return@execution MessageResult(MessageOutcome.HISTORICAL_SEND_UNKNOWN, "HISTORICAL_SEND_UNKNOWN").also {
-                    RuntimeLog.normal("消息", "任务状态", it.reason)
-                }
                 var continuedTaskId: String? = null
-                if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
-                    val terminal = checkNotNull(existing)
-                    if (data.hasPendingReply(scope, taskId)) {
-                        continuedTaskId = taskId
-                        taskId = UUID.randomUUID().toString()
-                        existing = null
-                    } else {
-                        RuntimeLog.normal("消息", "任务状态", if (terminal.safetyTerminal) "DURABLE_SAFETY_REJECTION" else "DURABLE_COMPLETION")
-                        return@execution if (terminal.safetyTerminal)
-                            MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
-                        else MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", terminal.segments.size)
-                    }
+                if (existing != null && existing.state != TaskState.INTERCEPTED &&
+                    existing.state != TaskState.SEND_UNKNOWN &&
+                    (existing.state == TaskState.COMPLETED || existing.safetyTerminal) &&
+                    data.hasPendingReply(scope, taskId)) {
+                    continuedTaskId = taskId
+                    taskId = UUID.randomUUID().toString()
+                    existing = null
                 }
                 val freshIntake = existing == null && continuedTaskId == null
-                val initial = if (existing?.segments?.isNotEmpty() == true) null else {
+                val initial = if (existing != null && (existing.state != TaskState.PENDING ||
+                    existing.safetyTerminal || existing.segments.isNotEmpty())) null else {
                     val page = readRoot()
                     val observed = page?.takeIf {
                         it.packageName?.toString() == MOMO && target.matches(it) && target.latestPosition(it)
@@ -299,23 +288,26 @@ internal class MessageTransactionImpl(
                     val enqueued = data.enqueue(ReplyRequest(scope, taskId, selectedTargets), continuedTaskId)
                     existing = enqueued
                     taskId = enqueued.request.taskId
-                    if (enqueued.state == TaskState.SEND_UNKNOWN) return@execution MessageResult(MessageOutcome.HISTORICAL_SEND_UNKNOWN, "HISTORICAL_SEND_UNKNOWN").also {
-                    RuntimeLog.normal("消息", "任务状态", it.reason)
                 }
-                    if (enqueued.state == TaskState.INTERCEPTED) {
+                val task = checkNotNull(existing)
+                when {
+                    task.state == TaskState.INTERCEPTED -> {
                         RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
                     }
-                    if (enqueued.safetyTerminal) {
+                    task.state == TaskState.SEND_UNKNOWN -> {
+                        RuntimeLog.normal("消息", "任务状态", "HISTORICAL_SEND_UNKNOWN")
+                        return@execution MessageResult(MessageOutcome.HISTORICAL_SEND_UNKNOWN, "HISTORICAL_SEND_UNKNOWN")
+                    }
+                    task.safetyTerminal -> {
                         RuntimeLog.normal("消息", "任务状态", "DURABLE_SAFETY_REJECTION")
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
                     }
-                    if (enqueued.state == TaskState.COMPLETED) {
+                    task.state == TaskState.COMPLETED -> {
                         RuntimeLog.normal("消息", "任务状态", "DURABLE_COMPLETION")
-                        return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", enqueued.segments.size)
+                        return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
                     }
                 }
-                val task = checkNotNull(existing)
                 confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
                 if (!active()) {
                     RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
